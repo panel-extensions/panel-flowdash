@@ -7,7 +7,7 @@ import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
-from tests.test_node_previews import card, demo_editor
+from tests._helpers.node_previews import card, demo_editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")

@@ -735,7 +735,8 @@ class ExplorationOps(DashboardOps):
     def _can_sample(self) -> bool:
         return self.dashboard._can_sample()
 
-    def _source_visible(self) -> bool:
+    def _source_visible(self, model: AssetModel | None = None) -> bool:
+        # *model* is the exploration canvas, not the dashboard whose rights apply.
         return self.dashboard._source_visible()
 
     def _refuse_mirror(self, instance_id: str, name: str):

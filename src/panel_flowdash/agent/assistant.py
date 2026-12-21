@@ -6,9 +6,11 @@ Needs the ``panel-flowdash[agent]`` extra.
 from __future__ import annotations
 
 import typing as t
+from dataclasses import replace
 
 from pydantic_ai import Agent, RunContext
-from pydantic_ai.capabilities import Capability
+from pydantic_ai.capabilities import AbstractCapability, Capability
+from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
 
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.home import scope_instructions
@@ -20,6 +22,7 @@ from .tools import (
     ASKING_TOOLS,
     PALETTE_PROFILES,
     FlowDashDeps,
+    _fenced,
     dashboard_toolset,
     in_profile,
     open_model,
@@ -50,8 +53,8 @@ How to work:
 - Start with get_dashboard to see the open graph; if no dashboard is open,
   create a blank one with new_dashboard or open an existing one with
   open_dashboard before placing nodes. Use only component ids, ports and config
-  fields that exist; to look components up, describe all you need in one
-  list_components call.
+  fields that exist. If you know which ids to look up, request them together
+  in one list_components call in the same step as get_dashboard.
 - When asked to build a new dashboard, start from a blank dashboard with
   new_dashboard by default. Use list_templates and new_dashboard_from_template
   only when the user names a template or a template clearly fits: its layout
@@ -87,6 +90,9 @@ How to work:
   ScatterplotLayer when the points extension is installed. Set category to a
   low-cardinality field, key to an entity id, and selectionFields to the other
   columns brushed by linked charts. The map provides its own selection tools.
+- To explore similar records, connect Data/EmbedAndProject.projected to Views/DeckGL
+  with one {"@@type":"DatashaderLayer", "coordinates":"cartesian", "getPosition":"@@=[x, y]"}.
+  Set row_key to a unique ID shared by the other views or feed them from projected too.
 """
 
 _DASHBOARD_LAYOUT = """\
@@ -204,7 +210,7 @@ _REPORT_WRITERS = ("edit_report", "set_report")
 
 #: What an agent that writes reports is told while a standalone report is open.
 REPORT_OPEN = """\
-The open asset is the report {title!r}: a document of headings, prose and node
+The open asset is a report: a document of headings, prose and node
 outputs, with no tile grid. You are editing this report, not a dashboard. A
 chart or table you add gets a block at the end of the report; move it and write
 about it with {writer}. Data sources and transforms stay off the page. Never
@@ -230,7 +236,8 @@ def asset_instructions(ops: DashboardOps, *, writer: str = "edit_report") -> str
     parts: list[str] = []
     current = open_model(ops)
     if current is not None and current.kind == REPORT_KIND:
-        parts.append(REPORT_OPEN.format(title=current.title, writer=writer))
+        parts.append(REPORT_OPEN.format(writer=writer))
+        parts.append(_fenced("The report's title", current.title))
     insert = getattr(ops, "report_insert", None)
     if insert is not None:
         parts.append(REPORT_INSERT.format(index=insert.index, writer=writer))
@@ -253,8 +260,9 @@ answer from its card.
 
 How to work:
 - Start with get_dashboard to see the available nodes. Use only component
-  ids, ports and config fields that exist; to look components up, describe all
-  you need in one list_components call.
+  ids, ports and config fields that exist. If you know which ids to look up,
+  request them together in one list_components call in the same step as
+  get_dashboard.
 - Add the nodes an answer needs with add_node, giving each a short
   descriptive name in snake_case, e.g. revenue_by_region, and connect them to
   existing nodes with connect. Connect an output only to an input of a
@@ -299,7 +307,7 @@ def _signature(component: dict[str, t.Any]) -> str:
     config = ", ".join(
         f"{name}={schema['default']!r}" if "default" in schema else name
         for name, schema in fields.items()
-        if not schema.get("x-flowdash-hidden")
+        if not schema.get("x-flowdash-hidden") and schema.get("x-flowdash-catalogue") is not False
     )
     line = f"- {component['component']} ({component['title']})"
     if component["control"]:
@@ -334,16 +342,17 @@ def catalogue(ops: DashboardOps, compact: bool = False, lookup: bool = True) -> 
 
 
 def _describe_components(ops: DashboardOps, compact: bool, lookup: bool) -> str:
-    components = ops.list_components()
-    text = "Components you may place:\n" + "\n".join(_signature(c) for c in components)
-    if len(text) <= CATALOGUE_LIMIT and not compact:
-        return text
-    lines = [f"- {c['component']} ({c['title']})" for c in components]
-    hint = (
-        " (call list_components with their ids or a query for their ports and config)"
-        if lookup
-        else ""
-    )
+    specs = ops._placeable_specs()
+    if not compact:
+        text = "Components you may place:"
+        for spec in specs:
+            text += "\n" + _signature(ops._component_schema(spec))
+            if len(text) > CATALOGUE_LIMIT:
+                break
+        else:
+            return text
+    lines = [f"- {spec.component_id} ({spec.title})" for spec in specs]
+    hint = " (call list_components with their ids for ports and config)" if lookup else ""
     return f"Components you may place{hint}:\n" + "\n".join(lines)
 
 
@@ -494,7 +503,7 @@ def create_agent(
             dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter),
             *kwargs.pop("toolsets", []),
         ],
-        capabilities=[general, *kwargs.pop("capabilities", [])],
+        capabilities=[general, _DiscoveryHistory(), *kwargs.pop("capabilities", [])],
         model_settings=model_settings,
         **kwargs,
     )
@@ -522,7 +531,7 @@ def create_agent(
 
     @agent.instructions
     def unsaved(ctx: RunContext[FlowDashDeps]) -> str:
-        return unsaved_instructions(ctx.deps)
+        return unsaved_instructions(ctx.deps, step=(ctx.run_id, ctx.run_step))
 
     return agent
 
@@ -547,8 +556,47 @@ def create_explore_agent(
         current = open_model(ctx.deps.ops)
         if current is None:
             return ""
+        title = _fenced(f"The open {current.kind}'s title", current.title)
         if current.kind == CHAT_KIND:
-            return f"The open chat is {current.title!r}.\n{scope_instructions(ctx.deps.scope)}".strip()
-        return f"The open {current.kind} is {current.title!r}. Explore is read-only."
+            return f"A chat is open.\n{title}\n{scope_instructions(ctx.deps.scope)}".strip()
+        return f"A {current.kind} is open. Explore is read-only.\n{title}"
 
     return agent
+
+
+class _DiscoveryHistory(AbstractCapability):
+    """Shorten large discovery results in model requests only, never in saved messages."""
+
+    async def before_model_request(self, ctx, request_context):
+        messages = request_context.messages
+        # A resumed run can have no new prompt, and a tool can return user content.
+        # Work back from the latest user request, not the latest model step.
+        outgoing = None
+        earlier = False
+        for i in reversed(range(len(messages))):
+            message = messages[i]
+            if not isinstance(message, ModelRequest):
+                continue
+            if not earlier:
+                earlier = any(isinstance(p, UserPromptPart) for p in message.parts) and not any(
+                    isinstance(p, ToolReturnPart) for p in message.parts
+                )
+                continue
+            # Rewriting even a small result breaks the provider's cached prefix from here on.
+            parts = [
+                replace(part, content="[Earlier lookup; call again if needed.]")
+                if isinstance(part, ToolReturnPart)
+                and part.tool_name in {"list_components", "get_dashboard"}
+                and part.outcome == "success"
+                and isinstance(part.content, str)
+                and len(part.content) > 2_000
+                else part
+                for part in message.parts
+            ]
+            if parts != list(message.parts):
+                if outgoing is None:
+                    outgoing = list(messages)
+                outgoing[i] = replace(message, parts=parts)
+        if outgoing is not None:
+            request_context.messages = outgoing
+        return request_context

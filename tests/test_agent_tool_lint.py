@@ -38,7 +38,13 @@ ROLES = {
 OFFERED_BESIDES = {"assistant": COMMAND_TOOLS}
 
 # The instructions also use snake_case for example node names and config keys.
-NON_TOOL_WORDS = {"snake_case", "total_revenue", "revenue_by_region", "filter_selections"}
+NON_TOOL_WORDS = {
+    "snake_case",
+    "total_revenue",
+    "revenue_by_region",
+    "filter_selections",
+    "row_key",
+}
 
 # Every snake_case word, bare, backticked or written like a call, e.g. `add_node(`.
 SNAKE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
@@ -95,7 +101,7 @@ async def test_every_tool_the_instructions_name_is_offered(role):
 @pytest.mark.parametrize("role", ["layout", "report"])
 async def test_every_tool_the_report_instructions_name_is_offered(role):
     seen = await _seen(role, kind=REPORT_KIND)
-    assert "The open asset is the report 'Notes'" in seen["instructions"]
+    assert "The open asset is a report" in seen["instructions"]
     problems = instruction_problems(seen["instructions"], set(seen["tools"]))
     listed = "\n".join(f"- {p}" for p in problems)
     assert not problems, f"The {role!r} report instructions name tools it cannot call:\n{listed}"

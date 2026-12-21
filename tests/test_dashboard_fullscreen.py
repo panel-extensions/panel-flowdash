@@ -1,15 +1,11 @@
 """Tests for showing a whole dashboard in full screen."""
 
-import sys
-
 import panel as pn
 import pytest
 
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
-from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.editor import FlowDash
-from tests.test_editor import COMPONENTS, SELECTOR
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.components import COMPONENTS, SELECTOR
+from tests._helpers.fullscreen import _open
 
 
 @pytest.fixture
@@ -30,6 +26,7 @@ def _presenting(editor) -> bool:
 
 class TestEditor:
     async def test_button_follows_the_view_actions(self, editor):
+        editor.settings.refresh_enabled = True
         bar = editor._dashboard_bar
         actions = bar._actions.objects
         assert bar.fullscreen_button in actions
@@ -112,29 +109,6 @@ class TestEditor:
 
     async def test_enabled_in_view_mode(self, editor):
         assert not editor._fullscreen.disabled
-
-
-@pytest.fixture
-async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
-        await instance._ensure_components_loaded()
-        yield instance
-    finally:
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
-
-
-def _open(app, search=""):
-    model = app.store.create_asset(app._user_id, "Plant")
-    pn.state.location.param.update(pathname=f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search=search)
-    app._load_dashboard_sync(model.asset_id, edit="edit=true" in search)
-    return model
 
 
 class TestApp:

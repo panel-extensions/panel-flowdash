@@ -2,7 +2,6 @@
 
 import gc
 import re
-import sys
 import weakref
 
 import panel as pn
@@ -12,16 +11,15 @@ from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
-from panel_flowdash.asset_store import AssetStore
+from panel_flowdash.app import ASSET_ROUTE_PREFIX
 from panel_flowdash.dataflow_engine import InputFailure
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.dashboard_bar import DashboardBar, format_period
 from panel_flowdash.ui.issue_banner import ISSUE_CLASS
 from panel_flowdash.ui.pipeline import Stage, pipeline_stages
-from tests.test_editor import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc
-from tests.test_navigation import FakeLocation
+from tests._helpers.components import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc
+from tests._helpers.view_header import _open_with_picker
 
 
 @register(page=False, component=True, sidebar=True, title="Filter", provides=["ticker"])
@@ -109,10 +107,19 @@ class TestRefreshMeta:
 
     async def test_label_names_the_period(self, editor):
         editor.settings.refresh_period = 900
+        editor.settings.refresh_enabled = True
         bar = _view(editor)
         bar.stamp_refresh()
         assert re.fullmatch(r"Refreshed \d\d:\d\d, auto-refresh every 15 min", bar.refresh_text)
         assert bar.refresh_button.description == f"Refresh now. {bar.refresh_text}."
+
+    async def test_label_hides_a_retained_period_while_refresh_is_off(self, editor):
+        editor.settings.refresh_period = 900
+        bar = _view(editor)
+        bar.stamp_refresh()
+        assert re.fullmatch(r"Refreshed \d\d:\d\d", bar.refresh_text)
+        editor.settings.refresh_enabled = True
+        assert bar.refresh_text.endswith("auto-refresh every 15 min")
 
     async def test_label_without_a_period(self, editor):
         bar = _view(editor)
@@ -134,6 +141,8 @@ class TestRefreshMeta:
         assert checked == ["Every 5 min"]
 
     async def test_choosing_a_period_applies_it_without_marking_changes(self, editor):
+        editor.settings.refresh_enabled = True
+        editor.dirty = False
         bar = _view(editor)
         item = next(i for i in bar.refresh_period.items if i["label"] == "Every hour")
         bar._on_period_chosen(item)
@@ -142,6 +151,7 @@ class TestRefreshMeta:
         assert bar.refresh_text.endswith("auto-refresh every 1 hour")
 
     async def test_period_menu_sits_next_to_refresh(self, editor):
+        editor.settings.refresh_enabled = True
         bar = _view(editor)
         actions = bar._actions.objects
         assert actions.index(bar.refresh_period) == actions.index(bar.refresh_button) + 1
@@ -448,7 +458,7 @@ class TestHeaderLayout:
             bar.refresh_label,
         ]
         assert bar.description.object == "What the plant produced today."
-        assert re.fullmatch(r"Refreshed \d\d:\d\d", bar.refresh_label.object)
+        assert re.fullmatch(r"Refreshed \d\d\\:\d\d", bar.refresh_label.object)
 
     async def test_both_layouts_share_the_actions(self, editor):
         editor.editable = False
@@ -523,59 +533,9 @@ class TestControlsPosition:
         assert editor.save().settings["controls_position"] == "left"
 
 
-def _create_project(tmp_path):
-    section = tmp_path / "Plant"
-    section.mkdir()
-    (section / "__init__.py").write_text("")
-    (section / "picker.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, sidebar=True, provides=['unit'])\n"
-        "def app(config):\n"
-        "    return 'picker'\n"
-    )
-    (section / "chart.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, requires=['unit'])\n"
-        "def app(config):\n"
-        "    return 'chart'\n"
-    )
-
-
-@pytest.fixture
-async def make_app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    store = AssetStore(tmp_path / "test.db")
-
-    async def make(**params):
-        app = FlowDashApp(project_dir=tmp_path, store=store, **params)
-        await app._ensure_components_loaded()
-        app.notices = []
-        app._notify = lambda severity, message, **kw: app.notices.append((severity, message))
-        return app
-
-    try:
-        yield make
-    finally:
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
-
-
-def _open_with_picker(app):
-    editor = app._editor
-    editor.new_dashboard("Plant")
-    editor.add_component("Plant/picker")
-    model = editor.save()
-    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
-    app._load_dashboard_sync(model.asset_id, edit=False)
-    return model
-
-
 class TestApp:
-    async def test_controls_stay_out_of_the_page_sidebar(self, make_app):
-        app = await make_app()
+    async def test_controls_stay_out_of_the_page_sidebar(self, make_plant_app):
+        app = await make_plant_app()
         _open_with_picker(app)
         assert len(app._editor.sidebar) == 1
         assert app._sidebar_views == []
@@ -583,19 +543,19 @@ class TestApp:
         assert not app._page.sidebar_open
         assert app._editor._view_controls.controls == app._editor.sidebar
 
-    async def test_page_sidebar_when_the_controls_bar_is_off(self, make_app):
-        app = await make_app(editor_options={"controls_bar": False})
+    async def test_page_sidebar_when_the_controls_bar_is_off(self, make_plant_app):
+        app = await make_plant_app(editor_options={"controls_bar": False})
         _open_with_picker(app)
         assert app._page.sidebar == list(app._editor.sidebar)
         assert app._page.sidebar_open
 
-    async def test_loading_raises_no_notification(self, make_app):
-        app = await make_app()
+    async def test_loading_raises_no_notification(self, make_plant_app):
+        app = await make_plant_app()
         _open_with_picker(app)
         assert not [n for n in app.notices if n[1].startswith("Loaded dashboard")]
 
-    async def test_show_in_editor_opens_the_wiring_canvas(self, make_app):
-        app = await make_app()
+    async def test_show_in_editor_opens_the_wiring_canvas(self, make_plant_app):
+        app = await make_plant_app()
         editor = app._editor
         editor.new_dashboard("Plant")
         instance_id = editor.add_component("Plant/chart")
@@ -612,11 +572,11 @@ class TestApp:
         assert editor.mode == "wiring"
         assert pn.state.location.search == "?edit=true"
 
-    async def test_contextbar_is_persistent_unless_configured(self, make_app):
-        app = await make_app()
+    async def test_contextbar_is_persistent_unless_configured(self, make_plant_app):
+        app = await make_plant_app()
         assert app._page.contextbar_variant == "persistent"
         assert app._page.contextbar == []
         app.contextbar = [pn.pane.Markdown("Assistant")]
         assert len(app._page.contextbar) == 1
-        configured = await make_app(page_options={"contextbar_variant": "temporary"})
+        configured = await make_plant_app(page_options={"contextbar_variant": "temporary"})
         assert configured._page.contextbar_variant == "temporary"

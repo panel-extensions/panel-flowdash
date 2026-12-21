@@ -22,28 +22,11 @@ from panel_flowdash.admin import (
     is_admin,
 )
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.command.serve import Serve
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
 from panel_flowdash.ui.states import EmptyState
-
-ADMINS = AuthConfig(
-    user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
-)
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
-
-
-def _app(tmp_path, **params):
-    params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
+from tests._helpers.admin import admin_app as _app
 
 
 def _admin(app, section=None) -> AdminPage:

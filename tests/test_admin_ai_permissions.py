@@ -2,10 +2,10 @@
 
 import asyncio
 import copy
-import getpass
 import json
 import logging
 import os
+import sys
 import weakref
 
 import panel as pn
@@ -13,7 +13,7 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash import ai as ai_module, project as project_module, util as util_module
+from panel_flowdash import ai as ai_module, util as util_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import using_app
@@ -48,22 +48,14 @@ from panel_flowdash.secret_store import (
     valid_endpoint,
 )
 from panel_flowdash.util import watch_models
+from tests._helpers.admin import ME, _section, configured_app as _app
 
 from ._docs import LockedDoc
 
 cryptography = pytest.importorskip("cryptography")
 
-ME = getpass.getuser()
 SECRET = "sk-or-v1-this-is-the-secret-0123456789"
 ENV_SECRET = "sk-env-another-secret-abcdefgh"
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 @pytest.fixture(autouse=True)
@@ -77,23 +69,6 @@ def secret_key(monkeypatch, tmp_path):
     KEY_CHECKS.clear()
     yield
     KEY_CHECKS.clear()
-
-
-def _app(tmp_path, text="", **params):
-    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}]\n{text}")
-    params.setdefault("auth_config", AuthConfig())
-    return FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=params.pop("store", MemoryAssetStore()),
-        notifications=False,
-        include_builtin_components=False,
-        **params,
-    )
-
-
-def _section(app, name):
-    return app._admin_view(f"{ADMIN_ROUTE}/{name}").view(name)
 
 
 def _document_text(viewable) -> str:
@@ -153,6 +128,30 @@ class TestSecrets:
     def test_provider_rejects_unscoped_keys_and_invalid_urls(self, sections, setting):
         with pytest.raises(ProjectError):
             parse_project(f"ai:\n  providers:\n    openai:\n      {setting}\n")
+
+    def test_a_cloud_provider_url_sends_its_key_over_https(self, sections, monkeypatch):
+        monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 10.0.0.0/8")
+        with pytest.raises(ProjectError, match="https"):
+            parse_project(
+                "ai:\n  providers:\n    openai:\n      base_url: http://gateway.example/v1\n"
+            )
+        config = {"providers": {"openrouter": {"base_url": "http://8.8.8.8/v1"}}}
+        with pytest.raises(SecretError, match="https"):
+            ai_module.model_object(ModelEntry("openrouter:test"), config)
+        for url in (
+            "https://gateway.example/v1",
+            "http://localhost:4000/v1",
+            "http://10.0.0.5/v1",
+        ):
+            parse_project(f"ai:\n  providers:\n    openai:\n      base_url: {url}\n")
+        parse_project("ai:\n  providers:\n    ollama:\n      base_url: http://gpu.example:11434\n")
+
+    def test_a_plain_http_provider_url_fails_before_pydantic_ai_is_needed(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+        monkeypatch.setitem(sys.modules, "pydantic_ai.models", None)
+        config = {"providers": {"openrouter": {"base_url": "http://8.8.8.8/v1"}}}
+        with pytest.raises(SecretError, match="https"):
+            ai_module.model_object(ModelEntry("openrouter:test"), config)
 
     @pytest.mark.parametrize(
         "url",
@@ -339,8 +338,7 @@ class TestModels:
         from pydantic_ai.toolsets import FunctionToolset
 
         from panel_flowdash.agent.assistant import create_agent
-
-        from .test_agent_tools import scripted
+        from tests._helpers.agent import scripted
 
         active = []
         paused = asyncio.Event()
@@ -523,7 +521,7 @@ class TestModels:
         assert "Offer openai:b to Ask" in rows["openai:b"]["default"]["title"]
         assert not rows["openai:a"]["default"]["disabled"]
         assert not view.set_default("openai:b")
-        assert "Offer openai:b to Ask" in view._alert.object
+        assert "Offer openai\\:b to Ask" in view._alert.object
         assert "default" not in load_project(tmp_path / PROJECT_FILE).get("ai")
         assert view.set_default("openai:a")
 

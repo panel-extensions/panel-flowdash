@@ -44,6 +44,7 @@ from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import (
     PAGE_COLUMN_CLASS,
     SURFACE_CARD,
@@ -186,7 +187,7 @@ _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is 
 def _heading(title: str, line: str | None = None) -> pn.ui.Column:
     """Return the page's heading and its one short line, centred."""
     objects = [
-        pn.ui.Typography(
+        text_typography(
             title,
             variant="h4",
             margin=(24, 0, 4, 0),
@@ -201,7 +202,7 @@ def _heading(title: str, line: str | None = None) -> pn.ui.Column:
     ]
     if line:
         objects.append(
-            pn.ui.Typography(
+            text_typography(
                 line,
                 variant="body2",
                 margin=(0, 0, 12, 0),
@@ -221,7 +222,7 @@ def _reading_column(layout):
 
 def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.ui.Row:
     """Return a section's title, with a link to all the person's chats on the right if *all_chats*."""
-    objects: list = [pn.ui.Typography(title, variant="subtitle2", margin=0, align="center")]
+    objects: list = [text_typography(title, variant="subtitle2", margin=0, align="center")]
     if all_chats:
         from panel_flowdash.ui.chats import CHATS_ROUTE
 

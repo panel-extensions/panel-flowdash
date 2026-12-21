@@ -17,6 +17,7 @@ from panel.viewable import Viewer
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
+    MAX_DASHBOARD_FILE_BYTES,
     REPORT_KIND,
     AssetConflictError,
     AssetModel,
@@ -26,11 +27,13 @@ from panel_flowdash.auth import Permission
 from panel_flowdash.component_spec import _ports_from_metadata
 from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
+from panel_flowdash.project_archive import strip_secrets
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 
 if t.TYPE_CHECKING:
@@ -187,16 +190,20 @@ def send_download(
     model: AssetModel,
     restricted: t.Collection[str] = (),
     extension: str = "json",
+    *,
+    questions: bool = True,
 ):
     """Make the browser save *model* as the same file the editor's Download writes.
 
-    The items in *restricted* are written as :func:`export_model` describes.
-    *extension* is ``"json"`` or ``"yaml"``.
+    The items in *restricted* are written as :func:`export_model` describes,
+    and so are the turns' questions while *questions* is False. Credentials in
+    configs are masked. *extension* is ``"json"`` or ``"yaml"``.
     """
     hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & set(restricted)]
-    payload = export_text(
-        export_model(model, restricted), extension, hidden, asset_id=model.asset_id
+    data, _ = strip_secrets(
+        export_model(model, restricted, questions=questions), redact_inline=True
     )
+    payload = export_text(data, extension, hidden, asset_id=model.asset_id)
     # Clearing first makes downloading the same file twice a change the browser sees.
     downloader.data = None
     downloader.param.update(
@@ -859,7 +866,7 @@ class Launcher(Viewer):
 
     def _section_heading(self, title: str, aside) -> pn.ui.Row:
         return pn.ui.Row(
-            pn.ui.Typography(
+            text_typography(
                 title, variant="h6", margin=0, sx={"fontSize": "1.25rem", "fontWeight": 500}
             ),
             pn.ui.HSpacer(),
@@ -894,6 +901,7 @@ class Launcher(Viewer):
             label=label,
             icon="upload_file",
             accept=".json,.yaml,.yml,application/json",
+            max_file_size=MAX_DASHBOARD_FILE_BYTES,
             variant="outlined",
             margin=0,
             css_classes=["flowdash-import"],

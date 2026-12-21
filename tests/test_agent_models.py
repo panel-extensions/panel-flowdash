@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 from panel_agents import ModelChoice
 
-from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.models import (
     agent_model_choice,
     configured_models,
@@ -15,19 +14,7 @@ from panel_flowdash.agent.models import (
 )
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.ui.home import AskLanding
-
-from .test_agent_tools import _app
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
+from tests._helpers.agent import _app
 
 
 def test_models_are_read_as_ids_with_optional_labels():

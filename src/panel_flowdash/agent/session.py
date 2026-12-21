@@ -33,7 +33,7 @@ from panel_flowdash.ui.ask_mode import ask_mode_bar
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
-from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.util import confirm
 
 logger = logging.getLogger(__name__)
@@ -380,16 +380,18 @@ class AgentSession:
         editor.run_pending = self.run_pending
         editor.ask_report = self.ask_report
         editor.ask_report_models = self._report_ask_models
+        self._history_text = text_typography("", variant="body2", margin=0)
         self.history_notice = pn.ui.Alert(
-            text_typography("", variant="body2", margin=0),
+            self._history_text,
             severity="warning",
             variant="outlined",
             visible=False,
             margin=(8, 12, 0, 12),
         )
         # Says that the assistant's request waits for the Explore view's to finish its edits.
+        self._wait_text = text_typography("", variant="body2", margin=0)
         self.wait_notice = pn.ui.Alert(
-            text_typography("", variant="body2", margin=0),
+            self._wait_text,
             severity="info",
             variant="outlined",
             visible=False,
@@ -1094,7 +1096,7 @@ class AgentSession:
 
     def _on_drawer_wait(self, waiting: str | None):
         if waiting is not None:
-            self.wait_notice.objects[0].object = f"Waiting for {waiting} to finish…"
+            self._wait_text.object = f"Waiting for {escape_markdown(waiting)} to finish…"
         self.wait_notice.visible = waiting is not None
 
     def _place_notice(self, notice):
@@ -1122,7 +1124,7 @@ class AgentSession:
     def _on_history_loaded(self):
         refused = self.app._editor.edit_history.refused
         if refused:
-            self.history_notice.objects[0].object = refused
+            self._history_text.object = escape_markdown(refused)
         self.history_notice.visible = bool(refused)
 
     def publish_user_edits(self):
@@ -1160,14 +1162,21 @@ class AgentSession:
         state = self.runner.state
         artifact = state.artifacts[artifact_id] if artifact_id in state.artifacts else None
         latest = artifact.applied_version if artifact is not None else None
-        if latest is None or read_revision(latest.value) == self.ops.revision():
+        if latest is None:
             return
         try:
-            text = self.ops.get_dashboard()
+            canvas = self.ops.snapshot()
         except PermissionError:
             return
+        if read_revision(latest.value) == canvas.revision:
+            return
         state.publish_artifact(
-            artifact_id, text, kind=ARTIFACT_KIND, title=current.title, applied=True, **who
+            artifact_id,
+            canvas.versioned_text,
+            kind=ARTIFACT_KIND,
+            title=current.title,
+            applied=True,
+            **who,
         )
 
     def dock(self, content):
@@ -1396,8 +1405,24 @@ class _SessionRunner(AgentRunner):
             if turns:
                 self._last_refusal = None
                 self._last_cancelled = False
+                if self._refuse_viewer():
+                    return None
                 return await turns.dispatch(self, prompt, answering, kwargs)
             return await self._run_request(prompt, answering, kwargs)
+
+    def _refuse_viewer(self) -> bool:
+        """Refuse an edit-surface request on a dashboard the person may only view."""
+        app = self._session.app
+        if (
+            self._surface == "explore"
+            or app._current_dashboard is None
+            or not app._editor.read_only
+        ):
+            return False
+        # The assistant edits the open asset, so a viewer's request never reaches it.
+        self._last_refusal = "You may only view this dashboard, so Ask cannot change it."
+        app._notify("info", self._last_refusal)
+        return True
 
     async def _run_request(self, prompt, answering, kwargs):
         # The id is known before the run starts, so its turn, version and tile layout are
@@ -1409,6 +1434,8 @@ class _SessionRunner(AgentRunner):
         if not app._assistant_still_allowed():
             self._last_refusal = "You no longer have access to Ask."
             app._notify("error", self._last_refusal, duration=8000)
+            return None
+        if self._refuse_viewer():
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
         self.approval_policy = self._session.approval_policy(self.deps.ops)

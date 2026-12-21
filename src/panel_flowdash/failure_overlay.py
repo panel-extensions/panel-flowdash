@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import panel as pn
 
-from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import is_restricted
 
 if t.TYPE_CHECKING:
@@ -82,15 +82,16 @@ _RESTRICTED = FailureMessage(restricted=True)
 def _sentence(sources: list[str]) -> str:
     if not sources:
         return "An upstream step failed, so this shows its last result."
-    names = [f"**{escape_markdown(name)}**" for name in sources]
-    joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    first = [f"**{escape_markdown(name)}**" for name in sources[:-1]]
+    last = f"**{escape_markdown(sources[-1])}**"
+    joined = f"{', '.join(first)} and {last}" if first else last
     return f"{joined} stopped the data, so this shows its last result."
 
 
 def icon_badge(icon: str, color: str = "error.main") -> pn.ui.Typography:
     """Return a Material icon in a tinted circle, to lead a centred state message."""
     return pn.ui.Typography(
-        f'<span class="material-icons" aria-hidden="true">{icon}</span>',
+        f'<span class="material-icons" aria-hidden="true">{escape_markdown(icon)}</span>',
         align="center",
         margin=(0, 0, 8, 0),
         sx={**_ICON_SX, "color": color},
@@ -120,7 +121,7 @@ def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.ui.Colum
             margin=(0, 16, 4, 16),
             sx={"fontWeight": 500, "textAlign": "center"},
         ),
-        pn.ui.Typography(
+        text_typography(
             text,
             variant="body2",
             align="center",

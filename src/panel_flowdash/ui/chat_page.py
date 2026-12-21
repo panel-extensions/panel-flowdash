@@ -204,7 +204,7 @@ class ChatBar(Viewer):
     @param.depends("title", "meta", "editable", watch=True)
     def _sync(self):
         self.heading.object = escape_markdown(self.title)
-        self.note.object = self.meta
+        self.note.object = escape_markdown(self.meta)
         self.rename.visible = (
             self.editable and self._on_rename is not None and not self.field.visible
         )
@@ -224,7 +224,7 @@ class ChatBar(Viewer):
         self.field.visible = False
         self.save_title.visible = False
         self.heading.visible = True
-        if title and title != self.title and self._on_rename is not None:
+        if title and title != self.title and self.editable and self._on_rename is not None:
             self._on_rename(title)
         self._sync()
 

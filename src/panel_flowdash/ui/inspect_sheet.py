@@ -85,7 +85,7 @@ def sheet_header(
     close.on_click(lambda _event: on_close())
     return pn.ui.Row(
         pn.ui.Column(
-            pn.ui.Typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
+            text_typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
             text_typography(title, variant="h6", margin=0),
             margin=0,
             sizing_mode="stretch_width",
@@ -154,7 +154,7 @@ def facts(rows: list[tuple[str, str | None]]) -> pn.ui.Column:
     return pn.ui.Column(
         *(
             pn.ui.Row(
-                pn.ui.Typography(
+                text_typography(
                     label, variant="body2", width=110, margin=0, sx={"color": "text.secondary"}
                 ),
                 text_typography(text, variant="body2", margin=0, sizing_mode="stretch_width"),
@@ -172,9 +172,7 @@ def facts(rows: list[tuple[str, str | None]]) -> pn.ui.Column:
 
 def heading(text: str) -> pn.ui.Typography:
     """Return a section heading for the sheet."""
-    return pn.ui.Typography(
-        text, variant="subtitle2", margin=(16, 0, 8, 0), sx={"fontWeight": 500}
-    )
+    return text_typography(text, variant="subtitle2", margin=(16, 0, 8, 0), sx={"fontWeight": 500})
 
 
 def _cell(value: t.Any) -> str:
@@ -246,6 +244,33 @@ def python_literal(frame) -> str:
     return f"import pandas as pd\n\n{note}df = pd.DataFrame({source})\n"
 
 
+def _spreadsheet_text(value: t.Any) -> t.Any:
+    # A spreadsheet runs a cell that starts like a formula, and the data may
+    # come from anyone, so such text is quoted as the audit log's export does.
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
+def csv_text(frame: t.Any) -> str:
+    """Return *frame* as CSV a spreadsheet opens without running any of its text."""
+    import pandas as pd
+
+    safe = safe_frame(frame).copy()
+    safe.columns = safe.columns.map(
+        lambda c: (
+            tuple(map(_spreadsheet_text, c)) if isinstance(c, tuple) else _spreadsheet_text(c)
+        )
+    )
+    for i in range(safe.shape[1]):
+        column = safe.iloc[:, i]
+        dtype = column.dtype
+        # Arrow strings and categories hold text too, under dtypes that aren't object.
+        if isinstance(dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(dtype):
+            safe.isetitem(i, column.astype(object).map(_spreadsheet_text))
+    return safe.to_csv(index=False)
+
+
 def dataframe_preview(frame, filename: str) -> pn.ui.Column:
     """Columns with their dtypes, the first rows and export actions; never the whole frame."""
     chips = [
@@ -274,7 +299,7 @@ def dataframe_preview(frame, filename: str) -> pn.ui.Column:
     if len(frame.columns) > MAX_COLUMNS:
         shown += f" and {MAX_COLUMNS} of {len(frame.columns)} columns"
     download = pn.ui.FileDownload(
-        callback=lambda: io.StringIO(safe_frame(frame).to_csv(index=False)),
+        callback=lambda: io.StringIO(csv_text(frame)),
         filename=f"{filename}.csv",
         label="Download CSV",
         icon="download",
@@ -303,7 +328,7 @@ def dataframe_preview(frame, filename: str) -> pn.ui.Column:
             sizing_mode="stretch_width",
             stylesheets=[AssetSheet("inspect-table")],
         ),
-        pn.ui.Typography(
+        text_typography(
             shown, variant="caption", margin=(4, 0, 12, 0), sx={"color": "text.secondary"}
         ),
         pn.ui.Row(download, copy, margin=0),
@@ -320,7 +345,7 @@ def output_section(
     extra: Viewable | None = None,
 ) -> pn.ui.Column:
     """Describe one output: its status, facts about it and a preview of the value."""
-    chip = pn.ui.Typography(
+    chip = text_typography(
         status, variant="caption", margin=(0, 0, 12, 0), sx=status_chip_sx(_STATUS_COLORS[status])
     )
     objects: list[Viewable] = [pn.ui.Row(chip, margin=0), facts(rows)]

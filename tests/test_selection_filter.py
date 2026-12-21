@@ -1,5 +1,7 @@
 """Tests for the Filter by selection node."""
 
+from types import SimpleNamespace
+
 import pandas as pd
 import panel as pn
 import param
@@ -12,7 +14,7 @@ from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.yaml_format import DashboardYAMLError, dashboard_from_yaml
 from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.selection import EMPTY, SelectionFilter
-from panel_flowdash.views import Table, register_view
+from panel_flowdash.views import DeckGL, Table, register_view
 
 FILTER = "Data/FilterBySelection"
 
@@ -97,6 +99,66 @@ def prices(ops, name):
 
 def ranges(ops, name):
     return node(ops, name)._pane.brushes["values"][0]
+
+
+def test_projected_lasso_round_trip(linked, monkeypatch):
+    """Send key predicates back to the original rows, intersect peer brushes and clear."""
+    pytest.importorskip("datashader_rs")
+    pytest.importorskip("panel_deckgl")
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    linked.add_node("Data/EmbedAndProject", {"row_key": "price", "method": "pca"}, name="project")
+    linked.connect("rows.data", "project.data")
+    linked.add_node("Views/DeckGL", {}, name="map")
+    linked.connect("project.projected", "map.data")
+    linked.add_node("Widgets/KPI", {"column": "price", "aggregation": "sum"}, name="kpi")
+    linked.connect("rows.data", "kpi.data")
+    view = node(linked, "map")
+    assert not view._error
+    assert view._pane.object["views"][0]["@@type"] == "OrthographicView"
+    assert view._pane.object["mapStyle"] is None
+    assert view.spec == DeckGL.default_spec(view.data.schema())
+    points = view._points
+    x, y = view.data.projection.position
+    frame = view.data.to_native()
+    a, b = frame.loc[0, [x, y]]
+    polygon = [[a - 0.1, b - 0.1], [a + 0.1, b - 0.1], [a + 0.1, b + 0.1], [a - 0.1, b + 0.1]]
+    points._message(
+        SimpleNamespace(
+            msg={
+                "kind": "geometry",
+                "geometry": {"type": "polygon", "polygon": polygon},
+                "bounds": [-2, -2, 2, 2],
+                "size": [400, 400],
+            }
+        )
+    )
+    assert view.selection == Selection((Predicate("price", "in", [5, 35]),), view.node_id())
+    assert prices(linked, "table") == [5, 35]
+    assert node(linked, "kpi")._resolved_value() == 40
+    assert prices(linked, "a") == FRAME.price.tolist()
+    assert node(linked, "a")._pane.brushes["values"] == [[[5, 35]]]
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert view._points is points and points.data.mask.count() == 0
+    assert not prices(linked, "table")
+    points._publish(Selection())
+    assert points.data.mask.to_indices().tolist() == [1, 2]
+    assert prices(linked, "table") == [15, 25]
+    node(linked, "a")._pane.selection.brush = None
+    assert points.data.mask is None
+    assert node(linked, "kpi")._resolved_value() == 80
+    points._message(
+        SimpleNamespace(
+            msg={
+                "kind": "geometry",
+                "geometry": {"type": "box", "x_range": [10, 12], "y_range": [10, 12]},
+            }
+        )
+    )
+    assert not view.selection.empty
+    assert not prices(linked, "table")
+    assert points.data.mask.count() == 0
 
 
 def test_each_brush_highlights_every_chart_and_filters_the_table(linked):

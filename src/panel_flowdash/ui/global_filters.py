@@ -77,6 +77,7 @@ from panel_flowdash.ui.column_types import column_label, column_type
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.menus import menu_stylesheets
+from panel_flowdash.ui.multi_choice import OneLineMultiChoice
 
 logger = logging.getLogger(__name__)
 
@@ -1217,7 +1218,7 @@ class FilterBar(Viewer):
             )
             widget.param.watch(lambda event: self._on_widget(column, event), "value_throttled")
         else:
-            widget = pn.ui.MultiChoice(
+            widget = OneLineMultiChoice(
                 label=label,
                 placeholder="All",
                 max_items=MAX_OPTIONS,

@@ -187,6 +187,11 @@ def _turn_time(turn: AssetTurn) -> float:
         return 0.0
 
 
+def _escaped_note(note: dict[str, t.Any]) -> dict[str, t.Any]:
+    """Return a card note's updates with its text escaped: it names nodes, which anyone may title."""
+    return {**note, "object": escape_markdown(note.get("object", ""))}
+
+
 def _change_list(summary: str) -> str:
     """Return a turn's summary as a Markdown list, one change per item, read literally."""
     labels = [label.strip() for label in summary.rstrip(".").split(". ") if label.strip()]
@@ -821,7 +826,7 @@ class ExploreFeed(Viewer):
     def show_waiting(self, waiting: str | None):
         """Say that the question asked waits for *waiting*, e.g. "the assistant's edit", or stop saying it."""
         if waiting is not None:
-            self._waiting.object = f"Waiting for {waiting} to finish…"
+            self._waiting.object = f"Waiting for {escape_markdown(waiting)} to finish…"
         self._waiting.visible = waiting is not None
 
     def _approval(self, request, state, read_only: bool = False):
@@ -1214,15 +1219,15 @@ class ExploreFeed(Viewer):
             self.editor.run_redacted(turn.run) if turn.actor == "agent" else self.editor.read_only
         )
         who = "Ask" if turn.actor == "agent" else "Edited by hand"
-        lines = [f"**{who}**"]
+        head = f"**{who}**"
         if turn.actor == "agent" and turn.question and not redacted:
-            lines[0] += f": {escape_markdown(turn.question)}"
-        lines.append(
+            head += f": {escape_markdown(turn.question)}"
+        changes = (
             _change_list(turn.summary)
             if turn.summary and not redacted
             else "- Changed the dashboard."
         )
-        return "\n\n".join(lines)
+        return f"{head}\n\n{changes}"
 
     def _projected_run(self, turn: AssetTurn, run_id: str) -> list[ev.Event]:
         at = _turn_time(turn)
@@ -1352,7 +1357,7 @@ class ExploreFeed(Viewer):
     def refresh(self):
         """Update what the cards say about their nodes: changed later, on the dashboard."""
         for note, describe in list(self._notes.values()):
-            note.param.update(**describe())
+            note.param.update(**_escaped_note(describe()))
         if self._chat is not None:
             self._chat.refresh_actions()
         # The cards share the chat's last target, looked up once per refresh.
@@ -1390,7 +1395,7 @@ class ExploreFeed(Viewer):
             sx={"color": "text.secondary"},
             css_classes=["explore-card-note"],
         )
-        note.param.update(**describe())
+        note.param.update(**_escaped_note(describe()))
         self._notes[key] = (note, describe)
         return note
 
@@ -2004,7 +2009,7 @@ class ExploreFeed(Viewer):
         if dashboard and self.docked:
             caption = self._caption("")
             describe = partial(self._docked_note, instance_id)
-            caption.param.update(**describe())
+            caption.param.update(**_escaped_note(describe()))
             self._notes[f"docked:{id(caption)}"] = (caption, describe)
             return caption
         view = editor._tile_objects[index] if index < len(editor._tile_objects) else None
@@ -2034,7 +2039,7 @@ class ExploreFeed(Viewer):
                 if placed
                 else "Add it to the dashboard to see it beside this conversation."
             )
-        return {"object": escape_markdown(text)}
+        return {"object": text}
 
     def _kind(self, item: dict, editor: FlowDash | None = None) -> str:
         """Return the kind a node's card is labelled with, the same whether it shows the view or the value."""

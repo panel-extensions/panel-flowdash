@@ -6,7 +6,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import ComponentSpec, DataflowGraph, FlowDash, InputPort, OutputPort, Transform
+from panel_flowdash import DataflowGraph, FlowDash, InputPort, OutputPort, Transform
 from panel_flowdash.transform_editor import _filter_value, describe
 from panel_flowdash.transforms import (
     TRANSFORMS,
@@ -17,6 +17,7 @@ from panel_flowdash.transforms import (
     summarize_transform,
 )
 from panel_flowdash.ui.text import escape_markdown
+from tests._helpers.components import make_spec
 
 PLANTS = pd.DataFrame(
     {"site": ["a", "b", "c", "a"], "region": ["N", "S", "N", "S"], "mw": [10, 20, 30, 40]}
@@ -145,19 +146,6 @@ class TestParsing:
             assert run([{"op": "test_double"}], 21) == 42
         finally:
             TRANSFORMS.pop("test_double")
-
-
-def make_spec(component_id, inputs=None, outputs=None):
-    return ComponentSpec(
-        component_id=component_id,
-        title=component_id,
-        description=None,
-        icon=None,
-        tags=[],
-        outputs=outputs or [],
-        inputs=inputs or [],
-        default_size=None,
-    )
 
 
 SPECS = {

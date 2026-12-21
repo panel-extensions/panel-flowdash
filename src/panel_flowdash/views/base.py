@@ -27,6 +27,7 @@ from panel_flowdash.queryable import (
     _duckdb_lock,
     _unwrap_scalar,
     apply_predicates,
+    lazy_method,
     queryable_frame,
     queryable_span,
     try_as_queryable,
@@ -41,6 +42,8 @@ logger = logging.getLogger("panel_flowdash")
 
 #: Default maximum rows materialized by a built-in spec view.
 DEFAULT_ROW_LIMIT = 100_000
+#: The most rows a spec view may be set to materialize, as each is held in the server's memory.
+MAX_ROW_LIMIT = 1_000_000
 #: Rows shown in a node card preview.
 PREVIEW_ROWS = 50
 
@@ -237,7 +240,7 @@ class SpecView(Viewer):
 
     row_limit = param.Integer(
         default=DEFAULT_ROW_LIMIT,
-        bounds=(1, None),
+        bounds=(1, MAX_ROW_LIMIT),
         label="Row limit",
         doc="Maximum rows materialized from the input Queryable.",
     )
@@ -361,8 +364,8 @@ class SpecView(Viewer):
         q = self._input_queryable()
         if q is None:
             return None
-        declared = getattr(q, "filterable_columns", None)
-        if callable(declared):
+        declared = lazy_method(q, "filterable_columns")
+        if declared is not None:
             columns = declared()
             return None if columns is None else [str(c) for c in columns]
         return schema_to_columns(q.schema())
@@ -376,8 +379,8 @@ class SpecView(Viewer):
         q = self._input_queryable()
         if q is None:
             return None
-        declared = getattr(q, "filter_values", None)
-        if callable(declared):
+        declared = lazy_method(q, "filter_values")
+        if declared is not None:
             return declared(column)
         schema = q.schema()
         meta = schema.get(column)

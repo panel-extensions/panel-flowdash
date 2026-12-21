@@ -407,8 +407,7 @@ def test_an_explore_run_through_an_mcp_approval_is_logged(cwd, monkeypatch):
     from pydantic_ai.models.function import DeltaToolCall, DeltaToolCalls, FunctionModel
 
     from panel_flowdash.mcp import MCPServerConfig
-
-    from .test_agent_tools import _app
+    from tests._helpers.agent import _app
 
     posted = []
     server = fastmcp.FastMCP("slack")

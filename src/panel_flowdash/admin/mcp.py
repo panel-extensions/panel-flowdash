@@ -32,6 +32,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import has_sign_in, session_is_local
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
+    CAPTION_SX,
     DRAWER_SX,
     KEY_SVG,
     LINK_SVG,
@@ -65,6 +66,7 @@ from panel_flowdash.mcp import (
     check_mcp_server,
     check_stdio_command,
     check_stdio_env,
+    check_user,
     clear_mcp_check,
     configured_servers,
     dump_mcp,
@@ -105,7 +107,8 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.compiled import AssetSheet
-from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m
 from panel_flowdash.value_text import error_text, redact_secrets
 
@@ -414,6 +417,13 @@ class MCPSettings(Viewer):
         next_path = safe_return_to(pathname, route_url("/admin/mcp"))
         return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
 
+    def _check(self, server: MCPServerConfig) -> MCPServerCheck | None:
+        """Return the last check of *server*: the person's own for an OAuth server."""
+        user = check_user(server, self._identity())
+        if server.is_oauth and user is None:
+            return None
+        return get_mcp_check(server.name, project=self.project, user=user)
+
     def _oauth_connection_info(self, server: MCPServerConfig) -> OAuthConnectionInfo | None:
         if not server.is_oauth:
             return None
@@ -534,7 +544,7 @@ class MCPSettings(Viewer):
                     cmds = ", ".join(format_stdio_prefix(p) for p in allowed)
                     self._policy_note.object = (
                         f"MCP tools require user approval by default unless auto-approved per server. "
-                        f"Allowed stdio prefixes: {cmds}."
+                        f"Allowed stdio prefixes: {escape_markdown(cmds)}."
                     )
                 else:
                     self._policy_note.object = (
@@ -622,7 +632,7 @@ class MCPSettings(Viewer):
                 f'<div class="detail"><span class="small muted">{esc(status.detail)}</span></div>'
             )
 
-        check = get_mcp_check(server.name, project=self.project)
+        check = self._check(server)
         tools_html = ""
         if check is not None and check.ok:
             visible_tools = self._visible_tools(server, check.tools)
@@ -802,6 +812,7 @@ class MCPSettings(Viewer):
         if manager is None or user_key is None:
             return False
         removed = await manager.disconnect(server.name, user_key)
+        clear_mcp_check(server.name, project=self.project, user=user_key)
         self.refresh()
         if removed:
             self._notify("info", f"Disconnected {name}.")
@@ -913,8 +924,11 @@ class MCPSettings(Viewer):
             margin=0,
         )
         self._token_mode.param.watch(lambda _e: self._sync_drawer(), "value")
-        self._oauth_note = caption(
+        self._oauth_note = pn.ui.Typography(
             "Each user connects their own account with OAuth; edit `auth` in flowdash.yaml.",
+            variant="caption",
+            sx=CAPTION_SX,
+            margin=0,
             visible=False,
         )
         self._token_env = pn.ui.TextInput(
@@ -1093,7 +1107,7 @@ class MCPSettings(Viewer):
         )
 
         # Auto-approve
-        self._auto_approve = pn.ui.MultiChoice(
+        self._auto_approve = ChipsMultiChoice(
             label="Auto-approved tools",
             placeholder="None (all tools require approval)",
             options=[],
@@ -1156,7 +1170,7 @@ class MCPSettings(Viewer):
         self._save_btn.on_click(lambda _e: self.save_server())
 
         def section_label(text: str):
-            return pn.ui.Typography(
+            return text_typography(
                 text,
                 variant="overline",
                 sx={
@@ -1424,7 +1438,9 @@ class MCPSettings(Viewer):
         allowed = self._allowed_stdio()
         allowed_secret_env = self._allowed_secret_env_vars()
         locked = self._editing_locked
-        self._storage_note.param.update(object=blocked or "", visible=bool(blocked) and not locked)
+        self._storage_note.param.update(
+            object=escape_markdown(blocked), visible=bool(blocked) and not locked
+        )
 
         self._http_box.visible = is_http
         self._stdio_box.visible = not is_http
@@ -1457,7 +1473,7 @@ class MCPSettings(Viewer):
         elif is_http and mode == "env":
             patterns = ", ".join(allowed_secret_env) if allowed_secret_env else "none"
             self._token_hint.object = (
-                f"Read from the server environment at runtime (allowed: {patterns}); "
+                f"Read from the server environment at runtime (allowed: {escape_markdown(patterns)}); "
                 "never written to flowdash.yaml."
             )
             self._token_hint.visible = True
@@ -1481,9 +1497,9 @@ class MCPSettings(Viewer):
             if not allowed:
                 self._stdio_policy_alert.object = (
                     "Stdio MCP servers are disabled by server policy. Allowlist command prefixes "
-                    f"with `FlowDashApp(mcp_stdio_commands=[...])` or `{STDIO_COMMANDS_ENV}`. "
+                    f"with `FlowDashApp(mcp_stdio_commands=[...])` or {code_span(STDIO_COMMANDS_ENV)}. "
                     f"Allowlist subprocess env vars with `FlowDashApp(mcp_stdio_env=[...])` or "
-                    f"`{STDIO_ENV_VARS_ENV}`."
+                    f"{code_span(STDIO_ENV_VARS_ENV)}."
                 )
                 self._stdio_policy_alert.visible = True
             else:
@@ -1512,7 +1528,7 @@ class MCPSettings(Viewer):
         self._existing_env = dict(server.env) if server is not None else {}
         self._clear_secret_inputs()
 
-        check = get_mcp_check(server.name, project=self.project) if server is not None else None
+        check = self._check(server) if server is not None else None
         discovered = [t.name for t in check.tools] if check and check.ok else []
         auto_values = list(server.auto_approve) if server is not None else []
         auto_options = list(dict.fromkeys([*discovered, *auto_values]))
@@ -1528,9 +1544,9 @@ class MCPSettings(Viewer):
                         "Connect a streamable HTTP or allowlisted stdio MCP server"
                     )
                 else:
-                    self._drawer_title.object = server.name
+                    self._drawer_title.object = escape_markdown(server.name)
                     self._drawer_subtitle.object = (
-                        f"Configured in code ({server.locked}); read-only here."
+                        f"Configured in code ({escape_markdown(server.locked)}); read-only here."
                         if server.locked
                         else f"{'Streamable HTTP' if server.transport == 'http' else 'Stdio'} MCP server"
                     )
@@ -1561,7 +1577,9 @@ class MCPSettings(Viewer):
                     disabled=locked,
                 )
                 if server is not None and server.token is not None:
-                    self._token_status.object = f"Current token: {_secret_summary(server.token)}"
+                    self._token_status.object = (
+                        f"Current token: {escape_markdown(_secret_summary(server.token))}"
+                    )
                     self._token_status.visible = True
                     if isinstance(server.token, str) and server.token.startswith("${"):
                         self._token_mode.value = "env"

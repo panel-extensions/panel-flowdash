@@ -25,15 +25,17 @@ from panel_flowdash.agent.mcp import build_mcp_toolset, build_mcp_toolsets
 from panel_flowdash.auth import Identity
 from panel_flowdash.mcp import MCP_CHECKS, MCPServerConfig, OAuthConfig, get_mcp_check
 from panel_flowdash.oauth import oauth_manager_for
-from tests.test_mcp_oauth import (  # noqa: F401
+from tests._helpers.mcp_oauth import (
     CLIENT_ID,
     FakeAuthorizationServer,
     LocalFakeOAuthServer,
-    _databases,
     _free_port,
-    _secret_env,
     connect,
     stored_tokens,
+)
+
+pytestmark = pytest.mark.usefixtures(
+    "allow_local_endpoints", "oauth_secret_env", "oauth_databases"
 )
 
 
@@ -166,3 +168,116 @@ class TestOAuthFastMCPIntegration:
             assert (toolset.needs_oauth, toolset.oauth_reason) == (True, "not_connected")
         finally:
             fake.stop()
+
+
+class TestOAuthChecksPerUser:
+    @staticmethod
+    def _config() -> MCPServerConfig:
+        from tests._helpers.agent_mcp import _CustomToolset
+
+        return MCPServerConfig(
+            name="pages",
+            transport="http",
+            toolset=_CustomToolset(["list_pages"]),
+            auth=OAuthConfig(client_id_url=CLIENT_ID),
+        )
+
+    async def test_an_oauth_servers_listed_tools_are_kept_for_its_user_alone(self):
+        from panel_flowdash.mcp import check_mcp_server, clear_mcp_check
+
+        config = self._config()
+        tools = build_mcp_toolset(config, identity=Identity(user="alice"))
+        async with tools:
+            assert set(await tools.get_tools(None)) == {"mcp_pages__list_pages"}
+        assert get_mcp_check("pages", user="alice").ok
+        assert get_mcp_check("pages") is None and get_mcp_check("pages", user="bob") is None
+
+        await check_mcp_server(config, identity=Identity(user="carol"))
+        assert get_mcp_check("pages", user="carol").ok and get_mcp_check("pages") is None
+        await check_mcp_server(config)
+        assert get_mcp_check("pages") is None
+
+        clear_mcp_check("pages")
+        assert not MCP_CHECKS
+
+    async def test_the_settings_show_each_person_their_own_check(self):
+        from panel_flowdash.admin.mcp import MCPSettings
+        from panel_flowdash.project import Project
+
+        config, project = self._config(), Project()
+        tools = build_mcp_toolset(config, identity=Identity(user="alice"), project=project)
+        async with tools:
+            await tools.get_tools(None)
+        alice = MCPSettings(project, identity=Identity(user="alice"))
+        bob = MCPSettings(project, identity=Identity(user="bob"))
+        assert alice._check(config).ok and bob._check(config) is None
+
+    def test_clearing_one_persons_check_keeps_everyone_elses(self):
+        from panel_flowdash.mcp import MCPServerCheck, clear_mcp_check, set_mcp_check
+
+        for user in ("alice", "carol"):
+            set_mcp_check("pages", MCPServerCheck(True, "ok"), user=user)
+        clear_mcp_check("pages", user="alice")
+        assert get_mcp_check("pages", user="alice") is None
+        assert get_mcp_check("pages", user="carol").ok
+
+    async def test_disconnecting_forgets_only_the_persons_own_tools(self, monkeypatch):
+        from panel_flowdash import tool_node
+        from panel_flowdash.admin.mcp import MCPSettings
+        from panel_flowdash.mcp import MCPServerCheck, project_check_key, set_mcp_check
+        from panel_flowdash.project import Project
+
+        class Manager:
+            async def disconnect(self, server, user):
+                return True
+
+        config, project = self._config(), Project()
+        scope = project_check_key(project)
+        monkeypatch.setattr(tool_node, "_MCP_TOOLS", {})
+        for user in ("alice", "carol"):
+            set_mcp_check("pages", MCPServerCheck(True, "ok"), project_key=scope, user=user)
+            tool_node._MCP_TOOLS[(scope, "pages", user)] = {}
+        settings = MCPSettings(project, identity=Identity(user="alice"), oauth_manager=Manager())
+        monkeypatch.setattr(settings, "servers", lambda: [config])
+        assert await settings.disconnect_oauth("pages")
+        assert get_mcp_check("pages", project_key=scope, user="alice") is None
+        assert get_mcp_check("pages", project_key=scope, user="carol").ok
+        assert set(tool_node._MCP_TOOLS) == {(scope, "pages", "carol")}
+
+
+async def test_tool_nodes_list_an_oauth_servers_tools_for_whoever_connected(tmp_path, monkeypatch):
+    from panel_flowdash import tool_node
+    from panel_flowdash.agent.mcp import _create_raw_toolset
+    from panel_flowdash.tool_node import ToolService
+
+    state = FakeAuthorizationServer(access_ttl=30)
+    fake = LocalFakeOAuthServer(state).start()
+    origin, uv_server, thread = _serve_mcp(state, fake.origin)
+    monkeypatch.setattr(tool_node, "_MCP_TOOLS", {})
+    try:
+        deadline = time.monotonic() + 10
+        while not uv_server.started and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        manager = oauth_manager_for(tmp_path)
+        cfg = _pages(f"{origin}/mcp")
+        await connect(manager, cfg)
+
+        def service(user):
+            identity = Identity(user=user)
+            return ToolService(
+                tools={},
+                mcp_servers=lambda: [cfg],
+                connect=lambda c: _create_raw_toolset(c, identity=identity, oauth_manager=manager),
+                user=user,
+            )
+
+        assert set(await service("alice").discover()) == {
+            "mcp_pages__list_pages",
+            "mcp_pages__edit_page",
+        }
+        assert await service("bob").discover() == {}
+        assert set(tool_node._MCP_TOOLS) == {("", "pages", "alice")}
+    finally:
+        uv_server.should_exit = True
+        thread.join(5)
+        fake.stop()

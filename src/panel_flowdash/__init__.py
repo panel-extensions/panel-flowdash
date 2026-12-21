@@ -91,6 +91,7 @@ from panel_flowdash.port_types import (
 )
 from panel_flowdash.queryable import (
     ColumnMeta,
+    LazyQueryable,
     NarwhalsQueryable,
     Predicate,
     Queryable,
@@ -221,6 +222,7 @@ __all__: list[str] = [
     "Identity",
     "InputPort",
     "JSONFolderAssetStore",
+    "LazyQueryable",
     "MemoryAssetStore",
     "NarwhalsQueryable",
     "NodeAction",

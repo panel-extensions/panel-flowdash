@@ -144,7 +144,7 @@ def _drop(editor, path, position=(10, 20)):
 class TestRoles:
     def test_groups_follow_ports_in_order(self, editor):
         assert _groups(editor) == {
-            "Data sources": ["Demo/prices", "Demo/feed"],
+            "Data sources": ["Demo/prices", "Demo/feed", *_builtin("source")],
             "Transforms": ["Demo/filter", "Demo/shouter", *_builtin("transform")],
             "Views": ["Demo/chart", "Demo/header", *_builtin("view")],
             "Widgets": _builtin("widget"),

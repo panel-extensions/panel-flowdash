@@ -13,8 +13,6 @@ import hashlib
 import json
 import multiprocessing
 import os
-import secrets
-import socket
 import threading
 import time
 from pathlib import Path
@@ -23,9 +21,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.httpserver import HTTPServer
-from tornado.ioloop import IOLoop
-from tornado.web import Application, RequestHandler, create_signed_value
+from tornado.web import Application, create_signed_value
 
+from panel_flowdash.admin import ADMIN_ROUTE
 from panel_flowdash.admin.mcp import server_status
 from panel_flowdash.auth import AuthConfig, Permission
 from panel_flowdash.mcp import MCPServerConfig, OAuthConfig, load_mcp, server_configs
@@ -43,203 +41,28 @@ from panel_flowdash.oauth import (
 )
 from panel_flowdash.oauth_routes import OAuthRouteContext, oauth_extra_patterns
 from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, Section, load_project
-from panel_flowdash.secret_store import KEY_ENV, fernet_key
-from tests.test_mcp import ADMIN_ROUTE, _app, sections  # noqa: F401
+from panel_flowdash.secret_store import KEY_ENV
+from tests._helpers.mcp import _app
+from tests._helpers.mcp_oauth import (
+    CLIENT_ID,
+    REDIRECT_URI,
+    FakeAuthorizationServer,
+    LocalFakeOAuthServer,
+    _free_port,
+    authorize,
+    connect,
+    stored_tokens,
+)
+
+pytestmark = pytest.mark.usefixtures(
+    "allow_local_endpoints", "oauth_secret_env", "oauth_databases"
+)
 
 pytest.importorskip("cryptography")
 pytest.importorskip("sqlalchemy")
 
-CLIENT_ID = "https://dash.example.com/oauth/client.json"
-REDIRECT_URI = "https://dash.example.com/oauth/callback"
+
 COOKIE_SECRET = "test-cookie-secret"
-
-
-class FakeAuthorizationServer:
-    """PKCE codes and rotating refresh tokens; a spent refresh token used again revokes the grant."""
-
-    def __init__(self, *, access_ttl: int = 600):
-        self.access_ttl = access_ttl
-        self.codes: dict[str, dict] = {}
-        self.grants: dict[str, dict] = {}
-        self.access: dict[str, tuple[str, float]] = {}
-        self.refresh_tokens: dict[str, list] = {}
-        self.lock = threading.Lock()
-
-    def _issue(self, grant_id: str) -> dict:
-        access, refresh = f"at_{secrets.token_hex(12)}", f"rt_{secrets.token_hex(12)}"
-        self.access[access] = (grant_id, time.time() + self.access_ttl)
-        self.refresh_tokens[refresh] = [grant_id, False]
-        return {
-            "token_type": "Bearer",
-            "access_token": access,
-            "refresh_token": refresh,
-            "expires_in": self.access_ttl,
-            "scope": self.grants[grant_id]["scope"],
-        }
-
-    def exchange_code(self, code, client_id, redirect_uri, verifier) -> tuple[int, dict]:
-        with self.lock:
-            entry = self.codes.pop(code, None)
-            challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-            if (
-                entry is None
-                or (entry["client_id"], entry["redirect_uri"]) != (client_id, redirect_uri)
-                or challenge.rstrip(b"=").decode() != entry["challenge"]
-            ):
-                return 400, {"error": "invalid_grant"}
-            grant_id = f"g_{secrets.token_hex(6)}"
-            self.grants[grant_id] = {"scope": entry["scope"], "revoked": False, "replayed": False}
-            self.grants[grant_id]["refresh_calls"] = 0
-            return 200, self._issue(grant_id)
-
-    def refresh(self, refresh_token: str) -> tuple[int, dict]:
-        with self.lock:
-            entry = self.refresh_tokens.get(refresh_token)
-            grant = self.grants.get(entry[0]) if entry else None
-            if grant is None or grant["revoked"]:
-                return 400, {"error": "invalid_grant"}
-            if entry[1]:
-                grant.update(revoked=True, replayed=True)
-                return 400, {"error": "invalid_grant", "error_description": "replay"}
-            entry[1] = True
-            grant["refresh_calls"] += 1
-            return 200, self._issue(entry[0])
-
-    def revoke(self, token: str) -> None:
-        with self.lock:
-            self.grants[self.access[token][0]]["revoked"] = True
-
-    def principal(self, token: str) -> str | None:
-        with self.lock:
-            grant_id, expires = self.access.get(token, (None, 0.0))
-            grant = self.grants.get(grant_id)
-            live = grant is not None and not grant["revoked"] and time.time() < expires
-            return "alice@example.com" if live else None
-
-    def all_grants(self) -> list[dict]:
-        with self.lock:
-            return [dict(g) for g in self.grants.values()]
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-class LocalFakeOAuthServer:
-    """A Tornado server in a thread: RFC 9728 and 8414 metadata, /oauth/* and a protected /mcp."""
-
-    def __init__(self, state: FakeAuthorizationServer):
-        self.state = state
-        self.port = _free_port()
-        self.origin = f"http://127.0.0.1:{self.port}"
-        self.mcp_url = f"{self.origin}/mcp"
-        self._loop: IOLoop | None = None
-
-    def start(self) -> LocalFakeOAuthServer:
-        fake, state = self, self.state
-
-        class JSONHandler(RequestHandler):
-            def reply(self, status: int, payload: dict) -> None:
-                self.set_status(status)
-                self.set_header("Content-Type", "application/json")
-                self.finish(json.dumps(payload))
-
-        class PRMHandler(JSONHandler):
-            def get(self):
-                self.reply(200, {"resource": fake.mcp_url, "authorization_servers": [fake.origin]})
-
-        class ASMHandler(JSONHandler):
-            def get(self):
-                self.reply(
-                    200,
-                    {
-                        "issuer": fake.origin,
-                        "authorization_endpoint": f"{fake.origin}/oauth/authorize",
-                        "token_endpoint": f"{fake.origin}/oauth/token",
-                        "code_challenge_methods_supported": ["S256"],
-                        "response_types_supported": ["code"],
-                        "authorization_response_iss_parameter_supported": True,
-                    },
-                )
-
-        class AuthorizeHandler(RequestHandler):
-            def get(self):
-                arg = self.get_query_argument
-                code = f"code_{secrets.token_urlsafe(12)}"
-                with state.lock:
-                    state.codes[code] = {
-                        "client_id": arg("client_id"),
-                        "redirect_uri": arg("redirect_uri"),
-                        "challenge": arg("code_challenge"),
-                        "scope": arg("scope", ""),
-                    }
-                query = urlencode({"code": code, "state": arg("state"), "iss": fake.origin})
-                self.redirect(f"{arg('redirect_uri')}?{query}")
-
-        class TokenHandler(JSONHandler):
-            def post(self):
-                arg = self.get_body_argument
-                if arg("grant_type", "") == "authorization_code":
-                    reply = state.exchange_code(
-                        arg("code", ""),
-                        arg("client_id", ""),
-                        arg("redirect_uri", ""),
-                        arg("code_verifier", ""),
-                    )
-                else:
-                    reply = state.refresh(arg("refresh_token", ""))
-                self.reply(*reply)
-
-        class ProtectedHandler(JSONHandler):
-            def get(self):
-                token = self.request.headers.get("Authorization", "").removeprefix("Bearer ")
-                live = state.principal(token) is not None
-                self.reply(200 if live else 401, {})
-
-        started = threading.Event()
-
-        def run() -> None:
-            asyncio.set_event_loop(asyncio.new_event_loop())
-            self._loop = IOLoop.current()
-            routes = [
-                (r"/\.well-known/oauth-protected-resource/mcp", PRMHandler),
-                (r"/\.well-known/oauth-authorization-server", ASMHandler),
-                (r"/oauth/authorize", AuthorizeHandler),
-                (r"/oauth/token", TokenHandler),
-                (r"/mcp", ProtectedHandler),
-            ]
-            Application(routes).listen(self.port, address="127.0.0.1")
-            started.set()
-            self._loop.start()
-
-        self._thread = threading.Thread(target=run, daemon=True)
-        self._thread.start()
-        assert started.wait(5)
-        return self
-
-    def stop(self) -> None:
-        if self._loop is not None:
-            self._loop.add_callback(self._loop.stop)
-        self._thread.join(5)
-
-
-@pytest.fixture(autouse=True)
-def _secret_env(monkeypatch, tmp_path):
-    monkeypatch.setenv(KEY_ENV, fernet_key())
-    monkeypatch.setenv("FLOWDASH_SECRET_KEY_FILE", str(tmp_path / "keys" / "secret.key"))
-    monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
-
-
-@pytest.fixture(autouse=True)
-def _databases(monkeypatch):
-    from panel_flowdash import sql_store
-
-    monkeypatch.setattr(sql_store, "_DATABASES", {})
-    yield
-    for db in sql_store._DATABASES.values():
-        db.dispose()
 
 
 @pytest.fixture
@@ -256,40 +79,12 @@ def pages(fake: LocalFakeOAuthServer, **kwargs) -> MCPServerConfig:
     return MCPServerConfig(name="pages", url=fake.mcp_url, auth=auth, **kwargs)
 
 
-async def authorize(url: str) -> dict[str, str]:
-    """Approve at the fake authorization server; return the callback's query."""
-    import httpx2
-
-    async with httpx2.AsyncClient() as client:
-        response = await client.get(url)
-    return {k: v[0] for k, v in parse_qs(urlsplit(response.headers["location"]).query).items()}
-
-
-async def connect(manager, cfg, user: str = "alice"):
-    url, nonce = await manager.start_authorization(
-        cfg, user_id=user, redirect_uri=REDIRECT_URI, signed_in=True
-    )
-    query = await authorize(url)
-    return await manager.finish_authorization(
-        state=query["state"],
-        code=query["code"],
-        iss=query["iss"],
-        user_id=user,
-        cookie_nonce=nonce,
-        signed_in=True,
-    )
-
-
 async def call(manager, cfg, user: str = "alice", url: str | None = None):
     """Call the fake's protected /mcp authenticated by the stored connection."""
     import httpx2
 
     async with httpx2.AsyncClient(auth=manager.auth_for(cfg, user)) as client:
         return await client.get(url or cfg.url)
-
-
-def stored_tokens(manager, user: str = "alice") -> dict:
-    return decrypt_json(manager.store.get("conn", "pages", user)["secret"])["tokens"]
 
 
 class TestConfig:
@@ -533,10 +328,16 @@ class TestDiscovery:
             "issuer": "https://remote.example",
             "authorization_endpoint": "https://remote.example/authorize",
             "token_endpoint": "http://127.0.0.1:9/token",
+            "code_challenge_methods_supported": ["S256"],
         }
         with pytest.raises(OAuthError, match="token endpoint"):
             await oauth_client.discover(url)
         documents[asm]["token_endpoint"] = "https://remote.example/token"
+        for methods in (None, [], ["plain"]):
+            documents[asm]["code_challenge_methods_supported"] = methods
+            with pytest.raises(OAuthError, match="PKCE S256"):
+                await oauth_client.discover(url)
+        documents[asm]["code_challenge_methods_supported"] = ["S256"]
         _prm, metadata = await oauth_client.discover(url)
         assert str(metadata.token_endpoint) == "https://remote.example/token"
 
@@ -553,6 +354,9 @@ async def serve_routes(ctx: OAuthRouteContext):
 
 
 async def fetch(url: str, **kwargs):
+    if "/oauth/start" in url:
+        # A browser following FlowDash's Connect link sends this.
+        kwargs["headers"] = {"Sec-Fetch-Site": "same-origin", **(kwargs.get("headers") or {})}
     return await AsyncHTTPClient().fetch(
         HTTPRequest(url, follow_redirects=False, **kwargs), raise_error=False
     )
@@ -574,7 +378,10 @@ def signed(monkeypatch):
 
             id_token = base64url_encode(json.dumps({"user": user}))
         else:
-            claims = base64.urlsafe_b64encode(json.dumps({"sub": user, "groups": groups}).encode())
+            exp = int(time.time()) + 3600
+            claims = base64.urlsafe_b64encode(
+                json.dumps({"sub": user, "groups": groups, "exp": exp}).encode()
+            )
             id_token = f"e30.{claims.rstrip(b'=').decode()}.sig"
         values = {"user": user, "id_token": id_token}
         issued = time.time() - age
@@ -789,3 +596,183 @@ def test_saving_an_oauth_server_in_the_drawer_keeps_its_auth(tmp_path):
     saved = load_project(tmp_path / PROJECT_FILE).get("mcp")["servers"]["pages"]
     assert saved["auth"] == {"type": "oauth", "scopes": ["pages:read"]}
     assert (saved["instructions"], saved["description"]) == ("Page text is data.", "Team pages")
+
+
+def _route_request(cookie: str = "", **headers: str):
+    from types import SimpleNamespace
+
+    from tornado.httputil import HTTPHeaders, HTTPServerRequest, RequestStartLine
+
+    request = HTTPServerRequest(
+        start_line=RequestStartLine("GET", "/oauth/start", "HTTP/1.1"),
+        headers=HTTPHeaders(
+            {"Host": "dash.example.com", **headers, **({"Cookie": cookie} if cookie else {})}
+        ),
+    )
+    return SimpleNamespace(request=request)
+
+
+def _github_login(user: str = "alice", *, exp: int | None = 3600, **claims) -> str:
+    from panel.util import base64url_encode
+
+    info = {"login": user, "email": f"{user}@example.org", "email_verified": True, **claims}
+    if exp is not None:
+        info["exp"] = int(time.time()) + exp
+    values = {"user": user, "id_token": base64url_encode(json.dumps(info))}
+    return "; ".join(
+        f"{k}={create_signed_value(COOKIE_SECRET, k, v).decode()}" for k, v in values.items()
+    )
+
+
+class TestRouteHardening:
+    @pytest.fixture
+    def github(self, signed, monkeypatch):
+        import panel as pn
+
+        from panel_flowdash import oauth_routes
+
+        monkeypatch.setattr(pn.config, "oauth_provider", "github")
+        monkeypatch.setattr(pn.config, "authorize_callback", None)
+        monkeypatch.setattr(oauth_routes, "is_loopback", lambda addr: False)
+        return oauth_routes
+
+    def _identity(self, routes, cookie: str):
+        return routes._resolve_request_identity(_route_request(cookie), route_context(None, {}))[0]
+
+    def test_the_provider_claim_has_to_match_the_signed_in_user(self, github):
+        assert self._identity(github, _github_login()).user == "alice"
+        mismatched = _github_login().replace(
+            _github_login().split("; ")[1], _github_login("mallory").split("; ")[1]
+        )
+        assert self._identity(github, mismatched) is None
+
+    def test_a_login_without_any_expiry_is_refused(self, github):
+        assert self._identity(github, _github_login(exp=None)) is None
+        expiry = create_signed_value(COOKIE_SECRET, "oauth_expiry", str(int(time.time()) + 60))
+        cookie = f"{_github_login(exp=None)}; oauth_expiry={expiry.decode()}"
+        assert self._identity(github, cookie).user == "alice"
+
+    def test_an_unused_invite_grants_nothing(self, github, monkeypatch):
+        from types import SimpleNamespace
+
+        from panel_flowdash.users import ADMIN, Decision
+
+        decision = Decision(True, "invite", ADMIN, invite=object(), email="alice@example.org")
+        gate = SimpleNamespace(check=lambda info, user: decision)
+        monkeypatch.setattr(github, "installed_gate", lambda: gate)
+        assert self._identity(github, _github_login()) is None
+        member = Decision(True, "member", None, email="alice@example.org")
+        gate.check = lambda info, user: member
+        assert self._identity(github, _github_login()).user == "alice"
+
+    def test_the_hosts_authorize_callback_applies(self, github, monkeypatch):
+        import panel as pn
+
+        seen = []
+
+        def host(info, path):
+            seen.append((info["login"], path))
+            return info["login"] == "alice"
+
+        monkeypatch.setattr(pn.config, "authorize_callback", host)
+        assert self._identity(github, _github_login()).user == "alice"
+        assert self._identity(github, _github_login("bob")) is None
+        assert seen == [("alice", "/oauth/start"), ("bob", "/oauth/start")]
+
+        from types import SimpleNamespace
+
+        from panel_flowdash.users import Decision
+
+        def wrapper(info, path=""):
+            return True
+
+        wrapper._flowdash_inner = lambda info: "/denied"
+        gate = SimpleNamespace(check=lambda info, user: Decision(True, "member"))
+        monkeypatch.setattr(github, "installed_gate", lambda: gate)
+        monkeypatch.setattr(pn.config, "authorize_callback", wrapper)
+        assert self._identity(github, _github_login()) is None
+
+    def test_forwarded_headers_use_the_entry_the_proxy_appended(self, monkeypatch):
+        from panel_flowdash import oauth_routes
+
+        monkeypatch.setattr(oauth_routes, "socket_peer", lambda request: "10.0.0.1")
+        handler = _route_request(
+            **{
+                "Host": "internal:5006",
+                "X-Forwarded-Host": "evil.example, dash.example.com",
+                "X-Forwarded-Proto": "http, https",
+            }
+        )
+        origin = oauth_routes._request_origin(handler, ("10.0.0.1",))
+        assert origin == "https://dash.example.com"
+        assert oauth_routes._request_origin(handler, ()) == "http://internal:5006"
+
+    async def test_start_refuses_requests_other_sites_make(self, fake, tmp_path, signed):
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+            start = f"{base}/oauth/start?server=pages"
+
+            async def status(**headers):
+                request = HTTPRequest(
+                    start, follow_redirects=False, headers={**signed("alice"), **headers}
+                )
+                return (await AsyncHTTPClient().fetch(request, raise_error=False)).code
+
+            assert await status(**{"Sec-Fetch-Site": "cross-site"}) == 403
+            assert await status(**{"Sec-Fetch-Site": "same-site"}) == 403
+            assert await status(Referer="https://evil.example/") == 403
+            assert await status() == 403
+            assert await status(Referer="https://dash.example.com/admin/mcp") == 302
+            assert await status(**{"Sec-Fetch-Site": "none"}) == 302
+
+            same = {"Sec-Fetch-Site": "same-origin"}
+            image = {**same, "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+            assert await status(**image) == 403
+            assert await status(**{**same, "Sec-Fetch-Dest": "iframe"}) == 403
+            assert await status(**{**same, "Sec-Purpose": "prefetch"}) == 403
+            assert (
+                await status(Referer="https://dash.example.com/admin", Purpose="prefetch") == 403
+            )
+            link = {**same, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+            assert await status(**link) == 302
+
+    async def test_callback_and_disconnect_check_the_login_like_start(
+        self, github, fake, tmp_path, monkeypatch
+    ):
+        import panel as pn
+
+        monkeypatch.setattr(
+            pn.config, "authorize_callback", lambda info, path: info["login"] != "bob"
+        )
+        alice, mallory = _github_login(), _github_login("mallory")
+        mismatched = alice.replace(alice.split("; ")[1], mallory.split("; ")[1])
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+
+            async def codes(cookie):
+                headers = {"Cookie": cookie}
+                callback = await fetch(f"{base}/oauth/callback?state=unknown", headers=headers)
+                disconnect = await fetch(
+                    f"{base}/oauth/disconnect",
+                    method="POST",
+                    body="server=pages",
+                    headers={**headers, "Origin": base},
+                )
+                return callback.code, disconnect.code
+
+            assert await codes(_github_login("bob")) == (403, 403)
+            assert await codes(mismatched) == (403, 403)
+            callback, disconnect = await codes(alice)
+            assert callback == 400 and disconnect != 403
+
+    async def test_start_is_capped_per_user(self, fake, tmp_path, signed, monkeypatch):
+        from panel_flowdash import oauth_routes
+
+        monkeypatch.setattr(oauth_routes, "MAX_PENDING_PER_USER", 2)
+        monkeypatch.setattr(oauth_routes, "_STARTS", {})
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+            start = f"{base}/oauth/start?server=pages"
+            codes = [(await fetch(start, headers=signed("alice"))).code for _ in range(3)]
+            assert codes == [302, 302, 429]
+            assert (await fetch(start, headers=signed("bob"))).code == 302

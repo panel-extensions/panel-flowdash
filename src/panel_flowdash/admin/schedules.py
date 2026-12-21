@@ -14,6 +14,7 @@ anything.
 from __future__ import annotations
 
 import logging
+import types
 import typing as t
 import zoneinfo
 from functools import partial
@@ -22,6 +23,7 @@ import panel as pn
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.ai import _redacted_log
 from panel_flowdash.admin.audit import _when
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
@@ -63,6 +65,7 @@ from panel_flowdash.secret_store import (
 )
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -367,7 +370,7 @@ class ScheduleDialog(Viewer):
         try:
             saved = self.owner.save(self.schedule(), new=self.editing is None)
         except (ScheduleError, PermissionError) as error:
-            self._message.param.update(object=str(error), visible=True)
+            self._message.param.update(object=escape_markdown(error), visible=True)
             return None
         self.close()
         return saved
@@ -415,6 +418,8 @@ class EmailSettingsDialog(Viewer):
             margin=0,
             css_classes=["flowdash-smtp-password"],
         )
+        # Panel's debug log records each value a widget receives; never this one's.
+        self._password._log = types.MethodType(_redacted_log, self._password)
         self._sender = pn.ui.TextInput(
             label="From",
             placeholder="FlowDash <reports@example.com>",
@@ -435,7 +440,7 @@ class EmailSettingsDialog(Viewer):
         cancel.on_click(lambda _event: self.close())
         save = primary_button("Save settings", css_classes=["flowdash-smtp-save"])
         save.on_click(lambda _event: self.save())
-        self._stored_password: t.Any = None
+        self._stored: SMTPSettings | None = None
         self._dialog = make_dialog(
             pn.ui.Column(
                 pn.ui.Row(self._host, self._port, self._security, margin=0, sx={"gap": "8px"}),
@@ -452,6 +457,12 @@ class EmailSettingsDialog(Viewer):
             primary=save,
             cancel=cancel,
         )
+        self._dialog.param.watch(self._on_dialog_open, "open")
+
+    def _on_dialog_open(self, event):
+        # Escape or a click beside the dialog closes it without `close`.
+        if not event.new:
+            clear_text(self._password)
 
     def open(self):
         """Open the dialog with the settings as stored."""
@@ -463,9 +474,9 @@ class EmailSettingsDialog(Viewer):
         self._username.value = (smtp.username or "") if smtp else ""
         self._sender.value = smtp.sender if smtp else ""
         self._base_url.value = settings.base_url or ""
-        self._stored_password = smtp.password if smtp else None
+        self._stored = smtp
         self._password.placeholder = (
-            "Stored; leave empty to keep it" if self._stored_password else "or ${ENV_VAR}"
+            "Stored; leave empty to keep it" if smtp and smtp.password else "or ${ENV_VAR}"
         )
         clear_text(self._password)
         self._message.visible = False
@@ -476,10 +487,20 @@ class EmailSettingsDialog(Viewer):
         clear_text(self._password)
         self._dialog.open = False
 
-    def _password_value(self) -> t.Any:
+    def _password_value(self, host: str, port: int, security: str) -> t.Any:
         typed = (self._password.value or "").strip()
+        stored = self._stored
         if not typed:
-            return self._stored_password
+            if stored is None or not stored.password:
+                return None
+            if (host.lower(), port, security) != (
+                stored.host.lower(),
+                stored.port,
+                stored.security,
+            ):
+                # The stored password is only ever sent to the server it was entered for.
+                raise SecretError("The server changed: enter its password again.")
+            return stored.password
         if is_secret(typed):
             return typed
         blocked = storage_blocked(self.owner.signed_in())
@@ -494,17 +515,19 @@ class EmailSettingsDialog(Viewer):
     def save(self) -> bool:
         """Write the settings to the project file; shows why when it cannot."""
         host = self._host.value.strip()
+        port = int(self._port.value or 587)
+        security = self._security.value if self._security.value in SECURITY else "starttls"
         try:
-            password = self._password_value()
+            password = self._password_value(host, port, security) if host else None
         except SecretError as error:
-            self._message.param.update(object=str(error), visible=True)
+            self._message.param.update(object=escape_markdown(error), visible=True)
             return False
         current = self.owner.settings()
         smtp = (
             SMTPSettings(
                 host=host,
-                port=int(self._port.value or 587),
-                security=self._security.value if self._security.value in SECURITY else "starttls",
+                port=port,
+                security=security,
                 username=self._username.value.strip() or None,
                 password=password,
                 sender=self._sender.value.strip() or SMTPSettings.sender,
@@ -514,7 +537,7 @@ class EmailSettingsDialog(Viewer):
         )
         refusal = plaintext_login_refusal(smtp) if smtp else None
         if refusal:
-            self._message.param.update(object=refusal, visible=True)
+            self._message.param.update(object=escape_markdown(refusal), visible=True)
             return False
         settings = DeliverySettings(
             base_url=self._base_url.value.strip() or None, smtp=smtp, webhooks=current.webhooks
@@ -522,7 +545,7 @@ class EmailSettingsDialog(Viewer):
         try:
             self.owner.save_settings(settings)
         except (ProjectError, PermissionError) as error:
-            self._message.param.update(object=error_text(error), visible=True)
+            self._message.param.update(object=escape_markdown(error_text(error)), visible=True)
             return False
         self.close()
         return True
@@ -642,7 +665,7 @@ class SchedulesAdmin(Viewer):
 
     def save_settings(self, settings: DeliverySettings) -> None:
         """Write *settings* to the project file's ``delivery`` section, and log it."""
-        if not self._allowed():
+        if not self.editable or not self._allowed():
             raise PermissionError(NOT_ADMIN)
         self.project.set(DELIVERY_SECTION, settings)
         self._app._audit("schedule", action="changed the email settings")
@@ -657,7 +680,13 @@ class SchedulesAdmin(Viewer):
         store = self._app.store if self._app is not None else None
         if store is None:
             return {}
-        models = [m for kind in (REPORT_KIND, DASHBOARD_KIND) for m in store.all_assets(kind)]
+        identity, allow = self._app._identity, self._app._default_allow()
+        models = [
+            m
+            for kind in (REPORT_KIND, DASHBOARD_KIND)
+            for m in store.all_assets(kind)
+            if may_view(m, identity, default_allow=allow)
+        ]
         self._titles = {m.asset_id: m.title for m in models}
         options: dict[str, str] = {}
         for model in sorted(models, key=lambda m: m.title.lower()):
@@ -682,7 +711,9 @@ class SchedulesAdmin(Viewer):
         self._history.object = [self._delivery_row(d) for d in store.history()[:HISTORY_SHOWN]]
         names = [channel_label(c) for c in self.channel_names()]
         self._channels.object = (
-            f"Channels: {', '.join(names)}" if names else "No channel set up yet"
+            f"Channels: {', '.join(escape_markdown(n) for n in names)}"
+            if names
+            else "No channel set up yet"
         )
 
     def _row(self, schedule: Schedule) -> dict[str, t.Any]:
@@ -766,21 +797,35 @@ class SchedulesAdmin(Viewer):
         Raises
         ------
         PermissionError
-            If the session is no longer an admin, or the owner may not open the report.
+            If the section is read-only, the session is no longer an admin, or the
+            admin or the owner may not open the report.
         ScheduleError
             If its settings are not valid.
+
+        A schedule runs as its owner. When an admin other than the owner changes
+        what it sends or to whom, it becomes theirs, so nobody sends a report
+        with another person's rights to a place of their choosing.
         """
-        if not self._allowed():
+        if not self.editable or not self._allowed():
             raise PermissionError(NOT_ADMIN)
         model = self._app.store._load_any(schedule.asset_id)
         if model is None:
             raise ScheduleError("The report is gone.")
-        owner = identity_of(schedule.owner, self._app._usage_ledger().people())
-        if not may_view(model, owner, default_allow=self._app._default_allow()):
-            raise PermissionError(f"{schedule.owner} may not open this report.")
-        schedule.title = model.title
+        allow = self._app._default_allow()
+        if not may_view(model, self._app._identity, default_allow=allow):
+            raise PermissionError("You may not open this report.")
         store = self._store()
         current = None if new else store.get(schedule.id)
+        if current is not None:
+            retargeted = any(
+                getattr(current, name) != getattr(schedule, name)
+                for name in ("asset_id", "channel", "subscribers", "alert", "attach")
+            )
+            schedule.owner = self.user if retargeted and self.user else current.owner
+        owner = identity_of(schedule.owner, self._app._usage_ledger().people())
+        if not may_view(model, owner, default_allow=allow):
+            raise PermissionError(f"{schedule.owner} may not open this report.")
+        schedule.title = model.title
         if current is not None:
             # Another admin may have paused or resumed it since this one loaded it.
             schedule.enabled = current.enabled
@@ -830,6 +875,12 @@ class SchedulesAdmin(Viewer):
         if not self.editable or not self._allowed():
             self._alert.param.update(object=NOT_ADMIN, visible=True)
             return None
+        model = self._app.store._load_any(schedule.asset_id)
+        if model is not None and not may_view(
+            model, self._app._identity, default_allow=self._app._default_allow()
+        ):
+            self._alert.param.update(object="You may not open this report.", visible=True)
+            return None
         self._sending.add(schedule_id)
         self._table.object = [self._row(s) for s in self._schedules]
         try:
@@ -838,7 +889,9 @@ class SchedulesAdmin(Viewer):
             )
         except Exception as error:
             logger.exception("Send now failed")
-            self._alert.param.update(object=f"Could not send: {error_text(error)}", visible=True)
+            self._alert.param.update(
+                object=f"Could not send: {escape_markdown(error_text(error))}", visible=True
+            )
             record = None
         finally:
             self._sending.discard(schedule_id)

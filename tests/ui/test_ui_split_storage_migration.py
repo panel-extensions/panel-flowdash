@@ -6,8 +6,8 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash.ui.split_view import STORAGE_KEY
+from tests._helpers.ui.editor_split_mode import _editor
 
-from .test_ui_editor_split_mode import _editor
 from .util import serve_component
 
 pytest.importorskip("playwright")

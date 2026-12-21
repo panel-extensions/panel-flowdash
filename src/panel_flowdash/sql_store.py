@@ -51,6 +51,7 @@ from panel_flowdash.asset_store import (
     _decode_comments,
     _enable_wal,
     check_revision,
+    decode_model,
 )
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.auth import Identity, Permission
@@ -513,7 +514,7 @@ class SQLAssetStore(BaseAssetStore):
                 revision=row.revision,
                 permission=json.loads(row.permission_json),
             )
-            model = AssetModel.from_dict(data)
+            model = decode_model(data, lambda name, exc: self._warn(row, name, exc))
         except MALFORMED_ERRORS as exc:
             key = (row.asset_id, row.revision)
             if key not in self._warned:
@@ -523,6 +524,14 @@ class SQLAssetStore(BaseAssetStore):
         model.created_at = _utc(row.created_at)
         model.updated_at = _utc(row.updated_at)
         return model
+
+    def _warn(self, row: t.Any, name: str, exc: BaseException) -> None:
+        key = (row.asset_id, row.revision, name)
+        if key not in self._warned:
+            self._warned.add(key)
+            logger.warning(
+                "Ignoring malformed %s of asset %r (%s)", name, row.asset_id, type(exc).__name__
+            )
 
     def _load_any(self, asset_id: str) -> AssetModel | None:
         found = self._select(self._assets.c.asset_id == asset_id)
@@ -567,7 +576,7 @@ class SQLAssetStore(BaseAssetStore):
     ) -> AssetModel | None:
         model = self._load_any(ref)
         if model is not None:
-            return model
+            return self._viewable(model, identity, default_allow)
         return self._pick_titled(self._titled(ref), identity, default_allow)
 
     def _titled(self, title: str) -> list[AssetModel]:

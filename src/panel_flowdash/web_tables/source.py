@@ -55,18 +55,22 @@ def _editor(data, schema, *, id, type, on_patch):
     message = text_typography("", variant="body2", sx={"overflowWrap": "anywhere"})
     apply = pn.ui.Button(label="Use table", variant="contained", visible=False)
     results = []
+    changes = ""
 
     def show(*_):
         if choice.value is None:
             return
-        item = results[choice.value]
-        preview.object = frame(item).head()
-        summary = _summary(item)
-        if apply.label == "Replace snapshot":
-            summary += " " + _diff(snapshot, item)
+        result = results[choice.value]
+        preview.object = pd.DataFrame(result.preview, columns=list(result.types))
+        summary = _summary(result.snapshot)
+        if result.omissions:
+            summary += f"\nPreview: {result.omissions}."
+        if changes:
+            summary += " " + changes
         message.object = escape_markdown(summary)
 
     async def search(event):
+        nonlocal changes
         web = service(editor)
         if not web or not editor.editable or editor.preview:
             return
@@ -79,6 +83,7 @@ def _editor(data, schema, *, id, type, on_patch):
             results[:] = await asyncio.to_thread(
                 web.search, old["url"] if old else query.value_input or query.value, refresh=old
             )
+            changes = await asyncio.to_thread(_diff, old, results[0].snapshot) if old else ""
         except PermissionError:
             message.object = "Web search is off or its monthly budget is exhausted."
         except (ValueError, ImportError, OSError):
@@ -89,7 +94,7 @@ def _editor(data, schema, *, id, type, on_patch):
                 return
             apply.label = "Replace snapshot" if old else "Use table"
             choice.options = {
-                f"{i + 1}. {s['description'][:60]}": i for i, s in enumerate(results)
+                f"{i + 1}. {s.snapshot['description'][:60]}": i for i, s in enumerate(results)
             }
             choice.value = 0
             choice.visible = len(results) > 1
@@ -102,7 +107,7 @@ def _editor(data, schema, *, id, type, on_patch):
         nonlocal snapshot
         if not service(editor) or not editor.editable or editor.preview or not apply.visible:
             return
-        snapshot = results[choice.value]
+        snapshot = results[choice.value].snapshot
         on_patch({"snapshot": snapshot})
         saved.object = escape_markdown(_summary(snapshot))
         refresh.visible = True

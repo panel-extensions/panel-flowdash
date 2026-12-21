@@ -102,6 +102,12 @@ def test_admin_tests_connects_edits_and_disconnects_a_source(page, tmp_path, reg
     expect(dialog).to_contain_text("leave empty to keep it")
     dialog.get_by_label("Host").fill("db2.example.com")
     page.locator(".flowdash-sources-test").click()
+    # The stored password only ever goes to the server it was entered for.
+    expect(dialog.locator(".flowdash-sources-result")).to_contain_text(
+        "Host changed: enter Password again."
+    )
+    dialog.get_by_role("textbox", name="Password").fill(PASSWORD)
+    page.locator(".flowdash-sources-test").click()
     expect(dialog.locator(".flowdash-sources-result")).to_contain_text(
         "Connected to db2.example.com."
     )

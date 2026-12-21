@@ -18,6 +18,7 @@ import functools
 import io
 import mimetypes
 import os
+import tempfile
 import typing as t
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,8 @@ from pathlib import Path
 FAVICON_SIZE = 32
 IMAGE_SUFFIXES = (".png", ".svg", ".ico", ".jpg", ".jpeg", ".gif", ".webp")
 APPLE_TOUCH_SIZE = 180
+#: The largest icon FlowDash writes, as a project archive's files may be.
+MAX_ICON_BYTES = 5 * 1024 * 1024
 # Space around the logo in the Apple touch icon, as a fraction of its side.
 _APPLE_PADDING = 0.1
 _SVG_RENDER_WIDTH = 512
@@ -61,7 +64,7 @@ def _data_uri(data: bytes, mime: str) -> str:
 
 
 def _render_svg(svg: bytes) -> bytes | None:
-    """Return *svg* rendered to PNG with whichever renderer is installed, else None."""
+    """Return *svg* rendered to PNG with vl-convert (the ``export`` extra), else None."""
     try:
         import vl_convert
         from PIL import Image
@@ -73,12 +76,6 @@ def _render_svg(svg: bytes) -> bytes | None:
         if side < _SVG_RENDER_WIDTH:
             png = vl_convert.svg_to_png(text, scale=_SVG_RENDER_WIDTH / side)
         return png
-    except Exception:
-        pass
-    try:
-        import cairosvg
-
-        return cairosvg.svg2png(bytestring=svg, output_width=_SVG_RENDER_WIDTH)
     except Exception:
         return None
 
@@ -250,13 +247,34 @@ def write_favicon(logo: str, directory: Path) -> tuple[str, bool] | None:
 
 
 def write_icon(path: Path, data: bytes) -> bool:
-    """Write *data* to *path* unless it already holds it; return whether other content was replaced."""
+    """Write *data* to *path* unless it already holds it; return whether other content was replaced.
+
+    Raises
+    ------
+    OSError
+        If *data* is larger than ``MAX_ICON_BYTES``, *path* is a symbolic link,
+        or the file cannot be written.
+    """
+    if len(data) > MAX_ICON_BYTES:
+        raise OSError(f"the icon is larger than {MAX_ICON_BYTES // 1024**2} MB")
+    if path.is_symlink():
+        raise OSError(f"{path.name} is a symbolic link")
     try:
-        old = path.read_bytes()
+        old = path.read_bytes() if path.stat().st_size <= MAX_ICON_BYTES else b""
     except OSError:
         old = None
     if old != data:
-        path.write_bytes(data)
+        # Written next to the icon and moved over it, so a reader never sees half a file.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as file:
+                file.write(data)
+            # mkstemp makes the file private; an icon is served to every visitor.
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
     return old is not None and old != data
 
 

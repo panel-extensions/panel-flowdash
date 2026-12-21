@@ -14,7 +14,7 @@ pytest.importorskip("pydantic_ai")
 from panel.viewable import Viewer
 from pydantic_ai import Agent
 
-from panel_flowdash import Identity, MemoryAssetStore, register, util
+from panel_flowdash import Identity, register, util
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     StarterContext,
@@ -24,8 +24,8 @@ from panel_flowdash.agent import (
 from panel_flowdash.agent.starters import STARTER_LIMIT, data_tables, starter_questions
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.editor import FlowDash
-
-from .test_agent_tools import _app, scripted
+from panel_flowdash.web_tables.source import WebTable
+from tests._helpers.agent import _app, scripted
 
 
 @register(
@@ -97,6 +97,26 @@ def _editor(components=COMPONENTS, **params):
 
 def test_the_tables_are_the_data_sources_and_their_presets():
     assert data_tables(_editor()) == ["Sales", "Orders", "Stock"]
+
+
+@pytest.mark.parametrize(
+    ("components", "builtins", "expected"),
+    [
+        pytest.param({}, True, [], id="builtin"),
+        pytest.param({"Other/web": WebTable}, False, [], id="alias"),
+        pytest.param({"Sources/WebTable": sales}, True, ["Sales"], id="host-source"),
+        pytest.param(
+            {"Sources/WebTable": Warehouse}, True, ["Orders", "Stock"], id="host-presets"
+        ),
+    ],
+)
+def test_an_empty_web_table_source_is_not_offered_as_a_table(components, builtins, expected):
+    editor = FlowDash(
+        {"S/chart": chart, **components},
+        notifications=False,
+        include_builtin_components=builtins,
+    )
+    assert data_tables(editor) == expected
 
 
 def test_tables_the_person_may_not_place_are_left_out():
@@ -182,11 +202,6 @@ def _broken():
 def test_a_hooks_result_offers_valid_questions_only(found, questions, caplog):
     with caplog.at_level(logging.ERROR, logger="panel_flowdash.agent.starters"):
         assert starter_questions(found, _context()) == questions
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 def _agent():

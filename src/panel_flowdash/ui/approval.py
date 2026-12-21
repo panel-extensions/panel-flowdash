@@ -23,6 +23,7 @@ from panel_flowdash.mcp import parse_mcp_tool_name
 from panel_flowdash.ui.answer_card import MENTION_PATTERN
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.text import escape_markdown
 
 _MENTION = re.compile(rf"^\s*{MENTION_PATTERN}\s*$")
 
@@ -87,7 +88,7 @@ class ChatApprovalCard(ApprovalCard):
             css_classes=["fd-approval-status"],
         )
         self._why = pn.ui.Typography(
-            why_it_asks(self.request.tool_name),
+            escape_markdown(why_it_asks(self.request.tool_name)),
             variant="body2",
             color="text.secondary",
             margin=(0, 4, 8, 4),
@@ -184,7 +185,7 @@ class ChatApprovalCard(ApprovalCard):
             )
         else:
             note, chip = "Only the person who asked can approve.", "Waiting"
-        self._note.object = note
+        self._note.object = escape_markdown(note)
         self._waiting_chip.label = chip
 
     def _chip(self, value: str) -> str | None:

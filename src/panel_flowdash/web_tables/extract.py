@@ -7,14 +7,18 @@ import re
 from io import BytesIO, StringIO
 from posixpath import basename
 from urllib.parse import urljoin, urlsplit
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 import pandas as pd
 from lxml import etree, html
 
+from . import TableResult, preview_json
 from .fetch import MAX_BYTES, file_kind
 
 MAX_CELLS = 250_000
+# Cells may repeat one long string (an XLSX shared string, a Parquet dictionary entry), which
+# costs nothing until each cell is copied, so the text they decode to is bounded on its own.
+MAX_DECODED_BYTES = 4 * MAX_BYTES
 
 
 def _text(nodes):
@@ -92,9 +96,17 @@ def _download(kind, body):
             raise ValueError("Expected flat JSON records or columns")
         return pd.DataFrame(rows)
     if kind == "xlsx":
-        with ZipFile(BytesIO(body)) as archive:
-            if sum(item.file_size for item in archive.infolist()) > 4 * MAX_BYTES:
-                raise ValueError("Workbook too large")
+        try:
+            with ZipFile(BytesIO(body)) as archive:
+                members = archive.infolist()
+        except BadZipFile as exc:
+            raise ValueError("Invalid workbook") from exc
+        # A workbook only stores or deflates its parts; Python's zipfile stops those at the
+        # size a member declares, but decompresses others past it.
+        if any(item.compress_type not in (ZIP_STORED, ZIP_DEFLATED) for item in members):
+            raise ValueError("Invalid workbook")
+        if sum(item.file_size for item in members) > 4 * MAX_BYTES:
+            raise ValueError("Workbook too large")
         from openpyxl import load_workbook
         from openpyxl.utils.exceptions import InvalidFileException
 
@@ -109,9 +121,13 @@ def _download(kind, body):
             sheet.reset_dimensions()
             rows = []
             width = 0
+            decoded = 0
             for row in sheet.values:
                 width = max(width, len(row))
                 if width > 256 or width * len(rows) > MAX_CELLS:
+                    raise ValueError("Workbook too large")
+                decoded += sum(len(cell) for cell in row if isinstance(cell, str))
+                if decoded > MAX_DECODED_BYTES:
                     raise ValueError("Workbook too large")
                 rows.append(row)
             if not rows:
@@ -120,17 +136,77 @@ def _download(kind, body):
             return pd.DataFrame(rows[1:], columns=rows[0])
         finally:
             book.close()
+    import pyarrow as pa
     import pyarrow.parquet as pq
 
     file = pq.ParquetFile(BytesIO(body), arrow_extensions_enabled=False)
     meta = file.metadata
     if (
-        meta.num_rows * meta.num_columns > MAX_CELLS
+        meta.num_columns > 256
+        or meta.num_rows * meta.num_columns > MAX_CELLS
         or sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))
         > 4 * MAX_BYTES
     ):
         raise ValueError("Parquet file too large")
-    return file.read().to_pandas(ignore_metadata=True)
+    schema = file.schema_arrow
+    if any(pa.types.is_nested(field.type) for field in schema):
+        raise ValueError("Expected a flat Parquet table")
+    # pyarrow reads a fixed size column at its full width even when it is dictionary-encoded.
+    fixed = sum(
+        field.type.byte_width for field in schema if pa.types.is_fixed_size_binary(field.type)
+    )
+    if fixed * meta.num_rows > MAX_DECODED_BYTES:
+        raise ValueError("Parquet file too large")
+    # The footer's sizes are the file's own claims, and a dictionary-encoded column decodes
+    # every cell to a copy of its entry, so text is read as dictionaries and what it would
+    # decode to is counted before it is.
+    text = [field.name for field in schema if _is_text(field.type)]
+    file = pq.ParquetFile(BytesIO(body), arrow_extensions_enabled=False, read_dictionary=text)
+    groups = []
+    decoded = 0
+    for i in range(meta.num_row_groups):
+        group = file.read_row_group(i, use_threads=False)
+        decoded += sum(_decoded_size(chunk) for column in group.columns for chunk in column.chunks)
+        if decoded > MAX_DECODED_BYTES:
+            raise ValueError("Parquet file too large")
+        groups.append(group)
+    if not groups:
+        return schema.empty_table().to_pandas(ignore_metadata=True)
+    table = pa.concat_tables(groups)
+    table = table.cast(
+        pa.schema([field.with_type(_decoded_type(field.type)) for field in table.schema])
+    )
+    return table.to_pandas(ignore_metadata=True)
+
+
+def _is_text(type_):
+    import pyarrow as pa
+
+    return (
+        pa.types.is_string(type_)
+        or pa.types.is_large_string(type_)
+        or pa.types.is_binary(type_)
+        or pa.types.is_large_binary(type_)
+        or pa.types.is_string_view(type_)
+        or pa.types.is_binary_view(type_)
+    )
+
+
+def _decoded_type(type_):
+    import pyarrow as pa
+
+    return type_.value_type if pa.types.is_dictionary(type_) else type_
+
+
+def _decoded_size(chunk):
+    """Return the bytes *chunk* holds once a dictionary column is decoded."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    if not pa.types.is_dictionary(chunk.type):
+        return chunk.nbytes
+    lengths = pc.binary_length(chunk.dictionary).take(chunk.indices)
+    return (pc.sum(lengths).as_py() or 0) + chunk.indices.nbytes + 8 * len(chunk)
 
 
 def _table(table):
@@ -161,6 +237,34 @@ def _table(table):
     return pd.read_html(StringIO(html.tostring(table, encoding="unicode")), flavor="lxml")[0]
 
 
+def _preview(frame, snapshot):
+    # Use the same ISO dates, nulls and float precision as the saved JSON.
+    sample = frame.iloc[:5, :12]
+    rows = json.loads(sample.to_json(orient="values", date_format="iso", double_precision=15))
+    clipped = [[v[:120] if isinstance(v, str) else v for v in row] for row in rows]
+    types = {name: snapshot["types"][name] for name in sample}
+    # Count escaped text, including column names and dtypes. Keep complete columns.
+    while types and len(preview_json([types, clipped])) > 2048:
+        if len(types) == 1 and len(clipped) > 1:
+            clipped.pop()
+        else:
+            types.popitem()
+            for row in clipped:
+                row.pop()
+    if not types:
+        clipped.clear()
+    omissions = []
+    for count, what in (
+        (len(frame) - len(clipped), "row"),
+        (len(frame.columns) - len(types), "column"),
+    ):
+        if count:
+            omissions.append(f"{count} {what}{'s' if count != 1 else ''} omitted")
+    if any(row != original[: len(types)] for row, original in zip(clipped, rows, strict=False)):
+        omissions.append("cells truncated")
+    return TableResult(snapshot, types, clipped, ", ".join(omissions))
+
+
 def _candidate(frame, source, query, heading=""):
     if frame is None or frame.empty or frame.size > MAX_CELLS or len(frame.columns) > 256:
         return None
@@ -184,7 +288,7 @@ def _candidate(frame, source, query, heading=""):
         len(frame.select_dtypes("number").columns) / len(frame.columns)
         + min(frame.size, 1000) / 1000
     )
-    return score, dict(
+    snapshot = dict(
         source,
         description=description,
         retrieved=dt.datetime.now(dt.UTC).isoformat(),
@@ -192,6 +296,7 @@ def _candidate(frame, source, query, heading=""):
         types=frame.dtypes.astype(str).to_dict(),
         data=data,
     )
+    return score, _preview(frame, snapshot)
 
 
 def extract(fetcher, target, query, *, links=None, parent=None):

@@ -110,6 +110,7 @@ from panel_flowdash.project import (
     file_present,
     file_seen,
     load_project,
+    resolve_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.routing import (
@@ -1585,10 +1586,8 @@ class FlowDashApp(Viewer):
         registry = self._with_libraries(
             registry, self.component_libraries, self.include_builtin_components
         )
-        if self.project is not None and not isinstance(self.project, Project):
-            self.project = load_project(
-                self.project, self._project_context(registry, self.project_dir)
-            )
+        if self.project is not None:
+            self.project = self._load_project(self.project, registry, self.project_dir)
         self._registry = registry
         self._apply_project_settings()
         self._configure_stores()
@@ -1630,7 +1629,7 @@ class FlowDashApp(Viewer):
         if not params.get("schedule_reports", cls.param.schedule_reports.default):
             return None
         if project_dir is not None:
-            params["project_dir"] = project_dir
+            params["project_dir"] = pathlib.Path(project_dir).resolve()
         try:
             app = cls._without_session(registry, **params)
             if app.store is None:
@@ -1918,10 +1917,10 @@ class FlowDashApp(Viewer):
                 project = self._settings_project()
             except (ProjectError, OSError) as exc:
                 logger.warning("Not reading the project file's database: %s", exc)
-        config = database_config(self.database_url, project)
+        config = database_config(self.database_url, project, project_dir=self.project_dir)
         self._database = stores(config) if config is not None else None
         if self.store is None:
-            self.store = project_store(project, config)
+            self.store = project_store(project, config, project_dir=self.project_dir)
             if self.store is None and self._database is not None:
                 self.store = self._database[0]
         elif isinstance(self.store, RoutingAssetStore):
@@ -2042,6 +2041,14 @@ class FlowDashApp(Viewer):
             )
             return groups if decision.allowed else None
 
+        def email_of(user):
+            directory = app._user_directory()
+            if directory is None:
+                return None
+            person = directory.person(user) if "@" in user else None
+            person = person or next((p for p in directory.everyone() if p.login == user), None)
+            return person.email if person and person.email else None
+
         def default_allow():
             return app._default_allow()
 
@@ -2084,6 +2091,7 @@ class FlowDashApp(Viewer):
             people=ledger.people,
             groups_of=self.user_groups_of,
             workspace_groups=workspace_groups,
+            email_of=email_of,
             audit=trail.record,
             default_allow=default_allow,
             base_url=lambda: delivery_settings(app._settings_project()).base_url,
@@ -2735,7 +2743,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.oauth import OAuthError, oauth_manager_for
 
         project = self._settings_project()
-        db_cfg = database_config(self.database_url, project)
+        db_cfg = database_config(self.database_url, project, project_dir=self.project_dir)
         directory = project.directory if project.path else self.project_dir
         try:
             if db_cfg is not None:
@@ -5389,9 +5397,14 @@ class FlowDashApp(Viewer):
     @pn.io.hold()
     def _show_edit_mode(self, view: str | None = None):
         current = self._current_dashboard
-        can_admin, can_edit = (
-            self._dashboard_rights(current.asset_id) if current else (False, False)
-        )
+        if current is None:
+            return
+        can_admin, can_edit = self._dashboard_rights(current.asset_id)
+        if not can_edit:
+            # Every way in (a link, Back, the bar's menu, a message from the page)
+            # ends here, so a viewer stays in view mode whatever asked.
+            self._show_view_mode()
+            return
         # Sharing changes who may open the dashboard, so it is an edit action.
         self._share_button.visible = can_admin and current.kind != CHAT_KIND
         self._editor.read_only = not can_edit
@@ -5629,11 +5642,15 @@ class FlowDashApp(Viewer):
         model = self._copyable_dashboard(asset_id)
         if model is None:
             return False
+        restricted = self._editor._restricted_ids(model)
         send_download(
             self._downloader,
             model,
-            restricted=self._editor._restricted_ids(model),
+            restricted=restricted,
             extension=extension,
+            # What others asked the agent is shown only to editors, and only
+            # while no node is hidden from them, as the editor's Download does.
+            questions=not restricted and self._can_edit_dashboard(model),
         )
         return True
 
@@ -5715,7 +5732,7 @@ class FlowDashApp(Viewer):
     def _open_delete_dialog(self, asset_id: str, title: str):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
-        self._dialog_message.object = self._delete_consequence(asset_id)
+        self._dialog_message.object = escape_markdown(self._delete_consequence(asset_id))
         self._show_what_breaks(
             asset_id, "They keep what they copied from it, but lose their link back to it."
         )
@@ -6385,7 +6402,7 @@ class FlowDashApp(Viewer):
         saved = editor.dashboard
         if saved is not None:
             # Settings never stored are at their defaults, which `to_model` writes out.
-            defaults = editor.settings_class()
+            defaults = editor._stored_settings(saved.settings, quiet=True)
             stored = {name: getattr(defaults, name) for name in editor._settings_names}
             saved = dataclasses.replace(saved, settings={**stored, **saved.settings})
         titles = {cid: entry.title for cid, entry in self._component_entries.items()}
@@ -6848,6 +6865,16 @@ class FlowDashApp(Viewer):
         }
 
     @classmethod
+    def _load_project(cls, project, registry, project_dir) -> Project:
+        if isinstance(project, Project):
+            project, _ = resolve_project(project, project_dir)
+            return project
+        path = pathlib.Path(project_dir or ".") / project
+        return load_project(
+            path.parent.resolve() / path.name, cls._project_context(registry, project_dir)
+        )
+
+    @classmethod
     def build_routes(
         cls,
         project_dir: str | pathlib.Path | None = None,
@@ -6879,10 +6906,21 @@ class FlowDashApp(Viewer):
         here; sections added later with :meth:`add_section` load on reload
         too, once the session added them.
         """
+        try:
+            # Define the point map's Bokeh models before the first page loads. Defined
+            # during a session, the browser cannot reference them in that session.
+            import panel_flowdash.views._points  # noqa: F401
+        except ImportError:
+            pass
+        if project_dir is not None:
+            project_dir = pathlib.Path(project_dir).resolve()
+            if project_dir.is_dir():
+                # The admin view writes the project file there when there is none yet.
+                params["project_dir"] = project_dir
         if registry is None:
             if project_dir is None:
                 raise ValueError("build_routes requires either project_dir or registry.")
-            registry = build_registry(pathlib.Path(project_dir), package=params.get("package"))
+            registry = build_registry(project_dir, package=params.get("package"))
         # Merged once here, so every session shares the libraries' entries.
         registry = cls._with_libraries(
             registry,
@@ -6891,20 +6929,13 @@ class FlowDashApp(Viewer):
         )
         # Loaded once, after the libraries had their chance to register sections.
         project = params.get("project")
-        if project is not None and not isinstance(project, Project):
-            params["project"] = load_project(project, cls._project_context(registry, project_dir))
+        if project is not None:
+            project = cls._load_project(project, registry, project_dir)
+            params["project"] = project
 
-        if project_dir is not None and pathlib.Path(project_dir).is_dir():
-            # The admin view writes the project file there when there is none yet.
-            params.setdefault("project_dir", project_dir)
-
-        if (
-            params.get("store") is None
-            and params.get("project") is not None
-            and "stores" in params["project"]
-        ):
-            config = database_config(params.get("database_url"), params["project"])
-            params["store"] = project_store(params["project"], config)
+        if params.get("store") is None and project is not None and "stores" in project:
+            config = database_config(params.get("database_url"), project, project_dir=project_dir)
+            params["store"] = project_store(project, config, project_dir=project_dir)
 
         configured_sections = params.get("sections")
         if callable(configured_sections):
@@ -6971,16 +7002,19 @@ class FlowDashApp(Viewer):
         """
         fixed = params.get("project") if isinstance(params.get("project"), Project) else None
         base = params.get("project_dir", project_dir)
-        path = (
-            pathlib.Path(base) if base is not None else _working_settings_dir()
-        ).resolve() / PROJECT_FILE
+        fixed, file_dir = resolve_project(fixed, base)
+        path: pathlib.Path | None = None
+        if fixed is None:
+            if file_dir is None:
+                file_dir = _working_settings_dir().resolve()
+            path = file_dir / PROJECT_FILE
 
         def current_project(strict: bool = False) -> Project | None:
             # The same file the admin view writes (`_settings_project`), read
             # again on every request: it may be made or replaced after startup.
             # *strict* raises when the file exists but can't be read, so the
             # gate refuses rather than taking it for a project with no settings.
-            if fixed is not None:
+            if path is None:
                 return fixed
             known = _SETTINGS_PROJECTS.get(str(path))
             if known is not None:
@@ -7000,14 +7034,6 @@ class FlowDashApp(Viewer):
                 return load_project(path, {}, lazy=True)
             return _unloaded_project(path, {})
 
-        if fixed is not None:
-            file_dir = (
-                pathlib.Path(fixed.path).parent
-                if fixed.path
-                else (pathlib.Path(base) if base is not None else None)
-            )
-        else:
-            file_dir = path.parent
         database_url = params.get("database_url") or None
         code_auth = params.get("auth_config") or AuthConfig()
         in_code = auth_code_fields(
@@ -7068,10 +7094,10 @@ class FlowDashApp(Viewer):
             if params.get("audit_sink") is not None:
                 return trail_for(None, params["audit_sink"])
             project = current_project()
-            config = database_config(database_url, project)
+            config = database_config(database_url, project, project_dir=file_dir)
             if config is not None:
                 return stores(config)[2]
-            if fixed is None and base is None and not path.is_file():
+            if path is not None and base is None and not path.is_file():
                 return trail_for(None)
             return trail_for(file_dir)
 
@@ -7086,7 +7112,8 @@ class FlowDashApp(Viewer):
                 or cls.param.title.default
             )
             logo = theme.get("logo")
-            if logo and file_dir is not None:
+            if logo:
+                # Without a project directory only an http(s) URL is shown.
                 logo = resolve_image(logo, file_dir)
             primary = theme.get("primary_color")
             return Branding(title=title, logo=logo or None, primary=primary or None)
@@ -7137,7 +7164,7 @@ class FlowDashApp(Viewer):
 
         resolved_dir = pathlib.Path(project_dir).resolve()
         resolved_file = (
-            pathlib.Path(project_file).resolve()
+            (resolved_dir / project_file).resolve()
             if project_file is not None
             else resolved_dir / PROJECT_FILE
         )

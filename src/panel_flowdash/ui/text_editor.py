@@ -266,6 +266,8 @@ class TextEditor(Viewer):
         self._editor.param.watch(self._from_editor, ["value", "value_input"])
 
     def _key(self, event, callback):
+        if self.disabled:
+            return
         self._commit(event.value)
         if self.inline:
             self.active = False
@@ -273,7 +275,7 @@ class TextEditor(Viewer):
             callback(self.value)
 
     def _from_editor(self, *events):
-        if self._syncing:
+        if self._syncing or self.disabled:
             return
         updates = {e.name: e.new for e in events}
         if "value" in updates:
@@ -369,6 +371,8 @@ class TextEditor(Viewer):
 
     def insert(self, text: str):
         """Insert *text* at the caret, replacing the selection, and commit it."""
+        if self.disabled:
+            return
         editor = self._editor
         if editor is None:
             self.value = self.value + text

@@ -40,7 +40,9 @@ from panel_flowdash.ui.gallery import (
     gallery_entry,
     usage_index,
 )
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.palette import editor_presets
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import error_text
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -427,7 +429,8 @@ class ComponentsSettings(Viewer):
 
     def _show_problems(self, problems: t.Sequence[Problem]):
         self._alert.param.update(
-            object="\n\n".join(p.message for p in problems), visible=bool(problems)
+            object="\n\n".join(escape_markdown(p.message) for p in problems),
+            visible=bool(problems),
         )
 
     def _record(self, action: str, component_id: str):
@@ -506,7 +509,7 @@ class ComponentsSettings(Viewer):
         )
         self._details = cell("", stylesheets=[AssetSheet("admin-details")])
         self._presets_list = cell("", stylesheets=[AssetSheet("admin-details")])
-        self._placed_by = pn.ui.MultiChoice(
+        self._placed_by = ChipsMultiChoice(
             label="Who can place it",
             placeholder="Everyone",
             options=[],
@@ -524,7 +527,7 @@ class ComponentsSettings(Viewer):
         open_list.on_click(lambda _event: self._open_list())
         done = pn.ui.Button(label="Done", variant="contained", margin=0)
         done.on_click(lambda _event: self.done())
-        overline = lambda text: pn.ui.Typography(
+        overline = lambda text: text_typography(
             text, variant="overline", sx=_OVERLINE_SX, margin=(12, 0, 0, 0)
         )
         head = pn.ui.Row(
@@ -702,8 +705,10 @@ class ComponentsSettings(Viewer):
             self._drawer_icon.object = (
                 f'<div class="k"><div class="comp">{_icon(described.display_icon)}</div></div>'
             )
-            self._drawer_title.object = described.title
-            self._drawer_subtitle.object = f"{described.role_name} · {status} · {where}"
+            self._drawer_title.object = escape_markdown(described.title)
+            self._drawer_subtitle.object = escape_markdown(
+                f"{described.role_name} · {status} · {where}"
+            )
             self._details.object = (
                 f'<div class="k">{description}<dl>'
                 + "".join(f"<dt>{esc(k)}</dt><dd>{v}</dd>" for k, v in details)

@@ -639,12 +639,15 @@ sometimes:
 - Components run as soon as they are placed, with the user's rights. If a component's
   config can reach outside the dashboard (a SQL source, a URL fetch, an expression),
   list it in `agent_sensitive_components`. Then each of these needs the user's
-  approval: placing it with a tool or from the command palette, changing its config,
-  connecting or transforming an edge into one of its inputs, and previewing or
-  loading YAML that adds, removes or renames one or changes its component, config or
-  incoming edges. YAML that leaves every such node as it is on the canvas runs without
-  asking, however its values are written. Former ids of a renamed component (its
-  `aliases`) count as the component.
+  approval: placing it with a tool or from the command palette; changing the config
+  of, removing, or connecting, disconnecting or transforming an edge into one of
+  these nodes or a node feeding one, directly or through other nodes; and previewing
+  or loading YAML that adds, removes or renames such a node or changes its component,
+  config or incoming edges. YAML that leaves every such node as it is on the canvas
+  runs without asking, however its values are written. Former ids of a renamed
+  component (its `aliases`) count as the component.
+- Every web table search needs the user's approval, since its query or URL leaves
+  the server, and each request counts toward the project's monthly limit.
 
 ---
 

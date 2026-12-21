@@ -49,6 +49,8 @@ def _ticks(content: str, least: int = 1) -> str:
 
 def _inline(tokens, cell: bool = False) -> str:
     """Return inline *tokens* as Markdown; in a table *cell*, a ``|`` is escaped wherever it is."""
+    from panel_flowdash.ui.text import image_allowed
+
     parts: list[str] = []
     links: list[str] = []
     for token in tokens or []:
@@ -79,7 +81,13 @@ def _inline(tokens, cell: bool = False) -> str:
         elif kind == "image":
             src = safe_url(str(token.attrGet("src") or ""))
             alt = _inline_text(token.content)
-            parts.append(f"![{alt}]({_destination(src, cell)})" if src else alt)
+            if src and not image_allowed(src):
+                # As the app shows it: a viewer opening the file loads no other site's image.
+                label = f"image: {alt}" if alt else "image"
+                # A link inside a link is not valid Markdown, so within one the label is plain text.
+                parts.append(label if links else f"[{label}]({_destination(src, cell)})")
+            else:
+                parts.append(f"![{alt}]({_destination(src, cell)})" if src else alt)
         else:
             # Raw HTML and anything else is shown as the text it is.
             parts.append(_inline_text(token.content))
@@ -97,7 +105,9 @@ def safe_markdown(text: str) -> str:
     Raw HTML comes out as text, links whose target the HTML writer refuses
     (``javascript:`` and the like) as their text only, and images only from
     http(s) or image data URLs, so a viewer that renders HTML in Markdown,
-    such as Jupyter, runs nothing a report's text holds.
+    such as Jupyter, runs nothing a report's text holds. An image the app
+    would not load (see :func:`~panel_flowdash.ui.text.image_allowed`) is a
+    link labelled "image: <alt text>".
     """
     from panel_flowdash.text_components import _MARKDOWN
 

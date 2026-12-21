@@ -1,7 +1,6 @@
 """The placeholders a dashboard or report shows while it loads, and their replacement by its views."""
 
 import panel as pn
-from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetItem, AssetModel
@@ -12,6 +11,7 @@ from panel_flowdash.ui.states import (
     render_in_turn,
     view_loading,
 )
+from tests._helpers.fakes import SessionDoc as _SessionDoc
 
 
 def _model(**fields):
@@ -71,23 +71,6 @@ def test_a_report_skeleton_follows_its_blocks():
 def test_a_view_placeholder_is_recognised():
     assert is_view_loading(view_loading())
     assert not is_view_loading(pn.pane.Markdown("view"))
-
-
-class _SessionDoc(Document):
-    """A served session's document as far as `render_in_turn` uses it."""
-
-    session_context = object()
-
-    def __init__(self):
-        super().__init__()
-        self.ticks = []
-
-    def add_next_tick_callback(self, callback):
-        self.ticks.append(callback)
-
-    def tick(self):
-        callback = self.ticks.pop(0)
-        callback()
 
 
 def test_views_replace_their_placeholders_one_per_tick():

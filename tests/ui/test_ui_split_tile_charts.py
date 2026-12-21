@@ -10,7 +10,7 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import update_tile
-from tests.ui.test_ui_tile_fill import CHART, SPEC, ContainerChart
+from tests._helpers.ui.tile_fill import CHART, SPEC, ContainerChart
 
 from .util import serve_component, stable_box
 

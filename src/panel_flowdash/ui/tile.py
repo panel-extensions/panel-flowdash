@@ -235,6 +235,7 @@ class Tile(CompiledComponent):
         self._show_in_editor = False
         self._how_made = False
         self._node_actions: tuple[tuple[str, str, str | None], ...] = ()
+        self._inspectable = self.inspectable
         self._provenance: t.Any = (None, None)
         self._provenance_note: dict | None = None
         self._arranging = False
@@ -343,6 +344,7 @@ class Tile(CompiledComponent):
         self._show_in_editor = show_in_editor
         self._how_made = how_made
         self._node_actions = tuple(node_actions)
+        self._inspectable = inspect
         self.inspectable = inspect
         self._sync_menu()
 
@@ -548,7 +550,7 @@ class Tile(CompiledComponent):
         if self.on_inspect is not None:
             self.on_inspect()
 
-    def _sync_menu(self):
+    def _menu_items(self) -> list[dict]:
         # Inspect and Expand have buttons of their own, so the menu only holds the rest.
         items = []
         if self._show_in_editor:
@@ -563,6 +565,10 @@ class Tile(CompiledComponent):
             {"label": label, "icon": icon, "action": f"node:{key}"}
             for key, label, icon in self._node_actions
         )
+        return items
+
+    def _sync_menu(self):
+        items = self._menu_items()
         if items != self.menu:
             self.menu = items
 
@@ -584,22 +590,22 @@ class Tile(CompiledComponent):
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):
             return
-        # Only what the tile offers runs, whatever the browser sends.
+        # Only what the tile offers runs, whatever the browser sends. The
+        # browser can rewrite chrome, inspectable, menu and notes, so what is
+        # offered is read from the tile's own state rather than from them.
         kind = msg.get("type")
-        if not self.chrome:
+        if self._arranging:
             return
-        if kind == "inspect" and self.inspectable:
+        if kind == "inspect" and self._inspectable:
             self._on_inspect()
         elif kind == "expand":
             self.expand()
         elif kind == "note":
-            action = msg.get("action")
-            if action == "comments" and any(n.get("action") == action for n in self.notes):
-                if self.on_comments is not None:
-                    self.on_comments()
+            if msg.get("action") == "comments" and self._comments and self.on_comments is not None:
+                self.on_comments()
         elif kind == "menu":
             action = msg.get("action")
-            if action in {item["action"] for item in self.menu}:
+            if action in {item["action"] for item in self._menu_items()}:
                 self._on_menu({"action": action})
 
 

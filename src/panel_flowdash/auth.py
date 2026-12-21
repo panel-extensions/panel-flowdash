@@ -653,6 +653,9 @@ def _remaining_timeout(deadline: float) -> float:
 
 
 def _resolve_graph_secret(secret: Any) -> str:
+    # No FLOWDASH_ENTRA_* scope check here: a config built in the host's own
+    # code is the operator's and may name any variable. The project file's is
+    # checked where it is read (permissions.entra_secret_problem).
     if is_secret(secret):
         resolved = resolve_secret(secret)
         if not resolved:

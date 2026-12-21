@@ -91,6 +91,8 @@ class Shot:
     settle: float = 3.0
     #: Modules the example needs beyond FlowDash's own dependencies.
     requires: tuple[str, ...] = ()
+    #: Environment variables the example needs set, such as a host-provided bundle.
+    requires_env: tuple[str, ...] = ()
 
 
 EXAMPLES: dict[str, Shot] = {
@@ -111,6 +113,15 @@ EXAMPLES: dict[str, Shot] = {
         db_env=("CLIMATE_DB",),
         requires=("pyarrow",),
     ),
+    "ship_traffic": Shot(
+        path="/asset/us-waters",
+        ready="Positions by vessel type",
+        db_env=("SHIP_TRAFFIC_DB",),
+        settle=6.0,
+        requires=("duckdb", "datashader_rs", "panel_deckgl"),
+        # Without it the map tile shows the missing-bundle error instead of the map.
+        requires_env=("FLOWDASH_DATASHADER_BUNDLE",),
+    ),
     "energy_transition": Shot(
         path="/asset/energy-overview",
         ready="Electricity mix of the selected countries",
@@ -129,10 +140,11 @@ def example_dirs() -> list[str]:
     )
 
 
-def missing_modules(names: list[str]) -> dict[str, list[str]]:
-    """Return the modules each of the examples *names* requires but cannot import."""
+def missing_requirements(names: list[str]) -> dict[str, list[str]]:
+    """Return the modules each of the examples *names* cannot import and variables left unset."""
     missing = {
         name: [m for m in EXAMPLES[name].requires if importlib.util.find_spec(m) is None]
+        + [v for v in EXAMPLES[name].requires_env if not os.environ.get(v)]
         for name in names
     }
     return {name: modules for name, modules in missing.items() if modules}
@@ -239,7 +251,7 @@ def main(argv: list[str] | None = None) -> None:
     if unknown:
         parser.error(f"no gallery entry for {', '.join(unknown)}; add one to EXAMPLES")
 
-    missing = missing_modules(names)
+    missing = missing_requirements(names)
     if missing and args.examples:
         parser.error("; ".join(f"{name} needs {', '.join(m)}" for name, m in missing.items()))
     for name, modules in missing.items():

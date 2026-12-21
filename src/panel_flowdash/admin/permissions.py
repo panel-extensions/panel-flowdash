@@ -39,6 +39,8 @@ from panel_flowdash.permissions import (
 )
 from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import escape_markdown
 
 POLICY_GROUPS = (
     Group(
@@ -298,7 +300,7 @@ class PermissionsForm(SettingsForm):
             sizing_mode="stretch_width",
         )
         # Who gets Ask.
-        self._assistant_groups = pn.ui.MultiChoice(
+        self._assistant_groups = ChipsMultiChoice(
             options=[],
             value=[],
             placeholder="Everyone",
@@ -656,12 +658,16 @@ class PermissionsForm(SettingsForm):
 
     def set_groups(self, user: str, groups: t.Sequence[str]):
         """Give *user* *groups*, on top of those from code and sign-in."""
+        if not self.editable:
+            return
         self._person(user)["groups"] = sorted(dict.fromkeys(groups))
         self._prune(user)
         self._changed()
 
     def set_assistant(self, user: str, allowed: bool):
         """Give the assistant to *user*, or keep it from them."""
+        if not self.editable or self._assistant_lock():
+            return
         person = self._person(user)
         if allowed:
             person.pop("assistant", None)
@@ -672,6 +678,8 @@ class PermissionsForm(SettingsForm):
 
     def add_person(self, user: str | None = None):
         """List *user* (or the name typed) so their groups and assistant can be set."""
+        if not self.editable:
+            return
         user = (user or self._new_person.value_input or self._new_person.value or "").strip()
         if not user:
             return
@@ -687,6 +695,8 @@ class PermissionsForm(SettingsForm):
 
     def add_group(self, group: str | None = None):
         """Offer *group* (or the one typed) in everyone's groups, without giving it to anyone yet."""
+        if not self.editable:
+            return
         group = (group or self._new_group.value_input or self._new_group.value or "").strip()
         if not group:
             return
@@ -696,11 +706,15 @@ class PermissionsForm(SettingsForm):
 
     def remove_person(self, user: str):
         """Drop what the project file says about *user*."""
+        if not self.editable:
+            return
         self._extra["people"].pop(user, None)
         self._render()
         self._changed()
 
     def _on_assistant_groups(self, event):
+        if not self.editable or self._assistant_lock():
+            return
         value = list(event.new) or None
         if value != self._extra["assistant_groups"]:
             self._extra["assistant_groups"] = value
@@ -708,6 +722,8 @@ class PermissionsForm(SettingsForm):
 
     def add_pattern(self, pattern: str | None = None):
         """Mark the components matching *pattern* (or the one typed) as sensitive."""
+        if not self.editable:
+            return
         pattern = (
             pattern or self._new_pattern.value_input or self._new_pattern.value or ""
         ).strip()
@@ -721,6 +737,8 @@ class PermissionsForm(SettingsForm):
 
     def remove_pattern(self, pattern: str):
         """Stop treating the components matching *pattern* as sensitive, unless code says so."""
+        if not self.editable:
+            return
         self._extra["sensitive_components"] = [
             p for p in self._extra["sensitive_components"] if p != pattern
         ]
@@ -729,6 +747,8 @@ class PermissionsForm(SettingsForm):
 
     def add_rule(self, tool: str | None = None, when: str | None = None) -> bool:
         """Ask before calls to *tool*, or only those whose argument has a value (``name=value``)."""
+        if not self.editable:
+            return False
         tool = (tool or self._new_tool.value_input or self._new_tool.value or "").strip()
         when = (
             when
@@ -747,7 +767,7 @@ class PermissionsForm(SettingsForm):
             rule["when"] = {name.strip(): value.strip()}
         problems = rule_problems(rule)
         if problems:
-            self._agent_alert.param.update(object=problems[0][1], visible=True)
+            self._agent_alert.param.update(object=escape_markdown(problems[0][1]), visible=True)
             return False
         self._agent_alert.visible = False
         self._extra["approval_rules"].append(rule)
@@ -759,6 +779,8 @@ class PermissionsForm(SettingsForm):
 
     def enable_rule(self, index: int, enabled: bool):
         """Turn the project file's rule *index* on or off."""
+        if not self.editable:
+            return
         rule = self._extra["approval_rules"][index]
         if enabled:
             rule.pop("enabled", None)
@@ -768,6 +790,8 @@ class PermissionsForm(SettingsForm):
 
     def remove_rule(self, index: int):
         """Remove the project file's rule *index*."""
+        if not self.editable:
+            return
         del self._extra["approval_rules"][index]
         self._render_rules()
         self._changed()

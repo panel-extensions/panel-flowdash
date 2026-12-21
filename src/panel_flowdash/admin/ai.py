@@ -79,6 +79,8 @@ from panel_flowdash.secret_store import (
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD
 from panel_flowdash.util import models_changed
 from panel_flowdash.value_text import error_text
@@ -383,6 +385,8 @@ class AISettings(Viewer):
 
     def write(self, ai: dict[str, t.Any], message: str = "Saved") -> bool:
         """Write *ai* as the project file's ``ai`` section; show its problems if it is rejected."""
+        if not self.editable:
+            return False
         if not self._still_admin():
             self._show_problems([Problem(NOT_ADMIN)])
             return False
@@ -403,7 +407,8 @@ class AISettings(Viewer):
 
     def _show_problems(self, problems: t.Sequence[Problem]):
         self._alert.param.update(
-            object="\n\n".join(p.message for p in problems), visible=bool(problems)
+            object="\n\n".join(escape_markdown(p.message) for p in problems),
+            visible=bool(problems),
         )
 
     # ------------------------------------------------------------------
@@ -473,11 +478,11 @@ class AISettings(Viewer):
             self._web_allow.value = ", ".join(config["allow"])
             self._web_deny.value = ", ".join(config["deny"])
             keys = ", ".join(
-                f"{name}: {'set' if os.getenv(key) else 'missing'}"
+                f"{escape_markdown(name)}: {'set' if os.getenv(key) else 'missing'}"
                 for name, key in web_tables.KEYS.items()
             )
             self._web_usage.object = (
-                f"{ledger.month(web_tables.USAGE)[1]} searches this month. API keys: {keys}."
+                f"{ledger.month(web_tables.USAGE)[1]:d} searches this month. API keys: {keys}."
             )
             self._table.object = [self.row_data(ai, e, default, ledger) for e in entries]
 
@@ -687,7 +692,7 @@ class AISettings(Viewer):
         self._offered.param.watch(
             lambda event: setattr(self._offered_note, "visible", not event.new), "value"
         )
-        self._groups = pn.ui.MultiChoice(
+        self._groups = ChipsMultiChoice(
             label="Only for these groups",
             placeholder="Everyone",
             options=[],
@@ -746,7 +751,7 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        section = lambda text: pn.ui.Typography(
+        section = lambda text: text_typography(
             text,
             variant="overline",
             sx={
@@ -883,8 +888,8 @@ class AISettings(Viewer):
                 bits.append("the default" if entry.id == default else "not the default")
                 if entry.locked:
                     bits.append(entry.locked)
-                self._drawer_title.object = entry.name
-                self._drawer_subtitle.object = " · ".join(b for b in bits if b)
+                self._drawer_title.object = escape_markdown(entry.name)
+                self._drawer_subtitle.object = " · ".join(escape_markdown(b) for b in bits if b)
             self._label.param.update(
                 value=(entry.label or "") if entry else "", disabled=bool(entry and entry.locked)
             )
@@ -1020,7 +1025,9 @@ class AISettings(Viewer):
         """Write the drawer's model to the project file and close the drawer."""
         data, problems = self._drawer_entry()
         if data is None:
-            self._drawer_alert.param.update(object="\n\n".join(problems), visible=True)
+            self._drawer_alert.param.update(
+                object="\n\n".join(escape_markdown(p) for p in problems), visible=True
+            )
             return False
         with _FILE_LOCK:
             ai = self.ai()
@@ -1031,7 +1038,7 @@ class AISettings(Viewer):
                 name = next((e.name for e in entries if e.id == default), default)
                 self._drawer_alert.param.update(
                     object=(
-                        f"{name} is the default model, so it stays offered to Ask. "
+                        f"{escape_markdown(name)} is the default model, so it stays offered to Ask. "
                         "Make another model the default first."
                     ),
                     visible=True,
@@ -1040,7 +1047,7 @@ class AISettings(Viewer):
             models = list(ai.get("models") or [])
             if self._editing is None and data["id"] in {e.id for e in entries}:
                 self._drawer_alert.param.update(
-                    object=f"{data['id']} is listed already.", visible=True
+                    object=f"{escape_markdown(data['id'])} is listed already.", visible=True
                 )
                 return False
             if data["id"] in locked:
@@ -1160,6 +1167,8 @@ class AISettings(Viewer):
 
     def open_key_dialog(self, name: str):
         """Open the key dialog of provider *name*."""
+        if not self.editable:
+            return
         provider = PROVIDERS[name]
         ai = self.ai()
         configured = provider_config(ai, name)
@@ -1208,9 +1217,9 @@ class AISettings(Viewer):
             info = "FlowDash connects to the server at this address for the models it runs."
         elif use_env:
             info = (
-                f"The key is read from `{variable or 'the variable'}` in the server's environment "
+                f"The key is read from {code_span(variable) if variable else 'the variable'} in the server's environment "
                 "for each request. It is never written to the project file or shown here."
-                + ("" if can_store else f" {blocked}")
+                + ("" if can_store else f" {escape_markdown(blocked)}")
             )
             if not can_store and self._key_was_stored:
                 info += (
@@ -1220,8 +1229,8 @@ class AISettings(Viewer):
         else:
             info = (
                 f"The key is stored encrypted in the project file and is only sent to "
-                f"{provider.label}. Nobody can read it back here, admins included. To keep it "
-                f"out of the file, set `{provider.env or 'a variable'}` in the server's "
+                f"{escape_markdown(provider.label)}. Nobody can read it back here, admins included. To keep it "
+                f"out of the file, set {code_span(provider.env) if provider.env else 'a variable'} in the server's "
                 "environment instead."
             )
         self._key_info.object = info
@@ -1257,7 +1266,7 @@ class AISettings(Viewer):
     async def test_typed(self) -> KeyCheck | None:
         """Test the key the dialog describes, without saving it."""
         name = self._key_provider
-        if name is None:
+        if name is None or not self.editable:
             return None
         if not self._still_admin():
             result = KeyCheck(False, NOT_ADMIN)
@@ -1288,7 +1297,7 @@ class AISettings(Viewer):
     def save_key(self) -> bool:
         """Write the dialog's key (as a reference, or encrypted) or server URL and close it."""
         name = self._key_provider
-        if name is None or not self._still_admin():
+        if name is None or not self.editable or not self._still_admin():
             return False
         provider = PROVIDERS[name]
         try:

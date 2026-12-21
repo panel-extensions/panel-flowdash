@@ -20,7 +20,7 @@ from panel_flowdash.admin.wizard import (
     project_is_new,
 )
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
+from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
 from panel_flowdash.secret_store import (
@@ -30,20 +30,10 @@ from panel_flowdash.secret_store import (
     fernet_key,
     resolve_secret,
 )
-from tests.test_navigation import FakeLocation
-
-ADMINS = AuthConfig(
-    user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
-)
+from tests._helpers.admin import ADMINS, admin_app as _app
+from tests._helpers.fakes import FakeLocation
 
 SECRET = "sk-wizard-secret-0123456789abcdef"
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 @pytest.fixture
@@ -58,11 +48,6 @@ def token(monkeypatch):
 def secret_key(monkeypatch, tmp_path):
     monkeypatch.setenv("FLOWDASH_SECRET_KEY_FILE", str(tmp_path / "keys" / "secret.key"))
     monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
-
-
-def _app(tmp_path, **params):
-    params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
 
 
 def _at(monkeypatch, pathname):
@@ -353,6 +338,7 @@ class TestSecrets:
         assert ("add", "        encrypted: (stored encrypted)") in wizard.diff()
         assert not key_file.exists()
         assert wizard.finish()
+        assert ai._key.value == "" and ai._key.value_input == "" and ai._pending_key is None
         assert key_file.exists()
         text = _file(tmp_path)
         assert SECRET not in text and "pending" not in text
@@ -370,6 +356,7 @@ class TestSecrets:
         ai._key.value = SECRET
         _go(wizard, "Review")
         wizard.cancel()
+        assert ai._key.value == "" and ai._key.value_input == "" and ai._pending_key is None
         assert not (tmp_path / "keys" / "secret.key").exists()
         assert _file(tmp_path) is None
 

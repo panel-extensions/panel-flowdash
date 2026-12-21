@@ -30,6 +30,8 @@ GRID_ID = "Views/Grid"
 
 GRID_KINDS = ("auto", "image", "quadmesh", "contourf", "line")
 DEFAULT_MAX_CELLS = 250_000
+#: The most cells a grid may be set to draw, as each is held in the server's memory.
+MAX_GRID_CELLS = 4_000_000
 
 GRID_CMAPS = [
     "viridis",
@@ -117,8 +119,10 @@ def check_grid(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, t
             raise ValueError(f"slices[{dim!r}] must be a number or string, got {value!r}.")
     if "max_cells" in spec and spec["max_cells"] is not None:
         mc = spec["max_cells"]
-        if not isinstance(mc, int) or isinstance(mc, bool) or mc < 1:
-            raise ValueError(f"max_cells must be a positive integer, got {mc!r}.")
+        if not isinstance(mc, int) or isinstance(mc, bool) or not 1 <= mc <= MAX_GRID_CELLS:
+            raise ValueError(
+                f"max_cells must be a whole number from 1 to {MAX_GRID_CELLS:,}, got {mc!r}."
+            )
     for key in ("variable", "x", "y"):
         if key in spec and spec[key] is not None and not isinstance(spec[key], str):
             raise ValueError(f"{key} must be a column or coordinate name, got {spec[key]!r}.")
@@ -370,7 +374,7 @@ class Grid(ChartView):
         cmap = spec.get("cmap") or "viridis"
         colorbar = bool(spec.get("colorbar", True))
         title = spec.get("title") or str(da.attrs.get("long_name") or var)
-        max_cells = int(spec.get("max_cells") or DEFAULT_MAX_CELLS)
+        max_cells = max(1, min(int(spec.get("max_cells") or DEFAULT_MAX_CELLS), MAX_GRID_CELLS))
 
         y_vals = None
         if y and y in da.dims and x and x in da.dims and kind != "line":
@@ -530,6 +534,7 @@ __all__ = [
     "GRID_KINDS",
     "GRID_OPTIONS",
     "GRID_SETTINGS",
+    "MAX_GRID_CELLS",
     "Grid",
     "check_grid",
     "grid_default",

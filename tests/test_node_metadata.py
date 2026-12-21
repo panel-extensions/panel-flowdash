@@ -41,8 +41,7 @@ from panel_flowdash.history import (
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.sql_store import SQLAssetStore
 from panel_flowdash.util import Skipped
-
-from .test_agent_ops import COMPONENTS as BASE_COMPONENTS
+from tests._helpers.editors import COMPONENTS as BASE_COMPONENTS
 
 
 @register(
@@ -718,8 +717,7 @@ class TestNodeDescription:
         from pydantic_ai import Agent
 
         from panel_flowdash.agent.tools import FlowDashDeps, add_node, dashboard_toolset
-
-        from .test_agent_tools import scripted
+        from tests._helpers.agent import scripted
 
         assert "description" in (add_node.__doc__ or "")
         editor = _editor()
@@ -865,8 +863,7 @@ class TestOutputSchema:
         from pydantic_ai import Agent
 
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-        from .test_agent_tools import scripted
+        from tests._helpers.agent import scripted
 
         store = AssetStore(tmp_path / "agent_schema.db")
         editor = _editor(store=store)
@@ -1090,7 +1087,7 @@ class TestOutputSchema:
 
     async def test_explore_promotion_and_copy_preserve_description(self, monkeypatch):
         pytest.importorskip("pydantic_ai")
-        from .test_exploration import _agent, _follow_up, _open
+        from tests._helpers.exploration import _agent, _follow_up, _open
 
         store = MemoryAssetStore()
         app, _ = _open(
@@ -1168,8 +1165,7 @@ class TestOutputSchema:
         from pydantic_ai import Agent
 
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-        from .test_agent_tools import scripted
+        from tests._helpers.agent import scripted
 
         store = AssetStore(tmp_path / "single_load.db")
         editor = _editor(store=store)

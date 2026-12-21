@@ -4,6 +4,7 @@ import json
 import os
 import statistics
 import uuid
+from functools import partial
 from pathlib import Path
 
 import panel as pn
@@ -15,7 +16,28 @@ from panel.io.reload import _local_modules, _modules, _watched_files
 from panel.io.state import state
 from panel.theme import Design
 
+pytest_plugins = [
+    "tests._helpers.code_panel",
+    "tests._helpers.config_choices",
+    "tests._helpers.editors",
+    "tests._helpers.fakes",
+    "tests._helpers.import_restricted_components",
+    "tests._helpers.input_literals",
+    "tests._helpers.layout",
+    "tests._helpers.mcp_oauth",
+    "tests._helpers.projects",
+    "tests._helpers.command_palette",
+    "tests._helpers.store_errors",
+    "tests._helpers.transform_editor_previews",
+    "tests._helpers.view_header",
+]
+
 optional_markers = {
+    "benchmarks": {
+        "help": "Run the performance and memory benchmark scenarios",
+        "marker-descr": "Runs benchmark scenarios",
+        "skip-reason": "Test only runs with the --benchmarks option.",
+    },
     "ui": {
         "help": "Runs UI related tests",
         "marker-descr": "UI test marker",
@@ -62,7 +84,10 @@ FLAKY_UI_TESTS = {
 
 
 def pytest_sessionstart(session):
-    """Stop at once when the component bundles were never compiled, which git doesn't hold."""
+    """A browser cannot render the components without the bundles."""
+    if not session.config.getoption("--ui"):
+        return
+
     from ._components import compiler
 
     if missing := compiler.missing():
@@ -217,7 +242,12 @@ class _DurationRecorder:
         self._recorded: dict[str, dict[str, float]] = {}
 
     def pytest_runtest_logreport(self, report):
-        phases = self._recorded.setdefault(report.nodeid, {})
+        # Older xdist versions append @group after sharding. Match loadgroup's
+        # rule so an @ inside a parameter ID stays part of the duration key.
+        nodeid = report.nodeid
+        if nodeid.rfind("@") > nodeid.rfind("]"):
+            nodeid = nodeid.rsplit("@", 1)[0]
+        phases = self._recorded.setdefault(nodeid, {})
         phases[report.when] = float(report.duration)
 
     def pytest_sessionfinish(self, session, exitstatus):
@@ -266,12 +296,85 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(skip)
 
 
+@pytest.fixture(autouse=True)
+def no_model(monkeypatch):
+    """Only use models configured by the test, not the developer's environment."""
+    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
+    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
+
+
+@pytest.fixture
+def memory_store():
+    from panel_flowdash import MemoryAssetStore
+
+    return MemoryAssetStore()
+
+
+@pytest.fixture
+def make_store(request):
+    """Reopen the same data in another session. Only @all_stores tests use disk."""
+    backend = getattr(request, "param", "memory")
+    if backend == "memory":
+        memory = request.getfixturevalue("memory_store")
+        return lambda: memory
+    tmp_path = request.getfixturevalue("tmp_path")
+    if backend == "sqlite":
+        from panel_flowdash.asset_store import AssetStore
+
+        def open_sqlite():
+            store = AssetStore(tmp_path / "assets.db")
+            request.addfinalizer(store.close)
+            return store
+
+        return open_sqlite
+    if backend == "json":
+        from panel_flowdash.json_store import JSONFolderAssetStore
+
+        return partial(JSONFolderAssetStore, tmp_path / "assets")
+    if backend == "sql":
+        database = request.getfixturevalue("sql_database")
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        return partial(SQLAssetStore, database)
+    raise ValueError(f"Unknown test store: {backend}")
+
+
+@pytest.fixture
+def store(make_store):
+    return make_store()
+
+
+@pytest.fixture
+def sections(monkeypatch):
+    """Isolate the section registry and skip discovery of installed plugins."""
+    from panel_flowdash import project
+
+    monkeypatch.setattr(project, "_SECTIONS", dict(project._SECTIONS))
+    monkeypatch.setattr(project, "_entry_points_loaded", True)
+    return project._SECTIONS
+
+
+@pytest.fixture(name="location")
+def fake_location(monkeypatch):
+    from ._helpers.fakes import FakeLocation
+
+    location = FakeLocation()
+    monkeypatch.setattr(pn.state, "_location", location)
+    return location
+
+
 @pytest.fixture
 def served_stylesheets(monkeypatch):
     """Give ordinary widgets served URLs instead of standalone CSS during construction."""
     from panel_flowdash.ui.compiled import AssetSheet
 
     monkeypatch.setattr(AssetSheet, "url", lambda sheet, doc: f"/assets/{sheet.name}.css")
+
+
+@pytest.fixture
+def allow_local_endpoints(monkeypatch):
+    """Let FlowDash connect to the test servers these tests run on this machine."""
+    monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 ::1 localhost")
 
 
 @pytest.fixture(autouse=True)
@@ -338,25 +441,16 @@ def server_cleanup():
 
 
 @pytest.fixture(autouse=True)
-def fresh_usage_ledgers(monkeypatch):
-    """Give each test its own ledgers, so preferences such as a hidden rail do not carry over."""
+def isolate_ai(monkeypatch):
+    """Keep usage and model lists local to a test and model discovery offline."""
     from panel_flowdash import ai
 
-    monkeypatch.setattr(ai, "_LEDGERS", {})
-
-
-@pytest.fixture(autouse=True)
-def no_model_lists(monkeypatch):
-    """Keep model listing off the network; a test that wants lists replaces ``_fetch_body``."""
-    from panel_flowdash import ai
-
-    async def unreachable(url, headers):
+    async def unreachable(url, headers, **kwargs):
         raise OSError("no network in tests")
 
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+    monkeypatch.setattr(ai, "_MODEL_LISTS", {})
     monkeypatch.setattr(ai, "_fetch_body", unreachable)
-    ai._MODEL_LISTS.clear()
-    yield
-    ai._MODEL_LISTS.clear()
 
 
 @pytest.fixture(autouse=True)

@@ -32,13 +32,14 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.constructor import ConstructorError
 from ruamel.yaml.error import YAMLError
-from ruamel.yaml.nodes import MappingNode, Node, SequenceNode
+from ruamel.yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from panel_flowdash.value_text import error_text
@@ -63,6 +64,7 @@ __all__ = [
     "parse_project",
     "parse_project_data",
     "register_section",
+    "resolve_project",
     "sections",
     "unregister_section",
 ]
@@ -77,6 +79,20 @@ logger = logging.getLogger(__name__)
 KEY = object()
 
 _NOT_A_MAPPING = "A project file is a mapping of sections, e.g. `metrics:`."
+
+
+def resolve_project(
+    project: Project | None, project_dir: str | os.PathLike | None = None
+) -> tuple[Project | None, Path | None]:
+    """Bind a relative project file to its directory for both rereads and storage paths."""
+    if project is None or not project.path:
+        return project, Path(project_dir).resolve() if project_dir is not None else None
+    path = Path(project.path)
+    if path.is_absolute():
+        return project, path.parent.resolve()
+    # Keep the filename, as in _file_key: a broken symlink must not look like a missing file.
+    directory = (Path(project_dir or ".") / path.parent).resolve()
+    return replace(project, path=str(directory / path.name)), directory
 
 
 @dataclass(frozen=True)
@@ -511,14 +527,158 @@ def _mark(node: Node) -> tuple[int, int]:
     return node.start_mark.line + 1, node.start_mark.column + 1
 
 
-def _build(yaml: YAML, node: Node, path: tuple, positions: dict, problems: list, source):
+#: How many values a YAML file's aliases and merge keys may repeat in all, how many
+#: characters of text they may repeat, and how deeply the file may nest, so a few lines of
+#: anchors cannot expand into millions of values or gigabytes of text.
+MAX_ALIASED_VALUES = 100_000
+MAX_ALIASED_CHARS = 4_000_000
+MAX_DEPTH = 100
+#: The most digits an integer may have, Python's limit on converting integers to text.
+MAX_INT_DIGITS = 4300
+#: The smallest integer with more than MAX_INT_DIGITS digits; a hex, octal or binary literal
+#: shorter than MAX_INT_DIGITS can still build one.
+INT_LIMIT = 10**MAX_INT_DIGITS
+
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+
+#: The YAML tags of JSON-shaped values, the only ones a project file or spec may use; any
+#: other (``!!set``, ``!!omap``, ``!!pairs``, ``!!binary``, a local or python tag) is refused.
+#: A date is kept as YAML reads it.
+JSON_TAGS = frozenset(
+    f"tag:yaml.org,2002:{name}"
+    for name in ("map", "seq", "str", "int", "float", "bool", "null", "timestamp")
+)
+
+
+def tag_problem(node: Node) -> str | None:
+    """Return why *node* is not a JSON-shaped YAML value, or None if it is."""
+    if node.tag not in JSON_TAGS:
+        tag = node.tag.replace("tag:yaml.org,2002:", "!!")
+        return f"Values must be text, numbers, booleans, lists or mappings, not {tag}"
+    if node.tag == "tag:yaml.org,2002:int" and len(node.value) > MAX_INT_DIGITS:
+        return f"Integers may have at most {MAX_INT_DIGITS:,} digits"
+    return None
+
+
+def int_digits(value: int) -> int:
+    """Return how many decimal digits *value* has, or one more, without converting it to text."""
+    return value.bit_length() * 30103 // 100_000 + 1
+
+
+class _Budget:
+    """The nodes a project file was read from so far, and how much its aliases repeated."""
+
+    def __init__(self, source: str | None):
+        self.source = source
+        self.seen: set[int] = set()
+        self.repeated = 0
+        self.chars = 0
+
+    def _refuse(self, message: str, node: Node):
+        raise ProjectError([Problem(message, self.source, *_mark(node))])
+
+    def check_depth(self, node: Node, depth: int):
+        if depth > MAX_DEPTH:
+            self._refuse(f"Nested deeper than {MAX_DEPTH} levels.", node)
+
+    def check_tag(self, node: Node):
+        problem = tag_problem(node)
+        if problem:
+            self._refuse(f"{problem}.", node)
+
+    def construct(self, constructor, node: Node):
+        """Build the scalar *node*, refusing an integer Python could not turn into text."""
+        value = constructor.construct_object(node, deep=True)
+        if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= INT_LIMIT:
+            self._refuse(f"Integers may have at most {MAX_INT_DIGITS:,} digits.", node)
+        return value
+
+    def repeat(self, node: Node, values: int = 1, chars: int = 0):
+        """Count *values* and *chars* an alias or merge key repeats at *node*."""
+        self.repeated += values
+        self.chars += chars
+        if self.repeated > MAX_ALIASED_VALUES:
+            self._refuse(f"Aliases repeat more than {MAX_ALIASED_VALUES:,} values.", node)
+        if self.chars > MAX_ALIASED_CHARS:
+            self._refuse(f"Aliases repeat more than {MAX_ALIASED_CHARS:,} characters.", node)
+
+    def visit(self, node: Node, depth: int, shared: bool) -> bool:
+        """Count *node*; return whether it is reached again, through an alias."""
+        self.check_depth(node, depth)
+        self.check_tag(node)
+        shared = shared or id(node) in self.seen
+        self.seen.add(id(node))
+        if shared:
+            text = node.value if isinstance(node, ScalarNode) else ""
+            self.repeat(node, 1, len(text) if isinstance(text, str) else 0)
+        return shared
+
+
+def _flatten(node: MappingNode, budget: _Budget, depth: int = 0):
+    """Merge the mappings *node*'s ``<<`` key names into it, as ruamel's ``flatten_mapping`` does.
+
+    ruamel copies every merged entry with no limit, so a chain of merge keys
+    expands exponentially; here each copied entry counts against *budget*.
+    """
+    budget.check_depth(node, depth)
+    merged: list = []
+    own: list = []
+    found_merge = False
+    for key_node, value_node in node.value:
+        if key_node.tag != _MERGE_TAG:
+            if key_node.tag == "tag:yaml.org,2002:value":
+                key_node.tag = "tag:yaml.org,2002:str"
+            own.append((key_node, value_node))
+            continue
+        if found_merge:
+            raise ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                'found duplicate merge key "<<"',
+                key_node.start_mark,
+            )
+        found_merge = True
+        budget.check_tag(value_node)
+        sources = value_node.value if isinstance(value_node, SequenceNode) else [value_node]
+        for source in reversed(sources):
+            if not isinstance(source, MappingNode):
+                raise ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"expected a mapping or list of mappings for merging, but found {source.id}",
+                    source.start_mark,
+                )
+            budget.check_tag(source)
+            _flatten(source, budget, depth + 1)
+            budget.repeat(node, len(source.value) or 1)
+            merged.extend(source.value)
+    if found_merge:
+        node.value = merged + own
+
+
+def _build(
+    yaml: YAML,
+    node: Node,
+    path: tuple,
+    positions: dict,
+    problems: list,
+    source,
+    budget: _Budget | None = None,
+    shared: bool = False,
+):
+    budget = budget or _Budget(source)
+    shared = budget.visit(node, len(path), shared)
     positions[path] = _mark(node)
     constructor = yaml.constructor
     if isinstance(node, MappingNode):
-        constructor.flatten_mapping(node)
+        _flatten(node, budget)
         result: dict[Any, Any] = {}
         for key_node, value_node in node.value:
-            key = constructor.construct_object(key_node, deep=True)
+            # A mapping or list key is never text, and ruamel would build it without a budget.
+            key = None
+            if isinstance(key_node, ScalarNode):
+                budget.visit(key_node, len(path) + 1, shared)
+                key = budget.construct(constructor, key_node)
             if key is None or not isinstance(key, (str, int, float, bool)):
                 problems.append(_problem("Keys must be text.", source, *_mark(key_node), path))
                 continue
@@ -527,7 +687,9 @@ def _build(yaml: YAML, node: Node, path: tuple, positions: dict, problems: list,
                     _problem(f"{key!r} is given twice.", source, *_mark(key_node), (*path, key))
                 )
                 continue
-            result[key] = _build(yaml, value_node, (*path, key), positions, problems, source)
+            result[key] = _build(
+                yaml, value_node, (*path, key), positions, problems, source, budget, shared
+            )
             # A mapping, list or empty value is reported where its key is, a scalar where its value is.
             if (
                 isinstance(value_node, (MappingNode, SequenceNode))
@@ -538,10 +700,10 @@ def _build(yaml: YAML, node: Node, path: tuple, positions: dict, problems: list,
         return result
     if isinstance(node, SequenceNode):
         return [
-            _build(yaml, item, (*path, i), positions, problems, source)
+            _build(yaml, item, (*path, i), positions, problems, source, budget, shared)
             for i, item in enumerate(node.value)
         ]
-    return constructor.construct_object(node, deep=True)
+    return budget.construct(constructor, node)
 
 
 def parse_project_data(
@@ -567,6 +729,15 @@ def parse_project_data(
         line, column = (mark.line + 1, mark.column + 1) if mark else (None, None)
         message = f"Not valid YAML: {getattr(exc, 'problem', None) or exc}"
         raise ProjectError([Problem(message, source, line, column)]) from None
+    except RecursionError:
+        raise ProjectError([Problem(f"Nested deeper than {MAX_DEPTH} levels.", source)]) from None
+    except ProjectError:
+        raise
+    except (ValueError, AssertionError, KeyError, IndexError) as exc:
+        # A scalar its tag cannot read, e.g. ``!!bool maybe`` or ``!!int ''``.
+        raise ProjectError(
+            [Problem(f"Not valid YAML: {exc or type(exc).__name__}", source)]
+        ) from None
     if not isinstance(data, dict):
         raise ProjectError([Problem(_NOT_A_MAPPING, source, 1, 1)])
     if problems:

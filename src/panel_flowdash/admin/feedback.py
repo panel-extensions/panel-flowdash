@@ -32,6 +32,7 @@ from panel_flowdash.feedback import (
 )
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.text import escape_markdown
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -233,7 +234,7 @@ class FeedbackAdmin(Viewer):
         if total > SHOWN:
             text = f"Showing the latest {SHOWN} of {text}"
         reviewed = sum(item.reviewed for item in self._items)
-        self._count.object = f"{text}; {reviewed:,} reviewed in all."
+        self._count.object = escape_markdown(f"{text}; {reviewed:,} reviewed in all.")
 
     def _find(self, key: str) -> FeedbackItem | None:
         return next((item for item in self._items if item.key == key), None)
@@ -250,7 +251,9 @@ class FeedbackAdmin(Viewer):
             updated = set_reviewed(store, item.asset_id, item.run, item.node, reviewed, user)
         except AssetStoreError as error:
             self._table.reset_edits()
-            self._alert.param.update(object=f"Could not update the chat: {error}", visible=True)
+            self._alert.param.update(
+                object=f"Could not update the chat: {escape_markdown(error)}", visible=True
+            )
             return None
         if updated is None:
             self.refresh()

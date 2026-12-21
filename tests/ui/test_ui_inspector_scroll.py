@@ -9,8 +9,8 @@ from panel_agents import RunState, events as ev
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from tests.test_code_panel import make_editor
-from tests.ui.test_ui_report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
+from tests._helpers.code_panel import make_editor
+from tests._helpers.ui.report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
 from tests.ui.util import in_session, serve_component, stable_boxes
 
 pytest.importorskip("playwright")
@@ -27,7 +27,7 @@ ROWS = pd.DataFrame({"name": [f"Row {i}" for i in range(40)], "value": range(40)
     page=False,
     component=True,
     title="Tall",
-    provides=[{"key": "table", "type": "dataframe"}, {"key": "count", "type": "integer"}],
+    provides=[{"key": "table", "type": "dataframe"}, {"key": "more", "type": "dataframe"}],
 )
 class Tall(Viewer):
     """A component whose settings and data are taller than the inspector."""
@@ -49,9 +49,10 @@ class Tall(Viewer):
     def table(self):
         return ROWS
 
-    @param.output(param.Integer)
-    def count(self):
-        return len(ROWS)
+    # One 15-row preview just fits the Data tab at 700px; two overflow it by far more than a margin.
+    @param.output(param.DataFrame)
+    def more(self):
+        return ROWS
 
     def __panel__(self):
         return "tall"
@@ -105,7 +106,7 @@ def test_a_tab_scrolls_inside_itself_under_the_header_and_tabs(page, width, wide
         _tab(page, name).click()
         expect(_tab(page, name)).to_have_attribute("aria-selected", "true")
         if name == "Data":
-            expect(sidecar.locator(".fd-data-table")).to_be_visible(timeout=TIMEOUT)
+            expect(sidecar.locator(".fd-data-table").last).to_be_visible(timeout=TIMEOUT)
         # The last thing in the tab, below the header's own fields, moves when the tab scrolls.
         block = sidecar.locator(".fd-data-table, input").last
         top = block.bounding_box()["y"]

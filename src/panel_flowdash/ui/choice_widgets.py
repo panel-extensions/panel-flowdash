@@ -11,6 +11,7 @@ from panel_flowdash.component_spec import widget_hint
 from panel_flowdash.spec_settings import declared_settings
 from panel_flowdash.ui.code_field import CodeField, code_language
 from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.number_widgets import (
     FORMAT_WIDGET,
     THRESHOLDS_WIDGET,
@@ -59,7 +60,7 @@ class ChoiceSelect(_ColumnIcons, _KeepValue, pn.ui.Select):
     """A dropdown of a field's choices."""
 
 
-class ChoiceMultiSelect(_ColumnIcons, _KeepValue, pn.ui.MultiChoice):
+class ChoiceMultiSelect(_ColumnIcons, _KeepValue, ChipsMultiChoice):
     """A multi-select of a list field's choices."""
 
 

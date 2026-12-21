@@ -700,7 +700,7 @@ class TestCLI:
 
 
 def test_how_to_examples_run(registry, tmp_path):
-    from tests.test_docs_examples import ROOT, run, snippets
+    from tests._helpers.docs_examples import ROOT, run, snippets
 
     namespace = run("\n".join(snippets(ROOT / "docs" / "how-to" / "project-sections.md")))
     path = _write(tmp_path / PROJECT_FILE, "# kept\nbranding:\n  logo: 42\n")

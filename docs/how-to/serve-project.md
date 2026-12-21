@@ -737,7 +737,7 @@ them in the app:
 
 | Key | Action |
 |---|---|
-| <kbd>R</kbd> | Refresh the dashboard |
+| <kbd>R</kbd> | Refresh the dashboard, in edit mode or when its settings let viewers refresh it |
 | <kbd>E</kbd> | Edit the dashboard, for users who may edit it |
 | <kbd>F</kbd> | Show the dashboard in full screen, or leave it |
 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd> | Collapse or show the navigation rail |
@@ -753,7 +753,7 @@ them in the app:
 ### Full screen
 
 To present a dashboard, or show it on a wall display, open it in full screen
-with the full screen button next to *Refresh*, *Full screen* in
+with the full screen button in the dashboard bar, *Full screen* in
 the command palette, or <kbd>F</kbd>. The tiles and the controls bar
 then fill the screen, reflowed to its size, without the top bar, the
 navigation rail or the dashboard bar. Moving the pointer, a tap or a key press

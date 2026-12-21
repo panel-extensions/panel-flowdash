@@ -11,8 +11,8 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.node_actions import NodeAction, register_node_action, unregister_node_action
-from tests.test_node_actions import Measured
-from tests.ui.test_ui_spec_settings import Chart, Rows
+from tests._helpers.node_cards import Measured
+from tests._helpers.ui.spec_settings import Chart, Rows
 from tests.ui.util import serve_component, stable_box
 
 pytest.importorskip("playwright")
@@ -127,23 +127,20 @@ def test_a_view_shows_a_warning_provenance_in_view_mode(page):
     assert note.bounding_box()["width"] >= 24
 
 
-def test_a_tap_shows_a_warnings_detail(browser):
-    context = browser.new_context(
+def test_a_tap_shows_a_warnings_detail(new_cached_context):
+    context = new_cached_context(
         viewport={"width": 900, "height": 900}, has_touch=True, is_mobile=True
     )
     page = context.new_page()
-    try:
-        serve_component(page, _warning_app)
-        note = page.get_by_role("button", name="Warning: First 100,000 rows").first
-        tooltip = page.get_by_role("tooltip").filter(has_text="Installed capacity")
-        expect(tooltip).to_have_count(0)
-        note.tap()
-        expect(tooltip).to_be_visible()
-        expect(note).to_have_attribute("aria-expanded", "true")
-        note.tap()
-        expect(tooltip).to_be_hidden()
-    finally:
-        context.close()
+    serve_component(page, _warning_app)
+    note = page.get_by_role("button", name="Warning: First 100,000 rows").first
+    tooltip = page.get_by_role("tooltip").filter(has_text="Installed capacity")
+    expect(tooltip).to_have_count(0)
+    note.tap()
+    expect(tooltip).to_be_visible()
+    expect(note).to_have_attribute("aria-expanded", "true")
+    note.tap()
+    expect(tooltip).to_be_hidden()
 
 
 def test_a_titled_tile_keeps_its_title_beside_a_warning(page):

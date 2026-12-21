@@ -35,6 +35,7 @@ from panel_flowdash.ui.reports import (
     REPORTS_SECTION_ID,
     accessible_reports,
 )
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import BAR_CONTAINER_STYLE, BREAKPOINTS, below
 
 if t.TYPE_CHECKING:
@@ -249,7 +250,7 @@ class AppShell:
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
         self.nav_list = pn.ui.Column(
-            pn.ui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
+            text_typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,

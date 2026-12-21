@@ -6,6 +6,7 @@ import panel as pn
 import param
 
 from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.text import text_typography
 
 # A sheet scrolls as a whole; the panels in it take their natural height.
 SHEET_SX = {"borderTopLeftRadius": 12, "borderTopRightRadius": 12, "overflowY": "auto"}
@@ -40,7 +41,7 @@ def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pn.ui.Drawer,
         icon="close", description="Close", margin=0, align="center", sx=TOUCH_TARGET_SX
     )
     header = pn.ui.Row(
-        pn.ui.Typography(title, variant="subtitle1", margin=0, sx={"fontWeight": 500}),
+        text_typography(title, variant="subtitle1", margin=0, sx={"fontWeight": 500}),
         close,
         SheetLabel(label=title, width=0, height=0, margin=0),
         sizing_mode="stretch_width",

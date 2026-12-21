@@ -14,36 +14,7 @@ from panel_flowdash.node_actions import (
     unregister_node_action,
 )
 from panel_flowdash.turns import agent_edits
-
-
-class Measured(Viewer):
-    """Reports where its number comes from."""
-
-    label = param.String(default="Metric: capacity")
-
-    kind = param.String(default="metric")
-
-    icon = param.String(default=None, allow_None=True)
-
-    level = param.String(default=None, allow_None=True)
-
-    @param.output(param.Number)
-    def value(self):
-        return 1.0
-
-    def __flowdash_provenance__(self):
-        if not self.label:
-            return None
-        return {
-            "label": self.label,
-            "detail": "Installed capacity",
-            "kind": self.kind,
-            "icon": self.icon,
-            "level": self.level,
-        }
-
-    def __panel__(self):
-        return "measured"
+from tests._helpers.node_cards import Measured
 
 
 class Aggregated(Viewer):

@@ -50,10 +50,13 @@ from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, load_pro
 from panel_flowdash.project_archive import apply_import, export_project, plan_import, strip_secrets
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
+from tests._helpers.fakes import http_request as _http_request
 
 
 @pytest.fixture(autouse=True)
-def _clean_graph_cache():
+def _clean_graph_cache(monkeypatch):
+    # The project file may only name these because the operator allows them.
+    monkeypatch.setenv("FLOWDASH_ENTRA_ENV_VARS", "ENTRA_SECRET ENTRA_YAML_SECRET ENTRA_PROD")
     clear_entra_graph_cache()
     auth_module._clear_auth_warnings()
     yield
@@ -81,23 +84,6 @@ def _page_entry(app_id: str, *, allow_groups=()):
         page_path=f"/{app_id}",
         module_name=app_id.replace("/", "."),
         metadata=PanelAppMetadata(page=True, component=False, allow_groups=list(allow_groups)),
-    )
-
-
-def _http_request(peer: str | None, headers=None, family=socket.AF_INET):
-    context = SimpleNamespace(
-        address=(peer, 50000) if peer else "/tmp/flowdash.sock",
-        address_family=family if peer else getattr(socket, "AF_UNIX", -1),
-    )
-    return SimpleNamespace(
-        arguments={},
-        cookies={},
-        headers=dict(headers or {}),
-        connection=SimpleNamespace(context=context),
-        protocol="http",
-        host="127.0.0.1:5006",
-        path="/",
-        uri="/",
     )
 
 
@@ -827,7 +813,9 @@ class TestEntraGroupOverage:
                 return
 
         server = http.server.HTTPServer(("127.0.0.1", 0), _RedirectHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         thread.start()
         try:
             with pytest.raises(urllib.error.HTTPError) as exc_info:
@@ -1924,6 +1912,29 @@ class TestPermissionsYamlAndSecrets:
         monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
         monkeypatch.setattr(project_module, "_entry_points_loaded", True)
         return project_module._SECTIONS
+
+    def test_the_project_file_may_name_only_entra_variables(self, sections, monkeypatch):
+        monkeypatch.delenv("FLOWDASH_ENTRA_ENV_VARS")
+        graph = "  entra_graph:\n    tenant_id: contoso.onmicrosoft.com\n    client_id: app\n"
+        with pytest.raises(ProjectError, match="FLOWDASH_ENTRA_ENV_VARS"):
+            parse_project(f"permissions:\n{graph}    client_secret: ${{FLOWDASH_SECRET_KEY}}\n")
+        for allowed in (
+            "FLOWDASH_ENTRA_SECRET",
+            "ENTRA_GRAPH_CLIENT_SECRET",
+            "ENTRA_CLIENT_SECRET",
+        ):
+            parse_project(f"permissions:\n{graph}    client_secret: ${{{allowed}}}\n")
+        # Settings that skipped the check (an older file) leave group lookups off.
+        permissions = {
+            "entra_graph": {
+                "tenant_id": "contoso.onmicrosoft.com",
+                "client_id": "app",
+                "client_secret": "${PANEL_COOKIE_SECRET}",
+            }
+        }
+        assert effective_auth_config(None, permissions, ()).entra_graph is None
+        monkeypatch.setenv("FLOWDASH_ENTRA_ENV_VARS", "PANEL_COOKIE_SECRET")
+        assert effective_auth_config(None, permissions, ()).entra_graph is not None
 
     def test_permissions_yaml_loads_and_layers_under_code(self, sections):
         text = """

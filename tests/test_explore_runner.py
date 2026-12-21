@@ -9,7 +9,6 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import (
     EDITING,
     EXPLORE_INSTRUCTIONS,
@@ -18,23 +17,12 @@ from panel_flowdash.agent.assistant import (
 )
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from tests._helpers.agent import _app
+from tests._helpers.exploration import _exploring, _open as _seeded
+from tests._helpers.explore_runner import _adding, _gated, _open
 
 HISTORY_RUN = "dashboard-earlier"
 HISTORY_CELL = f"{HISTORY_RUN}:nodes"
-
-from .test_agent_tools import _app, scripted
-from .test_exploration import _exploring, _open as _seeded
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 def answering(text):
@@ -42,21 +30,6 @@ def answering(text):
         yield text
 
     return FunctionModel(stream_function=stream, model_name="answering")
-
-
-def _adding(name):
-    return Agent(
-        scripted(("add_node", {"component": "T/number", "name": name})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-
-
-def _open(store, monkeypatch, **params):
-    model = store.create_asset("alice", "Live")
-    app = _app(store, monkeypatch, **params)
-    app._load_dashboard_sync(model.asset_id)
-    return app, model
 
 
 def _tools(agent):
@@ -290,52 +263,8 @@ async def test_the_explore_agent_is_told_which_dashboard_is_open(store, monkeypa
     session = app._agent_session
     session.explore_runner.agent = create_explore_agent(FunctionModel(stream_function=stream))
     await session.explore_runner.run("What is this?")
-    assert "The open dashboard is 'Live'." in seen[0]
+    assert "A dashboard is open." in seen[0]
     assert "T/number" in seen[0]
-
-
-def _gated(steps, end=None):
-    """A model adding a node per step, each waiting for its gate, then answering once *end* is set.
-
-    A step named "FAIL" makes the model fail instead.
-    """
-    from pydantic_ai.models.function import DeltaToolCall
-
-    from .test_agent_tools import _results
-
-    async def stream(messages, info):
-        results = _results(messages)
-        if len(results) >= len(steps):
-            if end is not None:
-                await end.wait()
-            yield f"Done: {results[-1].content}"
-            return
-        name, gate = steps[len(results)]
-        if gate is not None:
-            await gate.wait()
-        if name == "FAIL":
-            raise RuntimeError("The model failed")
-        args = f'{{"component": "T/number", "name": "{name}"}}'
-        yield {0: DeltaToolCall(name="add_node", json_args=args, tool_call_id=f"{name}-call")}
-
-    return Agent(
-        FunctionModel(stream_function=stream),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-
-
-async def _until(condition, task, timeout=10):
-    import asyncio
-
-    for _ in range(int(timeout / 0.01)):
-        if condition():
-            return
-        if task.done():
-            task.result()
-            raise AssertionError("The run ended before the condition held.")
-        await asyncio.sleep(0.01)
-    raise AssertionError("Timed out")
 
 
 async def test_a_request_never_waits_for_itself(store, monkeypatch):

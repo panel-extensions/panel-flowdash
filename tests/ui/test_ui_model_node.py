@@ -12,7 +12,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import FlowDash, model_node
 from panel_flowdash.ai import ModelEntry
 from panel_flowdash.model_node import CONTEXT_KEY, ModelResult, ModelService
-from tests.test_model_node import MODEL, Calls, Genes
+from tests._helpers.model_node import MODEL, Calls, Genes
 
 from .util import serve_component
 

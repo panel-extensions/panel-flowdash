@@ -18,6 +18,7 @@ from panel.io.model import JSCode
 
 from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Predicate, Queryable
 from panel_flowdash.spec_settings import SpecSetting
+from panel_flowdash.ui.number_widgets import CSS_COLOR
 from panel_flowdash.views._geo import geometry_to_wkt, is_geodataframe
 from panel_flowdash.views.base import PREVIEW_ROWS, SpecView, register_view, spec_param
 
@@ -50,6 +51,7 @@ FORMATTER_PARAMS: dict[str, tuple[str, ...]] = {
 }
 
 FORMATTERS = tuple(FORMATTER_PARAMS)
+_COLOR_PARAMS = frozenset({"color", "legendColor"})
 
 # Tabulator's formatters of numbers draw a missing value, which reaches the browser as NaN, as
 # "NaN", an empty bar or no stars; each is wrapped to leave the cell empty instead. The wrapper
@@ -66,9 +68,14 @@ _EMPTY_WHEN_MISSING = {
 }
 NUMBER_HINT = 'for thousands separators and decimals use {"type": "number", "decimals": 1}'
 DIRECTIONS = ("asc", "desc")
+#: The most rows a table page may show.
+MAX_PAGE_SIZE = 10_000
 
 OPTIONS = {
-    "page_size": "rows per page; without it the table scrolls, and Panel pages more than 200 rows itself",
+    "page_size": (
+        f"rows per page, at most {MAX_PAGE_SIZE:,}; without it the table scrolls, and Panel "
+        "pages more than 200 rows itself"
+    ),
     "show_index": "whether to show the index column (default false)",
     "layout": f"how columns are sized: {', '.join(TABULATOR_LAYOUTS)}",
     "header_filters": "whether each column header has a filter",
@@ -142,6 +149,13 @@ def _check_formatter(column: str, formatter: t.Any) -> None:
                     f"The formatter of {column!r} has {key}={value!r}; params are numbers, "
                     "true/false or text without HTML."
                 )
+            if key in _COLOR_PARAMS and not (
+                isinstance(value, str) and CSS_COLOR.fullmatch(value.strip())
+            ):
+                raise ValueError(
+                    f"{key} of {column!r} is {value!r}; it must be a CSS color such as "
+                    '"steelblue", "#4682b4" or "rgb(70, 130, 180)".'
+                )
             if key == "decimals" and (not _is_int(value) or not 0 <= value <= 10):
                 raise ValueError(
                     f"decimals of {column!r} is {value!r}; it must be a whole number from 0 to 10."
@@ -161,9 +175,10 @@ def check_table(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, 
             f"Unknown table option(s) {', '.join(map(repr, unknown))}. The options are {listed}."
         )
     page_size = spec.get("page_size")
-    if page_size is not None and (not _is_int(page_size) or page_size < 1):
+    if page_size is not None and (not _is_int(page_size) or not 1 <= page_size <= MAX_PAGE_SIZE):
         raise ValueError(
-            f"page_size is {page_size!r}; it must be a whole number of rows, at least 1."
+            f"page_size is {page_size!r}; it must be a whole number of rows, from 1 to "
+            f"{MAX_PAGE_SIZE:,}."
         )
     for key in ("show_index", "header_filters"):
         if key in spec and not isinstance(spec[key], bool):
@@ -279,8 +294,8 @@ TABLE_SETTINGS: list[SpecSetting] = [
         widget="integer",
         group="Table",
         doc=(
-            "Show the rows in pages of this many. Left empty, the table scrolls "
-            "in its tile, and Panel pages more than 200 rows by itself."
+            f"Show the rows in pages of this many, at most {MAX_PAGE_SIZE:,}. Left empty, the "
+            "table scrolls in its tile, and Panel pages more than 200 rows by itself."
         ),
     ),
     SpecSetting(
@@ -411,6 +426,11 @@ def _page(q, page, size, order, filters):
     return NarwhalsQueryable(relation).to_frame(), count, page
 
 
+def _page_size(size: t.Any, row_limit: int) -> int:
+    size = size if _is_int(size) and size >= 1 else 25
+    return min(size, MAX_PAGE_SIZE, row_limit)
+
+
 class _PagedTable(pn.ui.Tabulator):
     """Tabulator with a server-side count and an already paged value."""
 
@@ -464,7 +484,7 @@ class Table(SpecView):
             or not filtered_q.frame.implementation.is_duckdb()
         ):
             return super()._resolve_view(checked_spec, filtered_q, schema)
-        size = min(checked_spec.get("page_size") or 25, self.row_limit)
+        size = _page_size(checked_spec.get("page_size"), self.row_limit)
         order = self._sort_order(checked_spec)
         cols = self._needed_columns(checked_spec, schema)
         source = filtered_q.select(cols) if cols else filtered_q
@@ -502,7 +522,8 @@ class Table(SpecView):
         cols = self._needed_columns(self._last_spec, q.schema())
         source = q.select(cols) if cols else q
         page = table.page if events and events[0].name == "page" else 1
-        size = min(table.page_size or 25, self.row_limit)
+        # The browser may set the table's page size, so it is bounded here too.
+        size = _page_size(table.page_size, self.row_limit)
         order = [(s["field"], s["dir"] == "desc") for s in table.sorters]
         filters = table.filters
 

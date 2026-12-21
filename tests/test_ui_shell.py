@@ -27,8 +27,9 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, breakpoint_for_width
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
-from tests.test_editor import COMPONENTS, SELECTOR
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.components import COMPONENTS, SELECTOR
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
 
 
 @pytest.fixture
@@ -81,13 +82,21 @@ class TestDashboardBarSections:
         assert bar._actions.objects == [
             bar.ask_button,
             bar.edit_button,
+            bar.fullscreen_button,
+            bar.overflow,
+            bar.download_button,
+        ]
+        assert bar.lead.objects == [bar.title]
+        editor.settings.refresh_enabled = True
+        assert bar._actions.objects == [
+            bar.ask_button,
+            bar.edit_button,
             bar.refresh_button,
             bar.refresh_period,
             bar.fullscreen_button,
             bar.overflow,
             bar.download_button,
         ]
-        assert bar.lead.objects == [bar.title]
 
     async def test_header_placement_leaves_the_title_to_the_host(self, editor):
         editor.editable = False
@@ -101,6 +110,7 @@ class TestDashboardBarSections:
         assert not bar.actions.visible
 
     async def test_view_section_of_a_read_only_dashboard(self, editor):
+        editor.settings.refresh_enabled = True
         editor.param.update(editable=False, read_only=True)
         bar = editor._dashboard_bar
         assert bar._actions.objects == [
@@ -108,7 +118,6 @@ class TestDashboardBarSections:
             bar.refresh_button,
             bar.refresh_period,
             bar.fullscreen_button,
-            bar.download_button,
         ]
 
     async def test_a_phone_finds_the_view_actions_in_the_overflow_menu(self, editor):
@@ -119,13 +128,15 @@ class TestDashboardBarSections:
         assert actions == [
             "mode:explore",
             "mode:edit",
-            "refresh",
             "fullscreen",
             None,
             "download",
             "download_yaml",
             "settings",
         ]
+        editor.settings.refresh_enabled = True
+        actions = [item["action"] if item else None for item in bar.overflow.items]
+        assert actions[:4] == ["mode:explore", "mode:edit", "refresh", "fullscreen"]
         bar.breakpoint = "lg"
         assert [item["action"] for item in bar.overflow.items] == [
             "download",
@@ -157,7 +168,7 @@ class TestDashboardBarSections:
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
         actions = [item["action"] if item else None for item in bar.overflow.items]
-        assert actions[2:5] == ["refresh", "comments", "fullscreen"]
+        assert actions[2:4] == ["comments", "fullscreen"]
 
     async def test_no_output_switch_entry_at_any_width(self, editor):
         bar = editor._dashboard_bar
@@ -217,7 +228,6 @@ class TestDashboardBarSections:
         assert bar.overflow in bar._actions.objects
         assert [item["action"] for item in bar.overflow.items] == [
             "mode:explore",
-            "refresh",
             "fullscreen",
         ]
 
@@ -253,12 +263,11 @@ class TestDashboardBarSections:
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
         editor.assistant = True
-        bar._on_overflow({"action": "tab:explore"})
-        assert editor.surface == "explore"
+        editor.surface = "explore"
         bar._on_overflow({"action": "assistant:open"})
         assert editor.ask and editor.surface == "workspace"
         # The drawer closes on the Explore view, so the menu offers to open it there.
-        bar._on_overflow({"action": "tab:explore"})
+        editor.surface = "explore"
         assert editor.ask and "Ask" in _labels(editor)
         assert "Close Ask" not in _labels(editor)
 
@@ -358,9 +367,15 @@ class TestPhoneShareAndAbout:
 
 class TestOverflow:
     async def test_edit_items(self, editor):
-        assert _labels(editor) == ["Download as file", "Download as YAML", "Import a file"]
+        assert _labels(editor) == [
+            "Refresh now",
+            "Download as file",
+            "Download as YAML",
+            "Import a file",
+        ]
         editor.add_component(SELECTOR)
         assert _labels(editor) == [
+            "Refresh now",
             "Download as file",
             "Download as YAML",
             "Import a file",
@@ -400,7 +415,7 @@ class TestSaveState:
         assert not store_editor._dashboard_bar.discard_button.disabled
 
     async def test_saved_time(self, store_editor):
-        assert re.fullmatch(r"Saved \d\d:\d\d", store_editor._dashboard_bar.save_state.object)
+        assert re.fullmatch(r"Saved \d\d\\:\d\d", store_editor._dashboard_bar.save_state.object)
         assert store_editor._save_button.disabled
         assert store_editor._dashboard_bar.discard_button.disabled
 

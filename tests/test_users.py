@@ -765,6 +765,18 @@ def test_a_local_directory_without_sqlalchemy_is_unavailable(tmp_path, monkeypat
     assert gate.check(_info("eve@example.com"), "eve").reason == "unavailable"
 
 
+def test_a_relative_sqlite_url_without_sqlalchemy_is_unavailable(tmp_path, monkeypatch):
+    import sys
+
+    from panel_flowdash.project import Project
+
+    (tmp_path / "flowdash.yaml").write_text("database:\n  url: sqlite:///assets.db\n")
+    for name in ("sqlalchemy", "sqlalchemy.engine"):
+        monkeypatch.setitem(sys.modules, name, None)
+    with pytest.raises(users.DirectoryUnavailable):
+        users.directory_for(Project(str(tmp_path / "flowdash.yaml")), create=False)
+
+
 def test_revoking_withdraws_older_invites_but_a_later_invite_works(oauth, directory):
     gate = _gate(directory)
     assert gate.authorize(_info("ann@example.com"), "/") is True
@@ -1082,6 +1094,20 @@ def test_a_local_logo_is_embedded_in_the_sign_in_pages(tmp_path):
     brand = _brand(Branding(title="App", logo=str(logo)))
     assert "data:image/svg+xml;base64," in brand
     assert str(tmp_path) not in brand
+
+
+def test_the_sign_in_pages_embed_only_images(tmp_path):
+    from panel_flowdash.ui.access_page import Branding, _brand
+
+    secret = tmp_path / ".env"
+    secret.write_text("FLOWDASH_SECRET_KEY=hunter2")
+    disguised = tmp_path / "logo.png"
+    disguised.write_text("FLOWDASH_SECRET_KEY=hunter2")
+    for logo in (str(secret), str(disguised), "file:///etc/passwd", "javascript:alert(1)"):
+        assert "<img" not in _brand(Branding(title="App", logo=logo))
+    assert 'src="https://example.com/logo.png"' in _brand(
+        Branding(title="App", logo="https://example.com/logo.png")
+    )
 
 
 def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):

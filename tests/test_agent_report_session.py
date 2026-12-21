@@ -7,69 +7,20 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from panel_agents import ModelChoice
-from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import Permission
-from panel_flowdash.config_check import CheckWarning
 from panel_flowdash.report import turn_outputs
-
-from .test_agent_tools import WITH_FETCH, _app, _resolve, scripted
-
-
-@register(page=False, component=True, sidebar=True, title="Sidebar control")
-def _sidebar_control(config):
-    return "control"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Warn sink",
-    requires=[{"key": "table", "type": "str", "required": False}],
-    check_config=lambda _cfg, _in: [CheckWarning("missing title")],
+from tests._helpers.agent import _resolve, scripted
+from tests._helpers.agent_report_session import (
+    REPORT_COMPONENTS,
+    _open,
+    _seeing,
 )
-def _warn_sink(config):
-    return "warn"
-
-
-REPORT_COMPONENTS = {
-    **WITH_FETCH,
-    "P/control": _sidebar_control,
-    "P/warn_sink": _warn_sink,
-}
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-
-
-def _seeing(seen):
-    """A model that notes the tools and instructions of its request, and answers."""
-
-    def model(messages, info):
-        seen["tools"] = {tool.name for tool in info.function_tools}
-        seen["instructions"] = info.instructions or ""
-        return ModelResponse(parts=[TextPart("ok")])
-
-    async def stream(messages, info):
-        model(messages, info)
-        yield "ok"
-
-    return FunctionModel(model, stream_function=stream)
-
-
-def _open(monkeypatch, kind, **agents):
-    store = MemoryAssetStore()
-    model = store.create_asset("alice", "Notes", kind=kind)
-    app = _app(store, monkeypatch, components=REPORT_COMPONENTS, **agents)
-    app._load_dashboard_sync(model.asset_id)
-    return store, app, app._agent_session
 
 
 async def test_switching_assets_restores_each_drawer_and_its_model_history(monkeypatch):
@@ -247,7 +198,8 @@ async def test_unavailable_handovers_are_hidden_and_refused(monkeypatch, restric
     else:
         app._asset_kinds = {DASHBOARD_KIND}
     await session.runner.run("Make a report")
-    assert "create_asset" not in seen["tools"]
+    # A viewer's request is refused before it reaches the model.
+    assert "create_asset" not in seen.get("tools", ())
     with pytest.raises(PermissionError):
         session.ops.create_asset(REPORT_KIND, True, "Weekly")
     assert not store.list_assets("alice", kind=REPORT_KIND)
@@ -316,7 +268,7 @@ async def test_the_agent_is_told_it_edits_a_report_and_has_no_tile_tools(monkeyp
     _, _, session = _open(monkeypatch, kind, agent=create_agent(_seeing(seen)))
     await session.runner.run("Hi")
     report = kind == REPORT_KIND
-    assert ("The open asset is the report 'Notes'" in seen["instructions"]) is report
+    assert ("The open asset is a report" in seen["instructions"]) is report
     assert ("place_tile" in seen["tools"]) is not report
     assert ("arrange_tiles" in seen["tools"]) is not report
     assert "add_node" in seen["tools"]
@@ -333,8 +285,8 @@ async def test_an_explore_agent_is_not_told_about_the_report(monkeypatch):
         explore_agent=create_explore_agent(_seeing(seen)),
     )
     await session.explore_runner.run("How many rows?")
-    assert "The open report is 'Notes'" in seen["instructions"]
-    assert "The open asset is the report" not in seen["instructions"]
+    assert "A report is open." in seen["instructions"]
+    assert "The open asset is a report" not in seen["instructions"]
 
 
 async def test_answering_a_pending_question_in_a_report_does_not_duplicate_blocks(monkeypatch):
@@ -451,7 +403,7 @@ async def test_set_report_only_agent_names_set_report_not_edit_report():
         await agent.run("Hi", deps=FlowDashDeps(DashboardOps(editor)))
     finally:
         editor.dispose()
-    assert "The open asset is the report 'Notes'" in seen["instructions"]
+    assert "The open asset is a report" in seen["instructions"]
     assert "write\nabout it with set_report." in seen["instructions"]
     assert "add_node" not in seen["instructions"]
 

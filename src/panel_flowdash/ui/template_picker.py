@@ -23,6 +23,7 @@ from panel_flowdash.templates import (
 from panel_flowdash.ui.column_types import column_label
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.launcher import control_ids, thumbnail_html
+from panel_flowdash.ui.text import escape_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +236,7 @@ class TemplatePicker(Viewer):
             widgets.append(widget)
         self._form.objects = widgets
         self._intro.object = (
-            f"Choose what {template.name} shows. Tiles whose choices you leave empty "
+            f"Choose what {escape_markdown(template.name)} shows. Tiles whose choices you leave empty "
             "say what they need, so you can fill them in later."
         )
         self.step = "bind"

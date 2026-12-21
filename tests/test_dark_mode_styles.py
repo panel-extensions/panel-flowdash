@@ -4,7 +4,7 @@ from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.code_panel import CodePanel
 from panel_flowdash.ui.compiled import DIST_PATH
 from panel_flowdash.ui.split_view import GUTTER_CSS, SplitView
-from tests.test_code_panel import make_editor
+from tests._helpers.code_panel import make_editor
 
 
 def test_canvas_overrides_react_flow_dark_edge_and_attribution():

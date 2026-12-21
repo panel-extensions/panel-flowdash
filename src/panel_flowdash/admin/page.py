@@ -19,16 +19,16 @@ from panel_flowdash.admin import (
 from panel_flowdash.admin.assets import ASSETS, OLD_SECTION_NAMES
 from panel_flowdash.admin.audit import AUDIT
 from panel_flowdash.admin.feedback import FEEDBACK
-from panel_flowdash.admin.form import SettingsForm, using_app
+from panel_flowdash.admin.form import NOT_ADMIN, SettingsForm, using_app
 from panel_flowdash.admin.schedules import SCHEDULES
 from panel_flowdash.admin.sections import BUILTIN_SECTIONS
 from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
-from panel_flowdash.project import Project, ProjectSection, sections
+from panel_flowdash.project import Problem, Project, ProjectSection, sections
 from panel_flowdash.sidebar import SECTION_NAV_CLASS
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
-from panel_flowdash.ui.text import alert_pane, escape_markdown
+from panel_flowdash.ui.text import alert_pane, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
 
@@ -275,7 +275,7 @@ class AdminPage(Viewer):
         groups = self._groups()
         items: list = [
             pn.ui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
-            pn.ui.Typography(
+            text_typography(
                 self._signed_in(),
                 variant="caption",
                 margin=(2, 24, 16, 24),
@@ -284,7 +284,7 @@ class AdminPage(Viewer):
         ]
         for group, members in groups.items():
             items.append(
-                pn.ui.Typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
+                text_typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
             )
             menu = pn.ui.MenuList(
                 items=[
@@ -304,7 +304,7 @@ class AdminPage(Viewer):
         path = str(Path(self.project.path).resolve()) if self.project.path else None
         where = f"Saved in {path}. " if path else "Not saved to a file. "
         items.append(
-            pn.ui.Typography(
+            text_typography(
                 f"Settings saved here apply to everyone. {where}"
                 "Values set in code are shown locked.",
                 variant="caption",
@@ -409,8 +409,8 @@ class AdminPage(Viewer):
         view = self._section_view(name)
         with pn.io.hold():
             self.section = name
-            self._title.object = section.label
-            self._description.object = section.description
+            self._title.object = escape_markdown(section.label)
+            self._description.object = escape_markdown(section.description)
             self._description.visible = bool(section.description)
             self._body[:] = [view]
             self._section_actions[:] = list(getattr(view, "header_actions", None) or [])
@@ -481,6 +481,10 @@ class AdminPage(Viewer):
         view = self._views.get(name) if name else None
         if not isinstance(view, SettingsForm):
             return True
+        if not self._authorized():
+            view.show_problems([Problem(NOT_ADMIN)])
+            self._sync_actions()
+            return False
         if not view.save():
             self._sync_actions()
             return False

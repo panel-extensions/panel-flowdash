@@ -19,12 +19,12 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import responses, scripted
+from tests._helpers.ui.escaping import _FOUND
+from tests._helpers.ui.shell import COMPONENTS, _serve_app, _store_with
 
-from ..test_agent_tools import responses, scripted
 from ..untrusted_payloads import ALL, PAYLOADS
-from .test_ui_shell import COMPONENTS, _serve_app, _store_with
-from .test_ui_text_math_escaping import _FOUND
-from .util import ask_button, ask_from_palette, open_assistant, serve_component
+from .util import ask_button, ask_from_palette, choose_dataflow, open_assistant, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -204,7 +204,7 @@ def test_a_build_on_the_canvas_ends_fitted_at_no_more_than_100_percent(page):
     )
     apps = []
     _serve_app(page, store, f"/asset/{model.asset_id}?edit=true", apps, agent=agent)
-    page.get_by_role("button", name="Dataflow").first.click()
+    choose_dataflow(page)
     expect(page.locator(".react-flow").filter(visible=True).first).to_be_visible()
     open_assistant(page)
     chat = page.get_by_placeholder(re.compile("^Ask the agent"))

@@ -673,7 +673,7 @@ class DataflowGraph:
                 if values:
                     # Syncing keeps the inputs bound to their edges, as when
                     # param resolves the references itself.
-                    with param.parameterized._syncing(state, values):
+                    with param.parameterized._syncing(state, list(values)):
                         state.param.update(values)
 
     def _skip(self, node_id: str, port: str, skipped: Skipped):
@@ -695,7 +695,7 @@ class DataflowGraph:
             held = self._held.pop(node_id, {})
             state = self._nodes.get(node_id)
             if held and state is not None:
-                with param.parameterized._syncing(state, held):
+                with param.parameterized._syncing(state, list(held)):
                     state.param.update(held)
         holder.skipped = remaining
 
@@ -718,7 +718,7 @@ class DataflowGraph:
             return {}
         values = {**self._held.pop(node_id, {}), **values}
         state = self._nodes[node_id]
-        with param.parameterized._syncing(state, values):
+        with param.parameterized._syncing(state, list(values)):
             state.param.update(values)
         holder.skipped = {}
         return {}
@@ -956,13 +956,15 @@ class DataflowGraph:
 
         The output is converted to the type the input requires. A leading
         ``as`` step names the type instead, for an input that does not say;
-        other steps work on tables, so an edge with steps carries a table.
+        other steps work on tables, so an edge with steps carries a table,
+        a Queryable where the source converts to one so the steps push down
+        into it rather than fetching every row.
         """
         source_type, target_type = self._port_types(key)
         if steps and isinstance(steps[0], As):
             target_type, steps = steps[0].type, steps[1:]
         elif steps:
-            target_type = "DataFrame"
+            target_type = "Queryable"
         chain = conversion(source_type, target_type)
         return chain or [], steps
 
@@ -1080,7 +1082,7 @@ class DataflowGraph:
         held.pop(target_port, None)
         if held:
             state = self._nodes[target_id]
-            with param.parameterized._syncing(state, held):
+            with param.parameterized._syncing(state, list(held)):
                 state.param.update(held)
         holder.skipped = {}
         return False

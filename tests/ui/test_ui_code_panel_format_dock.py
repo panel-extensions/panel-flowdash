@@ -4,8 +4,9 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash
-from tests.test_code_panel import make_editor, make_format_editor
-from tests.test_spec_settings import COMPONENTS as SPEC_COMPONENTS
+from tests._helpers.code_panel import make_editor, make_format_editor
+from tests._helpers.spec_settings import COMPONENTS as SPEC_COMPONENTS
+from tests._helpers.ui.code_panel import _ace_text
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
@@ -24,23 +25,6 @@ def _open_node(page, node, text):
     panel = page.locator(".fd-code-panel")
     expect(panel).to_be_visible(timeout=TIMEOUT)
     return panel
-
-
-def _ace_text(page, selector):
-    return page.evaluate(
-        """(selector) => {
-          function find(root) {
-            for (const el of root.querySelectorAll('*')) {
-              if (el.classList.contains('ace_editor') && el.env && root.host
-                  && root.host.classList.contains(selector)) return el.env.editor.getValue()
-              if (el.shadowRoot) { const hit = find(el.shadowRoot); if (hit != null) return hit }
-            }
-            return null
-          }
-          return find(document)
-        }""",
-        selector,
-    )
 
 
 def _ace_focused(page, selector):

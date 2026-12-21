@@ -4,7 +4,6 @@ import importlib.util
 import os
 import re
 import sys
-from pathlib import Path
 
 import panel as pn
 import pytest
@@ -15,8 +14,10 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.registry import build_registry
+from tests._helpers.ui.wind_energy import EXAMPLE, EXAMPLE_LOAD_TIMEOUT
 
 from .util import (
+    choose_dataflow,
     goto_served,
     serve_module_app,
     stable_box,
@@ -27,13 +28,9 @@ from .util import (
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-EXAMPLE = Path(__file__).parents[2] / "examples" / "wind_energy"
+
 SECTIONS = {"Sources", "Controls", "Transforms", "Views", "Explore"}
 
-# The example's dashboards draw maps and charts of 72,000 turbines. The server
-# has them ready in a second or two, but the browser takes over 20 s to render
-# them on a busy Windows runner.
-EXAMPLE_LOAD_TIMEOUT = 45000
 
 pytestmark = [
     pytest.mark.ui,
@@ -192,7 +189,7 @@ def test_view_actions_lead_with_ask_and_edit_without_output_switch(page, serve_e
     expect(page.locator(".fd-output-switch")).to_have_count(0)
 
     boxes = stable_boxes(
-        [_bar_button(page, label) for label in ["Ask", "Edit", "Refresh", "Off", "more_vert"]],
+        [_bar_button(page, label) for label in ["Ask", "Edit", "more_vert"]],
         page,
     )
     lefts = [box["x"] for box in boxes]
@@ -222,10 +219,7 @@ _SCROLL_REGION = """
 def test_palette_hint_never_covers_an_entry(page, serve_example, height):
     page.set_viewport_size({"width": 1440, "height": height})
     serve_example("wind-data-quality", edit=True)
-    expect(page.get_by_role("button", name="Layout", exact=True)).to_have_attribute(
-        "aria-pressed", "true", timeout=EXAMPLE_LOAD_TIMEOUT
-    )
-    page.get_by_role("button", name="Dataflow", exact=True).click()
+    choose_dataflow(page, timeout=EXAMPLE_LOAD_TIMEOUT)
     search = page.get_by_placeholder("Search components")
     expect(search).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
 

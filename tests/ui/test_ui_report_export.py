@@ -5,7 +5,8 @@ import pytest
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from .test_ui_report import _editor, _report
+from tests._helpers.ui.report import _editor, _report
+
 from .util import serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

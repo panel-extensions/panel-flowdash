@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import re
 import threading
 from types import SimpleNamespace
 
@@ -48,20 +49,14 @@ from panel_flowdash.ui.home import (
 from panel_flowdash.ui.launcher import Launcher
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from panel_flowdash.ui.source_chip import SourceChip, source_label
-from tests.test_agent_tools import _app
-from tests.test_navigation import FakeLocation
+from tests._helpers.agent import _app
+from tests._helpers.fakes import FakeLocation
 
 CHIPS = [
     DataChip("duckdb:turbines", "turbines", "Wind"),
     {"id": "duckdb:sites", "label": "sites", "group": "Wind"},
     {"id": "csv:prices", "label": "prices"},
 ]
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -80,11 +75,6 @@ def location():
         yield pn.state._location
     finally:
         pn.state._location = previous
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 def _model(prompts: list | None = None) -> FunctionModel:
@@ -944,7 +934,7 @@ class TestAsking:
             await asyncio.sleep(0.02)
         questions = [m.content for m in runner.state.items if getattr(m, "role", None) == "user"]
         assert questions == ["How many turbines are there?"]
-        assert "The open chat is 'How many turbines are there?'" in prompts[0]
+        assert re.search(r"<data-(\w+)>\nHow many turbines are there\?\n</data-\1>", prompts[0])
         assert "'turbines' (id 'duckdb:turbines', in 'Wind')" in prompts[0]
         assert app._home_question is None
 
@@ -984,7 +974,8 @@ class TestAsking:
         app = _home_app(store, monkeypatch, explore_agent=_answering(prompts))
         app._load_dashboard_sync(model.asset_id)
         await app._agent_session.explore_runner.run("Anything?")
-        assert "The open dashboard is 'Fleet'." in prompts[0]
+        assert "A dashboard is open." in prompts[0]
+        assert re.search(r"<data-(\w+)>\nFleet\n</data-\1>", prompts[0])
         assert "This chat is about" not in prompts[0]
 
     async def test_the_deps_expose_the_open_chats_scope(self, store, monkeypatch, location):

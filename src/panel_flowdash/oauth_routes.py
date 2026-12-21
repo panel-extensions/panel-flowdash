@@ -3,7 +3,8 @@
 Registers four endpoints (under an optional ``url_prefix``):
 
 - ``GET /oauth/client.json``: Client ID Metadata Document (CIMD) when served over HTTPS.
-- ``GET /oauth/start``: starts PKCE S256 authorization for the signed-in user.
+- ``GET /oauth/start``: starts PKCE S256 authorization for the signed-in user, when the
+  browser navigated there from FlowDash itself.
 - ``GET /oauth/callback``: validates state, binding cookie, user and ``iss``, exchanges code.
 - ``POST /oauth/disconnect``: forgets the user's connection.
 """
@@ -12,8 +13,11 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 import types
 import typing as t
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,11 +53,34 @@ from panel_flowdash.oauth import (
     oauth_storage_blocked,
     safe_return_to,
 )
-from panel_flowdash.request_identity import _panel_login
-from panel_flowdash.users import ADMIN, installed_gate
+from panel_flowdash.request_identity import _matches_provider, _panel_login
+from panel_flowdash.users import ADMIN, _call_host, installed_gate
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger(__name__)
+
+#: How many authorizations one user can start per ``OAUTH_STATE_TTL_SECONDS``.
+MAX_PENDING_PER_USER = 10
+
+_STARTS: dict[str, deque[float]] = {}
+_STARTS_LOCK = threading.Lock()
+
+
+def _take_start(user: str) -> bool:
+    """Count a start for *user*, or return False when they started too many lately."""
+    now = time.monotonic()
+    with _STARTS_LOCK:
+        for key in [
+            k for k, v in _STARTS.items() if not v or v[-1] <= now - OAUTH_STATE_TTL_SECONDS
+        ]:
+            del _STARTS[key]
+        starts = _STARTS.setdefault(user, deque())
+        while starts and starts[0] <= now - OAUTH_STATE_TTL_SECONDS:
+            starts.popleft()
+        if len(starts) >= MAX_PENDING_PER_USER:
+            return False
+        starts.append(now)
+        return True
 
 
 @dataclass
@@ -75,14 +102,15 @@ def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()
     req = handler.request
     proto = (req.protocol or "http").lower()
     host = req.host or "localhost"
-    # Honor X-Forwarded-Proto / X-Forwarded-Host only when the TCP peer is a trusted proxy.
+    # Honor X-Forwarded-Proto / X-Forwarded-Host only when the TCP peer is a trusted proxy,
+    # and only the entry it appended: the ones before it came from the client.
     peer = socket_peer(req)
     trusted = {ip for ip in (parse_ip(p) for p in trusted_proxies) if ip is not None}
     if peer is not None and parse_ip(peer) in trusted:
-        forwarded_proto = (request_header(req.headers, "X-Forwarded-Proto") or "").split(",")[0]
+        forwarded_proto = (request_header(req.headers, "X-Forwarded-Proto") or "").split(",")[-1]
         if forwarded_proto.strip().lower() in ("http", "https"):
             proto = forwarded_proto.strip().lower()
-        forwarded_host = (request_header(req.headers, "X-Forwarded-Host") or "").split(",")[0]
+        forwarded_host = (request_header(req.headers, "X-Forwarded-Host") or "").split(",")[-1]
         host = forwarded_host.strip() or host
     return f"{proto}://{host}"
 
@@ -105,11 +133,17 @@ def _resolve_request_identity(
 
     The identity is FlowDash's usual one (:func:`~panel_flowdash.auth.resolve_identity`),
     read from the cookies Panel's sign-in set. A request that neither signed in
-    nor comes from this machine has none.
+    nor comes from this machine has none. These routes are not behind Panel's
+    own request handler, so they apply what it would: the provider's user claim
+    has to match the signed-in user, the host's ``authorize_callback`` has to
+    let them in, and only members (not someone holding an invite the app has
+    not taken up yet) pass FlowDash's access gate.
     """
     is_local = is_loopback(client_address(handler.request, ctx.trusted_proxies))
     try:
         login = _panel_login(handler.request)
+        if login is not None and pn.config.oauth_provider and not _matches_provider(*login):
+            return None, False, False, False
         login_required = pn.config.oauth_provider or (
             pn.config.basic_auth and not shared_password_sign_in()
         )
@@ -125,12 +159,21 @@ def _resolve_request_identity(
             return None, False, False, False
         admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
         gate = installed_gate()
+        host = pn.config.authorize_callback
+        if gate is not None:
+            host = getattr(host, "_flowdash_inner", None)
         if gate is not None and pn.config.oauth_provider:
             with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
                 decision = gate.check(identity.user_info, identity.oauth_user)
-            if not decision.allowed:
+            # Only the app takes up an invitation; until then it grants nothing here.
+            if not decision.allowed or decision.invite is not None:
                 return None, False, False, False
             admin = admin or decision.role == ADMIN
+        if host is not None:
+            with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
+                allowed = _call_host(host, info or None, handler.request.path)
+            if not allowed or isinstance(allowed, str):
+                return None, False, False, False
     except Exception:
         logger.warning("Could not read the signed-in user of an OAuth request.")
         return None, False, False, False
@@ -243,10 +286,34 @@ class _FlowHandler(_BaseOAuthHandler):
 
 
 class OAuthStartHandler(_FlowHandler):
-    """Starts an OAuth 2.1 PKCE S256 authorization flow for the current user."""
+    """Starts an OAuth 2.1 PKCE S256 authorization flow for the current user.
+
+    The Connect button is a link, so this is a GET; it still writes a pending
+    authorization, sets the binding cookie and contacts the MCP server, so a
+    request another site made the browser send is refused.
+    """
+
+    def _from_flowdash(self) -> bool:
+        headers = self.request.headers
+        purpose = f"{headers.get('Sec-Purpose', '')} {headers.get('Purpose', '')}".lower()
+        if "prefetch" in purpose:
+            return False
+        # Only a top-level navigation starts a flow, not an image or frame on a FlowDash page.
+        mode = (headers.get("Sec-Fetch-Mode") or "").strip().lower()
+        dest = (headers.get("Sec-Fetch-Dest") or "").strip().lower()
+        if (mode and mode != "navigate") or (dest and dest != "document"):
+            return False
+        site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site:
+            return site in ("same-origin", "none")
+        req_origin, public = self._effective_base_url()
+        allowed = {o for o in (url_origin(req_origin), url_origin(public)) if o is not None}
+        return url_origin((headers.get("Referer") or "").strip()) in allowed
 
     async def _flow(self) -> str:
         self.back = safe_return_to(self._arg("next") or self.back, self.back)
+        if not self._from_flowdash():
+            raise _Refused(403, "Start connecting from FlowDash's MCP page.")
         server_id = self._arg("server")
         if not server_id:
             raise _Refused(400, "Specify `?server=<id>` to connect.")
@@ -258,6 +325,8 @@ class OAuthStartHandler(_FlowHandler):
             raise _Refused(404, f"MCP server {server_id!r} is not enabled for OAuth.")
         if not mcp_server_authorized(config, identity, is_admin=is_admin):
             raise _Refused(403, f"You do not have permission to connect MCP server {server_id!r}.")
+        if not _take_start(identity.user):
+            raise _Refused(429, "Too many connections started; try again in a few minutes.")
         req_origin, public = self._effective_base_url()
         is_https = (url_origin(public or req_origin) or ("http",))[0] == "https"
         authorize_url, cookie_nonce = await self.oauth_ctx.get_manager().start_authorization(
@@ -413,7 +482,9 @@ def build_project_oauth_context(
 
     resolved_dir = Path(project_dir).resolve()
     resolved_file = (
-        Path(project_file).resolve() if project_file is not None else resolved_dir / PROJECT_FILE
+        (resolved_dir / project_file).resolve()
+        if project_file is not None
+        else resolved_dir / PROJECT_FILE
     )
 
     def _load_project():
@@ -430,7 +501,7 @@ def build_project_oauth_context(
         if oauth_manager is not None:
             return oauth_manager
         proj = _load_project()
-        db_cfg = database_config(database_url, proj)
+        db_cfg = database_config(database_url, proj, project_dir=resolved_dir)
         if db_cfg is not None:
             return oauth_manager_for(None, store=oauth_store(db_cfg))
         return oauth_manager_for(resolved_dir)

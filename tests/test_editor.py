@@ -12,7 +12,6 @@ import json
 import logging
 import re
 import weakref
-from types import SimpleNamespace
 from typing import ClassVar
 
 import pandas as pd
@@ -42,6 +41,22 @@ from panel_flowdash.placeholders import PLACEHOLDER_NODE_TYPE
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, _WidgetComponent
+from tests._helpers.components import (
+    CHART,
+    COMPONENTS,
+    DISPOSABLE,
+    FAILING_COMPONENTS,
+    SELECTOR,
+    SHOUTER,
+    Disposable,
+    Inverse,
+    Shouter,
+    _place_disposable,
+    _session_doc,
+    price_chart,
+    ticker_list,
+    ticker_select,
+)
 
 BUILTIN_VIEWS = [
     cid for cid, cls in BUILTIN_COMPONENTS.items() if "view" in cls.__panel_app_metadata__.tags
@@ -51,42 +66,17 @@ BUILTIN_TRANSFORMS = [
     for cid, cls in BUILTIN_COMPONENTS.items()
     if "transform" in cls.__panel_app_metadata__.tags
 ]
+BUILTIN_SOURCES = [
+    cid for cid, cls in BUILTIN_COMPONENTS.items() if "source" in cls.__panel_app_metadata__.tags
+]
 INPUT_WIDGETS = [
     cid for cid, cls in BUILTIN_COMPONENTS.items() if issubclass(cls, _WidgetComponent)
 ]
 
 
-@register(page=False, component=True, title="Ticker", provides=[{"key": "ticker", "type": "str"}])
-def ticker_select(config):
-    return "selector"
-
-
-@register(page=False, component=True, title="Chart", requires=[{"key": "ticker", "type": "str"}])
-def price_chart(config):
-    return "chart"
-
-
-@register(page=False, component=True, requires=[{"key": "tickers", "type": "List"}])
-def ticker_list(config):
-    return "list"
-
-
 @register(page=False, component=True, title="Header", singleton=True)
 def page_header(config):
     return "header"
-
-
-class Shouter(Viewer):
-    """A Viewer component with a real input param and output method."""
-
-    ticker = param.String(default="")
-
-    @param.output(param.String)
-    def shouted(self):
-        return self.ticker.upper()
-
-    def __panel__(self):
-        return self.ticker
 
 
 # Registered like the built-in Select: `provides` without a type leaves the output untyped.
@@ -114,13 +104,7 @@ class YearRange(Viewer):
         return str(self.start_year)
 
 
-SELECTOR = "Demo/selector"
-CHART = "Demo/chart"
-SHOUTER = "Demo/shouter"
 SINGLETON = "Demo/header"
-
-# Explicit ids, so the tests do not depend on how ids are derived from modules.
-COMPONENTS = {SELECTOR: ticker_select, CHART: price_chart, SHOUTER: Shouter}
 
 
 @pytest.fixture
@@ -153,7 +137,7 @@ class TestConstruction:
     async def test_ids_default_to_the_defining_module(self):
         editor = FlowDash(ticker_select, notifications=False)
         assert set(editor.component_specs) == (
-            {"test_editor/ticker_select"} | BUILTIN_COMPONENTS.keys()
+            {"components/ticker_select"} | BUILTIN_COMPONENTS.keys()
         )
 
     async def test_no_components_leaves_the_palette_empty(self):
@@ -923,27 +907,6 @@ class TestDataflowPropagation:
         assert editor.graph.get_state(dst).ticker == ""
 
 
-class Disposable(Viewer):
-    """A Viewer that counts how often its dispose hook runs."""
-
-    ticker = param.String(default="")
-
-    def __init__(self, **params):
-        super().__init__(**params)
-        self.disposals = 0
-
-    @param.output(param.String)
-    def shouted(self):
-        return self.ticker.upper()
-
-    def dispose(self):
-        self.disposals += 1
-        self.ticker = "disposed"
-
-    def __panel__(self):
-        return self.ticker
-
-
 class FailingDispose(Disposable):
     def dispose(self):
         super().dispose()
@@ -967,9 +930,6 @@ class BrokenView(Disposable):
         raise RuntimeError("cannot render")
 
 
-DISPOSABLE = "Demo/disposable"
-
-
 @pytest.fixture
 def disposal_editor():
     return FlowDash(
@@ -982,11 +942,6 @@ def disposal_editor():
         },
         notifications=False,
     )
-
-
-def _place_disposable(editor, component_id=DISPOSABLE):
-    instance_id = editor.add_component(component_id)
-    return instance_id, editor._component_instances[instance_id]
 
 
 class _Blob:
@@ -1266,15 +1221,6 @@ def _placed_ids(editor):
         [item["instance_id"] for item in editor._tile_items],
         [node["id"] for node in editor._flow.nodes],
     )
-
-
-def _session_doc():
-    doc = Document()
-    session_context = SimpleNamespace(
-        id="session", request=SimpleNamespace(arguments={}), server_context=None
-    )
-    doc._session_context = lambda: session_context
-    return doc, session_context
 
 
 def _disposes(callback, editor):
@@ -1766,6 +1712,7 @@ class TestDisplayModes:
         editor = FlowDash(COMPONENTS, notifications=False, toolbar_extra=[button])
         actions = editor._dashboard_bar._actions.objects
         assert actions.index(editor._settings_button) < actions.index(button)
+        editor.settings.refresh_enabled = True
         editor.editable = False
         actions = editor._dashboard_bar._actions.objects
         bar = editor._dashboard_bar
@@ -2142,31 +2089,6 @@ class TestComponentWiring:
         await asyncio.sleep(0.01)
 
         assert Summing.runs == [(2, 0)]
-
-
-class Frame(Viewer):
-    """A Viewer whose output is a table with one column."""
-
-    @param.output(param.DataFrame)
-    def frame(self):
-        return pd.DataFrame({"a": [1, 2]})
-
-    def __panel__(self):
-        return "frame"
-
-
-class Inverse(Viewer):
-    """A Viewer whose output raises for some inputs."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    @param.depends("value")
-    def inverse(self):
-        return 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
 
 
 @register(page=False, component=True, provides=["pick", "doubled"])
@@ -3110,82 +3032,6 @@ class TestOutputFailures:
         assert "Output 'inverse' failed" in caplog.text
 
 
-class AsyncInverse(Viewer):
-    """A Viewer whose async output raises for some inputs."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    async def inverse(self):
-        return 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-class GenInverse(Viewer):
-    """A Viewer whose async generator output raises after its first value."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    async def inverse(self):
-        yield self.value
-        yield 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-@register(
-    page=False,
-    component=True,
-    requires=["value"],
-    provides=["echo"],
-    handles_failures=["value"],
-)
-class Tolerant(Viewer):
-    """A Viewer that takes failures on an untyped input and forwards its value."""
-
-    value = param.Parameter(default=None)
-
-    @param.output(param.Parameter)
-    @param.depends("value")
-    def echo(self):
-        return self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-class WaitingInverse(Inverse):
-    """An Inverse that shows a placeholder until its value is set."""
-
-    value = param.Number(default=None, allow_None=True, metadata={"flowdash": {"required": True}})
-
-
-@register(page=False, component=True, requires=["value"], handles_failures=["value"])
-class WaitingTolerant(Viewer):
-    """A Viewer that waits for a value and presents a failure on it itself."""
-
-    value = param.Parameter(default=None)
-
-    def __panel__(self):
-        return str(self.value)
-
-
-FAILING_COMPONENTS = {
-    "Demo/waiting_inverse": WaitingInverse,
-    "Demo/waiting_tolerant": WaitingTolerant,
-    "Demo/inverse": Inverse,
-    "Demo/async_inverse": AsyncInverse,
-    "Demo/gen_inverse": GenInverse,
-    "Demo/tolerant": Tolerant,
-    "Demo/list": ticker_list,
-    "Demo/frame": Frame,
-}
-
-
 def _overlay_text(view):
     """The details of a tile's failure overlay and whether it is showing."""
     overlay = next(
@@ -3817,7 +3663,10 @@ class TestPalette:
         groups = {g["label"]: g for g in editor._palette.items}
         assert list(groups) == ["Data sources", "Transforms", "Views", "Widgets"]
         assert all(g["draggable"] is False for g in groups.values())
-        assert [i["component_id"] for i in groups["Data sources"]["items"]] == [SELECTOR]
+        assert [i["component_id"] for i in groups["Data sources"]["items"]] == [
+            SELECTOR,
+            *BUILTIN_SOURCES,
+        ]
         assert [i["component_id"] for i in groups["Transforms"]["items"]] == [
             SHOUTER,
             *BUILTIN_TRANSFORMS,
@@ -4257,6 +4106,7 @@ class TestDashboardSettings:
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": True,
             "refresh_period": 3,
             "retired": True,
             "tile_cards": True,
@@ -4298,6 +4148,7 @@ class TestDashboardSettings:
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": False,
             "refresh_period": 45,
             "tile_cards": True,
             "tile_titles": False,
@@ -4323,7 +4174,34 @@ class TestDashboardSettings:
         store_editor.load_model(_dashboard({"refresh_period": 15}))
         store_editor.new_dashboard("Fresh")
         assert store_editor.settings.refresh_period == 0
+        assert not store_editor.settings.refresh_enabled
         assert not store_editor.dirty
+
+    @pytest.mark.parametrize(
+        ("stored", "enabled"),
+        [
+            ({}, False),
+            ({"refresh_period": 0}, False),
+            ({"refresh_period": 900}, True),
+            ({"refresh_enabled": False, "refresh_period": 900}, False),
+            ({"refresh_enabled": True, "refresh_period": 0}, True),
+        ],
+    )
+    async def test_refresh_is_on_for_saved_dashboards_with_a_period(self, editor, stored, enabled):
+        editor.load_model(_dashboard(stored))
+        assert editor.settings.refresh_enabled is enabled
+        assert not editor.dirty
+
+    async def test_refresh_enabled_round_trips_through_a_store(self):
+        store = MemoryAssetStore()
+        writer = FlowDash(notifications=False, store=store, user="alice")
+        model = writer.new_dashboard("Live")
+        writer.settings.refresh_enabled = True
+        writer.save()
+        reader = FlowDash(notifications=False, store=store, user="alice")
+        reader.load(model.asset_id)
+        assert reader.settings.refresh_enabled
+        assert reader.settings.refresh_period == 0
 
     async def test_export_and_import_carry_the_settings(self, editor):
         editor.load_model(_dashboard({"refresh_period": 15}))
@@ -4334,6 +4212,7 @@ class TestDashboardSettings:
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": True,
             "refresh_period": 15,
             "tile_cards": True,
             "tile_titles": False,
@@ -4506,7 +4385,7 @@ class TestRefreshTimer:
         with set_curdoc(doc):
             editor = FlowDash(COMPONENTS, notifications=False)
             editor.dashboard = _dashboard()
-            editor.settings.refresh_period = 5
+            editor.settings.param.update(refresh_enabled=True, refresh_period=5)
             editor._sync_refresh_timer()
         assert len(timers) == 1
         for callback in doc.session_destroyed_callbacks:
@@ -4519,6 +4398,19 @@ class TestRefreshTimer:
         assert timers[0].stopped
         editor.settings.refresh_period = 6
         assert [t.period for t in timers] == [5000, 6000]
+
+    async def test_not_started_while_refresh_is_off(self, editor, timers):
+        editor.load_model(_dashboard({"refresh_enabled": False, "refresh_period": 5}))
+        assert editor.settings.refresh_period == 5
+        assert timers == []
+
+    async def test_turning_refresh_off_and_on_stops_and_restarts_it(self, editor, timers):
+        editor.load_model(_dashboard({"refresh_period": 5}))
+        editor.settings.refresh_enabled = False
+        assert [t.stopped for t in timers] == [True]
+        editor.settings.refresh_enabled = True
+        assert [t.period for t in timers] == [5000, 5000]
+        assert not timers[1].stopped
 
     async def test_waits_for_the_page_to_load(self, editor, timers, monkeypatch):
         deferred = []
@@ -4551,6 +4443,7 @@ class TestRefreshButton:
         assert bar.refresh_text.startswith("Refreshed ")
 
     async def test_view_mode_shows_refresh_in_the_bar(self, editor):
+        editor.settings.refresh_enabled = True
         editor.editable = False
         bar = editor._dashboard_bar
         assert editor._refresh_button in bar._actions.objects
@@ -4564,7 +4457,29 @@ class TestRefreshButton:
         editor.mode = mode
         assert editor._refresh_button not in editor._dashboard_bar._actions.objects
 
+    async def test_view_mode_has_no_refresh_until_the_dashboard_enables_it(self, editor):
+        editor.new_dashboard("Plant")
+        editor.editable = False
+        bar = editor._dashboard_bar
+        assert bar.refresh_button not in bar._actions.objects
+        assert bar.refresh_period not in bar._actions.objects
+        editor.settings.refresh_enabled = True
+        assert bar._actions.objects.index(bar.refresh_period) == (
+            bar._actions.objects.index(bar.refresh_button) + 1
+        )
+        editor.settings.refresh_enabled = False
+        assert bar.refresh_button not in bar._actions.objects
+
+    async def test_edit_mode_refreshes_from_the_overflow_menu(self, editor):
+        fired = []
+        editor.param.watch(fired.append, "refresh")
+        actions = [i["action"] for i in editor._dashboard_bar._overflow_items() if i]
+        assert actions.count("refresh") == 1
+        editor._dashboard_bar._on_overflow({"action": "refresh"})
+        assert len(fired) == 1
+
     async def test_refresh_returns_to_view_mode_after_editing(self, editor):
+        editor.settings.refresh_enabled = True
         editor.editable = False
         editor.editable = True
         editor.editable = False

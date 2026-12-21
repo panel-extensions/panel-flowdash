@@ -10,10 +10,12 @@ from panel_flowdash.asset_store import REPORT_KIND, AssetModel
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.split_view import STORAGE_KEY
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
-from tests.ui.test_ui_command_palette import _serve_app, _store_with
+from tests._helpers.layout import CHART, MAP, ChartView, MapView
+from tests._helpers.ui.command_palette import _serve_app
+from tests._helpers.ui.editor_split_mode import _editor, _item, _tile
+from tests._helpers.ui.shell import _store_with
 
-from .util import center, serve_component, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, center, serve_component, stable_box, wait_for_page
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -23,15 +25,31 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
-def _editor():
-    editor = FlowDash(
-        {MAP: MapView, CHART: ChartView}, notifications=False, include_builtin_components=False
-    )
-    ids = [editor.add_component(c) for c in (MAP, CHART)]
-    return editor, ids
-
-
 SPLIT_BUTTON = "Show the dataflow beside"
+
+
+def _expect_edit_view(page, view):
+    """Wait for the edit view a page opened with ?edit=true shows once the browser's preferences arrive.
+
+    Until they do, the editor shows Dataflow, so a check made earlier sees the
+    view the editor is about to replace; on a busy runner that takes longer
+    than the 5 s ``expect`` waits by default.
+    """
+    tab = page.get_by_role(
+        "button", name="Dataflow" if view == "dataflow" else "Layout", exact=True
+    )
+    expect(tab).to_have_attribute("aria-pressed", "true", timeout=DASHBOARD_LOAD_TIMEOUT)
+    gutter = page.locator(".gutter")
+    if view == "split":
+        expect(gutter).to_be_visible()
+    else:
+        expect(gutter).to_have_count(0)
+
+
+def _open_edit_view(page, url, view):
+    page.goto(url)
+    wait_for_page(page)
+    _expect_edit_view(page, view)
 
 
 def _open_split(page, editor):
@@ -45,16 +63,6 @@ def _open_split(page, editor):
     expect(page.locator(".muuri-grid-item")).to_have_count(len(editor._grid_ids))
 
 
-def _tile(page, editor, instance_id):
-    key = next(c for c in editor._inspect_tiles[instance_id].css_classes if "-key-" in c)
-    return page.locator(f".{key}")
-
-
-def _item(page, editor, instance_id):
-    """The grid item holding a tile, which TileGrid marks as selected."""
-    return page.locator(".muuri-grid-item").filter(has=_tile(page, editor, instance_id))
-
-
 @pytest.mark.parametrize(("width", "direct"), [(760, False), (1440, True), (1920, False)])
 def test_edit_opens_at_browser_width(page, width, direct):
     page.set_viewport_size({"width": width, "height": 900})
@@ -64,7 +72,8 @@ def test_edit_opens_at_browser_width(page, width, direct):
     if not direct:
         page.get_by_role("button", name="Edit", exact=True).click()
     picker = page.get_by_role("group", name="Screen size being arranged")
-    expect(picker).to_be_visible()
+    # Opened with ?edit=true, the grid and its picker show once the browser's preferences arrive.
+    expect(picker).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(picker.get_by_role("button", name="Desktop")).to_have_attribute("aria-pressed", "true")
     expect(page.get_by_text("Arrange for")).to_have_count(0)
     expect(page.get_by_text("Editing Desktop")).to_have_count(0)
@@ -75,31 +84,41 @@ def test_edit_opens_at_browser_width(page, width, direct):
     assert history.snapshot()[1] == history._saved
 
 
+def _stored_views(page):
+    """The edit views stored under any of the app's split keys, which carry its path."""
+    stored = page.evaluate(
+        f"Object.entries(localStorage).filter(([k]) => k.startsWith({STORAGE_KEY!r}))"
+    )
+    return {k: v for _key, raw in stored for k, v in json.loads(raw).get("edit_views", {}).items()}
+
+
 def test_edit_view_is_remembered_per_dashboard_until_reset(page):
     page.set_viewport_size({"width": 1440, "height": 900})
     store, (plant, sales) = _store_with("Plant", "Sales")
     _serve_app(page, store, f"/asset/{plant}?edit=true", [])
     url = page.url
+    _expect_edit_view(page, "layout")
     split = page.get_by_role("button", name=SPLIT_BUTTON)
     expect(split).to_be_enabled()
     split.click()
-    gutter = page.locator(".gutter")
-    expect(gutter).to_be_visible()
-    page.goto(url.replace(plant, sales))
+    _expect_edit_view(page, "split")
+    # The choice reaches localStorage in a later message than the split itself.
+    wait_until(lambda: _stored_views(page).get(plant) == "split", page)
+    _open_edit_view(page, url.replace(plant, sales), "layout")
     expect(split).to_be_enabled()
-    expect(gutter).to_have_count(0)
-    page.goto(url + "&view=dataflow")
+    _open_edit_view(page, url + "&view=dataflow", "dataflow")
     expect(split).to_be_disabled()
     expect(page.locator(".react-flow__pane")).to_be_visible()
     expect(page).to_have_url(url + "&view=dataflow")
-    page.goto(url)
-    expect(gutter).to_be_visible()
+    _open_edit_view(page, url, "split")
     page.get_by_role("button", name="More actions", exact=True).click()
     page.get_by_role("menuitem", name="Reset edit view").click()
-    expect(gutter).to_have_count(0)
+    expect(page.locator(".gutter")).to_have_count(0)
+    wait_until(lambda: plant not in _stored_views(page), page)
     page.reload()
+    wait_for_page(page)
+    _expect_edit_view(page, "layout")
     expect(split).to_be_enabled()
-    expect(gutter).to_have_count(0)
 
 
 def test_wide_report_opens_beside_its_dataflow(page):
@@ -274,7 +293,8 @@ def test_s_toggles_the_split_in_edit_mode(page):
     store, (plant,) = _store_with("Plant")
     apps = []
     _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
-    page.get_by_role("button", name="Done").wait_for()
+    # Pressed before the browser's preferences arrive, S would race the view they restore.
+    _expect_edit_view(page, "layout")
 
     page.keyboard.press("s")
     wait_until(lambda: apps[0]._editor._is_split, page, timeout=10000)

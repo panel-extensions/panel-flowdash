@@ -13,6 +13,7 @@ from functools import partial
 
 import panel as pn
 
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile_layout import (
     AREA_ICONS,
     AREA_NAMES,
@@ -85,7 +86,7 @@ def size_hints(spec: ComponentSpec | None) -> str:
 
 
 def _caption(text: str, **kwargs) -> pn.ui.Typography:
-    return pn.ui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
+    return text_typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
 def _update_select(select: pn.ui.Select, options: dict, value) -> bool:
@@ -267,7 +268,7 @@ class TileOptions:
         self._elsewhere.object = (
             ""
             if on_grid
-            else f"This component is shown in the {AREA_NAMES.get(area, 'sidebar')} of the "
+            else f"This component is shown in the {escape_markdown(AREA_NAMES.get(area, 'sidebar'))} of the "
             "dashboard rather than as a tile."
         )
         self._elsewhere.visible = not on_grid
@@ -325,11 +326,11 @@ class TileOptions:
         if _update_select(self.frame_select, frames, frame_value(entry)):
             # The browser shows the label of the value, which changing only the options does not resend.
             self.frame_select.param.trigger("value")
-        self.size_hint.object = size_hints(spec)
+        self.size_hint.object = escape_markdown(size_hints(spec))
         self.size_hint.visible = bool(self.size_hint.object)
         arranging = editor._layout_panel.visible
         band = editor._layout_panel.band_hint() if arranging else ""
-        self.band_hint.object = band
+        self.band_hint.object = escape_markdown(band)
         self.band_hint.visible = bool(band)
         self.arrange_button.visible = not arranging
 

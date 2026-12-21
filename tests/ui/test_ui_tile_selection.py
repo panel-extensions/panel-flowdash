@@ -6,7 +6,7 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash.editor import FlowDash
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
+from tests._helpers.layout import CHART, MAP, ChartView, MapView
 
 from .util import serve_component, stable_box
 

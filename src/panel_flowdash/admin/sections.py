@@ -39,6 +39,7 @@ from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, KINDS, REPORT_
 from panel_flowdash.document_title import APP_TITLE
 from panel_flowdash.favicon import (
     IMAGE_SUFFIXES,
+    MAX_ICON_BYTES,
     given_icon,
     image_uri,
     is_image,
@@ -54,7 +55,7 @@ from panel_flowdash.project import (
     register_section,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
-from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
 logger = logging.getLogger(__name__)
@@ -752,7 +753,7 @@ class ThemePreview(Viewer):
             "", sizing_mode="stretch_width", margin=0, stylesheets=[AssetSheet("admin-theme")]
         )
         where = Path(project.path).name if project.path else "the project file"
-        self._note = pn.ui.Typography(
+        self._note = text_typography(
             f"Saved to {where} under theme. Pages opened after saving use it; "
             "values set in code win.",
             variant="caption",
@@ -818,6 +819,7 @@ class FaviconTools(Viewer):
         self._upload = pn.ui.FileInput(
             label="Upload",
             accept=",".join(IMAGE_SUFFIXES),
+            max_file_size=MAX_ICON_BYTES,
             icon="upload_file",
             variant="outlined",
             size="small",
@@ -906,7 +908,13 @@ class FaviconTools(Viewer):
         if not content or self._directory is None:
             return
         if isinstance(content, str):
-            content = base64.b64decode(content.split(",", 1)[-1])
+            # Base64 holds three bytes in four characters; an oversize upload is not decoded.
+            content = content.split(",", 1)[-1]
+            if len(content) <= (MAX_ICON_BYTES + 2) // 3 * 4:
+                content = base64.b64decode(content)
+        if len(content) > MAX_ICON_BYTES:
+            self._say(f"{name} is larger than {MAX_ICON_BYTES // 1024**2} MB.")
+            return
         suffix = Path(name).suffix.lower()
         if suffix not in IMAGE_SUFFIXES or not is_image(content, suffix):
             self._say(f"{name} is not an image; use one of {', '.join(IMAGE_SUFFIXES)}.")

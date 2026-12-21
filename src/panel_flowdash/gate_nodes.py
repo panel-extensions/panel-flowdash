@@ -52,6 +52,7 @@ from panel_flowdash.decisions import (
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.registry import register
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.util import Skipped, is_failure, is_skipped
 
@@ -853,7 +854,7 @@ class AnyOf(Viewer):
 
     def __panel__(self):
         """Return a line saying how many inputs are open."""
-        return pn.ui.Typography(self._count, variant="body2", margin=0)
+        return text_typography(self._count, variant="body2", margin=0)
 
 
 GATE_COMPONENTS = {

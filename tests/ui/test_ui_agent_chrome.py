@@ -14,10 +14,9 @@ from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.ui.command_palette import PLACEHOLDER
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _model, _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_home import _model
-from .test_ui_shell import _serve_app, _store_with
 from .util import ask_button, open_assistant, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

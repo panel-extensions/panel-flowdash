@@ -1048,7 +1048,7 @@ class ReportView(Viewer):
         self._origin_asset_id = source_id
         self._origin_link.label = source_title
         prefix = f"on {date_text} · " if date_text else "· "
-        self._origin_suffix.object = f"{prefix}its own copy of the dataflow"
+        self._origin_suffix.object = escape_markdown(f"{prefix}its own copy of the dataflow")
         self._origin_row.visible = True
 
     def _origin_info(self):

@@ -231,15 +231,23 @@ def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):
     assert not compiler.missing()
 
 
+def test_missing_detects_each_required_asset(package):
+    dist = package / compiler.DIST
+    assets = [dist / "css" / name for name in compiler.STYLESHEETS]
+    assets.extend(dist / f"{name}.bundle.js" for name in compiler.BUNDLES)
+    assets.append(dist / "manifest.json")
+    for asset in assets:
+        contents = asset.read_bytes()
+        asset.unlink()
+        assert compiler.missing() == [asset.name]
+        asset.write_bytes(contents)
+    assert compiler.missing() == []
+
+
 @pytest.mark.parametrize(
     ("target", "version"), [("wheel", "standard"), ("wheel", "editable"), ("sdist", "standard")]
 )
-@pytest.mark.parametrize(
-    "asset",
-    [f"css/{name}" for name in compiler.STYLESHEETS]
-    + [f"{name}.bundle.js" for name in compiler.BUNDLES]
-    + ["manifest.json"],
-)
+@pytest.mark.parametrize("asset", ["css/tile.css", "Tile.bundle.js", "manifest.json"])
 def test_skip_compile_requires_all_assets(package, monkeypatch, target, version, asset):
     (package / compiler.DIST / asset).unlink()
     hatch_build, hook = _hook(target)

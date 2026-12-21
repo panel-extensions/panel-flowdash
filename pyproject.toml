@@ -113,6 +113,8 @@ Source = "https://github.com/panel-extensions/panel-flowdash"
 
 [project.optional-dependencies]
 points = ["panel-deckgl>=0.1.0", "datashader-rs>=0.1.0"]
+umap = ["umap-learn>=0.5"]
+embeddings = ["model2vec>=0.5"]
 web = ["httpx>=0.27,<1", "lxml>=5", "openpyxl>=3.1.5", "defusedxml", "pyarrow>=21"]
 # Named object stores. The cloud extras include their fsspec implementation.
 object = ["fsspec>=2025.9"]
@@ -223,7 +225,9 @@ known-first-party = ["panel_flowdash"]
 combine-as-imports = true
 
 [tool.pytest.ini_options]
-addopts = "--pyargs --doctest-ignore-import-errors --color=yes"
+# Spawned processes must be able to import tests.* even with --import-mode=importlib.
+pythonpath = ["."]
+addopts = "--pyargs --import-mode=importlib --doctest-ignore-import-errors --color=yes"
 norecursedirs = "doc .git dist build _build .ipynb_checkpoints examples"
 xfail_strict = true
 minversion = "7"

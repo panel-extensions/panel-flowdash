@@ -5,18 +5,23 @@ from __future__ import annotations
 import base64
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import lru_cache, reduce
 from operator import and_
 from pathlib import Path
 
+import narwhals as nw
 import numpy as np
 import pandas as pd
 import panel as pn
 
 from panel_flowdash.geometry import Box, Circle, simplify_lasso
+from panel_flowdash.projection import Projection
 from panel_flowdash.queryable import NarwhalsQueryable, Predicate, _unwrap_scalar, queryable_frame
 from panel_flowdash.selection import Selection, from_geometry
+from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import m
 
 try:
     import datashader_rs as ds
@@ -32,6 +37,22 @@ except ModuleNotFoundError as exc:
 # Leave room for the rest of the document in Panel's initial WebSocket message.
 _CLIENT_BYTES = 16 << 20
 _COLUMN_BYTES = 4 << 30
+
+
+def _column_budget():
+    """Return the column cap, which the host may raise, e.g. for a month of AIS positions."""
+    value = os.environ.get("FLOWDASH_DATASHADER_MAX_BYTES", "")
+    if not value.strip():
+        return _COLUMN_BYTES
+    try:
+        parsed = float(value)
+    except ValueError:
+        parsed = math.nan
+    if not math.isfinite(parsed) or parsed < 1:
+        raise ValueError("FLOWDASH_DATASHADER_MAX_BYTES must be a positive number of bytes.")
+    return int(parsed)
+
+
 _COLORS = (
     "#38bdf8",
     "#fb923c",
@@ -68,19 +89,107 @@ def _layer_module(bundle: str) -> str:
     return _module_url(adapter.replace("datashader-js/deckgl", url).encode())
 
 
-def _mercator(lon, lat):
+def _mercator(lon, lat, chunk=1 << 22):
+    """Project in float64 a chunk at a time, keeping float32 inputs float32 without a full float64 copy.
+
+    NumPy releases the GIL in its ufuncs, so the chunks run on a thread each.
+    """
     radius = 6378137.0
-    return (
-        np.radians(lon) * radius,
-        np.log(np.tan(np.radians(90 + np.clip(lat, -85.051129, 85.051129)) / 2)) * radius,
+    dtype = np.result_type(lon, lat, np.float32)
+    x, y = np.empty(len(lon), dtype), np.empty(len(lat), dtype)
+
+    def project(start):
+        rows = slice(start, start + chunk)
+        x[rows] = np.radians(lon[rows], dtype=np.float64) * radius
+        clipped = np.clip(lat[rows].astype(np.float64), -85.051129, 85.051129)
+        y[rows] = np.log(np.tan(np.radians(90 + clipped) / 2)) * radius
+
+    starts = range(0, len(lon), chunk)
+    if len(starts) > 1:
+        with ThreadPoolExecutor(min(len(starts), os.cpu_count() or 1)) as pool:
+            list(pool.map(project, starts))
+    else:
+        for start in starts:
+            project(start)
+    return x, y
+
+
+def _coordinate_dtype(*dtypes):
+    """Return float32 only when every coordinate is float32: the spatial index needs one dtype."""
+    return np.float32 if all(d == np.float32 for d in dtypes) else np.float64
+
+
+def _category_codes(series, categories=None):
+    """Return sorted labels and int32 codes, -1 where missing, as `pd.Categorical` would.
+
+    An Enum, or a column whose *categories* are given, keeps that order instead. Arrow
+    encodes strings without a Python object per row, which matters at 100M+ points.
+    """
+    if categories is None and isinstance(series.dtype, nw.Enum):
+        categories = series.dtype.categories
+    try:
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        native = series.to_arrow()
+    except (ImportError, NotImplementedError):
+        values = pd.Categorical(series.to_numpy())
+        if categories is not None:
+            declared = [c for c in categories if c in values.categories]
+            rest = [c for c in values.categories if c not in set(declared)]
+            values = values.reorder_categories(declared + rest)
+        return values.categories, values.codes.astype(np.int32)
+    if not pa.types.is_dictionary(native.type):
+        native = pc.dictionary_encode(native)
+    chunks = (
+        native.unify_dictionaries().chunks if isinstance(native, pa.ChunkedArray) else [native]
     )
+    if not chunks:
+        return pd.Index([]), np.empty(0, np.int32)
+    indices = np.concatenate(
+        [c.indices.cast(pa.int32()).fill_null(-1).to_numpy(zero_copy_only=False) for c in chunks]
+    )
+    dictionary = pd.Index(chunks[0].dictionary.to_pylist())
+    used = np.flatnonzero(np.bincount(indices[indices >= 0], minlength=len(dictionary)))
+    # Arrow keeps a float NaN, or a null in the dictionary itself, as a value: both are missing.
+    used = used[~pd.isna(dictionary[used])]
+    if categories is None:
+        order = used[dictionary[used].argsort()]
+    else:
+        rank = pd.Index(list(categories)).get_indexer(dictionary[used])
+        order = used[np.argsort(np.where(rank < 0, len(categories), rank), kind="stable")]
+    # The extra last entry maps the -1 of a missing value to -1.
+    remap = np.full(len(dictionary) + 1, -1, np.int32)
+    remap[order] = np.arange(len(order), dtype=np.int32)
+    return dictionary[order], np.ascontiguousarray(remap[indices])
+
+
+def _cartesian_state(x, y):
+    valid = np.isfinite(x) & np.isfinite(y)
+    if not valid.any():
+        return {"target": [0, 0, 0], "zoom": 0}
+    x, y = x[valid], y[valid]
+    span = max(np.ptp(x) / 400, np.ptp(y) / 240)
+    return {
+        "target": [float(x.min() + x.max()) / 2, float(y.min() + y.max()) / 2, 0],
+        "zoom": -math.log2(span) if span else 0,
+    }
+
+
+def _finite_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # JSON integers can exceed the float64 range.
+        return False
 
 
 def _finite_pair(values):
     if (
         not isinstance(values, (list, tuple))
         or len(values) != 2
-        or not all(math.isfinite(v) for v in values)
+        or not all(map(_finite_number, values))
     ):
         raise ValueError("Expected two finite coordinates.")
     return tuple(values)
@@ -105,37 +214,54 @@ def _range_tests(p):
 class PointData:
     """Keep the spatial index in source units so a lasso means the same thing in SQL."""
 
-    def __init__(self, frame, position, layer, *, schema_columns=None):
+    def __init__(self, frame, position, layer, *, schema_columns=None, categories=None):
         if missing := set(position) - set(frame.columns):
             raise ValueError(f"Missing point coordinates: {', '.join(sorted(missing))}.")
         self.schema_columns = set(frame.columns) if schema_columns is None else schema_columns
-        self.queryable = NarwhalsQueryable(frame)
-        schema = self.queryable.schema()
+        schema = NarwhalsQueryable(frame).schema()
+        # Predicates only need the schema, inferred from the values above; an empty slice
+        # doesn't keep the rows alive.
+        self.queryable = NarwhalsQueryable(frame.head(0))
+        self.queryable._schema_cache = schema
         self.position = position
+        self.cartesian = layer.get("coordinates") == "cartesian"
         self.key = layer.get("key")
         self.category = layer.get("category")
-        self.frame = frame
+        self.length = len(frame)
         self.columns = {}
         self.labels = {}
         self.temporal = set()
         self.cache = {}
         self.mask = None
         self.categories = []
+        dtypes = frame.schema
+        coordinate_dtype = _coordinate_dtype(
+            *(np.float32 if dtypes[f] == nw.Float32 else np.float64 for f in position)
+        )
         for name in frame.columns:
+            kind = schema[name].kind
+            if name == self.category or (
+                name not in position and kind not in ("integer", "number", "date", "datetime")
+            ):
+                self.labels[name], col = _category_codes(frame[name], (categories or {}).get(name))
+                self.columns[name] = col
+                continue
             col = frame[name].to_numpy()
             if name in position:
-                col = np.ascontiguousarray(col, dtype=np.float64)
-            elif name != self.category and schema[name].kind in ("date", "datetime"):
+                # Float32 sources stay float32: the index and the aggregation accept both.
+                col = np.ascontiguousarray(col, dtype=coordinate_dtype)
+            elif kind in ("date", "datetime"):
                 self.temporal.add(name)
                 if col.dtype.kind != "M":
                     col = pd.to_datetime(col).to_numpy()
                 col = col.astype("datetime64[ns]", copy=False).view(np.int64)
-            elif name == self.category or col.dtype.kind not in "iuf":
-                values = pd.Categorical(col)
-                self.labels[name] = values.categories
-                col = values.codes.astype(np.int32)
+            elif col.dtype.kind not in "iuf":
+                self.labels[name], col = _category_codes(frame[name])
             self.columns[name] = np.ascontiguousarray(col)
         lon, lat = (self.columns[f] for f in position)
+        # The resident columns replace the collected frame, which would double the memory.
+        # This view of one of them only gives the view's summary its row count.
+        self.frame = nw.from_native(pd.DataFrame({position[0]: lon}, copy=False), eager_only=True)
         self.index = ds.SpatialIndex(lon, lat)
         self.attributes = {"x": lon, "y": lat}
         categories = {}
@@ -146,14 +272,20 @@ class PointData:
             codes = self.columns[self.category]
             self.attributes["cat"] = codes
             categories["cat"] = pd.Categorical.from_codes(codes, categories=self.categories)
-        size = sum(col.nbytes for col in self.attributes.values())
+        # The browser layer reads float64 coordinates.
+        size = sum(col.nbytes for col in self.attributes.values()) + 4 * len(frame) * sum(
+            col.dtype == np.float32 for col in (lon, lat)
+        )
         mode = layer.get("mode", "auto")
         if mode == "resident" and size > _CLIENT_BYTES:
             raise ValueError("Points exceed the browser memory cap. Use auto or server mode.")
         self.server = mode == "server" or size > _CLIENT_BYTES
-        self.service = (
-            ds.AggregationService(*_mercator(lon, lat), categories) if self.server else None
-        )
+        self.service = None
+        if not self.server:
+            self.attributes.update(x=lon.astype(np.float64), y=lat.astype(np.float64))
+        else:
+            coords = (lon, lat) if self.cartesian else _mercator(lon, lat)
+            self.service = ds.AggregationService(*coords, categories)
 
     def _select(self, predicates):
         tests = []
@@ -165,7 +297,7 @@ class PointData:
                 tests.append({"where": p.field, "op": "gt", "args": [pd.NaT.value]})
             if p.op == "within":
                 if p.fields != self.position:
-                    raise ValueError("The lasso must use the map's longitude and latitude fields.")
+                    raise ValueError("The lasso must use the map's coordinate fields.")
                 shape = p.values[0]
                 if isinstance(shape, Box):
                     tests.append({"box": [shape.x0, shape.x1, shape.y0, shape.y1]})
@@ -174,7 +306,7 @@ class PointData:
                 elif hasattr(ds.AggregationService, "select_predicates"):
                     # Releases with predicate support can match SQL ST_Contains on edges.
                     words = self.index.select_polygon(shape.rings, strict=True)
-                    tests.append({"rows": ds.Selection.from_words(len(self.frame), words)})
+                    tests.append({"rows": ds.Selection.from_words(self.length, words)})
                 else:
                     tests.append({"polygon": shape.rings})
             elif p.op == "range":
@@ -289,17 +421,23 @@ class PointData:
         return self.service.encode(counts, req)
 
     def click(self, lon, lat, zoom, source):
+        """Return None for malformed clicks, distinct from a click that clears the selection."""
+        if not all(map(_finite_number, (lon, lat, zoom))) or not -50 <= zoom <= 50:
+            return None
         x, y = self.position
         if self.key:
             rows = self.index.nearest(lon, lat, 1)
             if not len(rows):
                 return Selection(source=source)
-            value = _unwrap_scalar(self.frame[self.key][int(rows[0])])
+            (value,) = self.key_values(rows[:1])
             if value is None or (isinstance(value, float) and not math.isfinite(value)):
                 return Selection(source=source)
             return Selection((Predicate(self.key, "in", (value,)),), source)
-        dx = 180 / (512 * 2**zoom)
-        dy = dx * math.cos(math.radians(lat))
+        if self.cartesian:
+            dx = dy = 0.5 / 2**zoom
+        else:
+            dx = 180 / (512 * 2**zoom)
+            dy = dx * math.cos(math.radians(lat))
         return from_geometry(
             {
                 "type": "tap",
@@ -309,6 +447,16 @@ class PointData:
             y,
             source=source,
         )
+
+    def key_values(self, rows):
+        """Return the key column's values in *rows* from the resident columns."""
+        codes = self.columns[self.key][np.asarray(rows, dtype=np.int64)]
+        if self.key in self.labels:
+            labels = self.labels[self.key]
+            return [None if code < 0 else _unwrap_scalar(labels[code]) for code in codes]
+        if self.key in self.temporal:
+            codes = codes.view("datetime64[ns]")
+        return [_unwrap_scalar(value) for value in codes]
 
     def geometry(self, msg, source):
         x, y = self.position
@@ -338,6 +486,20 @@ class PointData:
         return Selection((Predicate(x, "within", (shape,), y=y),), source)
 
 
+class _PointPane(DeckGL):
+    """Use the deck.gl runtime FlowDash already loaded for ordinary maps."""
+
+    def _get_properties(self, doc):
+        props = super()._get_properties(doc)
+        source = Path(__file__).with_name("_points_pane.js").read_text(encoding="utf-8")
+        props.update(esm=source, bundle=None, css_bundle=None, importmap={})
+        return props
+
+
+# Keep panel-deckgl's typed binary sources instead of Panel's auto-generated model.
+_PointPane._data_model = DeckGL._data_model
+
+
 class PointMap:
     """One channel and one column cache for the lifetime of a map pane."""
 
@@ -355,30 +517,59 @@ class PointMap:
         module = _layer_module(os.environ.get("FLOWDASH_DATASHADER_BUNDLE", ""))
         layer = spec["layers"][0]
         fields = deckgl_fields(spec)
-        if view.editor is not None and "selectionFields" not in layer:
+        position = position_columns(spec)
+        meta = schema.get(position[0])
+        projection = meta.attrs.get("projection") if meta else None
+        self.projected = isinstance(projection, Projection) and projection.position == position
+        if self.projected:
+            if "key" in layer and layer["key"] != projection.key:
+                raise ValueError(f"Use the projection's row key {projection.key!r} or omit key.")
+            layer = dict(layer, coordinates="cartesian", key=projection.key)
+            fields.add(projection.key)
+            if "selectionFields" not in layer:
+                # Charts may be added after this map. The projection is already bounded.
+                fields.update(c for c, m in schema.items() if m.kind != "other")
+        elif view.editor is not None and "selectionFields" not in layer:
             for peer in view.editor._component_instances.values():
                 if peer is not view and isinstance(peer, ChartView) and "selection" in peer.param:
                     fields.update(peer.spec_fields(peer.spec))
         for selection in view._linked_selections:
             fields.update(selection.fields)
         columns = [c for c in schema if c in fields]
-        position = position_columns(spec)
         if not columns:
             raise ValueError("DatashaderLayer needs longitude and latitude columns.")
-        # Coordinates become float64; category codes and narrow measures need less room.
-        row_bytes = 8 * len(position)
-        for name in set(columns) - set(position):
+        # Category codes and 32-bit numbers, including float32 coordinates, need 4 bytes a row.
+        # Coordinates stay float32 only when both are: the spatial index needs one dtype.
+        float32_position = all(schema[c].dtype == "Float32" for c in position if c in schema)
+        row_bytes = 0
+        for name in columns:
             meta = schema[name]
-            narrow = meta.kind == "categorical" or meta.dtype in ("Float32", "Int32", "UInt32")
+            if name in position:
+                narrow = float32_position
+            else:
+                narrow = meta.kind == "categorical" or meta.dtype in ("Float32", "Int32", "UInt32")
             row_bytes += 4 if narrow else 8
-        limit = _COLUMN_BYTES // row_bytes
-        frame = queryable_frame(queryable, columns=columns, limit=limit + 1)
-        if len(frame) > limit or frame.estimated_size() > _COLUMN_BYTES:
-            raise ValueError(
-                "Point columns exceed the memory cap. Filter the source or project fewer columns."
-            )
+        budget = _column_budget()
+        limit = budget // row_bytes
+        over = ValueError(
+            "Point columns exceed the memory cap. Filter the source or project fewer columns."
+        )
+        fetch = limit + 1
+        if isinstance(queryable, NarwhalsQueryable) and queryable.is_lazy:
+            # A LIMIT keeps DuckDB from reading in parallel: 4.3 rather than 0.5 seconds for
+            # 153M rows. Counting first is cheap, then the whole result is read at once.
+            if queryable.frame.select(nw.len()).collect().item() > limit:
+                raise over
+            fetch = None
+        frame = queryable_frame(queryable, columns=columns, limit=fetch)
+        if len(frame) > limit or frame.estimated_size() > budget:
+            raise over
         self.view = view
-        self.data = PointData(frame, position, layer, schema_columns=set(schema))
+        # Collecting a lazy Enum, e.g. a DuckDB ENUM, to Arrow loses its declared order.
+        lazy = queryable.frame if isinstance(queryable, NarwhalsQueryable) else None
+        declared = lazy.collect_schema() if isinstance(lazy, nw.LazyFrame) else {}
+        enums = {c: d.categories for c, d in declared.items() if isinstance(d, nw.Enum)}
+        self.data = PointData(frame, position, layer, schema_columns=set(schema), categories=enums)
         self.ready = False
         self.tool = pn.ui.RadioButtonGroup(
             options=["Pan", "Box", "Lasso"], value="Pan", size="small", margin=0
@@ -398,7 +589,20 @@ class PointMap:
             chip.on_click(lambda _, label=label: self._legend(label))
             controls.append(chip)
         state = spec.get("initialViewState")
-        if not state:
+        if self.data.cartesian:
+            spec = dict(
+                spec,
+                mapStyle=None,
+                views=[
+                    {
+                        "@@type": "OrthographicView",
+                        "flipY": False,
+                        "controller": spec.get("controller", True),
+                    }
+                ],
+            )
+            state = _cartesian_state(*(self.data.columns[c] for c in position))
+        elif not state:
             # The ordinary fit helper converts every coordinate to a Python scalar.
             sample = frame[:: max(1, len(frame) // 5000)]
             state = fit_view_state(spec, sample) or dict(WORLD_VIEW)
@@ -406,12 +610,15 @@ class PointMap:
             "@@type": "DatashaderLayer",
             "id": "points",
             "server": self.data.server,
+            "coordinates": layer.get("coordinates", "lnglat"),
             "labels": [str(i) for i in range(len(self.data.categories))],
             "colors": list(_COLORS[: len(self.data.categories)]),
         }
         if not self.data.server:
             rendered["data"] = {"length": len(frame), "attributes": self.data.attributes}
-        self.pane = DeckGL(
+        if view.editor is None:
+            pn.extension("deckgl")
+        self.pane = _PointPane(
             {
                 **spec,
                 "layers": [rendered],
@@ -425,9 +632,13 @@ class PointMap:
         )
         self.pane.on_layer_msg("points", self._message)
         self.pane.on_click(self._click)
+        header = [pn.ui.FlexBox(*controls, align_items="center", margin=0)]
+        if self.projected:
+            header.append(text_typography(projection.note, variant="caption", margin=m(1, 3)))
+        if not self.data.cartesian:
+            header.append(WebGLGuard(margin=0))
         self.layout = pn.ui.Column(
-            pn.ui.FlexBox(*controls, align_items="center", margin=0),
-            WebGLGuard(margin=0),
+            *header,
             self.pane,
             margin=0,
             sizing_mode="stretch_both",
@@ -447,11 +658,15 @@ class PointMap:
         )
 
     def _click(self, event):
-        if self.tool.value == "Pan" and event.coordinate:
-            zoom = self.pane.view_state.get(
-                "zoom", self.pane.object["initialViewState"].get("zoom", 0)
-            )
-            self._publish(self.data.click(*event.coordinate[:2], zoom, self.view.node_id()))
+        coords = event.coordinate
+        if self.tool.value != "Pan" or not isinstance(coords, (list, tuple)) or len(coords) < 2:
+            return
+        zoom = self.pane.view_state.get(
+            "zoom", self.pane.object["initialViewState"].get("zoom", 0)
+        )
+        selection = self.data.click(*coords[:2], zoom, self.view.node_id())
+        if selection is not None:
+            self._publish(selection)
 
     def _tool(self, *_):
         tool = self.tool.value.lower() if self.tool.value != "Pan" else None
@@ -467,7 +682,14 @@ class PointMap:
             self._tool()
             self._send_overlay()
         elif kind == "geometry":
-            self._publish(self.data.geometry(msg, self.view.node_id()))
+            selection = self.data.geometry(msg, self.view.node_id())
+            if self.projected and not selection.empty:
+                # Peers have the row key but usually not the projected coordinates.
+                rows = self.data._select(selection.predicates).to_indices()
+                values = self.data.key_values(rows)
+                predicate = Predicate(self.data.key, "in", tuple(values))
+                selection = Selection((predicate,), selection.source)
+            self._publish(selection)
         elif kind == "aggregate" and self.data.server:
             if not isinstance(msg.get("token"), int):
                 return

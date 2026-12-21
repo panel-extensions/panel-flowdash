@@ -7,10 +7,10 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash
 from panel_flowdash.ui.split_view import STORAGE_KEY
-from tests.test_code_panel import make_editor
-from tests.test_spec_settings import COMPONENTS as SPEC_COMPONENTS
-from tests.ui.test_ui_code_panel_format_dock import _ace_text
-from tests.ui.test_ui_spec_settings import Chart, Rows, _chart_shows
+from tests._helpers.code_panel import make_editor
+from tests._helpers.spec_settings import COMPONENTS as SPEC_COMPONENTS
+from tests._helpers.ui.code_panel import _ace_text
+from tests._helpers.ui.spec_settings import Chart, Rows, _chart_shows
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")

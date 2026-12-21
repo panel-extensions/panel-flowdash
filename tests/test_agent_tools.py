@@ -1,153 +1,52 @@
 """The dashboard tools driven by a scripted model: artifacts, approvals and the user's rights."""
 
-import asyncio
+import json
 import os
 import re
+from types import SimpleNamespace
+from unittest.mock import patch
 
-import param
 import pytest
 import yaml
 
 pytest.importorskip("pydantic_ai")
 
-from panel_agents import RunState, events as ev
+from panel_agents import RunState
 from panel_agents.adapters.pydantic_ai import AgentRunner
 from panel_agents.artifacts import diff
 from pydantic_ai import Agent
 from pydantic_ai.messages import (
-    ModelRequest,
     ModelResponse,
-    RetryPromptPart,
-    TextPart,
     ToolCallPart,
-    ToolReturnPart,
 )
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai.tools import ToolDefinition
 
-from panel_flowdash import MemoryAssetStore, register
-from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash.agent import DashboardOps, NotApplied, OperationError
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import (
     ARTIFACT_KIND,
     FlowDashDeps,
+    _describe_save,
     _duration,
     approval_policy,
     dashboard_toolset,
+    save_dashboard,
 )
-from panel_flowdash.app import FlowDashApp
-from panel_flowdash.auth import AuthConfig, Identity
-from panel_flowdash.component_library import normalize_components
-
-from .test_agent_ops import COMPONENTS, _editor
+from panel_flowdash.auth import Identity
+from tests._helpers.agent import (
+    FETCHED,
+    WITH_FETCH,
+    _app,
+    _resolve,
+    _results,
+    _runner,
+    responses,
+    scripted,
+)
+from tests._helpers.editors import _editor
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
-
-FETCHED = []
-
-
-class FetchConfig(param.Parameterized):
-    url = param.String(default="")
-
-
-@register(
-    page=False,
-    component=True,
-    title="Fetch",
-    config_schema=FetchConfig,
-    aliases=["Old/fetch"],
-    provides=[{"key": "out", "type": "str"}],
-    requires=[{"key": "url", "type": "str", "required": False}],
-)
-def fetch(config, instance_config):
-    FETCHED.append(instance_config.url)
-    return "fetch"
-
-
-@register(page=False, component=True, title="Text", provides=[{"key": "text", "type": "str"}])
-def text(config):
-    config.text = "http://y"
-    return "text"
-
-
-class QueryConfig(param.Parameterized):
-    sql = param.String(default="")
-    limit = param.Integer(default=10)
-
-
-@register(
-    page=False,
-    component=True,
-    title="Query",
-    config_schema=QueryConfig,
-    aliases=["Old/query"],
-    port_aliases={"query": "sql", "source": "table"},
-    provides=[{"key": "rows", "type": "str"}],
-    requires=[{"key": "table", "type": "str", "required": False}],
-)
-def query(config, instance_config):
-    return "query"
-
-
-class SourceConfig(param.Parameterized):
-    value = param.String(default="FROM_A")
-
-
-@register(
-    page=False,
-    component=True,
-    title="Source A",
-    config_schema=SourceConfig,
-    provides=[{"key": "text", "type": "str"}],
-)
-def source_a(config, instance_config):
-    config.text = instance_config.value
-    return "a"
-
-
-@register(page=False, component=True, title="Source B", provides=[{"key": "text", "type": "str"}])
-def source_b(config):
-    config.text = "FROM_B"
-    return "b"
-
-
-class SinkConfig(param.Parameterized):
-    n = param.Number(default=0)
-    options = param.Dict(default={})
-
-
-@register(
-    page=False,
-    component=True,
-    title="Sink",
-    config_schema=SinkConfig,
-    requires=[
-        {"key": "table", "type": "str", "required": False},
-        {"key": "tables", "type": "str", "multiple": True, "required": False},
-    ],
-)
-def sink(config, instance_config):
-    return "sink"
-
-
-WITH_FETCH = {
-    **COMPONENTS,
-    "T/fetch": fetch,
-    "T/text": text,
-    "T/query": query,
-    "P/srca": source_a,
-    "P/srcb": source_b,
-    "P/sink": sink,
-}
-
-
-def _results(messages):
-    return [
-        p
-        for m in messages
-        if isinstance(m, ModelRequest)
-        for p in m.parts
-        if isinstance(p, (ToolReturnPart, RetryPromptPart))
-    ]
 
 
 def added(index):
@@ -157,110 +56,6 @@ def added(index):
         return re.search(r"'([^']+)'", results[index]).group(1) + f".{port}"
 
     return name
-
-
-def responses(*steps):
-    """A model making each step's calls in one response, then reporting the tool results."""
-
-    def model(messages, info):
-        done = sum(isinstance(m, ModelResponse) for m in messages)
-        if done < len(steps):
-            return ModelResponse(
-                parts=[
-                    ToolCallPart(name, args, tool_call_id=f"call-{done}-{i}")
-                    for i, (name, args) in enumerate(steps[done])
-                ]
-            )
-        contents = [
-            r.content if isinstance(r, ToolReturnPart) else r.model_response()
-            for r in _results(messages)
-        ]
-        return ModelResponse(parts=[TextPart("Done: " + " | ".join(map(str, contents)))])
-
-    async def stream(messages, info):
-        for i, part in enumerate(model(messages, info).parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            else:
-                yield {
-                    i: DeltaToolCall(
-                        name=part.tool_name,
-                        json_args=part.args_as_json_str(),
-                        tool_call_id=part.tool_call_id,
-                    )
-                }
-
-    return FunctionModel(model, stream_function=stream)
-
-
-def scripted(*calls):
-    """A model that makes *calls*, one per step, then reports the last tool result.
-
-    A call's args may be a callable taking the contents of the earlier tool
-    results, for args that depend on them, such as node names.
-    """
-
-    def model(messages, info):
-        results = _results(messages)
-        if len(results) < len(calls):
-            name, args = calls[len(results)]
-            if callable(args):
-                args = args([str(r.content) for r in results])
-            return ModelResponse(
-                parts=[ToolCallPart(name, args, tool_call_id=f"call-{len(results) + 1}")]
-            )
-        last = results[-1]
-        content = last.content if isinstance(last, ToolReturnPart) else last.model_response()
-        return ModelResponse(parts=[TextPart(f"Done: {content}")])
-
-    async def stream(messages, info):
-        for i, part in enumerate(model(messages, info).parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            else:
-                yield {
-                    i: DeltaToolCall(
-                        name=part.tool_name,
-                        json_args=part.args_as_json_str(),
-                        tool_call_id=part.tool_call_id,
-                    )
-                }
-
-    return FunctionModel(model, stream_function=stream)
-
-
-def _runner(ops, *calls):
-    agent = Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    # The editor's edit history publishes a version per edit into its state.
-    return AgentRunner(
-        agent,
-        ops.editor.edit_history.state,
-        deps=FlowDashDeps(ops),
-        approval_policy=approval_policy(),
-    )
-
-
-def _resolve(state, approved):
-    def callback(event):
-        if isinstance(event, ev.ApprovalRequested):
-            asyncio.get_running_loop().call_soon(
-                lambda: state.resolve_approval(event.tool_call_id, approved=approved)
-            )
-
-    state.subscribe(callback)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
-
-
-@pytest.fixture
-def ops(store):
-    editor = _editor(store)
-    editor.new_dashboard("Mine")
-    yield DashboardOps(editor)
-    editor.dispose()
 
 
 async def test_a_request_publishes_one_applied_version_with_a_semantic_diff(ops):
@@ -291,8 +86,8 @@ async def test_a_request_publishes_one_applied_version_with_a_semantic_diff(ops)
 async def test_list_components_describes_several_components_in_one_call(ops):
     runner = _runner(ops, ("list_components", {"components": ["T/number", "T/doubler", "T/nope"]}))
     output = await runner.run("What do these take?")
-    assert '"component": "T/number"' in output and '"component": "T/doubler"' in output
-    assert '"component": "T/scaled"' not in output
+    listed = json.loads(output.removeprefix("Done: ").splitlines()[0])
+    assert [entry["component"] for entry in listed] == ["T/number", "T/doubler"]
     assert output.endswith("No component T/nope you may place.")
 
 
@@ -368,25 +163,70 @@ async def test_reverting_a_version_restores_the_dashboard(ops):
     assert [i["component_id"] for i in ops.editor._tile_items] == ["T/number", "T/scaled"]
 
 
-def _app(store, monkeypatch, user="alice", components=COMPONENTS, **params):
-    identity = Identity(user=user, oauth_user=user)
-    monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
-    return FlowDashApp(
-        registry=normalize_components(components),
-        store=store,
-        auth_config=AuthConfig(),
-        notifications=False,
-        include_builtin_components=False,
-        **params,
-    )
-
-
 async def test_reports_only_app_does_not_store_a_dashboard(store, monkeypatch):
     app = _app(store, monkeypatch)
     monkeypatch.setattr(app, "_kind_on", lambda kind: kind == "report")
     with pytest.raises(PermissionError):
         await LiveDashboardOps(app).new_dashboard_async()
     assert not store.all_assets(None)
+
+
+async def test_save_reviews_all_nodes_when_the_stored_copy_was_deleted(ops, store):
+    node = ops.add_node("T/number")
+    asset_id = ops.save()
+    assert store.delete_asset("alice", asset_id)
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+
+    tool = await _describe_save(ctx, ToolDefinition(name="save_dashboard"))
+    assert f"Added {node} (T/number)" in tool.description
+    assert save_dashboard(ctx) == f"Saved dashboard '{asset_id}'."
+    assert [item.component_id for item in store._load_any(asset_id).items] == ["T/number"]
+
+
+async def test_an_inaccessible_stored_copy_is_not_treated_as_deleted(ops, store):
+    ops.add_node("T/number")
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    saved = store._load_any(ops.editor.dashboard.asset_id)
+    saved.title = "Private"
+    store.save_asset(saved)
+    ops.editor.authorize_dashboard = lambda model, access: model.title != "Private"
+
+    await _describe_save(ctx, ToolDefinition(name="save_dashboard"))
+    with pytest.raises(NotApplied, match="review"):
+        save_dashboard(ctx)
+    assert not store._load_any(ops.editor.dashboard.asset_id).items
+
+
+@pytest.mark.parametrize("error", [OSError, PermissionError])
+async def test_a_failed_review_cannot_authorize_saving(ops, store, error):
+    ops.add_node("T/number")
+    deps = FlowDashDeps(ops)
+    ctx = SimpleNamespace(deps=deps, run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    await _describe_save(ctx, tool)
+    ctx.run_step += 1
+    with patch.object(store, "_load_any", side_effect=error("unavailable")):
+        await _describe_save(ctx, tool)
+    with pytest.raises(NotApplied, match="review"):
+        save_dashboard(ctx)
+    assert not store._load_any(ops.editor.dashboard.asset_id).items
+
+
+async def test_review_uses_the_current_stored_dashboard_without_reparsing(ops, store):
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    saved = store._load_any(ops.editor.dashboard.asset_id)
+    with patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+        first = await _describe_save(ctx, tool)
+        saved.title = "Changed elsewhere"
+        store.save_asset(saved)
+        ctx.run_step += 1
+        second = await _describe_save(ctx, tool)
+    assert not parse.called
+    assert "Renamed" not in first.description and "Renamed to Mine" in second.description
+    with pytest.raises(NotApplied, match="another session"):
+        save_dashboard(ctx)
+    assert store._load_any(saved.asset_id).title == "Changed elsewhere"
 
 
 async def test_save_conflict_is_not_applied(ops, monkeypatch):

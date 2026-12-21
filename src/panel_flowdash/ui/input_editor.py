@@ -12,6 +12,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.input_literals import explain, literal_parameter, port_literal
 from panel_flowdash.ui.choice_widgets import form_widgets, widgets_key
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
@@ -206,7 +207,7 @@ class LiteralEditor(Viewer):
             self._syncing = False
 
     def _refuse(self, reason: str):
-        self._error.object = reason
+        self._error.object = escape_markdown(reason)
         self._error.visible = True
 
     def _typed(self, event):

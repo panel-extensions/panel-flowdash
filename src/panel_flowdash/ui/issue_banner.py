@@ -10,6 +10,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.health import DashboardHealth
+from panel_flowdash.ui.text import escape_markdown
 
 #: Marks the tiles "Show issues" scrolls to and highlights.
 ISSUE_CLASS = "fd-issue-target"
@@ -49,9 +50,7 @@ class IssueBanner(Viewer):
         # The children go in the alert's message area, laid out as one wrapping
         # line with the action pushed to the end.
         self._banner = pn.ui.Alert(
-            self._lead,
-            self._rest,
-            self.show_button,
+            objects=[self._lead, self._rest, self.show_button],
             severity="error",
             variant="outlined",
             margin=(12, 16, 0, 16),
@@ -84,8 +83,8 @@ class IssueBanner(Viewer):
         """Reflect the health in the banner."""
         lead, rest = self.health.sentence()
         with pn.io.hold():
-            self._lead.object = lead
-            self._rest.object = rest
+            self._lead.object = escape_markdown(lead)
+            self._rest.object = escape_markdown(rest)
             self._rest.visible = bool(rest)
             self._banner.visible = bool(self.visible and lead)
 

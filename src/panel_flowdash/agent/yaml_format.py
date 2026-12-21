@@ -20,6 +20,7 @@ import yaml
 from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     KINDS,
+    MAX_DASHBOARD_FILE_BYTES,
     MODEL_VERSION,
     AssetEdge,
     AssetModel,
@@ -108,6 +109,8 @@ EXTENSION_PREFIX = "x-"
 # Limits on the text a dashboard is read from.
 MAX_SIZE = 1_000_000
 MAX_DEPTH = 32
+# A JSON export also holds each node's position and size, so it may be larger.
+MAX_EXPORT_SIZE = MAX_DASHBOARD_FILE_BYTES
 
 # The component a file names for a node the exporting user may not use.
 RESTRICTED_COMPONENT = "flowdash:restricted"
@@ -495,8 +498,15 @@ def dashboard_to_yaml(
         node's ``uid`` is omitted if it equals the deterministic default for
         ``(asset_id, instance_id)``.
     """
+    return dict_to_yaml(
+        dashboard_to_dict(source, restricted_edges, questions=questions, asset_id=asset_id)
+    )
+
+
+def dict_to_yaml(doc: dict) -> str:
+    """Write a document :func:`dashboard_to_dict` returned as YAML text, as :func:`dashboard_to_yaml` does."""
     return yaml.dump(
-        dashboard_to_dict(source, restricted_edges, questions=questions, asset_id=asset_id),
+        doc,
         Dumper=_Dumper,
         sort_keys=False,
         allow_unicode=True,
@@ -676,8 +686,10 @@ def read_dashboard_text(text: str | bytes) -> t.Any:
     ------
     ValueError
         With "Not valid JSON" when the text is neither JSON nor a YAML-format
-        dashboard, or the :class:`DashboardYAMLError` of a YAML-format dashboard.
+        dashboard, or the :class:`DashboardYAMLError` of a YAML-format dashboard
+        or of text longer than ``MAX_EXPORT_SIZE``.
     """
+    _check_size(text, MAX_EXPORT_SIZE)
     try:
         data = json.loads(text)
     except RecursionError as exc:
@@ -711,11 +723,11 @@ def read_dashboard_text(text: str | bytes) -> t.Any:
     return data
 
 
-def _check_size(text: str | bytes):
-    if len(text) > MAX_SIZE:
+def _check_size(text: str | bytes, limit: int = MAX_SIZE):
+    if len(text) > limit:
         unit = "bytes" if isinstance(text, bytes) else "characters"
         raise DashboardYAMLError(
-            "document", f"Too large: {len(text):,} {unit}, at most {MAX_SIZE:,}."
+            "document", f"Too large: {len(text):,} {unit}, at most {limit:,}."
         )
 
 

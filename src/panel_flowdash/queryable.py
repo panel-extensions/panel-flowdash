@@ -513,30 +513,10 @@ class Queryable(t.Protocol):
     returns a new ``Queryable`` and never mutates ``self`` or any upstream
     source.
 
-    Implementations may advertise supported operators via
-    ``predicate_ops() -> set[str]``. Only those listing ``"within"`` receive
-    geometry predicates. This optional hook is not a required protocol member.
-
     Gridded implementations (such as an xarray adapter or a gridded Lumen
     pipeline) may also implement ``to_dataset() -> xr.Dataset | None``.
-    Implementations may optionally implement
-    ``column_span(col: str) -> tuple[Any, Any] | None`` to supply numeric or
-    temporal bounds for range filters without enumerating distinct values.
-    Implementations may also implement ``select(columns: Sequence[str]) ->
-    Queryable`` returning a new ``Queryable`` limited to those columns;
-    :func:`queryable_frame` calls it to project before fetching rows, so it must
-    not mean anything else (such as row selection).
-
-    An implementation whose :meth:`apply_filters` takes predicates on columns
-    beyond its :meth:`schema`, e.g. a query that filters the rows it aggregates
-    on columns it does not return, may implement ``filterable_columns() ->
-    Sequence[str]`` naming every column a filter on it may use, and
-    ``filter_values(column) -> list | tuple[Any, Any] | None`` returning the
-    values a ``select`` filter on *column* offers, or the ``(min, max)`` a
-    ``range`` filter spans. It follows the rule of a schema column: ``(min,
-    max)`` for an integer, number, date or datetime column, distinct values for
-    any other, because a range filter takes its bounds only from a pair. FlowDash's built-in views then offer those columns
-    to global filters and hand their predicates to :meth:`apply_filters`.
+    The optional methods that let FlowDash push more work down to the source
+    are described by :class:`LazyQueryable`.
     """
 
     def schema(self) -> dict[str, ColumnMeta]:
@@ -558,6 +538,92 @@ class Queryable(t.Protocol):
         ...
 
 
+GroupHow = t.Literal["sum", "mean", "min", "max", "count", "size"]
+
+
+class LazyQueryable(Queryable, t.Protocol):
+    """The optional methods a :class:`Queryable` may implement to push more work down.
+
+    Each method is optional on its own: FlowDash looks each one up with
+    :func:`lazy_method` and falls back to fetching rows through
+    :meth:`~Queryable.to_frame` when it is missing. Methods returning a
+    ``Queryable`` must not mutate ``self``, as for :meth:`~Queryable.apply_filters`.
+
+    ``predicate_ops`` names the predicate ops the source supports; only sources
+    listing ``"within"`` receive geometry predicates. ``column_span`` supplies
+    the bounds of a range filter without enumerating distinct values.
+    ``select`` projects to columns, and must not mean anything else (such as
+    row selection), since :func:`queryable_frame` calls it before fetching
+    rows. ``sorted`` and ``grouped`` back the sort and group steps of an edge
+    transform, and ``sorted`` the *sort* of :func:`queryable_frame`.
+
+    An implementation whose :meth:`~Queryable.apply_filters` takes predicates on
+    columns beyond its :meth:`~Queryable.schema`, e.g. a query that filters the
+    rows it aggregates on columns it does not return, may implement
+    ``filterable_columns`` naming every column a filter on it may use, and
+    ``filter_values`` returning the values a ``select`` filter on *column*
+    offers, or the ``(min, max)`` a ``range`` filter spans. It follows the rule
+    of a schema column: ``(min, max)`` for an integer, number, date or datetime
+    column, distinct values for any other, because a range filter takes its
+    bounds only from a pair. FlowDash's built-in views then offer those columns
+    to global filters and hand their predicates to :meth:`~Queryable.apply_filters`.
+    """
+
+    def predicate_ops(self) -> set[str]:
+        """Return the predicate ops :meth:`~Queryable.apply_filters` supports."""
+        ...
+
+    def column_span(self, col: str) -> tuple[t.Any, t.Any] | None:
+        """Return ``(min, max)`` of a numeric or temporal *col*, or ``None``."""
+        ...
+
+    def select(self, columns: Sequence[str]) -> Queryable:
+        """Return a ``Queryable`` limited to *columns*."""
+        ...
+
+    def sorted(self, order: Sequence[tuple[str, bool]]) -> Queryable:
+        """Return a ``Queryable`` sorted by ``(column, descending)`` pairs, nulls last."""
+        ...
+
+    def grouped(self, by: str, column: str, how: GroupHow, top: int = 0) -> Queryable:
+        """Return one row per non-null value of *by* with *column* reduced by *how*, largest first.
+
+        The result has the columns *by* and *column*; ``size`` counts every row
+        of a group, ``count`` its non-null values of *column*. A positive *top*
+        keeps only that many rows. Breaking ties by *by* keeps the order stable
+        between runs.
+        """
+        ...
+
+    def filterable_columns(self) -> Sequence[str] | None:
+        """Return every column a filter on this source may use."""
+        ...
+
+    def filter_values(self, column: str) -> list[t.Any] | tuple[t.Any, t.Any] | None:
+        """Return the values or ``(min, max)`` a global filter on *column* offers."""
+        ...
+
+
+LazyMethod = t.Literal[
+    "predicate_ops",
+    "column_span",
+    "select",
+    "sorted",
+    "grouped",
+    "filterable_columns",
+    "filter_values",
+]
+_LAZY_METHODS: frozenset[str] = frozenset(t.get_args(LazyMethod))
+
+
+def lazy_method(q: Queryable, name: LazyMethod) -> Callable[..., t.Any] | None:
+    """Return *q*'s implementation of the optional :class:`LazyQueryable` method *name*, or ``None``."""
+    if name not in _LAZY_METHODS:
+        raise ValueError(f"{name!r} is not a LazyQueryable method.")
+    method = getattr(q, name, None)
+    return method if callable(method) else None
+
+
 # ---------------------------------------------------------------------------
 # NarwhalsQueryable
 # ---------------------------------------------------------------------------
@@ -565,10 +631,8 @@ class Queryable(t.Protocol):
 
 def apply_predicates(q: Queryable, predicates: Sequence[Predicate]):
     """Keep geometry out of third-party backends unless they explicitly opt in."""
-    if (
-        any(p.op == "within" for p in predicates)
-        and "within" not in getattr(q, "predicate_ops", set)()
-    ):
+    ops = lazy_method(q, "predicate_ops")
+    if any(p.op == "within" for p in predicates) and (ops is None or "within" not in ops()):
         skipped = [
             UnappliedFilter(p.field, "this source cannot test points within a shape")
             for p in predicates
@@ -1131,6 +1195,32 @@ class NarwhalsQueryable:
         )
 
     @_serialized
+    def grouped(self, by: str, column: str, how: GroupHow, top: int = 0) -> NarwhalsQueryable:
+        """Return *column* reduced by *how* per non-null value of *by*, largest first, without collecting."""
+        if top < 0:
+            raise ValueError(f"top must be non-negative, got {top!r}.")
+        nw_schema = self._frame.collect_schema()
+        missing = next((c for c in (by, column) if c not in nw_schema), None)
+        if missing is not None:
+            raise KeyError(missing)
+        if how == "size":
+            reduced = nw.len()
+        elif how in ("sum", "mean", "min", "max", "count"):
+            reduced = getattr(nw.col(column), how)()
+        else:
+            raise ValueError(
+                f"Unsupported grouping {how!r}; expected one of {t.get_args(GroupHow)}."
+            )
+        frame = (
+            self._frame.group_by(by, drop_null_keys=True)
+            .agg(reduced.alias(column))
+            .sort([column, by], descending=[True, False], nulls_last=True)
+        )
+        if top > 0:
+            frame = frame.head(top)
+        return NarwhalsQueryable(frame)
+
+    @_serialized
     def to_frame(
         self,
         *,
@@ -1247,8 +1337,8 @@ def queryable_dataset(obj: t.Any) -> t.Any | None:
 
 def queryable_span(q: Queryable, col: str) -> tuple[t.Any, t.Any] | None:
     """Return ``(min, max)`` for *col* on *q*, using ``column_span`` if available."""
-    method = getattr(q, "column_span", None)
-    if callable(method):
+    method = lazy_method(q, "column_span")
+    if method is not None:
         return method(col)
     meta = q.schema().get(col)
     if meta is None or (
@@ -1285,24 +1375,26 @@ def queryable_frame(
     columns: Sequence[str] | None = None,
     limit: int | None = None,
     sort: Sequence[tuple[str, bool]] | None = None,
+    schema: Mapping[str, t.Any] | None = None,
 ) -> nw.DataFrame[t.Any]:
     """Materialize *q* as an eager Narwhals DataFrame, pushing *columns*, *sort* and *limit* down when supported.
 
     *sort* is a sequence of ``(column, descending)`` pairs applied before *limit* when *q* has a
-    ``sorted`` method; queryables without one ignore it.
+    ``sorted`` method; queryables without one ignore it. *schema* is ``q.schema()`` when the
+    caller already has it, so it is not asked again.
     """
-    sorter = getattr(q, "sorted", None)
-    if sort and callable(sorter):
+    sorter = lazy_method(q, "sorted")
+    if sort and sorter is not None:
         q = sorter(sort)
     keep: list[str] | None = None
     if columns is not None:
-        schema = q.schema()
+        schema = q.schema() if schema is None else schema
         keep = list(dict.fromkeys(str(c) for c in columns if str(c) in schema))
         if not keep:
             keep = None
     if keep is not None:
-        selector = getattr(q, "select", None)
-        if callable(selector):
+        selector = lazy_method(q, "select")
+        if selector is not None:
             q = selector(keep)
             df = q.to_frame(limit=limit)
         elif _to_frame_accepts_columns(q):
@@ -1673,6 +1765,9 @@ __all__ = [
     "ColumnKind",
     "ColumnMeta",
     "ColumnRole",
+    "GroupHow",
+    "LazyMethod",
+    "LazyQueryable",
     "NarwhalsQueryable",
     "Polygon",
     "Predicate",
@@ -1686,6 +1781,7 @@ __all__ = [
     "deliver_for_port",
     "deliver_inputs",
     "is_queryable",
+    "lazy_method",
     "queryable_aggregate",
     "queryable_dataset",
     "queryable_frame",

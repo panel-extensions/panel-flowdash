@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 import panel as pn
@@ -15,7 +16,7 @@ from panel.viewable import Viewer
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
-from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID
+from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL, WebGLGuard
 from panel_flowdash.views.grid import GRID_ID
 
 from .util import serve_component, stable_box, wait_until
@@ -331,6 +332,186 @@ def test_datashaded_map_brush_and_legend(page, mode):
     page.mouse.click(x + 112, y)
     wait_until(lambda: deck.selection.fields == ["kind"], page)
     assert deck.selection.predicates[0].values == ("Tanker",)
+    assert not errors
+
+
+@pytest.mark.skipif(
+    not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
+    reason="requires the datashader-js deck.gl build",
+)
+@pytest.mark.parametrize("mode", ["resident", "server"])
+def test_lasso_projected_climate_records(page, mode):
+    """The Cartesian map draws station years and filters a KPI by their original IDs."""
+    from PIL import Image
+
+    data = Path(__file__).parents[2] / "examples/climate/_data/annual.parquet"
+    records = pl.read_parquet(data).with_row_index("record")
+
+    @register(component=True, page=False, provides=[{"key": "data", "type": "Queryable"}])
+    class Climate(Viewer):
+        data = param.Parameter(default=records)
+
+        def __panel__(self):
+            return pn.ui.Markdown("Climate")
+
+    editor = FlowDash({"Test/Climate": Climate}, notifications=False)
+    ops = DashboardOps(editor)
+    try:
+        ops.add_node("Test/Climate", {}, name="climate")
+        ops.add_node(
+            "Data/EmbedAndProject",
+            {
+                "row_key": "record",
+                "columns": ["hot_days", "frost_days", "warm_nights"],
+                "method": "pca",
+            },
+            name="projection",
+        )
+        ops.connect("climate.data", "projection.data")
+        layer = {
+            "@@type": "DatashaderLayer",
+            "coordinates": "cartesian",
+            "getPosition": "@@=[x, y]",
+            "category": "region",
+            "mode": mode,
+        }
+        ops.add_node(DECKGL_ID, {"spec": {"layers": [layer]}}, name="map")
+        ops.connect("projection.projected", "map.data")
+        ops.add_node(
+            "Widgets/KPI",
+            {"column": "year", "aggregation": "count", "label": "Station years"},
+            name="count",
+        )
+        ops.connect("climate.data", "count.data")
+        deck = editor._component_instances[ops._instance("map")]
+        count = editor._component_instances[ops._instance("count")]
+        assert not deck._error
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        serve_component(
+            page,
+            pn.ui.Column(
+                count,
+                deck,
+                width=770,
+                height=530,
+            ),
+        )
+        expect(page.get_by_text("Exploratory", exact=False)).to_be_visible()
+        number = page.locator(".fd-kpi-value")
+        expect(number).to_have_text(f"{len(records):,}")
+        canvas = page.locator("canvas[data-selection-tool]").first
+        box = stable_box(canvas, page)
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+        def chroma():
+            rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
+            return np.ptp(rgb, axis=2).sum()
+
+        wait_until(lambda: chroma() > 0, page)
+        before = chroma()
+        page.get_by_text("Lasso", exact=True).click()
+        expect(canvas).to_have_attribute("data-selection-tool", "lasso")
+        page.mouse.move(x, y - 135)
+        page.mouse.down()
+        for dx, dy in [(-210, -135), (-210, 135), (0, 135), (0, -135)]:
+            page.mouse.move(x + dx, y + dy, steps=6)
+        page.mouse.up()
+        wait_until(lambda: deck.selection.fields == ["record"], page)
+        selected = len(deck.selection.predicates[0].values)
+        assert 0 < selected < len(records)
+        expect(number).to_have_text(f"{selected:,}")
+        wait_until(lambda: 0 < chroma() < before * 0.95, page)
+        page.get_by_text("Clear", exact=True).click()
+        expect(number).to_have_text(f"{len(records):,}")
+        page.get_by_text("Pan", exact=True).click()
+        expect(canvas).to_have_attribute("data-selection-tool", "pan")
+        zoom = deck._pane.object["initialViewState"]["zoom"]
+        page.mouse.move(x, y)
+        page.mouse.wheel(0, -200)
+        wait_until(lambda: deck._pane.view_state.get("zoom", zoom) > zoom, page)
+        assert not errors
+    finally:
+        editor.dispose()
+
+
+@pytest.mark.parametrize(
+    "supported,attempts,available",
+    [
+        ("webgl2", ["webgl2"], True),
+        ("webgl", ["webgl2", "webgl"], True),
+        (None, ["webgl2", "webgl"], False),
+        ("throw", ["webgl2"], False),
+    ],
+)
+def test_deckgl_guards_share_and_release_the_probe_context(page, supported, attempts, available):
+    """Map guards share one capability check without keeping a WebGL context alive."""
+    result = page.evaluate(
+        """async ([source, supported]) => {
+            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const attempts = []
+            let live = 0
+            HTMLCanvasElement.prototype.getContext = function(kind) {
+                attempts.push(kind)
+                if (supported === 'throw') throw new Error('WebGL disabled')
+                if (kind !== supported) return null
+                live++
+                return {getExtension: name => name === 'WEBGL_lose_context'
+                    ? {loseContext: () => live--} : null}
+            }
+            const guards = Array.from({length: 3}, () => {
+                const model = {}
+                const el = render({model})
+                return [model.available, el.style.display]
+            })
+            return {attempts, live, guards}
+        }""",
+        [WebGLGuard._esm.read_text(encoding="utf-8"), supported],
+    )
+    assert result["live"] == 0
+    assert result["attempts"] == attempts
+    assert result["guards"] == [[available, "none" if available else "block"]] * 3
+
+
+@pytest.mark.parametrize("coordinates", ["cartesian", "lnglat"])
+def test_point_map_without_webgl2(page, monkeypatch, coordinates):
+    """A WebGL 1 browser gets a message instead of a failed deck.gl device."""
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    page.add_init_script("""
+        const getContext = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+            return kind === 'webgl2' ? null : getContext.call(this, kind, ...args)
+        }
+    """)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    layer = {"@@type": "DatashaderLayer", "coordinates": coordinates, "getPosition": "@@=[x, y]"}
+    view = DeckGL(data=pl.DataFrame({"x": [1], "y": [2]}), spec={"layers": [layer]})
+    serve_component(page, pn.ui.Column(view, width=500, height=400))
+    expect(page.get_by_text("Point maps require WebGL 2.")).to_be_visible()
+    assert not errors
+
+
+def test_geographic_point_map_without_webgl(page, monkeypatch):
+    """Without any WebGL only the tile's WebGL guard reports the requirement."""
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    page.add_init_script("""
+        const getContext = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+            return kind.startsWith('webgl') ? null : getContext.call(this, kind, ...args)
+        }
+    """)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    layer = {"@@type": "DatashaderLayer", "coordinates": "lnglat", "getPosition": "@@=[x, y]"}
+    view = DeckGL(data=pl.DataFrame({"x": [1], "y": [2]}), spec={"layers": [layer]})
+    serve_component(page, pn.ui.Column(view, width=500, height=400))
+    expect(page.get_by_text("deck.gl maps require WebGL.", exact=False)).to_be_visible()
+    expect(page.get_by_text("Point maps require WebGL 2.")).to_have_count(0)
     assert not errors
 
 

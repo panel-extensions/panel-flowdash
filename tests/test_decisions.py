@@ -3,6 +3,7 @@
 import asyncio
 import getpass
 import json
+from types import SimpleNamespace
 
 import pandas as pd
 import param
@@ -22,58 +23,9 @@ from panel_flowdash.export.build import ExportContext, _Builder
 from panel_flowdash.gate_nodes import Gate, Route, RowGate
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.util import Skipped
+from tests._helpers.decisions import MODEL, RUNS, Expensive, Genes, Provider
 
 ME = getpass.getuser()
-MODEL = "Models/Model"
-
-
-@register(
-    page=False, component=True, title="Genes", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class Genes(Viewer):
-    """Publishes a few genes, all of them or one subtype's."""
-
-    subtype = param.String(default="All")
-
-    @param.output(param.DataFrame)
-    @param.depends("subtype")
-    def rows(self):
-        df = pd.DataFrame(
-            {
-                "gene": ["EGFR", "KRAS", "MET", "NKX2-1"],
-                "hr": [0.95, 0.55, 0.91, 0.32],
-                "kind": ["a", "b", "a", "b"],
-            }
-        )
-        return df if self.subtype == "All" else df[df.kind == self.subtype].reset_index(drop=True)
-
-    def __panel__(self):
-        return "genes"
-
-
-RUNS: list[str] = []
-
-
-@register(
-    page=False,
-    component=True,
-    title="Expensive",
-    requires=[{"key": "value", "required": False, "blocking": False}],
-    provides=[{"key": "out"}],
-)
-class Expensive(Viewer):
-    """Counts its runs, standing in for a costly summary or query."""
-
-    value = param.Parameter(default=None)
-    out = param.Parameter(default=None)
-
-    @param.depends("value", watch=True)
-    def _run(self):
-        RUNS.append(self.name)
-        self.out = self.value
-
-    def __panel__(self):
-        return "expensive"
 
 
 @register(
@@ -100,22 +52,6 @@ class Pair(Viewer):
 
     def __panel__(self):
         return "pair"
-
-
-class Provider:
-    """A calibrated decision provider: a Noul's p is a row's ``hr``, or a fixed value."""
-
-    label = "Jev Calibrated"
-
-    def __init__(self, p=0.9):
-        self.p = p
-        self.requests = []
-
-    def __call__(self, request):
-        self.requests.append(request)
-        if request.rows is not None:
-            return [{"p": row["hr"], "confidence": 0.8, "cost": 0.001} for row in request.rows]
-        return [{"p": self.p, "confidence": 0.7, "cost": 0.002} for _ in request.items]
 
 
 @pytest.fixture(autouse=True)
@@ -965,3 +901,292 @@ def test_the_gate_nodes_are_builtin_components():
 
 def test_export_context_is_importable():
     assert ExportContext().format is None
+
+
+def test_an_answers_key_covers_the_instructions_and_whom_it_is_for():
+    question = Question("noul", "Plausible?")
+    key = decisions.answer_key(question, "m", "model", "row")
+    assert key == decisions.answer_key(
+        question, "m", "model", "row", decisions.DEFAULT_INSTRUCTIONS, ""
+    )
+    assert key != decisions.answer_key(question, "m", "model", "row", "Answer no.")
+    assert key != decisions.answer_key(question, "m", "model", "row", scope='["bob", "d1"]')
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_decisions_follow_the_configured_endpoint_but_not_its_credentials(
+    per_row, monkeypatch
+):
+    calls = []
+    entry = ModelEntry("openrouter:luna", label="Luna")
+    config = {"base_url": "https://first.example/v1", "api_key": "${FIRST_KEY}"}
+    service = ModelService(entries={entry.id: entry}, ai={"providers": {"openrouter": config}})
+    monkeypatch.setattr(service, "model", lambda _: FunctionModel(_structured(calls)))
+    editor, _, node = _editor(service, question="Plausible?", per_row=per_row)
+    model = _i(editor, node)
+    await model.regenerate()
+    first = model.decision.key
+
+    config = {"base_url": "https://second.example/v1"}
+    other = ModelService(entries={entry.id: entry}, ai={"providers": {"openrouter": config}})
+    monkeypatch.setattr(other, "model", lambda _: FunctionModel(_structured(calls)))
+    editor, _, node = _editor(other, question="Plausible?", per_row=per_row, output=model.output)
+    model = _i(editor, node)
+    assert model.stale and model.decision is None
+    await model.regenerate()
+    assert len(calls) == 2
+    assert model.decision.key == model.key() != first
+
+    config.update(base_url="https://first.example/v1", api_key="${ROTATED_KEY}")
+    await model.regenerate()
+    assert model.decision.key == first
+    assert len(calls) == 2
+
+
+def test_decisions_use_the_endpoint_of_a_model_supplied_in_code():
+    pytest.importorskip("openai")
+    from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    def key(url):
+        backend = OpenAIProvider(base_url=url, api_key="unused")
+        client = OpenAIChatModel("luna", provider=backend)
+        entry = ModelEntry("custom:luna", label="Luna", model=client)
+        service = ModelService(entries={entry.id: entry})
+        editor, _, node = _editor(service, question="Plausible?")
+        return _i(editor, node).key()
+
+    assert key("https://first.example/v1") != key("https://second.example/v1")
+
+
+def test_unqualified_model_ids_do_not_hide_the_client_system():
+    def identity(system):
+        client = SimpleNamespace(system=system, model_name="luna")
+        service = ModelService(entries={"luna": ModelEntry("luna", model=client)})
+        return decisions.decision_identity(service, "luna")
+
+    assert identity("openai") != identity("anthropic")
+
+
+@pytest.mark.parametrize("url", [None, "https://shared.example/v1"])
+def test_opaque_providers_keep_their_labels_independently_of_the_chat_endpoint(url):
+    provider = Provider()
+    provider.base_url = url
+    config = {"base_url": "http://127.0.0.1:11434"}
+    service = ModelService(decision_provider=provider, ai={"providers": {"ollama": config}})
+    provider.label = "Staging"
+    first = decisions.decision_identity(service, "ollama:llama3")
+    other = Provider()
+    other.label = "Prod"
+    other.base_url = url
+    service.decision_provider = other
+    assert decisions.decision_identity(service, "ollama:llama3") != first
+    other.label = "Staging"
+    config["base_url"] = "http://localhost:11435"
+    assert decisions.decision_identity(service, "ollama:llama3") == first
+
+
+def test_an_explicit_provider_identity_never_depends_on_its_label():
+    provider = Provider()
+    provider.cache_identity = ("typesafe", None, None)
+    service = _service(provider)
+    first = decisions.decision_identity(service, None)
+    provider.label = "Renamed"
+    assert decisions.decision_identity(service, None) == first
+
+
+@pytest.mark.parametrize("identity", ["abc", ("short",), 42])
+def test_invalid_provider_metadata_falls_back_to_the_label(identity):
+    provider = Provider()
+    service = _service(provider)
+    first = decisions.decision_identity(service, None)
+    provider.cache_identity = identity
+    provider.model_id = 42
+    assert decisions.decision_identity(service, None) == first
+
+
+def test_a_provider_model_mapping_can_supply_its_own_endpoint():
+    URL = pytest.importorskip("httpx").URL
+    provider = Provider()
+    provider.model = {"id": "openai:luna", "base_url": URL("https://first.example/v1")}
+    service = _service(provider)
+    first = decisions.decision_identity(service, None)
+    provider.model["base_url"] = URL("https://second.example/v1")
+    assert decisions.decision_identity(service, None) != first
+
+
+@pytest.mark.parametrize("scheme", ["https://", ""])
+def test_decision_identity_excludes_credentials_and_normalizes_hosts(scheme):
+    config = {"base_url": f"{scheme}first.example/v1", "api_key": "private-key"}
+    service = ModelService(ai={"providers": {"openai": config}})
+    first = decisions.decision_identity(service, "openai:luna")
+    config["base_url"] = f" {scheme}user:secret@FIRST.example/v1/?key=abc#frag "
+    identity = decisions.decision_identity(service, "openai:luna")
+    for value in ("private-key", "user", "secret", "key=abc", "frag"):
+        assert value not in identity
+    assert identity == first
+
+
+def test_ollama_decisions_use_the_same_v1_path_as_the_client():
+    config = {"base_url": "http://127.0.0.1:11434"}
+    service = ModelService(ai={"providers": {"ollama": config}})
+    first = decisions.decision_identity(service, "ollama:llama3")
+    config["base_url"] += "/v1/"
+    assert decisions.decision_identity(service, "ollama:llama3") == first
+
+
+async def test_disconnecting_the_input_does_not_signal_a_stale_decision():
+    editor, source, node = _editor(_service(Provider()), question="Plausible?")
+    model = _i(editor, node)
+    await model.regenerate()
+    changes = []
+    model.param.watch(lambda event: changes.append(event.new), "stale")
+    editor.disconnect(source, "rows", node, "data")
+    assert model.decision is None and not model.stale
+    assert changes == []
+
+
+async def test_a_failed_endpoint_change_closes_the_gate(monkeypatch):
+    provider = Provider()
+    service = _service(provider)
+    editor, source, node = _editor(service, question="Plausible?")
+    gate, _, _ = _gated(editor, source, node)
+    model = _i(editor, node)
+    await model.regenerate()
+    assert _i(editor, gate).state == "open"
+
+    provider.base_url = "https://second.example/v1"
+    monkeypatch.setattr(service, "plan", lambda _: (None, "Unavailable"))
+    assert await model.regenerate() is None
+    assert model.stale and model.decision.error == "Unavailable"
+    assert _i(editor, gate).state == "closed"
+
+
+@pytest.mark.parametrize("published", [True, False])
+async def test_a_failed_endpoint_change_publishes_the_error_instead_of_old_rows(published):
+    provider = Provider()
+    provider.base_url = "https://first.example/v1"
+    editor, _, node = _editor(_service(provider), question="Plausible?", per_row=True)
+    model = _i(editor, node)
+    await model.regenerate()
+    assert model.table is not None
+    if not published:
+        stored = dict(model.output)
+        del stored["decision"]
+        editor, _, node = _editor(
+            _service(provider), question="Plausible?", per_row=True, output=stored
+        )
+        model = _i(editor, node)
+        assert model.decision is None and not model.stale
+
+    provider.base_url = "https://second.example/v1"
+    model.row_cap = 2
+    assert await model.regenerate() is None
+    assert model.stale and model.table is None
+    assert model.decision.error
+
+
+@pytest.mark.parametrize("spec", ["openrouter:luna", {"id": "openrouter:luna"}])
+def test_decision_keys_follow_the_providers_model_instead_of_the_node_model(spec):
+    provider = Provider()
+    provider.model = spec
+    config = {"base_url": "https://first.example/v1"}
+    service = _service(provider)
+    service.ai = {"providers": {"openrouter": config}}
+    editor, _, node = _editor(service, question="Plausible?")
+    model = _i(editor, node)
+    first = model.key()
+    config["base_url"] = "https://second.example/v1"
+    assert model.key() != first
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_same_label_decision_providers_do_not_share_stored_answers(per_row):
+    first, second = Provider(), Provider()
+    first.cache_identity = ("openrouter", "https://first.example/v1", "luna")
+    second.cache_identity = ("openrouter", "https://second.example/v1", "luna")
+    editor, _, node = _editor(_service(first), question="Plausible?", per_row=per_row)
+    await _i(editor, node).regenerate()
+    stored = _i(editor, node).output
+
+    other, _, other_node = _editor(
+        _service(second), question="Plausible?", per_row=per_row, output=stored
+    )
+    model = _i(other, other_node)
+    assert model.stale and model.decision is None
+    await model.regenerate()
+    assert len(second.requests) == 1
+    assert model.decision.key != stored["key"]
+
+    second.label = "Renamed"
+    url = "https://user:pass@second.example/v1/?key=abc#def"
+    second.cache_identity = ("openrouter", url, "luna")
+    assert model.key() == model.decision.key
+    second.cache_identity = ("openrouter", url, "sol")
+    assert model.key() != model.decision.key
+    second.cache_identity = ("openai", url, "luna")
+    assert model.key() != model.decision.key
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_a_providers_answers_for_one_person_are_not_reused_for_another(per_row):
+    provider = Recording()
+    for user in (ME, "bob"):
+        service = _service(provider)
+        service.user = user
+        service.asset = lambda: {"id": "d1", "title": "Targets", "kind": "dashboard"}
+        editor, _source, node = _editor(service, question="Plausible?", per_row=per_row)
+        await _i(editor, node).regenerate()
+    assert [c.person for c in provider.contexts] == [ME, "bob"]
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_answers_kept_in_the_process_are_not_reused_for_another_person(per_row):
+    # A provider not told whom it answers may still answer from the session's tenant.
+    provider = Provider()
+    for user in (ME, "bob"):
+        service = _service(provider)
+        service.user = user
+        editor, _source, node = _editor(service, question="Plausible?", per_row=per_row)
+        await _i(editor, node).regenerate()
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("provider", [Provider, Recording])
+async def test_answers_kept_in_the_process_are_not_reused_on_another_dashboard(provider):
+    provider = provider()
+    for asset in ("d1", "d2", "d1"):
+        service = _service(provider)
+        service.asset = lambda asset=asset: {"id": asset, "title": asset, "kind": "dashboard"}
+        editor, _source, node = _editor(service, question="Plausible?", per_row=True)
+        await _i(editor, node).regenerate()
+    asked = provider.contexts if isinstance(provider, Recording) else provider.requests
+    assert len(asked) == 2
+
+
+async def test_answers_stored_with_a_dashboard_are_read_by_everyone_who_opens_it():
+    provider = Provider()
+    service = _service(provider)
+    service.asset = lambda: {"id": "d1", "title": "Targets", "kind": "dashboard"}
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True)
+    await _i(editor, node).regenerate()
+    stored = _i(editor, node).output
+
+    bob = _service(provider)
+    bob.user, bob.asset = "bob", service.asset
+    shared, _source, shared_node = _editor(bob, question="Plausible?", per_row=True, output=stored)
+    shared.read_only = True
+    assert _i(shared, shared_node).decision is not None
+    assert len(provider.requests) == 1
+
+
+def test_nothing_is_kept_in_the_process_when_the_dashboard_cannot_be_told():
+    service = _service(Provider())
+
+    def broken():
+        raise RuntimeError("no session")
+
+    service.asset = broken
+    assert service.cache_scope() is None
+    decisions.remember_answer("k", decisions.Answer("yes", {"yes": 1.0}), service.cache_scope())
+    assert not decisions._ROW_CACHE

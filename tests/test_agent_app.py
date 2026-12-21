@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import panel as pn
 import param
 import pytest
 
@@ -10,24 +11,13 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
-from panel_flowdash import MemoryAssetStore, register
+from panel_flowdash import register
 from panel_flowdash.agent.assistant import CATALOGUE_LIMIT, INSTRUCTIONS, catalogue, create_agent
 from panel_flowdash.agent.session import AgentSession
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset, list_components
 from panel_flowdash.explore import COMPOSER_CSS
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
-
-from .test_agent_tools import _app, responses, scripted
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
+from tests._helpers.agent import _app, responses, scripted
 
 
 async def test_no_agent_without_a_model(store, monkeypatch):
@@ -361,6 +351,26 @@ async def test_the_catalogue_lists_a_summary_and_the_lookup_the_description(stor
     looked_up = list_components(SimpleNamespace(deps=FlowDashDeps(session.ops)), "summed")
     assert "A long description" in looked_up and "Short." not in looked_up
     assert [c["component"] for c in session.ops.list_components("short")] == ["T/summed"]
+
+
+async def test_a_field_left_out_of_the_catalogue_is_still_looked_up_and_set(store, monkeypatch):
+    @register(page=False, component=True, title="Tuned", config=["label", "knob"])
+    class Tuned(pn.viewable.Viewer):
+        label = param.String(default="")
+        knob = param.Integer(default=3, metadata={"flowdash": {"catalogue": False}})
+
+        def __panel__(self):
+            return pn.ui.Typography(self.label)
+
+    session = AgentSession(
+        _app(store, monkeypatch, components={"T/tuned": Tuned}), create_agent("test")
+    )
+    assert "config(label='')" in catalogue(session.ops)
+    looked_up = list_components(SimpleNamespace(deps=FlowDashDeps(session.ops)), "T/tuned")
+    assert "knob" in looked_up
+    session.ops.new_dashboard("Tuned")
+    name = session.ops.add_node("T/tuned", {"knob": 5})
+    assert session.ops.node_config(name)["knob"] == 5
 
 
 async def test_the_drawer_has_no_top_bar_toggle(store, monkeypatch):

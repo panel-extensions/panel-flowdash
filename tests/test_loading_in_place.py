@@ -2,12 +2,10 @@
 
 import asyncio
 from dataclasses import replace
-from unittest.mock import MagicMock
 
 import panel as pn
 import param
 import pytest
-from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import app as app_module, register
@@ -24,6 +22,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.states import is_view_loading
 from panel_flowdash.ui.tile import Tile
+from tests._helpers.fakes import FakeLocation as _Location, SessionDoc as _SessionDoc
 
 
 @register(page=False, component=True, title="Chart", provides=[{"key": "value", "type": "int"}])
@@ -48,29 +47,6 @@ class Unit(pn.viewable.Viewer):
 
 
 COMPONENTS = {"t/chart": Chart, "t/unit": Unit}
-
-
-class _SessionDoc(Document):
-    """A served session's document, with its next-tick callbacks run by `run_ticks`."""
-
-    def __init__(self):
-        super().__init__()
-        self.ticks = []
-        self._session = MagicMock()
-
-    @property
-    def session_context(self):
-        return self._session
-
-    def add_next_tick_callback(self, callback):
-        self.ticks.append(callback)
-
-    def add_timeout_callback(self, callback, timeout):
-        self.ticks.append(callback)
-
-    def run_ticks(self):
-        while self.ticks:
-            self.ticks.pop(0)()
 
 
 ITEMS = [("unit", "t/unit"), ("first", "t/chart"), ("second", "t/chart"), ("hidden", "t/chart")]
@@ -405,11 +381,6 @@ def test_the_bar_shows_a_dashboard_loading_after_a_chat_and_report():
         editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
         assert bar.visible
     editor.dispose()
-
-
-class _Location(param.Parameterized):
-    pathname = param.String(default="/")
-    search = param.String(default="")
 
 
 @pytest.fixture

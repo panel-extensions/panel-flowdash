@@ -22,6 +22,7 @@ from panel_flowdash.admin.kit import caption, cell, toolbar
 from panel_flowdash.auth import Permission
 from panel_flowdash.project import Problem
 from panel_flowdash.ui.dialogs import make_dialog
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m
 
 _SPLIT = re.compile(r"[,\n]+")
@@ -177,7 +178,7 @@ class PermissionEditor(Viewer):
             "deny_groups": "",
         }
 
-        self._title = pn.ui.Typography(title, variant="subtitle2", margin=0)
+        self._title = text_typography(title, variant="subtitle2", margin=0)
         self._caption = caption(caption_text, margin=(2, 0, 4, 0)) if caption_text else None
         self._effective_cell = cell(
             "",
@@ -377,7 +378,7 @@ class PermissionEditor(Viewer):
         if project is not None:
             self._project = project
         if title is not None:
-            self._title.object = title
+            self._title.object = escape_markdown(title)
         if disabled is not None:
             self.disabled = disabled
         if effective_display is not _UNSET:
@@ -449,7 +450,7 @@ class PermissionEditor(Viewer):
 
         if self._lockout_check is not None:
             reason = self._lockout_check(perm)
-            self._lockout_warn.param.update(object=reason or "", visible=bool(reason))
+            self._lockout_warn.param.update(object=escape_markdown(reason), visible=bool(reason))
         else:
             self._lockout_warn.param.update(object="", visible=False)
 
@@ -478,7 +479,9 @@ class PermissionEditor(Viewer):
     def show_problems(self, problems: Sequence[Problem | str]) -> None:
         """Display validation or save *problems* in the editor's error alert."""
         messages = [p.message if isinstance(p, Problem) else str(p) for p in problems]
-        self._alert.param.update(object="\n\n".join(messages), visible=bool(messages))
+        self._alert.param.update(
+            object="\n\n".join(escape_markdown(m) for m in messages), visible=bool(messages)
+        )
 
     def save(self) -> bool:
         """Invoke *on_save* with the current permission; show any returned problems."""

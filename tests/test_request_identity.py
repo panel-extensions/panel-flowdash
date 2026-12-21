@@ -84,6 +84,9 @@ class _HostHandler(RequestHandler):
 
 
 def _login(user="alice", /, *, age=0, secret=SECRET, expires=None, **claims):
+    if expires is None:
+        claims.setdefault("exp", int(time.time()) + 3600)
+    claims = {k: v for k, v in claims.items() if v is not None}
     info = {"login": user, "email": f"{user}@example.org", "email_verified": True, **claims}
     token = base64url_encode(json.dumps(info))
     if pn.state.encryption is not None:

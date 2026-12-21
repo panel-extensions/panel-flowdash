@@ -72,6 +72,7 @@ from panel_flowdash.project import (
     parse_project_data,
     sections,
 )
+from panel_flowdash.secret_store import changed_destinations, is_destination
 from panel_flowdash.value_text import error_text, redact_secrets
 
 if t.TYPE_CHECKING:
@@ -131,6 +132,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 #: The largest asset or edit history an archive may hold, uncompressed.
 MAX_ENTRY_BYTES = 256 * 1024 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_PROJECT_FILE_BYTES = 4 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 #: The access settings, as (section, key): who administers the project and who may see
@@ -288,12 +290,31 @@ def _set_path(value: t.Any, path: Sequence, new: t.Any) -> None:
         value[last] = new
 
 
-def _merge(ours: t.Any, theirs: t.Any) -> t.Any:
-    """Merge *theirs* into *ours*: mappings key by key, with our value winning where both have one."""
+def _holds_secret(value: t.Any, secret_key: bool = False) -> bool:
+    if _is_encrypted(value):
+        return True
+    if isinstance(value, Mapping):
+        return any(_holds_secret(v, _is_secret_name(k)) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_holds_secret(v, secret_key) for v in value)
+    return secret_key and value not in (None, "")
+
+
+def _merge(ours: t.Any, theirs: t.Any, depth: int = 0) -> t.Any:
+    """Merge *theirs* into *ours*: mappings key by key, with our value winning where both have one.
+
+    A setting of ours holding a credential stays whole when *theirs* sends
+    it elsewhere (another ``url``, ``base_url`` or ``host``), so the merge
+    never pairs our credential with their server.
+    """
     if isinstance(ours, Mapping) and isinstance(theirs, Mapping):
+        if depth and _holds_secret(ours) and changed_destinations(ours, theirs):
+            return copy.deepcopy(ours)
         merged = dict(copy.deepcopy(theirs))
         for key, value in ours.items():
-            merged[key] = _merge(value, theirs[key]) if key in theirs else copy.deepcopy(value)
+            merged[key] = (
+                _merge(value, theirs[key], depth + 1) if key in theirs else copy.deepcopy(value)
+            )
         return merged
     return copy.deepcopy(ours)
 
@@ -325,8 +346,21 @@ def _theme_files(raw: Mapping[str, t.Any], directory: Path | None) -> dict[str, 
         if not isinstance(value, str) or not value or "://" in value or value.startswith("data:"):
             continue
         path = (root / value).resolve()
-        if path.is_file() and path.is_relative_to(root):
-            files[path.relative_to(root).as_posix()] = path
+        if not (path.is_file() and path.is_relative_to(root)):
+            continue
+        rel = path.relative_to(root)
+        # Only an image goes in, never a dotfile, the project file or a database it names.
+        if (
+            any(part.startswith(".") for part in rel.parts)
+            or rel.suffix.lower() not in IMAGE_SUFFIXES
+        ):
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE_BYTES or not is_image(path.read_bytes(), rel.suffix):
+                continue
+        except OSError:
+            continue
+        files[rel.as_posix()] = path
     return files
 
 
@@ -578,7 +612,7 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
 
         try:
             text = (
-                read(PROJECT_ENTRY, MAX_ENTRY_BYTES, "flowdash.yaml").decode("utf-8")
+                read(PROJECT_ENTRY, MAX_PROJECT_FILE_BYTES, "flowdash.yaml").decode("utf-8")
                 if PROJECT_ENTRY in names
                 else ""
             )
@@ -758,16 +792,36 @@ def _incoming_section(
     return value, filled
 
 
+def _sends_elsewhere(value: t.Any, current: t.Any, path: tuple) -> bool:
+    """Whether a setting holding *path* in *value* names another server than it does in *current*."""
+    for end in range(2, len(path)):
+        theirs, mine = _get_path(value, path[1:end]), _get_path(current, path[1:end])
+        if changed_destinations(
+            None if mine is _REMOVED else mine, None if theirs is _REMOVED else theirs
+        ):
+            return True
+    return False
+
+
 def _keep_project_secrets(value: t.Any, current: t.Any, paths: Sequence[tuple]) -> list[tuple]:
-    """Put the project's own value back at each of *paths* the archive left out; return those still empty."""
+    """Put the project's own value back at each of *paths* the archive left out; return those still empty.
+
+    A credential is kept only for the server it was stored for: when the
+    archive points its setting at another ``url``, ``base_url``, ``host`` or
+    ``port``, it stays empty and must be entered again.
+    """
     empty = []
-    for path in paths:
+    # A server address left out (it held a password) is the project's own, so restore those first.
+    ordered = sorted(paths, key=lambda p: not is_destination(p[-1]))
+    for path in ordered:
         mine = _get_path(current, path[1:])
-        if mine is not _REMOVED and mine is not None:
-            _set_path(value, path[1:], copy.deepcopy(mine))
-        else:
+        if mine is _REMOVED or mine is None:
             empty.append(path)
-    return empty
+        elif not is_destination(path[-1]) and _sends_elsewhere(value, current, path):
+            empty.append(path)
+        else:
+            _set_path(value, path[1:], copy.deepcopy(mine))
+    return [p for p in paths if p in empty]
 
 
 def _section_value(
@@ -1072,6 +1126,8 @@ def plan_import(
             rows.append(PlanRow(f"section:{name}", "section", label, status, action, detail))
             if action in ("add", "overwrite", "merge"):
                 for path in empty:
+                    if action == "merge" and _get_path(value, path[1:]) is not _REMOVED:
+                        continue
                     rows.append(
                         PlanRow(
                             f"secret:{path_text(path)}",

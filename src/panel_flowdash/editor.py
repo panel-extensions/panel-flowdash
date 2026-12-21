@@ -607,6 +607,9 @@ _DROP_WIRE_OFFSET = 360
 _PALETTE_DRAG_TYPE = "application/x-flowdash-component"
 # The DataTransfer type of files dragged in from the OS.
 _FILES_DROP_TYPE = "Files"
+# Why a read-only editor refuses an edge drawn on its canvas.
+_READ_ONLY = "This dashboard is read-only."
+
 # Seconds the drop of a tile released beside the grid is waited for; the page sends
 # it at most about two seconds after the release, once the grid's drag has ended.
 _TILE_DROP_WAIT = 3.0
@@ -660,6 +663,10 @@ _FAILED_NODE_STYLE = {
 # Stands in for the component of an exported item the exporting user may not
 # use. Importing it back restores the stored item, or drops it.
 RESTRICTED_COMPONENT_ID = "flowdash:restricted"
+
+# The only item fields a restricted stand-in keeps: identity and layout, none of
+# which can name the component's config or ports.
+_RESTRICTED_ITEM_FIELDS = ("instance_id", "x", "y", "origin", "collapsed")
 
 # What an editor can show: the canvas or the tile grid, the Explore view or the Report view.
 SURFACES = ("workspace", "explore", "report")
@@ -718,11 +725,7 @@ def export_model(
         }
         data["items"] = [
             {
-                **{
-                    k: v
-                    for k, v in item.items()
-                    if k not in ("inputs", "uid", "copied_from", "description", "output_schema")
-                },
+                **{k: v for k, v in item.items() if k in _RESTRICTED_ITEM_FIELDS},
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -1619,14 +1622,17 @@ class FlowDash(Viewer):
     read_only = param.Boolean(
         default=False,
         doc="""
-        Whether saving is forbidden. The canvas can still be rearranged but
-        `save` refuses. Set this from your own authorization logic.""",
+        Whether the person using the editor may only view the dashboard. The
+        Edit action is refused, changes sent from the page (wiring, configs, code,
+        adding, importing or clearing components) are ignored, Download is
+        refused and `save` raises. Set this from your own authorization logic.""",
     )
 
     refresh = param.Event(
         doc="""
         Triggered every ``settings.refresh_period`` seconds while a dashboard is
-        shown, and whenever the user clicks the refresh button. Components that
+        shown and ``settings.refresh_enabled`` is on, and whenever the user
+        clicks Refresh (the bar button, or Refresh now in the edit menu). Components that
         show live data subscribe to it, see `current_dashboard`.""",
     )
 
@@ -2650,7 +2656,9 @@ class FlowDash(Viewer):
             tgt_id = edge.get("target", "")
             src_handle = edge.get("sourceHandle", "")
             tgt_handle = edge.get("targetHandle", "")
-            if src_id and tgt_id and src_handle and tgt_handle:
+            if self.read_only:
+                result = _READ_ONLY
+            elif src_id and tgt_id and src_handle and tgt_handle:
                 result = self._restricted_input_error(tgt_id, tgt_handle) or (
                     self._dataflow_graph.add_edge(src_id, src_handle, tgt_id, tgt_handle)
                 )
@@ -2681,7 +2689,7 @@ class FlowDash(Viewer):
                 flow._send_msg(
                     {"type": "edge_rejected", "edge_id": edge.get("id"), "reason": result}
                 )
-                bridge = result is not True and self._bridge(
+                bridge = result not in (True, _READ_ONLY) and self._bridge(
                     src_id, src_handle, tgt_id, tgt_handle
                 )
                 if bridge:
@@ -2691,7 +2699,7 @@ class FlowDash(Viewer):
                 self._notify("error", result, duration=5000)
 
         def _on_edge_deleted(event):
-            if self._muted:
+            if self._muted or self.read_only:
                 return
             edge_id = event.get("edge_id", "") if isinstance(event, dict) else ""
             if not edge_id:
@@ -2710,7 +2718,7 @@ class FlowDash(Viewer):
                 )
 
         def _on_node_data_changed(event):
-            if self._muted:
+            if self._muted or self.read_only:
                 return
             node_id = event.get("node_id", "") if isinstance(event, dict) else ""
             patch = event.get("patch", {}) if isinstance(event, dict) else {}
@@ -2719,7 +2727,7 @@ class FlowDash(Viewer):
             self._apply_config_patch(node_id, patch)
 
         def _on_node_deleted(event):
-            if self._muted:
+            if self._muted or self.read_only:
                 return
             node_id = event.get("node_id", "") if isinstance(event, dict) else ""
             if group_id := group_id_of(node_id):
@@ -4392,7 +4400,10 @@ class FlowDash(Viewer):
         """Apply an editor patch to a node's config state, and *inputs* literals, as one edit.
 
         The *inputs* are checked first, so a refused one changes nothing.
+        Nothing changes while :attr:`read_only`.
         """
+        if self.read_only:
+            return
         changed = self._set_input_values(node_id, inputs) if inputs else {}
         applied = self._set_config_state(node_id, patch) if patch else {}
         if not applied and not changed:
@@ -5579,6 +5590,8 @@ class FlowDash(Viewer):
             self._record_edit(label, op=op)
 
     def _on_node_moved(self, payload):
+        if self.read_only:
+            return
         node_id = payload.get("node_id") if isinstance(payload, dict) else None
         if node_id is None:
             self._floating_nodes.clear()
@@ -5614,7 +5627,8 @@ class FlowDash(Viewer):
 
         def _on_confirm(_event):
             self._clear_dialog.open = False
-            self.clear()
+            if not self.read_only:
+                self.clear()
 
         cancel.on_click(lambda _event: self._clear_dialog.param.update(open=False))
         confirm.on_click(_on_confirm)
@@ -5808,7 +5822,11 @@ class FlowDash(Viewer):
     def _on_tile_dropped(self, instance_id: str, area: str, before: str | None):
         moved = False
         try:
-            if self.editable and any(i["instance_id"] == instance_id for i in self._tile_items):
+            if (
+                self.editable
+                and not self.read_only
+                and any(i["instance_id"] == instance_id for i in self._tile_items)
+            ):
                 moved = tile_layout.move_to_area(self, instance_id, area, before)
         except ValueError as exc:
             self._notify("info", error_text(exc), duration=4000)
@@ -6403,7 +6421,12 @@ class FlowDash(Viewer):
         self._sync_split_sizes(auto_fold_palette=True)
 
     def _start_edit(self, view: str | None = None):
-        """Enter editing, with an explicit target taking precedence over the browser."""
+        """Enter editing, with an explicit target taking precedence over the browser.
+
+        Refused while :attr:`read_only`: a viewer gets no canvas, inspector or code panel.
+        """
+        if self.read_only:
+            return
         self._restore_edit_view = self._auto_edit_view and view is None
         with param.parameterized.batch_call_watchers(self):
             self.editable = True
@@ -7084,6 +7107,9 @@ class FlowDash(Viewer):
             except (TypeError, ValueError) as exc:
                 if not quiet:
                     logger.warning("Saved setting '%s' rejected: %s", name, exc)
+        # Dashboards saved before `refresh_enabled` existed keep refreshing if they had a schedule.
+        if "refresh_enabled" not in (stored or {}) and fresh.refresh_period:
+            fresh.refresh_enabled = True
         return fresh
 
     def _apply_settings(self, stored: dict[str, t.Any]):
@@ -7136,15 +7162,16 @@ class FlowDash(Viewer):
                 args={"keys": sorted({event.name for event in events})},
             )
 
-    @param.depends("dashboard", "settings.refresh_period", watch=True)
+    @param.depends("dashboard", "settings.refresh_period", "settings.refresh_enabled", watch=True)
     def _schedule_refresh_timer(self, *_events):
         # The period can change before the page has loaded, and a callback added
         # then would start ahead of the session being ready.
         pn.state.onload(self._sync_refresh_timer)
 
     def _sync_refresh_timer(self):
-        """Run one periodic callback while a dashboard is shown and a period is set."""
-        period = self.settings.refresh_period if self.dashboard is not None else 0
+        """Run one periodic callback while a dashboard is shown with refresh on and a period set."""
+        scheduled = self.dashboard is not None and self.settings.refresh_enabled
+        period = self.settings.refresh_period if scheduled else 0
         period_ms = int(period * 1000)
         if period_ms == self._refresh_ms:
             return
@@ -7203,6 +7230,14 @@ class FlowDash(Viewer):
         if changed:
             self.refresh_provenance(changed)
         return changed
+
+    def _offers_refresh(self) -> bool:
+        """Whether the dashboard on screen offers refreshing it now.
+
+        Always while an authorized editor is editing; otherwise only when its settings turn
+        ``refresh_enabled`` on.
+        """
+        return (self.editable and not self.read_only) or self.shown_settings.refresh_enabled
 
     def _stop_refresh_timer(self):
         if self._refresh_timer is not None:
@@ -7578,7 +7613,7 @@ class FlowDash(Viewer):
         return group
 
     def _on_group_toggled(self, event):
-        if self._muted:
+        if self._muted or self.read_only:
             return
         group_id = group_id_of(event.get("node_id", "") if isinstance(event, dict) else "")
         group = self._groups.get(group_id) if group_id else None
@@ -7689,7 +7724,7 @@ class FlowDash(Viewer):
 
     def _on_nodes_ungrouped(self, event):
         """Forget a group the page ungrouped, e.g. when its frame is deleted."""
-        if self._muted:
+        if self._muted or self.read_only:
             return
         group_id = group_id_of(event.get("group_id", "") if isinstance(event, dict) else "")
         group = self._groups.pop(group_id, None) if group_id else None
@@ -8988,7 +9023,7 @@ class FlowDash(Viewer):
         else:
             caption = summarize_value(value)
             body = self._value_preview(value)
-        header = pn.ui.Typography(
+        header = text_typography(
             caption, variant="caption", margin=(0, 0, 8, 0), sx={"color": "text.secondary"}
         )
         open_dialog(
@@ -12158,6 +12193,8 @@ class FlowDash(Viewer):
 
     def _add_from_ui(self, component_id, position=None, config=None) -> str | None:
         """Add *component_id*, reporting failures as notifications instead of raising."""
+        if self.read_only:
+            return None
         if component_id in self._placed_singletons():
             title = self._component_entries[component_id].title
             self._notify("warning", f"'{title}' is already on the canvas.", duration=3000)
@@ -12192,25 +12229,37 @@ class FlowDash(Viewer):
             self._select_node(instance_id)
 
     def _on_component_dropped(self, payload):
+        if self.read_only:
+            return
         if payload.get("drop_type") == _FILES_DROP_TYPE:
             self._on_files_dropped(payload.get("data") or [])
             return
         self._add_dropped(payload)
 
     def _download_callback(self):
-        data = self.export_dashboard()
+        """Return the dashboard file, with credentials masked and hidden questions left out."""
+        if self.read_only:
+            # The bar only offers Download to people who may edit; a viewer's
+            # page can still ask the hidden download button for the file.
+            raise PermissionError("Only people who may edit this dashboard may download it.")
+        from panel_flowdash.project_archive import strip_secrets
+
+        redacted = any(turn.run is not None and self.run_redacted(turn.run) for turn in self.turns)
+        data, _ = strip_secrets(self.export_dashboard(questions=not redacted), redact_inline=True)
         extension = self._download_format
         self._download_button.filename = export_filename(data["title"], extension)
         if extension == "yaml":
             from panel_flowdash.agent.yaml_format import editor_restricted_edges
 
             asset_id = self.dashboard.asset_id if self.dashboard is not None else None
-            return io.StringIO(
-                export_text(data, "yaml", editor_restricted_edges(self), asset_id=asset_id)
-            )
-        return io.StringIO(export_text(data))
+            text = export_text(data, "yaml", editor_restricted_edges(self), asset_id=asset_id)
+        else:
+            text = export_text(data)
+        return io.StringIO(text)
 
     def _on_files_dropped(self, files: list[dict]):
+        if self.read_only:
+            return
         file = next(
             (f for f in files if f.get("name", "").lower().endswith(DASHBOARD_FILE_EXTENSIONS)),
             None,
@@ -12236,6 +12285,8 @@ class FlowDash(Viewer):
         self._import_dialog.open = True
 
     def _apply_import(self, model: AssetModel):
+        if self.read_only:
+            return
         # `_import_from_ui` is a coroutine, so it runs as its own task on the event loop.
         pn.state.execute(partial(self._import_from_ui, model), schedule=True)
 

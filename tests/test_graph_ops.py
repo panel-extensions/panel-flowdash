@@ -52,6 +52,7 @@ from panel_flowdash.project_archive import apply_import, export_project, plan_im
 from panel_flowdash.standalone_report import standalone_report
 from panel_flowdash.templates import Template
 from panel_flowdash.ui.launcher import copy_dashboard
+from tests._helpers.stores import all_stores
 
 
 class _NumConfig(param.Parameterized):
@@ -159,19 +160,6 @@ _COMPONENTS = {
 }
 
 
-@pytest.fixture(params=["sqlite", "memory", "json", "sql"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "test.db")
-    if request.param == "sql":
-        from panel_flowdash.sql_store import SQLAssetStore
-
-        return SQLAssetStore(request.getfixturevalue("sql_database"))
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    return MemoryAssetStore()
-
-
 # --------------------------------------------------------------------------
 # AssetItem.uid & AssetItem.copied_from persistence
 # --------------------------------------------------------------------------
@@ -193,6 +181,7 @@ class TestNodeUidPersistence:
         assert default_node_uid("a_b", "c") != default_node_uid("a", "b_c")
         assert default_node_uid("sales", "n1") != default_node_uid("other", "n1")
 
+    @all_stores
     def test_uid_and_copied_from_round_trip_in_every_store(self, store):
         created = store.create_asset("alice", "Sales")
         uid1 = new_node_uid()

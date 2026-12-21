@@ -35,11 +35,11 @@ MAX_OFF_GRID = 20
 
 
 def _caption(text: str, **kwargs) -> pn.ui.Typography:
-    return pn.ui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
+    return text_typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
 def _heading(text: str, margin=(16, 0, 8, 0)) -> pn.ui.Typography:
-    return pn.ui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
+    return text_typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
 
 
 class LayoutScale(CompiledJSComponent):
