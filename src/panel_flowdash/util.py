@@ -164,6 +164,12 @@ class _Stepped:
         self._context = context
         self._inner = None
         self._error: BaseException | None = None
+        self._started = False
+
+    def close(self) -> None:
+        """Close the wrapped coroutine unless it already started, so an unused run doesn't warn that it was never awaited."""
+        if not self._started and inspect.iscoroutine(self._awaitable):
+            self._awaitable.close()
 
     @classmethod
     def resume(
@@ -174,6 +180,7 @@ class _Stepped:
         return stepped
 
     def __await__(self):
+        self._started = True
         inner = self._inner if self._inner is not None else self._awaitable.__await__()
         run = self._context.run if self._context is not None else _call
         value, error = None, self._error
@@ -443,6 +450,15 @@ class _SteppedParamMethod(pn.pane.ParamMethod):
         return (
             result if self._step_factory is None else _stepped_result(result, self._step_factory())
         )
+
+    async def _eval_async(self, awaitable, *args, **kwargs):
+        # Panel closes the coroutine of a run a newer one superseded before it
+        # started, but the stepped wrapper isn't a coroutine.
+        try:
+            return await super()._eval_async(awaitable, *args, **kwargs)
+        finally:
+            if isinstance(awaitable, _Stepped):
+                awaitable.close()
 
 
 def panel_viewer(

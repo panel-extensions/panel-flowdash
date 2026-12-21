@@ -9,16 +9,20 @@ leniently.
 The probe wraps a handful of library entry points for the duration of a
 ``with`` block and restores them afterwards:
 
-- ``DocumentCallbackManager.trigger_on_change``: every change Bokeh
-  dispatches to a document a client is subscribed to (changes before a client
-  connects travel in the document it pulls, not as patches). After the block
+- ``DocumentCallbackManager.change_callbacks``: every change delivered to
+  the subscribers of a document a client is connected to (changes before a
+  client connects travel in the document it pulls, not as patches). Bokeh and
+  Panel both deliver changes through it, including the ones a hold releases,
+  whichever path dispatches them. After the block
   each one is serialized as the ``PATCH-DOC`` message a Bokeh server sends per
   event, which gives ``bokeh_patches`` and ``ws_patch_bytes`` (content,
   metadata and binary buffers; the header only carries a message id). The
   bytes match a live session only if the document's models count as synced
   to the client, as after its ``PULL-DOC-REPLY``: see
   ``run_benchmarks.connect_client``.
-- ``Parameters._execute_watcher``: ``param_watchers`` counts every watcher call.
+- ``Parameters._run_watchers`` (``_execute_watcher`` before Param 2.6, which
+  calls synchronous watchers inline): ``param_watchers`` counts the watcher
+  calls Param schedules.
 - ``panel_flowdash.editor._current``, which every evaluation of a node's
   output method enters, and ``panel_flowdash.editor.panel_call``, which calls
   a function component's body when its node is placed: ``node_executions``.
@@ -50,6 +54,14 @@ try:
     from panel_flowdash.queryable_xarray import XarrayQueryable
 except ImportError:  # xarray is optional
     XarrayQueryable = None
+
+# Where Param runs a batch of watchers: Param 2.6 calls synchronous ones there
+# directly, earlier versions call each through _execute_watcher.
+WATCHER_ENTRY = (
+    "_run_watchers"
+    if hasattr(param.parameterized.Parameters, "_run_watchers")
+    else "_execute_watcher"
+)
 
 COUNTER_KEYS = (
     "bokeh_patches",
@@ -97,24 +109,38 @@ class CounterProbe:
         counts = self.counts
         events = self._events
 
-        def on_change(original):
+        def delivered(original):
             @functools.wraps(original)
-            def wrapper(manager, event):
-                if (
-                    manager._hold is None
-                    and manager._change_callbacks
-                    and isinstance(event, DocumentPatchedEvent)
-                ):
-                    events.append(event)
-                return original(manager, event)
+            def wrapper(manager):
+                callbacks = original(manager)
+                if not callbacks:
+                    return callbacks
+                first, *rest = callbacks
+
+                # Recorded by the first subscriber only, so each delivered change counts once.
+                def record(event):
+                    if isinstance(event, DocumentPatchedEvent):
+                        events.append(event)
+                    return first(event)
+
+                return (record, *rest)
 
             return wrapper
 
-        def execute_watcher(original):
-            @functools.wraps(original)
-            def wrapper(parameters, watcher, events_):
-                counts["param_watchers"] += 1
-                return original(parameters, watcher, events_)
+        def count_watchers(original):
+            if WATCHER_ENTRY == "_run_watchers":
+
+                @functools.wraps(original)
+                def wrapper(parameters, calls, *args, **kwargs):
+                    counts["param_watchers"] += len(calls)
+                    return original(parameters, calls, *args, **kwargs)
+
+            else:
+
+                @functools.wraps(original)
+                def wrapper(parameters, watcher, events_):
+                    counts["param_watchers"] += 1
+                    return original(parameters, watcher, events_)
 
             return wrapper
 
@@ -168,8 +194,8 @@ class CounterProbe:
             return make
 
         try:
-            self._patch(DocumentCallbackManager, "trigger_on_change", on_change)
-            self._patch(param.parameterized.Parameters, "_execute_watcher", execute_watcher)
+            self._patch(DocumentCallbackManager, "change_callbacks", delivered)
+            self._patch(param.parameterized.Parameters, WATCHER_ENTRY, count_watchers)
             self._patch(fd_editor, "_current", output_run)
             self._patch(fd_editor, "panel_call", function_run)
             for cls in (NarwhalsQueryable, XarrayQueryable):
