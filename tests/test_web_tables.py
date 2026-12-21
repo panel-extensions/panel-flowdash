@@ -493,7 +493,7 @@ async def test_tools_store_only_the_selected_snapshot(monkeypatch):
         OperationError,
         add_web_table,
         get_dashboard,
-        in_profile,
+        run_offers,
         search_web_tables,
     )
 
@@ -511,11 +511,11 @@ async def test_tools_store_only_the_selected_snapshot(monkeypatch):
     deps = FlowDashDeps(DashboardOps(editor))
     ctx = SimpleNamespace(deps=deps, run_id="run")
     deps.start_request("find stations")
-    assert not in_profile(deps, "search_web_tables")
+    assert not run_offers(deps, "search_web_tables")
     config["provider"] = "custom"
-    assert in_profile(deps, "search_web_tables")
+    assert run_offers(deps, "search_web_tables")
     editor.authorize_component = lambda entry: entry.app_id != COMPONENT
-    assert not in_profile(deps, "search_web_tables")
+    assert not run_offers(deps, "search_web_tables")
     with pytest.raises(PermissionError):
         await search_web_tables(ctx, "stations")
     editor.authorize_component = None
