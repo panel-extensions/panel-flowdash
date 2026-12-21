@@ -11,4 +11,9 @@
   :host(.fd-control-row), :host(.fd-control-full) {
     width: calc(100% - var(--fd-control-sides, 0px)) !important;
   }
+  /* A Material layout sets its fixed width as flex-basis and min-width too. */
+  :host(.fd-control-full) {
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
+  }
 }

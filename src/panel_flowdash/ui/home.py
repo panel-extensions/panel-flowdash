@@ -317,6 +317,7 @@ class AskLanding(Viewer):
             gap=px(3),
             align_items="center",
             margin=0,
+            sizing_mode=None,
             # As wide as the chips, so the picker shares their row while it fits.
             styles={"flex": "1 1 auto", "width": "auto", "min-width": "0"},
             css_classes=["flowdash-home-chips"],

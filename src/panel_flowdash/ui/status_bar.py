@@ -348,6 +348,8 @@ class StatusBar(Viewer):
             height=32,
             visible=self.param.visible,
             css_classes=["fd-status-bar"],
+            # Material layouts wrap each child, so centre the children inside them.
+            sx={"& > * > *": {"alignSelf": "center !important"}},
             styles={
                 "padding": f"0 {_BAR_PADDING}px",
                 "overflow": "hidden",

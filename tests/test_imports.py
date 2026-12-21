@@ -58,6 +58,7 @@ def test_components_use_panel_ui():
         ("export/build.py", "from panel.pane.image import ImageBase"),
         ("export/build.py", "from panel.widgets import DataFrame as DataFrameWidget"),
         ("ui/flush_maps.py", "from panel.pane import HoloViews as HoloViewsBase"),
+        ("ui/report_view.py", "pn.Column"),
         ("ui/tile.py", "from panel.layout import Column as ClassicColumn"),
         ("views/vegalite.py", "from panel.pane.vega import ds_as_cds"),
     }

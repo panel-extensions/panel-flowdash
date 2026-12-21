@@ -707,6 +707,8 @@ class DashboardBar(Viewer):
             flex_wrap="wrap",
             margin=0,
             sizing_mode=None,
+            # Material layouts wrap each child, so centre the children inside them.
+            sx={"& > * > *": {"alignSelf": "center !important"}},
             styles={"width": "fit-content", "max-width": "100%"},
             css_classes=["fd-dashboard-actions"],
         )

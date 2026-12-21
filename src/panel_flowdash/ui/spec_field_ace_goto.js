@@ -7,9 +7,18 @@ function editorsUnder(root, found = []) {
 }
 
 function siblings(el) {
-  const host = el.getRootNode().host
-  const root = host && host.parentNode
-  return root && root.querySelectorAll ? editorsUnder(root) : []
+  // Material layouts wrap each child, so climb until an ancestor holds an editor.
+  let node = el.getRootNode().host
+  while (node) {
+    const root = node.parentNode
+    if (root && root.querySelectorAll) {
+      const found = editorsUnder(root)
+      if (found.length) return found
+    }
+    node = root && (root.host || root)
+    if (node && node.nodeType === 9) break
+  }
+  return []
 }
 
 function goto(el, model, tries = 0) {

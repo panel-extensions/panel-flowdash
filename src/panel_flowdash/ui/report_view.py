@@ -466,7 +466,9 @@ class ReportView(Viewer):
         self._insert_bar = InsertBar(
             on_insert=self._insert, on_ask=self._ask, on_close=self._close_insert
         )
-        self._edit_blocks = pn.ui.Column(
+        # Classic column: the blocks are ordered by their own flex ``order``, which
+        # Material layouts would not receive since they wrap each child.
+        self._edit_blocks = pn.Column(
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-blocks"],
