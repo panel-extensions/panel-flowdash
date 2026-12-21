@@ -340,7 +340,7 @@ class TestWebTables:
             fetcher, "fetch", lambda self, url, **kw: (url, "csv", STATIONS.read_bytes())
         )
         web = WebTables(lambda: {"provider": "url", "monthly_limit": 1}, UsageLedger())
-        snapshot = web.search(csv)[0]
+        snapshot = web.search(csv)[0].snapshot
         with pytest.raises(PermissionError):
             web.search(csv)
         assert web.search(csv, refresh=snapshot)

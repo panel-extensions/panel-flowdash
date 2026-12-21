@@ -1162,14 +1162,21 @@ class AgentSession:
         state = self.runner.state
         artifact = state.artifacts[artifact_id] if artifact_id in state.artifacts else None
         latest = artifact.applied_version if artifact is not None else None
-        if latest is None or read_revision(latest.value) == self.ops.revision():
+        if latest is None:
             return
         try:
-            text = self.ops.get_dashboard()
+            canvas = self.ops.snapshot()
         except PermissionError:
             return
+        if read_revision(latest.value) == canvas.revision:
+            return
         state.publish_artifact(
-            artifact_id, text, kind=ARTIFACT_KIND, title=current.title, applied=True, **who
+            artifact_id,
+            canvas.versioned_text,
+            kind=ARTIFACT_KIND,
+            title=current.title,
+            applied=True,
+            **who,
         )
 
     def dock(self, content):

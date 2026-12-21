@@ -31,6 +31,7 @@ def test_select_a_download_and_confirm_its_refresh(monkeypatch, page):
     page.get_by_role("combobox", name="Table", exact=True).click()
     page.get_by_role("option", name="Station names").click()
     expect(page.get_by_text("Riverbank", exact=True)).to_be_visible()
+    expect(page.get_by_text("1 row omitted", exact=False)).to_be_visible()
     page.get_by_role("button", name="Use table").click()
     source = editor._component_instances[node]
     wait_until(lambda: source.snapshot and source.snapshot["url"] == CSV, page)
