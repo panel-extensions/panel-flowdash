@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import typing as t
 
+from panel_flowdash import web_tables
 from panel_flowdash.editor import export_model
 
 from .yaml_format import RESTRICTED_COMPONENT, dashboard_to_dict, dict_to_yaml, node_names
@@ -12,6 +14,33 @@ from .yaml_format import RESTRICTED_COMPONENT, dashboard_to_dict, dict_to_yaml, 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
     from panel_flowdash.editor import FlowDash
+
+
+def text_revision(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+
+
+def web_document(doc: dict, *, for_revision: bool = False) -> dict:
+    """Keep table rows out of model YAML, but count them in the canvas revision."""
+    nodes = doc.get("nodes") or {}
+    replacements = {}
+    for name, node in nodes.items():
+        if node["component"] != web_tables.COMPONENT:
+            continue
+        config = node.get("config") or {}
+        snapshot = config.get("snapshot")
+        if not snapshot:
+            continue
+        if for_revision:
+            if not isinstance(snapshot, dict) or not isinstance(snapshot.get("data"), str):
+                continue
+            # Only replace the large JSON string. Metadata and column order still matter.
+            digest = hashlib.sha256(snapshot["data"].encode()).hexdigest()
+            value = {**snapshot, "data": digest}
+        else:
+            value = {"saved": True}
+        replacements[name] = {**node, "config": {**config, "snapshot": value}}
+    return {**doc, "nodes": {**nodes, **replacements}} if replacements else doc
 
 
 def restricted_ids(editor: FlowDash) -> set[str]:
@@ -138,6 +167,7 @@ class DashboardSnapshot:
         self._ports = ports
         self._export = export
         self._text: str | None = None
+        self._revision: str | None = None
         self._incoming: dict[str, list[dict[str, t.Any]]] = {}
         self._outgoing: dict[str, list[dict[str, t.Any]]] = {}
         for edge in self._edges:
@@ -257,6 +287,20 @@ class DashboardSnapshot:
     # ------------------------------------------------------------------
     # Text
     # ------------------------------------------------------------------
+
+    @property
+    def revision(self) -> str:
+        """Identify the full canvas even when the caller can see only a summary of a web table."""
+        if self._revision is None:
+            doc = web_document(self.document, for_revision=True)
+            text = self.text if doc is self.document else dict_to_yaml(doc)
+            self._revision = text_revision(text)
+        return self._revision
+
+    @property
+    def versioned_text(self) -> str:
+        """The complete YAML for a dashboard artifact, including its revision line."""
+        return f"# revision: {self.revision}\n{self.text}"
 
     @property
     def text(self) -> str:
