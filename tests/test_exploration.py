@@ -1233,7 +1233,7 @@ async def _add_profiled(app, run, monkeypatch):
 async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_loop_turning(
     store, monkeypatch
 ):
-    from panel_flowdash.agent import ops as ops_module, yaml_format
+    from panel_flowdash.agent import yaml_format
 
     small = _large(store, monkeypatch, _deeper(40), nodes=40, tiles=10)
     await small._agent_session.explore_runner.run("Deeper")
@@ -1246,18 +1246,17 @@ async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_
     versions = len(editor.edit_history.versions)
     await session.explore_runner.run("Deeper")
     written = []
-    to_yaml = yaml_format.dashboard_to_yaml
+    dump = yaml_format.dict_to_yaml
 
-    def counted(dashboard, *args, **kwargs):
-        written.append(dashboard)
-        return to_yaml(dashboard, *args, **kwargs)
+    def counted(data):
+        written.append(data)
+        return dump(data)
 
-    monkeypatch.setattr(yaml_format, "dashboard_to_yaml", counted)
-    monkeypatch.setattr(ops_module, "dashboard_to_yaml", counted)
+    monkeypatch.setattr(yaml_format, "dict_to_yaml", counted)
     calls, ticks_at_write = await _add_profiled(app, session.explore_runner.run_id, monkeypatch)
     # Nine edits, and the whole dashboard is written as YAML once, for its one version,
     # rather than after each edit.
-    assert written == [editor]
+    assert len(written) == 1
     # The add yields to the loop while it checks the answer, before its writes.
     assert ticks_at_write
     # The writes, the grid rebuild and the version do not yield, so they stay close to the

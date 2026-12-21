@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+from types import SimpleNamespace
 
 import panel as pn
 import param
@@ -664,7 +665,9 @@ async def test_a_new_dashboard_asks_about_scanned_presets_once_they_load(scanned
 class _Doc(Document):
     """A session's document whose next-tick callbacks wait until `tick`."""
 
-    session_context = object()
+    # Panel reads the request's arguments of the current document's session,
+    # e.g. for the theme a component starts in.
+    session_context = SimpleNamespace(request=SimpleNamespace(arguments={}))
 
     def __init__(self):
         super().__init__()

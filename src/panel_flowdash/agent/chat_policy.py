@@ -617,11 +617,12 @@ class ChatTurns:
         slot = self.slots.get(surface)
         if surface == "explore":
             self._saved_in_slot = False
-        if slot is not None:
-            slot.param.update(objects=[], visible=False)
         decision = None
         try:
             decision = _sync_result(self.policy.begin(run))
+            private = isinstance(decision, PrivateRun) and slot is not None and answering is None
+            if slot is not None and decision is PUBLIC:
+                slot.param.update(objects=[], visible=False)
             if decision is PUBLIC:
                 runner.deps.public_scope = run.scope
                 kwargs["run_id"] = run.run_id
@@ -629,7 +630,7 @@ class ChatTurns:
                     return await runner._run_request(prompt, answering, kwargs)
                 finally:
                     runner.deps.public_scope = ()
-            if not isinstance(decision, PrivateRun) or slot is None or answering is not None:
+            if not private:
                 raise PermissionError
             if note:
                 app._notify("warning", note)
@@ -640,6 +641,8 @@ class ChatTurns:
         except Exception:
             if decision is PUBLIC:
                 raise
+            if slot is not None and self._active.get(surface) is None:
+                slot.param.update(objects=[], visible=False)
             # Never include an exception or traceback: both can contain the evidence.
             runner._last_refusal = "This private answer could not be shown."
             app._notify("error", runner._last_refusal)

@@ -44,7 +44,6 @@ import math
 import re
 import typing as t
 import weakref
-from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 
@@ -76,11 +75,12 @@ from panel_flowdash.decisions import (
     row_text,
     takes_context,
 )
+from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
-from panel_flowdash.util import is_failure
+from panel_flowdash.util import ResultCache, is_failure
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
@@ -200,10 +200,6 @@ def dollars(amount: float) -> str:
 # --------------------------------------------------------------------------
 
 
-def _is_frame(value: t.Any) -> bool:
-    return hasattr(value, "columns") and hasattr(value, "dtypes") and hasattr(value, "head")
-
-
 def _schema(df: t.Any) -> str:
     columns = ", ".join(f"{name} ({dtype})" for name, dtype in df.dtypes.astype(str).items())
     return f"{len(df):,} rows; columns: {columns}"
@@ -267,7 +263,7 @@ def _strip_chart_data(value: t.Any) -> t.Any:
 def _chart_spec(chart: t.Any) -> Mapping | None:
     if isinstance(chart, Mapping):
         return chart
-    if callable(getattr(chart, "to_dict", None)) and not _is_frame(chart):
+    if callable(getattr(chart, "to_dict", None)) and not is_table(chart):
         with contextlib.suppress(Exception):
             spec = chart.to_dict()
             return spec if isinstance(spec, Mapping) else None
@@ -280,7 +276,7 @@ def chart_data(chart: t.Any) -> t.Any:
     if spec is None:
         with contextlib.suppress(Exception):
             frame = chart.dframe() if hasattr(chart, "dframe") else getattr(chart, "data", None)
-            return frame if _is_frame(frame) else None
+            return pandas_table(frame) if is_table(frame) else None
         return None
     data = spec.get("data")
     values = None
@@ -336,8 +332,8 @@ def input_text(port: str, value: t.Any, sharing: str) -> str:
         return str(value)[:_MAX_TEXT] if sharing != "none" else _WITHHELD
     if port == "chart":
         return chart_text(value, sharing)
-    if _is_frame(value):
-        return frame_text(value, sharing)
+    if is_table(value):
+        return frame_text(pandas_table(value), sharing)
     return str(value)[:_MAX_TEXT] if sharing == "sample" else _WITHHELD
 
 
@@ -388,8 +384,10 @@ def build_message(
                 data = mask(data, sharing)
             text = chart_text(value, sharing, data)
         else:
-            if port == "data" and mask is not None and sharing != "none" and _is_frame(value):
-                value = mask(value, sharing)
+            if port == "data" and is_table(value):
+                value = pandas_table(value)
+                if mask is not None and sharing != "none":
+                    value = mask(value, sharing)
             text = input_text(port, value, sharing)
         parts.append(f"## {titles[port]}\n{text}")
     return "\n\n".join(parts)
@@ -468,7 +466,7 @@ def estimate_cost(model_id: str, input_tokens: int, output_tokens: int) -> float
     return float(price.total_price)
 
 
-_CACHE: OrderedDict[tuple[str, str], ModelResult] = OrderedDict()
+_CACHE: ResultCache[tuple[str, str], ModelResult] = ResultCache(_CACHE_SIZE)
 
 
 def cached(key: str, scope: str | None = "") -> ModelResult | None:
@@ -477,22 +475,12 @@ def cached(key: str, scope: str | None = "") -> ModelResult | None:
     *scope* says whom the answer was for (see :meth:`ModelService.cache_scope`);
     None reads nothing.
     """
-    if scope is None:
-        return None
-    result = _CACHE.get((scope, key))
-    if result is not None:
-        _CACHE.move_to_end((scope, key))
-    return result
+    return _CACHE.get(None if scope is None else (scope, key))
 
 
 def remember(result: ModelResult, scope: str | None = "") -> None:
     """Cache *result* under its key for the nodes of this process asking for *scope*; None keeps nothing."""
-    if scope is None:
-        return
-    _CACHE[(scope, result.key)] = result
-    _CACHE.move_to_end((scope, result.key))
-    while len(_CACHE) > _CACHE_SIZE:
-        _CACHE.popitem(last=False)
+    _CACHE.put(None if scope is None else (scope, result.key), result)
 
 
 @dataclass
@@ -1158,8 +1146,9 @@ class Model(_AutoRefresh, Viewer):
             spec = json.dumps(spec)
             return _Plan(cache_key("decide", model_id, spec + "\n" + message), message, model_id)
         frame = inputs.get("data")
-        if not _is_frame(frame):
+        if not is_table(frame):
             return None
+        frame = pandas_table(frame)
         shared = (
             mask(frame, self.sharing) if mask is not None and self.sharing != "none" else frame
         )

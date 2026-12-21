@@ -1,7 +1,6 @@
 """Tests for the command palette's items and the actions it and the shortcuts run."""
 
 import dataclasses
-import sys
 from types import SimpleNamespace
 
 import panel as pn
@@ -20,7 +19,7 @@ from panel_flowdash.ui.command_palette import (
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests._helpers.command_palette import _open
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import project_package
 
 SELECTOR = "Analytics/selector"
 CHART = "Analytics/chart"
@@ -60,14 +59,12 @@ class TestPlacement:
         ] == NO_REFRESH
 
     async def test_needs_the_shell(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
-            app = FlowDashApp(project_dir=tmp_path, store=store, nav_variant="left")
+            app = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant="left"
+            )
             assert app._command_palette is None
-        finally:
-            sys.path.remove(str(tmp_path))
 
 
 class TestItems:

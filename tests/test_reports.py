@@ -3,7 +3,6 @@
 import datetime as dt
 import json
 import sqlite3
-import sys
 from contextlib import closing
 
 import panel as pn
@@ -45,7 +44,7 @@ from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
 from panel_flowdash.ui.report_view import ReportView
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import _create_project, project_package
 from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
 from tests._helpers.stores import all_stores
 
@@ -356,20 +355,21 @@ class TestStandaloneClone:
 
 @pytest.fixture
 async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        instance = FlowDashApp(
-            project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"), notifications=False
-        )
-        await instance._ensure_components_loaded()
-        instance._load_page_layout = lambda: None
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            instance = FlowDashApp(
+                project_dir=project_dir,
+                package=package,
+                store=AssetStore(tmp_path / "test.db"),
+                notifications=False,
+            )
+            await instance._ensure_components_loaded()
+            instance._load_page_layout = lambda: None
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _undo_copy(app):

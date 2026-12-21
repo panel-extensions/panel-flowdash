@@ -472,23 +472,6 @@ class GlobalFilters(param.Parameterized):
                 by_id[vid] = [v, q, 1]
         return [(q, count) for _v, q, count in by_id.values() if q is not None]
 
-    def queryables(self) -> list[Queryable]:
-        """Return the Queryables arriving at the views, unfiltered, to offer filter choices from.
-
-        A frame feeding multiple views is repeated once per view.
-        """
-        found: list[Queryable] = []
-        for q, count in self._unique_queryables():
-            found.extend([q] * count)
-        return found
-
-    def frames(self) -> list[t.Any]:
-        """Return the DataFrames and Queryables arriving at the views, unfiltered."""
-        frames = []
-        for iid in self.targets():
-            frames += [v for v in self._inputs(iid).values() if is_queryable(v)]
-        return frames
-
     def _declared_values(self, column: str) -> list:
         """Return what the views filtering themselves report for *column*, see FilterTarget."""
         reported = []
