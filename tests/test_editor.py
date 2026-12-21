@@ -4726,13 +4726,16 @@ class TestComponentExtensionDeduplication:
             with set_curdoc(doc1):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                # Panel 1.12 also records notifications here; earlier versions don't.
+                loaded = list(panel_extension._loaded_extensions)
+                assert set(loaded) - {"notifications"} == set(expected_exts)
+                assert len(loaded) == len(set(loaded))
                 assert pn.state._extensions_[doc1] == expected_doc_exts
 
                 # Second FlowDash on the same Document must not re-call pn.extension or append duplicates.
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
                 assert pn.state._extensions_[doc1] == expected_doc_exts
 
             # New Document session gets curdoc extensions registered without duplicating _loaded_extensions.
@@ -4741,7 +4744,7 @@ class TestComponentExtensionDeduplication:
             with set_curdoc(doc2):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
                 assert pn.state._extensions_[doc2] == expected_doc_exts
                 assert extension_declared(DataTabulator)
                 assert extension_declared(AcePlot)
@@ -4753,7 +4756,7 @@ class TestComponentExtensionDeduplication:
             with set_curdoc(None):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
         finally:
             for ed in editors:
                 ed.dispose()
