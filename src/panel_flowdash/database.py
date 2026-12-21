@@ -29,7 +29,7 @@ import typing as t
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from panel_flowdash.project import (
     Project,
@@ -119,7 +119,11 @@ register_section(
 
 
 def project_sqlite_url(url: str, directory: str | os.PathLike | None) -> str:
-    """Resolve a SQLite filename without importing SQLAlchemy or changing its query options."""
+    """Resolve a SQLite filename, keeping its query options.
+
+    SQLAlchemy's URL parser is imported only for a relative-looking plain path; without
+    SQLAlchemy nothing can open the URL, so the filename is resolved as written.
+    """
     if directory is None or not isinstance(url, str):
         return url
     driver, _, target = url.partition(":///")
@@ -134,12 +138,20 @@ def project_sqlite_url(url: str, directory: str | os.PathLike | None) -> str:
         if options.get("mode") == ["memory"]:
             return url
         filename = filename.removeprefix("file:")
-    if (
-        not filename
-        or filename == ":memory:"
-        or filename.startswith("/")
-        or Path(filename).is_absolute()
-    ):
+    if not filename or filename == ":memory:" or filename.startswith("/"):
+        return url
+    if file_uri:
+        # SQLite itself decodes the path of a file: URI.
+        opened = unquote(filename)
+    else:
+        # SQLAlchemy 2.1 decodes the database part, 2.0 doesn't: ask the parser that opens it.
+        try:
+            from sqlalchemy.engine import make_url
+
+            opened = make_url(url).database or filename
+        except Exception:
+            opened = filename
+    if opened.startswith("/") or Path(opened).is_absolute():
         return url
     path = Path(directory).resolve() / filename
     target = f"file:{path.as_posix()}" if file_uri else str(path)

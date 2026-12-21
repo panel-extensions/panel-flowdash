@@ -10,6 +10,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE, Project
+from panel_flowdash.ui.text import escape_markdown
 
 ADMINS = AuthConfig(
     user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
@@ -100,7 +101,8 @@ def test_an_in_memory_project_keeps_settings_out_of_any_file(settings_outside_th
 
 def test_the_admin_view_says_where_settings_are_saved(settings_outside_the_repo):
     page = _app()._admin_view(ADMIN_ROUTE)
-    where = str(settings_outside_the_repo.resolve() / PROJECT_FILE)
+    # Escaped as the note shows it as literal text: a Windows path's \ and : are Markdown.
+    where = escape_markdown(str(settings_outside_the_repo.resolve() / PROJECT_FILE))
 
     notes = [
         obj.object

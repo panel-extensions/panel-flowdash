@@ -20,6 +20,7 @@ from panel_flowdash.text_components import TEXT_COMPONENTS
 from panel_flowdash.tool_node import TOOL_COMPONENTS
 from panel_flowdash.transforms import format_spec_bound_problem
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.multi_choice import OneLineMultiChoice
 from panel_flowdash.ui.number_widgets import CSS_COLOR, format_problem, thresholds_problems
 from panel_flowdash.views import VIEW_COMPONENTS
 from panel_flowdash.web_tables import COMPONENT as WEB_TABLE
@@ -242,7 +243,7 @@ class MultiChoice(_OptionsWidget):
     _converted_config = ("max_items",)
 
     def _build_widget(self):
-        return pn.ui.MultiChoice(sizing_mode="stretch_width")
+        return OneLineMultiChoice(sizing_mode="stretch_width")
 
     def _sync_widget(self, *events):
         super()._sync_widget(*events)
