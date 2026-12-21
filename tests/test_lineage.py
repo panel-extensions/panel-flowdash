@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import gc
 import getpass
-import sys
 import time
 import weakref
 
@@ -364,24 +363,22 @@ class TestMarkup:
 @pytest.fixture
 def make_app(tmp_path):
     from tests._helpers.fakes import FakeLocation
-    from tests._helpers.projects import _create_project
+    from tests._helpers.projects import project_package
 
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
-
-    async def make(store, **params):
-        app = FlowDashApp(project_dir=tmp_path, store=store, **params)
-        await app._ensure_components_loaded()
-        app._notify = lambda *args, **kwargs: None
-        return app
-
     try:
-        yield make
+        with project_package(tmp_path) as (project_dir, package):
+
+            async def make(store, **params):
+                app = FlowDashApp(project_dir=project_dir, package=package, store=store, **params)
+                await app._ensure_components_loaded()
+                app._notify = lambda *args, **kwargs: None
+                return app
+
+            yield make
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 class TestApp:
