@@ -1032,7 +1032,7 @@ def dashboard_from_dict(
         _unknown_keys(node, NODE_KEYS, path)
         component = node.get("component")
         if not isinstance(component, str) or not component:
-            _fail(f"{path}.component", "is required and names a component, e.g. 'Views/kpi'.")
+            _fail(f"{path}.component", "is required and names a component id from the catalogue.")
         config = _mapping(node.get("config"), f"{path}.config")
         _json_value(config, f"{path}.config")
         inputs = _mapping(node.get("inputs"), f"{path}.inputs")

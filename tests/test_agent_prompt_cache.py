@@ -48,8 +48,10 @@ async def test_the_instructions_start_with_a_literal_part(ops, factory):
 async def test_the_literal_instructions_follow_the_profile_of_each_run(ops):
     seen = []
     agent = create_agent(_parts_model(seen))
-    result = await agent.run("Hi", deps=FlowDashDeps(ops))
-    deps = FlowDashDeps(ops, surface="report_insert")
+    # As a session's request on a dashboard, which offers the command palette's tools.
+    deps = FlowDashDeps(ops, offers_palette=True)
+    result = await agent.run("Hi", deps=deps)
+    deps = FlowDashDeps(ops, surface="report_insert", offers_palette=True)
     await agent.run("A paragraph", message_history=result.all_messages(), deps=deps)
     dashboard, inserting = (parts[0] for parts in seen)
     assert not dashboard.dynamic and not inserting.dynamic

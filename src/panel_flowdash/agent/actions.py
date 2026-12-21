@@ -138,19 +138,19 @@ def palette_actions(
                 raise ValueError(
                     f"The palette does not offer {command!r} any more; call list_commands."
                 )
-        run_id = current_run_id() or (deps._run_id if deps is not None else None)
-        if deps is not None:
-            refusal = await deps.wait_to_edit(run_id)
-            if refusal is None:
-                refusal = deps.check_pin(current_run_id())
-            if refusal is not None:
-                return refusal
-        with agent_edits(run_id, deps.question if deps is not None else None):
+
+        def execute() -> str:
             controller.run(command)
-        if deps is not None:
-            # Like open_dashboard, a command run from the pinned dashboard takes the pin along.
-            deps.repin()
-        return f"Ran {offered[command]['label']!r}."
+            return f"Ran {offered[command]['label']!r}."
+
+        if deps is None:
+            with agent_edits(current_run_id()):
+                return execute()
+        # Deps come with the agent extra, which the tool-call lifecycle needs; the palette does not.
+        from .tool_calls import run_tool_call
+
+        # Like open_dashboard, a command run from the pinned dashboard takes the pin along.
+        return await run_tool_call(deps, execute, run_id=current_run_id(), lock=True, repin=True)
 
     registry.add(list_commands)
     registry.add(run_command)
