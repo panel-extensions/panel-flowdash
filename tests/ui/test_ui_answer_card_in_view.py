@@ -73,13 +73,37 @@ NUDGE = """(el) => {
 }"""
 
 
+# Whether the chat holding *el* and *el* keep their size and place for *frames*
+# animation frames in a row, sampled for at most twice as many.
+STILL = """async (el, frames) => {
+  let box = el
+  while ((box = box.parentElement || box.getRootNode().host)) {
+    if (/(auto|scroll)/.test(getComputedStyle(box).overflowY)) break
+  }
+  const sample = () => JSON.stringify([box.scrollHeight, box.scrollTop, el.getBoundingClientRect()])
+  let last = sample(), still = 0
+  for (let i = 0; i < 2 * frames && still < frames; i++) {
+    await new Promise(requestAnimationFrame)
+    const now = sample()
+    still = now === last ? still + 1 : 0
+    last = now
+  }
+  return still >= frames
+}"""
+
+
 def _settle(page, el):
-    """Wait until the chat holding *el* stops following its latest answer, as a reader would."""
+    """Wait until the chat holding *el* stops following its latest answer, as a reader would.
+
+    While it follows, a chat whose content overflows undoes a scroll. One whose
+    content fits shows no such sign, so the answer also has to keep still for
+    about a second, longer than the chat follows an answer that has stopped moving.
+    """
 
     def settled():
         nudged = el.evaluate(NUDGE)
         page.wait_for_timeout(300)
-        return el.evaluate(SCROLLED) == nudged
+        return el.evaluate(SCROLLED) == nudged and el.evaluate(STILL, 60)
 
     wait_until(settled, page, timeout=10000)
 
