@@ -62,6 +62,16 @@ class TestBasicWiring:
         source.value = "hello"
         assert target.value == "hello"
 
+    async def test_value_arriving_on_a_later_tick_is_delivered(self):
+        # Held values go through param's syncing guard, which reads a dict
+        # as reference tokens from Param 2.6.0rc0 on and drops the update.
+        self.graph.add_edge("p1", "value", "c1", "value")
+        source = self.graph.get_state("p1")
+        target = self.graph.get_state("c1")
+        with self.graph.batch():
+            source.value = "deferred"
+        assert target.value == "deferred"
+
     async def test_nonexistent_source_node(self):
         result = self.graph.add_edge("missing", "value", "c1", "value")
         assert isinstance(result, str)

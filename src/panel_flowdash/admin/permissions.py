@@ -39,6 +39,7 @@ from panel_flowdash.permissions import (
 )
 from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown
 
 POLICY_GROUPS = (
@@ -299,7 +300,7 @@ class PermissionsForm(SettingsForm):
             sizing_mode="stretch_width",
         )
         # Who gets Ask.
-        self._assistant_groups = pn.ui.MultiChoice(
+        self._assistant_groups = ChipsMultiChoice(
             options=[],
             value=[],
             placeholder="Everyone",

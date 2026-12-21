@@ -67,6 +67,7 @@ a { color: #0b62c4; }
 .fd-provenance dt { font-weight: 500; }
 .fd-provenance dd { margin: 0; }
 .fd-block { margin: 16px 0; break-inside: avoid; }
+.fd-text { overflow-wrap: anywhere; }
 figure { margin: 16px 0; break-inside: avoid; }
 figure img { max-width: 100%; height: auto; display: block; }
 figcaption, .fd-caption { color: var(--fd-muted); font-size: ${small}; margin-top: 4px; }

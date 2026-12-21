@@ -37,6 +37,7 @@ from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.launcher import relative_time
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown, text_typography
 
 if t.TYPE_CHECKING:
@@ -1108,7 +1109,7 @@ class InviteDialog:
             margin=0,
             css_classes=["flowdash-users-role"],
         )
-        self.groups = pn.ui.MultiChoice(
+        self.groups = ChipsMultiChoice(
             label="Groups",
             options=groups,
             value=[],

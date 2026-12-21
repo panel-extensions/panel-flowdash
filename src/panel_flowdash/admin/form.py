@@ -32,6 +32,7 @@ from panel_flowdash.project import (
     current_section,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
 
@@ -798,7 +799,7 @@ class SettingsForm(Viewer):
     def _names(self, setting: Setting, value: list[str] | None):
         names = list(value or [])
         if setting.options is not None:
-            return pn.ui.MultiChoice(
+            return ChipsMultiChoice(
                 options=_name_options(self._options[setting.key], names),
                 value=names,
                 max_width=360,
@@ -806,7 +807,7 @@ class SettingsForm(Viewer):
                 margin=0,
                 placeholder=setting.placeholder,
             )
-        chosen = pn.ui.MultiChoice(
+        chosen = ChipsMultiChoice(
             options=names,
             value=names,
             max_width=360,

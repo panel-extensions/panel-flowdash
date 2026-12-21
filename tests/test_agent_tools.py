@@ -3,6 +3,8 @@
 import json
 import os
 import re
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -18,15 +20,18 @@ from pydantic_ai.messages import (
     ToolCallPart,
 )
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai.tools import ToolDefinition
 
-from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash.agent import DashboardOps, NotApplied, OperationError
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import (
     ARTIFACT_KIND,
     FlowDashDeps,
+    _describe_save,
     _duration,
     approval_policy,
     dashboard_toolset,
+    save_dashboard,
 )
 from panel_flowdash.auth import Identity
 from tests._helpers.agent import (
@@ -164,6 +169,64 @@ async def test_reports_only_app_does_not_store_a_dashboard(store, monkeypatch):
     with pytest.raises(PermissionError):
         await LiveDashboardOps(app).new_dashboard_async()
     assert not store.all_assets(None)
+
+
+async def test_save_reviews_all_nodes_when_the_stored_copy_was_deleted(ops, store):
+    node = ops.add_node("T/number")
+    asset_id = ops.save()
+    assert store.delete_asset("alice", asset_id)
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+
+    tool = await _describe_save(ctx, ToolDefinition(name="save_dashboard"))
+    assert f"Added {node} (T/number)" in tool.description
+    assert save_dashboard(ctx) == f"Saved dashboard '{asset_id}'."
+    assert [item.component_id for item in store._load_any(asset_id).items] == ["T/number"]
+
+
+async def test_an_inaccessible_stored_copy_is_not_treated_as_deleted(ops, store):
+    ops.add_node("T/number")
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    saved = store._load_any(ops.editor.dashboard.asset_id)
+    saved.title = "Private"
+    store.save_asset(saved)
+    ops.editor.authorize_dashboard = lambda model, access: model.title != "Private"
+
+    await _describe_save(ctx, ToolDefinition(name="save_dashboard"))
+    with pytest.raises(NotApplied, match="review"):
+        save_dashboard(ctx)
+    assert not store._load_any(ops.editor.dashboard.asset_id).items
+
+
+@pytest.mark.parametrize("error", [OSError, PermissionError])
+async def test_a_failed_review_cannot_authorize_saving(ops, store, error):
+    ops.add_node("T/number")
+    deps = FlowDashDeps(ops)
+    ctx = SimpleNamespace(deps=deps, run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    await _describe_save(ctx, tool)
+    ctx.run_step += 1
+    with patch.object(store, "_load_any", side_effect=error("unavailable")):
+        await _describe_save(ctx, tool)
+    with pytest.raises(NotApplied, match="review"):
+        save_dashboard(ctx)
+    assert not store._load_any(ops.editor.dashboard.asset_id).items
+
+
+async def test_review_uses_the_current_stored_dashboard_without_reparsing(ops, store):
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    saved = store._load_any(ops.editor.dashboard.asset_id)
+    with patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+        first = await _describe_save(ctx, tool)
+        saved.title = "Changed elsewhere"
+        store.save_asset(saved)
+        ctx.run_step += 1
+        second = await _describe_save(ctx, tool)
+    assert not parse.called
+    assert "Renamed" not in first.description and "Renamed to Mine" in second.description
+    with pytest.raises(NotApplied, match="another session"):
+        save_dashboard(ctx)
+    assert store._load_any(saved.asset_id).title == "Changed elsewhere"
 
 
 async def test_save_conflict_is_not_applied(ops, monkeypatch):
