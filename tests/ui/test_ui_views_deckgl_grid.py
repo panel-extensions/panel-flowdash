@@ -757,7 +757,7 @@ def test_point_map_fills_its_tile_below_an_aligned_toolbar(page, monkeypatch, wi
     wait_until(meets_edges, page)
     controls = [
         *(page.get_by_role("button", name=name, exact=True) for name in ("Pan", "Lasso", "Clear")),
-        *(tile.get_by_text(kind, exact=True) for kind in ("Cargo", "Tug and tow")),
+        *(tile.locator(".MuiChip-root", has_text=kind) for kind in ("Cargo", "Tug and tow")),
     ]
     boxes = [control.bounding_box() for control in controls]
     # Controls on one row, wrapped or not, share its centre line.

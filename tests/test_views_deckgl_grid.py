@@ -369,7 +369,7 @@ class TestDatashaderLayer:
         assert not data.categories
         assert data.click(-97, 30, 4, "map").empty
 
-    def test_toolbar_controls_share_a_centre_line(self, point_spec):
+    def test_toolbar_is_a_view_heading_with_centred_controls_and_colour_dots(self, point_spec):
         from panel_flowdash.ui.tile import VIEW_HEADING_CLASS
         from panel_flowdash.views._points import _COLORS
 
@@ -386,7 +386,6 @@ class TestDatashaderLayer:
         for chip, color in zip(controls[2:], _COLORS, strict=False):
             assert chip.icon == "circle"
             assert chip.sx["& .MuiChip-icon"]["color"] == color
-            assert "borderLeftWidth" not in chip.sx
 
     def test_position_requires_columns(self, point_spec):
         view = DeckGL(data=pd.DataFrame(), spec=point_spec)

@@ -61,10 +61,10 @@ def test_tile_follows_map_replacements():
 def test_point_map_pane_is_drawn_flush():
     panel_deckgl = pytest.importorskip("panel_deckgl")
     pane = panel_deckgl.DeckGL({"layers": []}, margin=10)
-    view = pn.Column(pn.pane.Markdown("Waiting"))
+    view = pn.ui.Column(pn.ui.Markdown("Waiting"))
     tile = Tile(view, title="", label="Points")
     root = tile.get_root()
-    view.objects = [pn.Column(pn.pane.Markdown("Toolbar"), pane)]
+    view.objects = [pn.ui.Column(pn.ui.Markdown("Toolbar"), pane)]
     assert FLUSH_MAP_CLASS in tile.css_classes
     assert FLUSH_MAP_CLASS in root.css_classes
     assert pane._models[root.ref["id"]][0].margin == 0

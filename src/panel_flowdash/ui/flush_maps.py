@@ -63,7 +63,7 @@ def _flush_map(pane: Viewable, ref: str) -> bool:
     model, _ = pane._models.get(ref, (None, None))
     if model is None:
         return False
-    if not isinstance(pane, HoloViews):
+    if isinstance(pane, _deck_types()):
         if pane.sizing_mode != "stretch_both":
             pane.sizing_mode = "stretch_both"
         model.update(margin=0, sizing_mode="stretch_both")
@@ -123,11 +123,15 @@ def _style_map(plot: t.Any, element: t.Any) -> None:
             legend.location = "center_right"
 
 
-def _map_types() -> tuple[type, ...]:
+def _deck_types() -> tuple[type, ...]:
     # Point maps draw with panel-deckgl's pane, an optional dependency that
     # can only have made a pane once it was imported.
     extra = sys.modules.get("panel_deckgl")
-    return (DeckGL, HoloViews, *((extra.DeckGL,) if extra is not None else ()))
+    return (DeckGL, *((extra.DeckGL,) if extra is not None else ()))
+
+
+def _map_types() -> tuple[type, ...]:
+    return (*_deck_types(), HoloViews)
 
 
 def _map_pane(view: Viewable) -> bool:
