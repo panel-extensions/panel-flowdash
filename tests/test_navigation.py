@@ -8,6 +8,7 @@ and driving the registered callbacks the way the frontend would.
 import asyncio
 import logging
 import sys
+import types
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
@@ -21,24 +22,28 @@ from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_RO
 from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project, _shows_progress
+from tests._helpers.projects import _shows_progress, project_package
 
 
 @pytest.fixture
-async def app(tmp_path):
+def shadowed_analytics(monkeypatch):
+    """A top-level ``Analytics`` that is not a package, as another test's leftovers can be."""
+    monkeypatch.setitem(sys.modules, "Analytics", types.ModuleType("Analytics"))
+
+
+@pytest.fixture
+async def app(tmp_path, shadowed_analytics):
     """A FlowDashApp with a fake Location so navigation code paths run."""
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(project_dir=project_dir, package=package, store=store)
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _click_item(app, item):
@@ -51,6 +56,14 @@ def _fire_action(app, name, item):
     """Invoke an on_action callback the way the frontend would."""
     for cb in app._menu_list._on_action_callbacks.get(name, []):
         cb(item)
+
+
+def test_the_project_imports_under_a_package_no_other_test_shares(app):
+    """A top-level ``Analytics`` that is not this project's cannot stand in for it."""
+    module_name = app._editor._component_entries["Analytics/selector"].module_name
+    assert module_name == f"{app.package}.Analytics.selector"
+    assert sys.modules[module_name].__file__.startswith(str(app.project_dir))
+    app._editor.add_component("Analytics/selector")
 
 
 class TestCanvasReset:
@@ -639,18 +652,18 @@ class TestMenuActiveSync:
 @pytest.fixture
 async def menubar_app(tmp_path):
     """A FlowDashApp configured with the header MenuBar navigation."""
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, nav_variant="menubar")
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant="menubar"
+            )
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _labels(items):
@@ -737,18 +750,18 @@ class TestMenuBarVariant:
 
 
 async def _nav_variant_app(tmp_path, nav_variant):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, nav_variant=nav_variant)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant=nav_variant
+            )
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 @pytest.fixture
@@ -947,18 +960,16 @@ class KeyedActionFlowDashApp(FlowDashApp):
 
 @asynccontextmanager
 async def _subclass_app(tmp_path, cls, **params):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = cls(project_dir=tmp_path, store=store, **params)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = cls(project_dir=project_dir, package=package, store=store, **params)
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 @pytest.fixture
@@ -1663,25 +1674,27 @@ async def test_an_app_built_again_in_a_session_takes_over_the_history_watcher(
 ):
     import panel_flowdash.app as app_module
 
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     location = FakeLocation()
     pn.state._location = location
     monkeypatch.setattr(app_module, "sync_route", lambda route: True)
     monkeypatch.setattr(app_module, "claim_served_components_endpoints", lambda: None)
     try:
-        first = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "a.db"))
-        second = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "b.db"))
-        calls = []
-        monkeypatch.setattr(first, "_navigate_to", lambda *a, **kw: calls.append("first"))
-        monkeypatch.setattr(second, "_navigate_to", lambda *a, **kw: calls.append("second"))
-        location.navigating = True
-        location.pathname = "/asset/abc"
-        assert calls == ["second"]
+        with project_package(tmp_path) as (project_dir, package):
+            first = FlowDashApp(
+                project_dir=project_dir, package=package, store=AssetStore(tmp_path / "a.db")
+            )
+            second = FlowDashApp(
+                project_dir=project_dir, package=package, store=AssetStore(tmp_path / "b.db")
+            )
+            calls = []
+            monkeypatch.setattr(first, "_navigate_to", lambda *a, **kw: calls.append("first"))
+            monkeypatch.setattr(second, "_navigate_to", lambda *a, **kw: calls.append("second"))
+            location.navigating = True
+            location.pathname = "/asset/abc"
+            assert calls == ["second"]
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def test_the_page_links_of_the_nav_menu_are_under_the_prefix(tmp_path, served_under, monkeypatch):
