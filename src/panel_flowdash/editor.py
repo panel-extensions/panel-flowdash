@@ -4840,6 +4840,7 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             scroll="y-auto",
             min_width=0,
+            min_height=0,
             stylesheets=[stylesheet("canvas-width")],
         )
         self._inspector = Inspector(editor=self)

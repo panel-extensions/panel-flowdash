@@ -1,1 +1,3 @@
+/* A Material row keeps the flex-basis of a child's first width, so follow the width as it folds. */
+:host { flex: 0 0 auto !important; }
 :host(.fd-palette-folded) .fd-palette-region { display: none !important; }
