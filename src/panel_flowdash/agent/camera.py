@@ -5,7 +5,8 @@ page and, asked for an element, copies it with its styles, charts and
 canvases into an image with the modern-screenshot library, which the
 camera's compiled bundle holds, so no connection to a CDN is needed. So the
 picture shows what the user sees, unsaved changes, filters and colour scheme
-included, and nothing the user may not see. Without a browser on the page there is no picture.
+included, and nothing the user may not see. Without a browser on the page
+there is no picture.
 """
 
 from __future__ import annotations
