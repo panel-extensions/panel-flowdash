@@ -369,6 +369,25 @@ class TestDatashaderLayer:
         assert not data.categories
         assert data.click(-97, 30, 4, "map").empty
 
+    def test_toolbar_controls_share_a_centre_line(self, point_spec):
+        from panel_flowdash.ui.tile import VIEW_HEADING_CLASS
+        from panel_flowdash.views._points import _COLORS
+
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        toolbar = view._points.layout.objects[0]
+        assert isinstance(toolbar, pn.ui.FlexBox)
+        assert toolbar.gap
+        assert VIEW_HEADING_CLASS in toolbar.css_classes
+        controls = toolbar.objects
+        assert [c.label for c in controls[1:]] == ["Clear", "CA", "NY", "TX"]
+        # panel-material-ui's FlexBox aligns each child by its own align, not align_items.
+        assert {c.align for c in controls} == {"center"}
+        assert {c.margin for c in controls} == {0}
+        for chip, color in zip(controls[2:], _COLORS, strict=False):
+            assert chip.icon == "circle"
+            assert chip.sx["& .MuiChip-icon"]["color"] == color
+            assert "borderLeftWidth" not in chip.sx
+
     def test_position_requires_columns(self, point_spec):
         view = DeckGL(data=pd.DataFrame(), spec=point_spec)
         assert "longitude and latitude" in view._error

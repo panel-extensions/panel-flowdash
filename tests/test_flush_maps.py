@@ -58,6 +58,18 @@ def test_tile_follows_map_replacements():
     assert FLUSH_MAP_CLASS not in root.css_classes
 
 
+def test_point_map_pane_is_drawn_flush():
+    panel_deckgl = pytest.importorskip("panel_deckgl")
+    pane = panel_deckgl.DeckGL({"layers": []}, margin=10)
+    view = pn.Column(pn.pane.Markdown("Waiting"))
+    tile = Tile(view, title="", label="Points")
+    root = tile.get_root()
+    view.objects = [pn.Column(pn.pane.Markdown("Toolbar"), pane)]
+    assert FLUSH_MAP_CLASS in tile.css_classes
+    assert FLUSH_MAP_CLASS in root.css_classes
+    assert pane._models[root.ref["id"]][0].margin == 0
+
+
 def test_mercator_axes_identify_projected_points():
     def project(plot, element):
         plot.state.xaxis.ticker = MercatorTicker(dimension="lon")

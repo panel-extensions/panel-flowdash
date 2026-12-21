@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from io import BytesIO
 from pathlib import Path
 
@@ -702,3 +703,68 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     assert not page_errors, f"Unexpected page errors: {page_errors}"
     # Grid has no 'state' column, so GlobalFilters reports State as unapplied
     expect(page.get_by_text("Not filtered by State")).to_be_visible(timeout=20000)
+
+
+@register(page=False, component=True, title="Vessels")
+def _vessels(config):
+    layer = {"@@type": "DatashaderLayer", "getPosition": "@@=[lon, lat]", "category": "kind"}
+    data = pl.DataFrame(
+        {
+            "lon": [-122.4, -122.3, -122.1, -121.9],
+            "lat": [37.8, 37.8, 37.4, 37.3],
+            "kind": ["Cargo", "Tanker", "Tug and tow", "Passenger"],
+        }
+    )
+    return DeckGL(data=data, spec={"mapStyle": None, "layers": [layer]}).__panel__()
+
+
+VESSELS_DOC = """\
+flowdash: 1
+title: Vessels
+settings: {tile_titles: false}
+nodes:
+  vessels: {component: T/Vessels, position: [0, 0]}
+layout:
+  tiles:
+  - {node: vessels, width: 100, height: 400, framed: true}
+"""
+
+
+@pytest.mark.parametrize("width", [1200, 420])
+def test_point_map_fills_its_tile_below_an_aligned_toolbar(page, monkeypatch, width):
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    editor = FlowDash({"T/Vessels": _vessels}, notifications=False, editable=False)
+    editor.import_dashboard(VESSELS_DOC)
+    page.set_viewport_size({"width": width, "height": 800})
+    serve_component(page, pn.ui.Page(main=[editor]))
+    tile = page.locator(".flowdash-tile")
+    pane = tile.locator(".fd-point-map")
+    expect(pane).to_be_visible(timeout=20000)
+    expect(tile).to_have_class(re.compile(r"\bfd-flush-map\b"))
+    stable_box(tile, page)
+
+    def meets_edges():
+        frame, map_box = tile.bounding_box(), pane.bounding_box()
+        return map_box["x"] == pytest.approx(frame["x"] + 1, abs=1) and (
+            map_box["x"] + map_box["width"],
+            map_box["y"] + map_box["height"],
+        ) == pytest.approx(
+            (frame["x"] + frame["width"] - 1, frame["y"] + frame["height"] - 1), abs=1
+        )
+
+    wait_until(meets_edges, page)
+    controls = [
+        *(page.get_by_role("button", name=name, exact=True) for name in ("Pan", "Lasso", "Clear")),
+        *(tile.get_by_text(kind, exact=True) for kind in ("Cargo", "Tug and tow")),
+    ]
+    boxes = [control.bounding_box() for control in controls]
+    # Controls on one row, wrapped or not, share its centre line.
+    for a in boxes:
+        for b in boxes:
+            if a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"]:
+                assert a["y"] + a["height"] / 2 == pytest.approx(b["y"] + b["height"] / 2, abs=1)
+    if width >= 1200:
+        centres = [b["y"] + b["height"] / 2 for b in boxes]
+        assert max(centres) - min(centres) <= 1
