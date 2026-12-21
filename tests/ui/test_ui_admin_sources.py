@@ -138,8 +138,8 @@ def test_a_connection_result_shows_when_the_click_is_slow_to_flush(
     if take is None or not hasattr(state, "_on_loop_thread"):
         pytest.skip("Panel no longer flushes held changes this way")
 
-    def slow_take(doc):
-        events = take(doc)
+    def slow_take(doc, *args, **kwargs):
+        events = take(doc, *args, **kwargs)
         if not state._on_loop_thread:
             time.sleep(0.3)
         return events
@@ -151,13 +151,17 @@ def test_a_connection_result_shows_when_the_click_is_slow_to_flush(
     dialog.get_by_label("Name").fill("sales")
     dialog.get_by_label("Host").fill("db.example.com")
     result = dialog.locator(".flowdash-sources-result")
+    # Enabled once the server has the name and host, which it is slow to confirm here.
+    test = page.locator(".flowdash-sources-test button")
 
     dialog.get_by_role("textbox", name="Password").fill("wrong-password")
-    page.locator(".flowdash-sources-test").click()
+    expect(test).to_be_enabled()
+    test.click()
     expect(result).to_have_text("The password is wrong.")
 
     dialog.get_by_role("textbox", name="Password").fill(PASSWORD)
-    page.locator(".flowdash-sources-test").click()
+    expect(test).to_be_enabled()
+    test.click()
     expect(result).to_have_text("Connected to db.example.com. Found 2 tables: orders, customers.")
     expect(page.locator(".flowdash-sources-save button")).to_be_enabled()
 

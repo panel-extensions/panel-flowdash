@@ -4,7 +4,8 @@ The YAML format, its JSON Schema, validation and the operations API need
 nothing beyond panel-flowdash itself. See the dashboard YAML format reference
 for the specification. `palette_actions` builds on panel-agents, which
 FlowDash always installs. The agent itself (`create_agent`, `FlowDashDeps`,
-`dashboard_toolset`, `approval_policy`) runs on pydantic-ai, so it needs the
+`dashboard_toolset`, `approval_policy`, and `DashboardToolCalls` or `guarded`
+to run an extension's tools as the dashboard tools run) runs on pydantic-ai, so it needs the
 ``panel-flowdash[agent]`` extra; all of these are imported on first use.
 """
 
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
         build_mcp_toolsets,
         mcp_approval_rules,
     )
+    from panel_flowdash.agent.tool_calls import DashboardToolCalls, guarded, run_tool_call
     from panel_flowdash.agent.tools import (
         LAYOUT_TOOLS,
         PROFILE_TOOLS,
@@ -71,6 +73,7 @@ if TYPE_CHECKING:
 
 # The names that need the agent extra, by the module that defines them.
 _AGENT_NAMES = {
+    "DashboardToolCalls": "tool_calls",
     "ExplorationOps": "exploration",
     "FlowDashDeps": "tools",
     "LAYOUT_TOOLS": "tools",
@@ -87,11 +90,13 @@ _AGENT_NAMES = {
     "create_agent": "assistant",
     "create_explore_agent": "assistant",
     "dashboard_toolset": "tools",
+    "guarded": "tool_calls",
     "mcp_approval_rules": "mcp",
     "offered_in": "tools",
     "open_model": "tools",
     "profile_tools": "tools",
     "register_tool_labels": "chrome",
+    "run_tool_call": "tool_calls",
 }
 
 
@@ -126,6 +131,7 @@ __all__ = [
     "ChatNotice",
     "DashboardOps",
     "DashboardSnapshot",
+    "DashboardToolCalls",
     "DashboardYAMLError",
     "ExplorationOps",
     "FlowDashDeps",
@@ -152,6 +158,7 @@ __all__ = [
     "dashboard_to_yaml",
     "dashboard_toolset",
     "default_starter_questions",
+    "guarded",
     "mcp_approval_rules",
     "offered_in",
     "open_model",
@@ -165,6 +172,7 @@ __all__ = [
     "register_notice_action",
     "register_step_text",
     "register_tool_labels",
+    "run_tool_call",
     "same_target",
     "validate_dashboard",
 ]

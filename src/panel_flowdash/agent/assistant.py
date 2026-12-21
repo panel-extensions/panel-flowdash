@@ -6,7 +6,7 @@ Needs the ``panel-flowdash[agent]`` extra.
 from __future__ import annotations
 
 import typing as t
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import AbstractCapability, Capability
@@ -19,17 +19,18 @@ from .models import MODEL_ENV, default_model
 from .ops import DashboardOps
 from .steps import failure_instructions
 from .tools import (
+    _TOOL_NAMES,
     ASKING_TOOLS,
     PALETTE_PROFILES,
     FlowDashDeps,
     _fenced,
     dashboard_toolset,
-    in_profile,
     open_model,
+    run_offers,
     unsaved_instructions,
 )
 
-_GENERAL = """\
+_FORMAT = """\
 You help people build and change FlowDash dashboards and reports.
 
 Both use a dataflow: nodes place components, edges carry values from an
@@ -45,61 +46,127 @@ number when it is one row of one number), so connect the output itself.
 `turns` and each node's `origin` record who made each change. FlowDash ignores
 them in YAML you write. `parameters` name the config fields the graph can
 be run again with other values of, each with `node`, `field`, `type` and a
-`description`; declare one with declare_parameter when the user wants to rerun
-the graph on other data or inputs. A parameter's `expects` is written by
-FlowDash; leave it as it is.
+`description`. A parameter's `expects` is written by FlowDash; leave it as it is.
 
 How to work:
-- Start with get_dashboard to see the open graph; if no dashboard is open,
-  create a blank one with new_dashboard or open an existing one with
-  open_dashboard before placing nodes. Use only component ids, ports and config
-  fields that exist. If you know which ids to look up, request them together
-  in one list_components call in the same step as get_dashboard.
+"""
+
+_START = """\
+- Start with get_dashboard to see the open graph. Use only component ids,
+  ports and config fields that exist.
+"""
+
+_OPEN_OR_NEW = """\
+- If no dashboard is open, create a blank one with new_dashboard or open an
+  existing one with open_dashboard before placing nodes.
+"""
+
+_LOOKUP = """\
+- If you know which ids to look up, request them together in one
+  list_components call in the same step as get_dashboard.
+"""
+
+_NEW_DASHBOARD = """\
 - When asked to build a new dashboard, start from a blank dashboard with
-  new_dashboard by default. Use list_templates and new_dashboard_from_template
-  only when the user names a template or a template clearly fits: its layout
-  matches the requested views and every required slot fits the requested data
-  and columns without substituting unrelated views or deleting most of its
+  new_dashboard by default.
+"""
+
+_TEMPLATES = """\
+- Use list_templates and new_dashboard_from_template only when the user
+  names a template or a template clearly fits: its layout matches the
+  requested views and every required slot fits the requested data and
+  columns without substituting unrelated views or deleting most of its
   tiles afterwards.
+"""
+
+_BUILD = """\
 - Build and fix the graph with add_node, connect and set_config. Add a source
   together with the nodes it feeds.
+"""
+
+_TOGETHER = """\
 - Make independent changes together, as parallel tool calls in one step: add
   every node a request needs at once, then make all their connections at
   once, then the remaining config changes, instead of one call per step.
+"""
+
+_NAMES = """\
 - Give every node you add a short descriptive name in snake_case, e.g.
-  add_node("Views/kpi", name="total_revenue"), and use the same names in YAML
-  you write, so nodes are easy to recognise and refer to.
+  total_revenue for a KPI of the total revenue, and use the same names in
+  YAML you write, so nodes are easy to recognise and refer to.
+"""
+
+_PARAMETERS = """\
+- Declare a parameter with declare_parameter when the user wants to rerun
+  the graph on other data or inputs.
+"""
+
+_GROUPS = """\
 - Group nodes on the canvas (group_nodes, or `groups` and a node's `group` in
   YAML) only when the user asks to; grouping does not change the dataflow.
+"""
+
+_PORTS = """\
 - Before calling add_node, check each component's input and output port types
-  in the catalogue (or list_components) against the nodes it will connect to:
-  an output connects only to a compatible input type (e.g. int/Integer feeds
-  number/Number, not number into int). Prefer a project control or component
-  whose port types match over a generic widget whose output type does not. Each
-  input takes one edge unless it accepts a list.
+  in the catalogue against the nodes it will connect to: an output connects
+  only to a compatible input type (e.g. int/Integer feeds number/Number,
+  not number into int). Prefer a project control or component whose port
+  types match over a generic widget whose output type does not. Each input
+  takes one edge unless it accepts a list.
+"""
+
+_PREVIEW = """\
 - After changing the dataflow, run preview_dashboard and fix nodes that failed
   or still wait for input.
-- Connect each view directly to its data. To brush or click a chart, give it
-  a selection param on the fields to select. FlowDash highlights rows matching
-  every brush on all linked charts, including the brushed chart. It filters
-  tables, KPIs and text to the same rows. Omit the selection opacity condition.
-  Set filter_selections: true in a chart's config to filter by other charts' brushes instead.
-  Do not build Filter nodes or filtered copies for views.
+"""
+
+# How FlowDash links brushed charts, which the editing and the Explore agents both build.
+_LINKED_SELECTIONS = """\
+Give each brushable chart a selection param on the fields to select.
+  FlowDash highlights rows matching every brush on all linked charts,
+  including the brushed chart, and filters tables, KPIs and text to the same
+  rows. Omit the selection opacity condition, and do not build Filter nodes
+  or filtered copies for views.
+"""
+
+_SELECTIONS = (
+    "- Connect each view directly to its data. "
+    + _LINKED_SELECTIONS
+    + """\
+  Set filter_selections: true in a chart's config to filter by other charts'
+  brushes instead.
+"""
+)
+
+_POINTS = """\
 - For more than 50,000 longitude/latitude points use Views/DeckGL with one
   {"@@type":"DatashaderLayer", "getPosition":"@@=[lon, lat]"} instead of
   ScatterplotLayer when the points extension is installed. Set category to a
   low-cardinality field, key to an entity id, and selectionFields to the other
   columns brushed by linked charts. The map provides its own selection tools.
+"""
+
+_EMBEDDINGS = """\
 - To explore similar records, connect Data/EmbedAndProject.projected to Views/DeckGL
   with one {"@@type":"DatashaderLayer", "coordinates":"cartesian", "getPosition":"@@=[x, y]"}.
   Set row_key to a unique ID shared by the other views or feed them from projected too.
 """
 
-_DASHBOARD_LAYOUT = """\
+_TILES = """\
 - Positions and tile layout are automatic: leave out `position` and `layout`
   for new nodes. Use place_tile to move or resize a tile. Give a dashboard
-  with a single KPI a heading. Call arrange_canvas or arrange_tiles only
-  when asked to tidy up or reorder the tiles.
+  with a single KPI a heading.
+"""
+
+_ARRANGE_CANVAS = """\
+- Call arrange_canvas only when asked to tidy up the canvas.
+"""
+
+_ARRANGE_TILES = """\
+- Call arrange_tiles only when asked to reorder the tiles.
+"""
+
+_YAML = """\
 - Write the whole YAML (checked with validate_dashboard, loaded with
   replace_dashboard) only to rewrite most of an existing dashboard, never
   just to set positions, layout or title. Dashboard YAML includes `settings`
@@ -109,30 +176,9 @@ _DASHBOARD_LAYOUT = """\
   Only controls, KPIs and text may go in the top bar or sidebar.
 """
 
-_REPORT = """\
-- The report reads the dashboard as a document: headings, prose and the
-  outputs of its nodes (get_report, report_text, edit_report, set_report).
-  Prose about a dashboard, e.g. a summary or a sentence per chart, goes in the
-  report as text blocks, with placeholders such as `{{ total_revenue.value:,.0f }}`
-  for numbers so they follow the data; add a heading or Markdown tile only
-  when the user asks for one on the dashboard. get_report lists the data
-  placeholders can read and the node each chart reads. Never type a number
-  from the data into prose: read it from a node's table with
-  `{{ node.data.column }}` (first row), `{{ node.data.column[2] }}` or
-  `{{ node.data[-1].column }}`, and list rows with `{{#each node.data limit=5}}-
-  {{ .region }}: {{ .share:.1% }}{{/each}}`. A chart has no data of its own:
-  read the node it reads. Placeholders do not compute: put sorting,
-  filtering and totals in the node's query. A Markdown tile reads its `table`
-  input the same way, as `{{ table.column }}`. A node can be in the report
-  without a tile.
-- Write a report as a story: a short lead-in on what it covers, then prose
-  and the nodes it discusses in reading order, each paragraph next to its
-  chart (insert with "after": "<node>"). Say what a figure shows, never a
-  node's name, ground every claim in the data and follow the tone the user
-  asks for. Keep the nodes already in the report when you restructure it,
-  and keep a paragraph's facts and length when you rewrite it unless asked.
-  ask_in_report adds a question for the user to run later; run_pending
-  answers one now. Read your text back in the edit's reply.
+_HANDOVER = """\
+- If asked for a {target}, call create_asset(kind='{target}') for approval
+  instead of editing this asset. The user continues there in a separate conversation.
 """
 
 _TITLE = """\
@@ -146,6 +192,41 @@ _FILTERS = """\
   without nodes or connections. Tell the user which views it cannot filter,
   as its result says. Build a control that filters only some views only when
   the user asks for that.
+"""
+
+_REPORT = """\
+- The report reads the dashboard as a document: headings, prose and the
+  outputs of its nodes. Prose about a dashboard, e.g. a summary or a
+  sentence per chart, goes in the report as text blocks, with placeholders
+  such as `{{ total_revenue.value:,.0f }}` for numbers so they follow the
+  data; add a heading or Markdown tile only when the user asks for one on
+  the dashboard. Never type a number from the data into prose: read it from
+  a node's table with `{{ node.data.column }}` (first row),
+  `{{ node.data.column[2] }}` or `{{ node.data[-1].column }}`, and list rows
+  with `{{#each node.data limit=5}}- {{ .region }}: {{ .share:.1% }}{{/each}}`.
+  A chart has no data of its own: read the node it reads. Placeholders do
+  not compute: put sorting, filtering and totals in the node's query. A
+  Markdown tile reads its `table` input the same way, as
+  `{{ table.column }}`. A node can be in the report without a tile.
+- Write a report as a story: a short lead-in on what it covers, then prose
+  and the nodes it discusses in reading order, each paragraph next to its
+  chart (insert with "after": "<node>"). Say what a figure shows, never a
+  node's name, ground every claim in the data and follow the tone the user
+  asks for. Keep the nodes already in the report when you restructure it,
+  and keep a paragraph's facts and length when you rewrite it unless asked.
+  Read your text back in the edit's reply.
+"""
+
+_REPORT_DATA = """\
+- get_report lists the data placeholders can read and the node each chart reads.
+"""
+
+_ASK = """\
+- ask_in_report adds a question to the report for the user to run later.
+"""
+
+_RUN_PENDING = """\
+- run_pending answers a question waiting in the report now.
 """
 
 _SAVING = """\
@@ -175,38 +256,180 @@ _REVISION = """\
   replace_dashboard; if it was refused as outdated, read the dashboard again.
 """
 
-# The parts of _GENERAL about opening and creating dashboards, left out where no tool does that.
-_OPEN_OR_NEW = """; if no dashboard is open,
-  create a blank one with new_dashboard or open an existing one with
-  open_dashboard before placing nodes"""
+#: The report tools whose offer adds the rules about prose to an agent's instructions.
+_REPORT_WRITERS = ("edit_report", "set_report")
 
-_NEW_DASHBOARD = """\
-- When asked to build a new dashboard, start from a blank dashboard with
-  new_dashboard by default. Use list_templates and new_dashboard_from_template
-  only when the user names a template or a template clearly fits: its layout
-  matches the requested views and every required slot fits the requested data
-  and columns without substituting unrelated views or deleting most of its
-  tiles afterwards.
-"""
+#: The built-in components the instructions name, each mentioned only while it may be placed.
+_NAMED_COMPONENTS = ("Views/DeckGL", "Data/EmbedAndProject")
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What a run of the agent is offered, which decides what its instructions say.
+
+    ``tools`` are the names of the dashboard tools the run is offered, after its
+    profile and the agent's own subset; ``palette`` whether the session offers
+    the command palette's tools; ``handover`` the kind of asset create_asset makes, if it is
+    offered; ``components`` those of ``_NAMED_COMPONENTS`` the user may place.
+    """
+
+    tools: frozenset[str]
+    palette: bool = False
+    handover: str | None = None
+    components: frozenset[str] = frozenset()
+
+    def has(self, *names: str) -> bool:
+        return all(name in self.tools for name in names)
+
+
+def _tools(*names: str) -> t.Callable[[Offer], bool]:
+    return lambda offer: offer.has(*names)
+
+
+def _writes_report(offer: Offer) -> bool:
+    return any(offer.has(name) for name in _REPORT_WRITERS)
+
+
+def _always(offer: Offer) -> bool:
+    return True
+
+
+@dataclass(frozen=True)
+class _Fragment:
+    """A part of the instructions, said when *when* holds for the run's offer.
+
+    A ``general`` fragment is part of the default instructions only; the
+    others, rules a tool needs wherever it is offered, are kept for an agent
+    with instructions of its own too.
+    """
+
+    name: str
+    text: str
+    when: t.Callable[[Offer], bool] = _always
+    general: bool = True
+
+
+# In the order they are said. Each fragment names only tools its condition requires.
+_FRAGMENTS = (
+    _Fragment("format", _FORMAT),
+    _Fragment("start", _START, _tools("get_dashboard")),
+    _Fragment("open_or_new", _OPEN_OR_NEW, _tools("new_dashboard", "open_dashboard")),
+    _Fragment("lookup", _LOOKUP, _tools("list_components", "get_dashboard")),
+    _Fragment("new_dashboard", _NEW_DASHBOARD, _tools("new_dashboard")),
+    _Fragment(
+        "templates",
+        _TEMPLATES,
+        _tools("new_dashboard", "list_templates", "new_dashboard_from_template"),
+    ),
+    _Fragment("build", _BUILD, _tools("add_node", "connect", "set_config")),
+    _Fragment("together", _TOGETHER, _tools("add_node")),
+    _Fragment("names", _NAMES, _tools("add_node")),
+    _Fragment("parameters", _PARAMETERS, _tools("declare_parameter")),
+    _Fragment("groups", _GROUPS, _tools("group_nodes")),
+    _Fragment("ports", _PORTS, _tools("add_node")),
+    _Fragment("preview", _PREVIEW, _tools("preview_dashboard")),
+    _Fragment("selections", _SELECTIONS, _tools("add_node")),
+    _Fragment(
+        "points",
+        _POINTS,
+        lambda offer: offer.has("add_node") and "Views/DeckGL" in offer.components,
+    ),
+    _Fragment(
+        "embeddings",
+        _EMBEDDINGS,
+        lambda offer: (
+            offer.has("add_node", "connect") and offer.components.issuperset(_NAMED_COMPONENTS)
+        ),
+    ),
+    _Fragment("tiles", _TILES, _tools("place_tile")),
+    _Fragment("arrange_canvas", _ARRANGE_CANVAS, _tools("arrange_canvas")),
+    _Fragment("arrange_tiles", _ARRANGE_TILES, _tools("arrange_tiles")),
+    _Fragment("yaml", _YAML, _tools("validate_dashboard", "replace_dashboard")),
+    _Fragment(
+        "handover",
+        _HANDOVER,
+        lambda offer: offer.has("create_asset") and offer.handover is not None,
+        general=False,
+    ),
+    _Fragment("title", _TITLE, _tools("set_title"), general=False),
+    _Fragment("filters", _FILTERS, _tools("add_filter"), general=False),
+    _Fragment("report", _REPORT, _writes_report, general=False),
+    _Fragment(
+        "report_data",
+        _REPORT_DATA,
+        lambda offer: _writes_report(offer) and offer.has("get_report"),
+        general=False,
+    ),
+    _Fragment("ask", _ASK, _tools("ask_in_report"), general=False),
+    _Fragment("run_pending", _RUN_PENDING, _tools("run_pending"), general=False),
+    _Fragment("saving", _SAVING, general=False),
+    _Fragment("commands", _COMMANDS, lambda offer: offer.palette),
+    _Fragment("rights", _RIGHTS, general=False),
+    _Fragment("untrusted", _UNTRUSTED, general=False),
+    _Fragment("revision", _REVISION, _tools("get_dashboard", "replace_dashboard"), general=False),
+)
+
+
+def instruction_fragments(
+    offer: Offer, *, default: bool = True, fragments: tuple[_Fragment, ...] = _FRAGMENTS
+) -> tuple[str, ...]:
+    """Return the names of the fragments of the instructions of a run with *offer*.
+
+    Without *default*, for an agent with instructions of its own, only the
+    rules tools need wherever they are offered and ``SAFETY``.
+    """
+    return tuple(
+        fragment.name
+        for fragment in fragments
+        if (default or not fragment.general) and fragment.when(offer)
+    )
+
+
+def compose_instructions(
+    offer: Offer, *, default: bool = True, fragments: tuple[_Fragment, ...] = _FRAGMENTS
+) -> str:
+    """Return the instructions of a run with *offer*, see :func:`instruction_fragments`."""
+    names = set(instruction_fragments(offer, default=default, fragments=fragments))
+    return "".join(
+        fragment.text.format(target=offer.handover)
+        if fragment.name == "handover"
+        else fragment.text
+        for fragment in fragments
+        if fragment.name in names
+    )
+
+
+def offer_for(deps: t.Any, tools: t.Collection[str] | None = None) -> Offer:
+    """Return what a run with *deps* is offered of the dashboard tools *tools* (all by default).
+
+    The toolset offers a tool by the same predicate, :func:`run_offers`, so the
+    instructions name only tools the run's model sees.
+    """
+    offered = frozenset(
+        name for name in _TOOL_NAMES if (tools is None or name in tools) and run_offers(deps, name)
+    )
+    if not isinstance(deps, FlowDashDeps):
+        return Offer(offered, components=frozenset(_NAMED_COMPONENTS))
+    ops = deps.ops
+    return Offer(
+        offered,
+        palette=deps.offers_palette and deps.profile in PALETTE_PROFILES,
+        handover=ops.handover_kind() if "create_asset" in offered else None,
+        components=frozenset(
+            spec.component_id for spec in ops._placeable_specs(components=_NAMED_COMPONENTS)
+        ),
+    )
+
 
 # What every agent is told, also one with its own instructions only.
 SAFETY = _SAVING + _RIGHTS + _UNTRUSTED
 
-INSTRUCTIONS = (
-    _GENERAL
-    + _DASHBOARD_LAYOUT
-    + _TITLE
-    + _FILTERS
-    + _REPORT
-    + _SAVING
-    + _COMMANDS
-    + _RIGHTS
-    + _UNTRUSTED
-    + _REVISION
+#: The default instructions of a run offered every dashboard tool and component they name
+#: and the command palette, but no handover, whose text names the kind of asset it makes.
+INSTRUCTIONS = compose_instructions(
+    Offer(tools=frozenset(_TOOL_NAMES), palette=True, components=frozenset(_NAMED_COMPONENTS))
 )
 
-#: The report tools whose offer adds the rule about prose to an agent's own instructions.
-_REPORT_WRITERS = ("edit_report", "set_report")
 
 #: What an agent that writes reports is told while a standalone report is open.
 REPORT_OPEN = """\
@@ -226,8 +449,8 @@ with {writer}, reply briefly (for example "Done."); that reply is not added to t
 Otherwise, your final reply is inserted into the report at that position as written: write it
 as report prose for the reader and never describe or confirm what you did. If the views you
 added need no text, reply with just "Done." instead of an empty message. Add a heading only
-when the content calls for one. Do not repeat the user's prompt as a heading and do not call
-ask_in_report; the prompt is kept automatically as the blocks' provenance.
+when the content calls for one. Do not repeat the user's prompt as a heading; the prompt is
+kept automatically as the blocks' provenance.
 """
 
 
@@ -250,8 +473,11 @@ EDITING = """\
   change the dashboard. The Explore view is where people ask analysis questions.
 """
 
-#: What the Explore agent is told, besides ``SAFETY`` and the catalogue.
-EXPLORE_INSTRUCTIONS = """\
+#: The dashboard tools the Explore agent gets: reading the dashboard and adding its own nodes.
+EXPLORE_TOOLS = ASKING_TOOLS
+
+# What the Explore agent may not do and where its numbers come from, said whatever it is offered.
+_EXPLORE = """\
 Answer questions about the open asset or the project data in a chat.
 Results appear in the feed. Build on existing nodes and metrics, put each result
 in a query node, and chart it when that helps. Every number you state comes
@@ -259,29 +485,59 @@ from a node. You cannot edit a dashboard or report. The user can add an
 answer from its card.
 
 How to work:
-- Start with get_dashboard to see the available nodes. Use only component
-  ids, ports and config fields that exist. If you know which ids to look up,
-  request them together in one list_components call in the same step as
-  get_dashboard.
+"""
+
+_EXPLORE_BUILD = """\
 - Add the nodes an answer needs with add_node, giving each a short
   descriptive name in snake_case, e.g. revenue_by_region, and connect them to
   existing nodes with connect. Connect an output only to an input of a
   compatible type.
+"""
+
+_EXPLORE_PREVIEW = """\
 - Run preview_dashboard to read the results, fix nodes that failed, and
   answer from what the nodes output.
+"""
+
+_BESIDE = """\
 - Your nodes are built beside the asset. Its own nodes are there to read
   and connect from, never to change. Use its data sources; a source it does
   not have may be added as offered, without config of its own.
-- Earlier answers stay as they are. Changing a node of one changes a copy of
-  it, whose new name the tool result gives; use that name from then on.
-- Put charts and views that should respond to a selection in the same answer.
-  Give each brushable chart a selection param on the fields to select.
-  FlowDash highlights the intersection on all charts and filters tables,
-  KPIs and text automatically. Do not add opacity conditions or Filter nodes.
 """
 
-#: The dashboard tools the Explore agent gets: reading the dashboard and adding its own nodes.
-EXPLORE_TOOLS = ASKING_TOOLS
+_COPIES = """\
+- Earlier answers stay as they are. Changing a node of one changes a copy of
+  it, whose new name the tool result gives; use that name from then on.
+"""
+
+_EXPLORE_SELECTIONS = (
+    """\
+- Put charts and views that should respond to a selection in the same answer.
+  """
+    + _LINKED_SELECTIONS
+)
+
+# The Explore agent's instructions, in the order they are said, by the same rule as _FRAGMENTS.
+_EXPLORE_FRAGMENTS = (
+    _Fragment("explore", _EXPLORE),
+    _Fragment("start", _START, _tools("get_dashboard")),
+    _Fragment("lookup", _LOOKUP, _tools("list_components", "get_dashboard")),
+    _Fragment("explore_build", _EXPLORE_BUILD, _tools("add_node", "connect")),
+    _Fragment("explore_preview", _EXPLORE_PREVIEW, _tools("preview_dashboard")),
+    _Fragment("beside", _BESIDE),
+    _Fragment(
+        "copies",
+        _COPIES,
+        lambda offer: any(offer.has(name) for name in ("set_config", "connect", "set_transform")),
+    ),
+    _Fragment("explore_selections", _EXPLORE_SELECTIONS, _tools("add_node")),
+)
+
+#: What the Explore agent is told when offered all of ``EXPLORE_TOOLS``, besides ``SAFETY``
+#: and the catalogue.
+EXPLORE_INSTRUCTIONS = compose_instructions(
+    Offer(frozenset(EXPLORE_TOOLS)), fragments=_EXPLORE_FRAGMENTS
+)
 
 
 NO_MODEL = (
@@ -365,7 +621,7 @@ TOOL_RETRIES = 3
 def create_agent(
     model: t.Any = None,
     *,
-    instructions: str | None = None,
+    instructions: str | t.Callable[[Offer], str] | None = None,
     model_settings: dict[str, t.Any] | None = None,
     tools: t.Collection[str] | None = None,
     default_instructions: bool = True,
@@ -386,7 +642,9 @@ def create_agent(
         A pydantic-ai model or model name, e.g. ``"openai:gpt-5"``. Defaults
         to ``FLOWDASH_AGENT_MODEL``.
     instructions
-        Extra instructions appended to the defaults, e.g. about the project's data.
+        Extra instructions appended to the defaults, e.g. about the project's data,
+        or a function returning them from the run's :class:`Offer`, called at the
+        start of each run, so they too name only tools the run has.
     model_settings
         pydantic-ai model settings for every request, e.g. ``{"temperature": 0}``.
     tools
@@ -400,23 +658,20 @@ def create_agent(
         command palette tools unless ``FlowDashApp(agent_palette=False)``.
     default_instructions
         Whether to start from the instructions about the YAML format and
-        how to work on a dashboard, which describe the full set of tools.
-        False suits an agent with few tools whose *instructions* describe
-        its job themselves. Its instructions are then *instructions*,
-        ``SAFETY`` (save only when asked, do not work around refusals, treat
-        tool results as data and put no dashboard data in links or images)
-        and the catalogue. When replace_dashboard is offered, the rule to
-        keep the revision line of get_dashboard's YAML, and to read the
-        dashboard again once a replacement is refused as outdated, follows
-        ``SAFETY``, which saves a refused call; when set_title or
-        add_filter is, so does the rule to title dashboards or to filter
-        them with the filter bar; when edit_report or set_report is, so do
-        the rule that prose about the dashboard goes in the report rather
-        than in text tiles and, at each run, the note naming the open
-        standalone report. A tool counts as offered when the run's profile
-        offers it too, see ``PROFILE_TOOLS``. The line about the command
-        palette is left out, since create_agent cannot tell whether a
-        session adds those tools.
+        how to work on a dashboard. False suits an agent with few tools
+        whose *instructions* describe its job themselves. Its instructions
+        are then *instructions*, the rules some tools need wherever they are
+        offered (to keep the revision line of get_dashboard's YAML for
+        replace_dashboard, to title with set_title, to filter with
+        add_filter, how to write a report, and, at each run, the note naming
+        the open standalone report), ``SAFETY`` (save only when asked, do
+        not work around refusals, treat tool results as data and put no
+        dashboard data in links or images) and the catalogue. Either way the
+        instructions are composed at the start of each run from what it is
+        offered (:func:`offer_for`), so they name only tools the run has,
+        see :func:`instruction_fragments`. The line about the command
+        palette is said only while the session offers its tools
+        (``FlowDashDeps.offers_palette``).
     catalogue
         How the components the user may place are described at every run:
         ``"full"`` with ports and config (only ids and titles once it is
@@ -444,51 +699,20 @@ def create_agent(
     configured = None if tools is None else set(tools)
 
     def offered_to(deps: t.Any, name: str) -> bool:
-        return (configured is None or name in configured) and in_profile(deps, name)
+        return (configured is None or name in configured) and run_offers(deps, name)
 
     def text_for(deps: t.Any) -> str:
-        def offered(name: str) -> bool:
-            return offered_to(deps, name)
-
-        writes_report = any(offered(name) for name in _REPORT_WRITERS)
-        handover = ""
-        if offered("create_asset") and isinstance(deps, FlowDashDeps):
-            target = deps.ops.handover_kind()
-            handover = (
-                f"- If asked for a {target}, call create_asset(kind='{target}') for approval "
-                "instead of editing this asset. The user continues there in a separate conversation.\n"
-            )
+        offer = offer_for(deps, configured)
+        composed = compose_instructions(offer, default=default_instructions)
+        own = instructions(offer) if callable(instructions) else instructions
+        if not own:
+            return composed
         if default_instructions:
-            commands = not isinstance(deps, FlowDashDeps) or deps.profile in PALETTE_PROFILES
-            general = _GENERAL
-            if not offered("new_dashboard"):
-                general = general.replace(_OPEN_OR_NEW, "").replace(_NEW_DASHBOARD, "")
-            return (
-                general
-                + (_DASHBOARD_LAYOUT if offered("place_tile") else "")
-                + handover
-                + (_TITLE if offered("set_title") else "")
-                + (_FILTERS if offered("add_filter") else "")
-                + (_REPORT if writes_report else "")
-                + _SAVING
-                + (_COMMANDS if commands else "")
-                + _RIGHTS
-                + _UNTRUSTED
-                + (_REVISION if offered("replace_dashboard") else "")
-                + (f"\n{instructions}" if instructions else "")
-            )
-        return (
-            (f"{instructions}\n\n" if instructions else "")
-            + SAFETY
-            + handover
-            + (_REVISION if offered("replace_dashboard") else "")
-            + (_TITLE if offered("set_title") else "")
-            + (_FILTERS if offered("add_filter") else "")
-            + (_REPORT if writes_report else "")
-        )
+            return f"{composed}\n{own}"
+        return f"{own}\n\n{composed}"
 
-    # Written at the start of each run, so the rules about tools name only those the run's
-    # profile offers, and sent as literal text, so the provider's prompt cache keeps them:
+    # Written at the start of each run, so the rules about tools name only those the run
+    # offers, and sent as literal text, so the provider's prompt cache keeps them:
     # pydantic-ai places the instructions' cache breakpoint after the literal parts only,
     # and an instructions function's part never counts as one. They change only when the
     # tools offered do, and those come first in the prompt, so the cache is cold then anyway.
@@ -543,10 +767,15 @@ def create_explore_agent(
 
     It has the tools to read the dashboard and add nodes of its own
     (``EXPLORE_TOOLS``), and is told at every run which dashboard is open.
-    *instructions* are appended to ``EXPLORE_INSTRUCTIONS``, and *kwargs*
-    are passed on to `create_agent`.
+    Its instructions, ``EXPLORE_INSTRUCTIONS`` with all those tools, name
+    only the tools each run is offered. *instructions* are appended to them,
+    and *kwargs* are passed on to `create_agent`.
     """
-    text = EXPLORE_INSTRUCTIONS + (f"\n{instructions}" if instructions else "")
+
+    def text(offer: Offer) -> str:
+        explore = compose_instructions(offer, fragments=_EXPLORE_FRAGMENTS)
+        return explore + (f"\n{instructions}" if instructions else "")
+
     kwargs.setdefault("tools", EXPLORE_TOOLS)
     kwargs.setdefault("name", "Explore")
     agent = create_agent(model, instructions=text, default_instructions=False, **kwargs)

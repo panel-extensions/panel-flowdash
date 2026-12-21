@@ -1712,6 +1712,7 @@ class TestDisplayModes:
         editor = FlowDash(COMPONENTS, notifications=False, toolbar_extra=[button])
         actions = editor._dashboard_bar._actions.objects
         assert actions.index(editor._settings_button) < actions.index(button)
+        editor.settings.refresh_enabled = True
         editor.editable = False
         actions = editor._dashboard_bar._actions.objects
         bar = editor._dashboard_bar
@@ -4101,6 +4102,7 @@ class TestDashboardSettings:
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": True,
             "refresh_period": 3,
             "retired": True,
             "tile_cards": True,
@@ -4142,6 +4144,7 @@ class TestDashboardSettings:
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": False,
             "refresh_period": 45,
             "tile_cards": True,
             "tile_titles": False,
@@ -4167,7 +4170,34 @@ class TestDashboardSettings:
         store_editor.load_model(_dashboard({"refresh_period": 15}))
         store_editor.new_dashboard("Fresh")
         assert store_editor.settings.refresh_period == 0
+        assert not store_editor.settings.refresh_enabled
         assert not store_editor.dirty
+
+    @pytest.mark.parametrize(
+        ("stored", "enabled"),
+        [
+            ({}, False),
+            ({"refresh_period": 0}, False),
+            ({"refresh_period": 900}, True),
+            ({"refresh_enabled": False, "refresh_period": 900}, False),
+            ({"refresh_enabled": True, "refresh_period": 0}, True),
+        ],
+    )
+    async def test_refresh_is_on_for_saved_dashboards_with_a_period(self, editor, stored, enabled):
+        editor.load_model(_dashboard(stored))
+        assert editor.settings.refresh_enabled is enabled
+        assert not editor.dirty
+
+    async def test_refresh_enabled_round_trips_through_a_store(self):
+        store = MemoryAssetStore()
+        writer = FlowDash(notifications=False, store=store, user="alice")
+        model = writer.new_dashboard("Live")
+        writer.settings.refresh_enabled = True
+        writer.save()
+        reader = FlowDash(notifications=False, store=store, user="alice")
+        reader.load(model.asset_id)
+        assert reader.settings.refresh_enabled
+        assert reader.settings.refresh_period == 0
 
     async def test_export_and_import_carry_the_settings(self, editor):
         editor.load_model(_dashboard({"refresh_period": 15}))
@@ -4178,6 +4208,7 @@ class TestDashboardSettings:
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": True,
             "refresh_period": 15,
             "tile_cards": True,
             "tile_titles": False,
@@ -4350,7 +4381,7 @@ class TestRefreshTimer:
         with set_curdoc(doc):
             editor = FlowDash(COMPONENTS, notifications=False)
             editor.dashboard = _dashboard()
-            editor.settings.refresh_period = 5
+            editor.settings.param.update(refresh_enabled=True, refresh_period=5)
             editor._sync_refresh_timer()
         assert len(timers) == 1
         for callback in doc.session_destroyed_callbacks:
@@ -4363,6 +4394,19 @@ class TestRefreshTimer:
         assert timers[0].stopped
         editor.settings.refresh_period = 6
         assert [t.period for t in timers] == [5000, 6000]
+
+    async def test_not_started_while_refresh_is_off(self, editor, timers):
+        editor.load_model(_dashboard({"refresh_enabled": False, "refresh_period": 5}))
+        assert editor.settings.refresh_period == 5
+        assert timers == []
+
+    async def test_turning_refresh_off_and_on_stops_and_restarts_it(self, editor, timers):
+        editor.load_model(_dashboard({"refresh_period": 5}))
+        editor.settings.refresh_enabled = False
+        assert [t.stopped for t in timers] == [True]
+        editor.settings.refresh_enabled = True
+        assert [t.period for t in timers] == [5000, 5000]
+        assert not timers[1].stopped
 
     async def test_waits_for_the_page_to_load(self, editor, timers, monkeypatch):
         deferred = []
@@ -4395,6 +4439,7 @@ class TestRefreshButton:
         assert bar.refresh_text.startswith("Refreshed ")
 
     async def test_view_mode_shows_refresh_in_the_bar(self, editor):
+        editor.settings.refresh_enabled = True
         editor.editable = False
         bar = editor._dashboard_bar
         assert editor._refresh_button in bar._actions.objects
@@ -4408,7 +4453,29 @@ class TestRefreshButton:
         editor.mode = mode
         assert editor._refresh_button not in editor._dashboard_bar._actions.objects
 
+    async def test_view_mode_has_no_refresh_until_the_dashboard_enables_it(self, editor):
+        editor.new_dashboard("Plant")
+        editor.editable = False
+        bar = editor._dashboard_bar
+        assert bar.refresh_button not in bar._actions.objects
+        assert bar.refresh_period not in bar._actions.objects
+        editor.settings.refresh_enabled = True
+        assert bar._actions.objects.index(bar.refresh_period) == (
+            bar._actions.objects.index(bar.refresh_button) + 1
+        )
+        editor.settings.refresh_enabled = False
+        assert bar.refresh_button not in bar._actions.objects
+
+    async def test_edit_mode_refreshes_from_the_overflow_menu(self, editor):
+        fired = []
+        editor.param.watch(fired.append, "refresh")
+        actions = [i["action"] for i in editor._dashboard_bar._overflow_items() if i]
+        assert actions.count("refresh") == 1
+        editor._dashboard_bar._on_overflow({"action": "refresh"})
+        assert len(fired) == 1
+
     async def test_refresh_returns_to_view_mode_after_editing(self, editor):
+        editor.settings.refresh_enabled = True
         editor.editable = False
         editor.editable = True
         editor.editable = False
@@ -4651,21 +4718,29 @@ class TestComponentExtensionDeduplication:
 
         editors = []
         docs: list[Document] = []
-        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega"]
-        expected_doc_exts = [*expected_exts, "notifications"]
+        probe = Document()
+        with set_curdoc(probe):
+            orig_ext()
+        # Panel 1.12 records notifications itself on every extension call; earlier versions don't.
+        baseline = list(panel_extension._loaded_extensions)
+        pn.state._extensions_.pop(probe, None)
+        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega", *baseline]
+        expected_doc_exts = [*expected_exts, *({"notifications"} - set(expected_exts))]
+        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
         try:
             doc1 = Document()
             docs.append(doc1)
             with set_curdoc(doc1):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                loaded = list(panel_extension._loaded_extensions)
+                assert loaded == expected_exts
                 assert pn.state._extensions_[doc1] == expected_doc_exts
 
                 # Second FlowDash on the same Document must not re-call pn.extension or append duplicates.
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
                 assert pn.state._extensions_[doc1] == expected_doc_exts
 
             # New Document session gets curdoc extensions registered without duplicating _loaded_extensions.
@@ -4674,7 +4749,7 @@ class TestComponentExtensionDeduplication:
             with set_curdoc(doc2):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
                 assert pn.state._extensions_[doc2] == expected_doc_exts
                 assert extension_declared(DataTabulator)
                 assert extension_declared(AcePlot)
@@ -4686,7 +4761,7 @@ class TestComponentExtensionDeduplication:
             with set_curdoc(None):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
         finally:
             for ed in editors:
                 ed.dispose()

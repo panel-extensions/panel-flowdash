@@ -52,6 +52,33 @@ class TestEditing:
         assert list(doc["nodes"]) == [target, scaled]
         assert doc["edges"] == [{"from": f"{target}.doubled", "to": f"{scaled}.value"}]
 
+    def test_a_refresh_period_turns_refresh_on(self, ops):
+        ops.set_settings({"refresh_period": 300})
+        assert ops.editor.settings.refresh_enabled
+        ops.set_settings({"refresh_enabled": False, "refresh_period": 600})
+        assert not ops.editor.settings.refresh_enabled
+        ops.set_settings({"refresh_period": 0})
+        assert not ops.editor.settings.refresh_enabled
+
+    @pytest.mark.parametrize(
+        ("settings", "enabled"),
+        [
+            ({"refresh_period": 120}, True),
+            ({"refresh_enabled": False, "refresh_period": 120}, False),
+            ({"refresh_enabled": True}, True),
+            ({}, False),
+        ],
+    )
+    def test_refresh_settings_round_trip_through_yaml(self, ops, settings, enabled):
+        doc = yaml.safe_load(ops.get_dashboard())
+        doc["settings"] = settings
+        ops.replace_yaml(yaml.safe_dump(doc), revision=ops.revision())
+        assert ops.editor.settings.refresh_enabled is enabled
+        written = yaml.safe_load(ops.get_dashboard())["settings"]
+        assert written["refresh_enabled"] is enabled
+        ops.replace_yaml(ops.get_dashboard())
+        assert ops.editor.settings.refresh_enabled is enabled
+
     def test_names_stay_with_their_node(self, ops):
         first = ops.add_node("T/number")
         second = ops.add_node("T/number")

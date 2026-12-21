@@ -130,7 +130,6 @@ def test_wider_screens_keep_the_actions_out_of_the_overflow_menu(page, edit):
     for name in [
         "Ask",
         "Edit",
-        "Refresh now",
         "Full screen",
         "Dataflow",
         "Done editing",
@@ -138,6 +137,8 @@ def test_wider_screens_keep_the_actions_out_of_the_overflow_menu(page, edit):
         "About this dashboard",
     ]:
         assert name not in entries
+    # The bar has no Refresh button in edit mode, so the menu is where editors refresh.
+    assert ("Refresh now" in entries) is edit
 
 
 def test_the_overflow_menu_switches_a_phone_to_edit_mode(page):

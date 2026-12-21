@@ -1496,6 +1496,9 @@ class _SessionRunner(AgentRunner):
         editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)
+        # The toolsets the run gets: the caller's replace the runner's own unless some were added.
+        effective = kwargs["toolsets"] if "toolsets" in kwargs else self.run_kwargs.get("toolsets")
+        self.deps.offers_palette = any(isinstance(ts, ActionToolset) for ts in effective or ())
         if answering is not None:
             try:
                 editor.answer_pending(answering, run_id)

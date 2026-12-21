@@ -2,7 +2,7 @@
 
 import pytest
 
-from panel_flowdash import AssetItem, MemoryAssetStore, Permission
+from panel_flowdash import AssetItem, AssetModel, MemoryAssetStore, Permission
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.editor import FlowDash
@@ -116,6 +116,43 @@ class TestDialog:
         view._save_button.clicks += 1
         assert editor.settings.refresh_period == 900
         assert not editor._settings_dialog.open
+
+    async def test_refresh_switch_shows_the_schedule(self):
+        editor = FlowDash({}, notifications=False)
+        view = editor._settings_view
+        editor._settings_dialog.open = True
+        assert not view._refresh_switch.value
+        assert not view._schedule.visible
+        view._refresh_switch.value = True
+        assert view._schedule.visible
+        view._refresh_choice.value = "5 min"
+        assert not editor.settings.refresh_enabled
+        view._save_button.clicks += 1
+        assert editor.settings.refresh_enabled
+        assert editor.settings.refresh_period == 300
+
+    async def test_a_dashboard_with_a_schedule_opens_with_refresh_on(self):
+        editor = FlowDash({}, notifications=False)
+        editor.load_model(
+            AssetModel(
+                asset_id="d1", user_id="alice", title="d1", settings={"refresh_period": 900}
+            )
+        )
+        view = editor._settings_view
+        editor._settings_dialog.open = True
+        assert view._refresh_switch.value
+        assert view._schedule.visible
+        assert view._refresh_choice.value == "15 min"
+
+    async def test_turning_refresh_off_keeps_the_period_for_later(self):
+        editor = FlowDash({}, notifications=False)
+        editor.settings.param.update(refresh_enabled=True, refresh_period=60)
+        view = editor._settings_view
+        editor._settings_dialog.open = True
+        view._refresh_switch.value = False
+        assert not view._schedule.visible
+        view._save_button.clicks += 1
+        assert (editor.settings.refresh_enabled, editor.settings.refresh_period) == (False, 60)
 
     async def test_cancel_discards_the_changes(self):
         editor = FlowDash({}, notifications=False)

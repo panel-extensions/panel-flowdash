@@ -64,6 +64,7 @@ def _store(title=LONG_TITLE):
         AssetItem(instance_id="waiting", component_id="Test/chart", x=300, y=200),
     ]
     model.edges = [AssetEdge("picker", "picked", "wired", "unit")]
+    model.settings = {"refresh_enabled": True}
     store.save_asset(model)
     return store, model.asset_id
 

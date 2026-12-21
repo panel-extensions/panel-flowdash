@@ -189,7 +189,7 @@ def test_view_actions_lead_with_ask_and_edit_without_output_switch(page, serve_e
     expect(page.locator(".fd-output-switch")).to_have_count(0)
 
     boxes = stable_boxes(
-        [_bar_button(page, label) for label in ["Ask", "Edit", "Refresh", "Off", "more_vert"]],
+        [_bar_button(page, label) for label in ["Ask", "Edit", "more_vert"]],
         page,
     )
     lefts = [box["x"] for box in boxes]
