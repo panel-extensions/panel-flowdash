@@ -10261,10 +10261,12 @@ class FlowDash(Viewer):
         # Keys this editor has no parameter for stay, so saving does not erase
         # settings an application with a richer `settings_class` stored.
         stored = current.settings if current else {}
-        model.settings = {
-            **{k: v for k, v in stored.items() if k not in self._settings_names},
-            **self._settings_values(),
-        }
+        model.settings = copy.deepcopy(
+            {
+                **{k: v for k, v in stored.items() if k not in self._settings_names},
+                **self._settings_values(),
+            }
+        )
         cards = {
             node["id"]: card
             for node in self._flow.nodes
@@ -10324,7 +10326,7 @@ class FlowDash(Viewer):
                 source_port=edge["source_port"],
                 target=edge["target"],
                 target_port=edge["target_port"],
-                transform=edge["transform"],
+                transform=copy.deepcopy(edge["transform"]),
             )
             for edge in self._dataflow_graph.edges
         ] + [copy.deepcopy(unresolved.edge) for unresolved in self._unresolved_edges]
@@ -10335,10 +10337,10 @@ class FlowDash(Viewer):
         # Read the layout through `layout` and the pending-config fields so that
         # saving from wiring mode, where the grid is off screen, cannot clobber a
         # layout that was loaded from storage but never rendered.
-        model.tile_layout = self.layout
+        model.tile_layout = copy.deepcopy(self.layout)
         config = self._grid_config()
-        model.breakpoints = config["breakpoints"]
-        model.responsive_layouts = config["responsive_layouts"]
+        model.breakpoints = list(config["breakpoints"])
+        model.responsive_layouts = copy.deepcopy(config["responsive_layouts"])
         model.reference_width = config["reference_width"]
         return model
 
@@ -11836,8 +11838,12 @@ class FlowDash(Viewer):
         *questions* False its turns leave out what was asked of the agent,
         see :func:`export_model`.
         """
+        return self._export_model(self.to_model(), questions=questions)
+
+    def _export_model(self, model: AssetModel, *, questions: bool = True) -> dict:
+        """Return :meth:`export_dashboard` for *model*, a :meth:`to_model` of the canvas taken earlier."""
         private = {iid for iid, placeholder in self._placeholders().items() if placeholder.private}
-        return export_model(self.to_model(), restricted=private, questions=questions)
+        return export_model(model, restricted=private, questions=questions)
 
     def import_dashboard(
         self, data: dict | str | bytes, *, keep_turns: bool = False
@@ -12548,3 +12554,8 @@ class FlowDash(Viewer):
         """Render the editor."""
         self._sync_dialogs()
         return self._fullscreen
+
+
+# History compares the bound exporter's function against this, so a policy
+# installed by replacing the class attribute is still asked.
+_STANDARD_EXPORT_DASHBOARD = FlowDash.export_dashboard
