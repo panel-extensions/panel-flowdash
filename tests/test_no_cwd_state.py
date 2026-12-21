@@ -3,6 +3,7 @@
 import pathlib
 import shutil
 import sys
+import urllib.parse
 
 import panel as pn
 import pytest
@@ -317,12 +318,28 @@ def test_sqlite_file_uri_opens_the_project_database(cwd, project_dir, uri):
     assert list(cwd.iterdir()) == []
 
 
-def test_an_absolute_windows_database_path_is_not_moved_into_the_project(monkeypatch, tmp_path):
-    from sqlalchemy.engine import URL
+@pytest.mark.parametrize(
+    "url",
+    [
+        "sqlite:///%2Fx.db",
+        "sqlite:///C%3A%5CUsers%5Cada%5Cflowdash.db",
+        "sqlite:///file:%2Fx.db?uri=true",
+    ],
+)
+def test_encoded_sqlite_paths_resolve_as_the_installed_sqlalchemy_opens_them(
+    url, monkeypatch, tmp_path
+):
+    from sqlalchemy.engine import make_url
 
     from panel_flowdash import database
 
-    # SQLAlchemy 2.1 renders the path percent-encoded, C%3A%5CUsers%5C...
-    url = URL.create("sqlite", database=r"C:\Users\ada\flowdash.db").render_as_string()
-    monkeypatch.setattr(database, "Path", pathlib.PureWindowsPath)
-    assert database.project_sqlite_url(url, tmp_path) == url
+    class WindowsPath(pathlib.PureWindowsPath):
+        def resolve(self):
+            return self
+
+    monkeypatch.setattr(database, "Path", WindowsPath)
+    opened = make_url(url).database
+    if "uri=true" in url:
+        opened = urllib.parse.unquote(opened.removeprefix("file:"))
+    absolute = opened.startswith("/") or pathlib.PureWindowsPath(opened).is_absolute()
+    assert (database.project_sqlite_url(url, tmp_path) == url) is absolute

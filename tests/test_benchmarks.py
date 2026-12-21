@@ -517,6 +517,13 @@ def test_gate_timings_allow_for_a_uniformly_slower_runner(bench):
     assert all(timing[(name, "median_ms")] == "ok" for name in "abcde")
     assert f"{factor:.2f}x main's time" in to_markdown(checks, {}, {}, runner=factor)
 
+    # A slowdown shared by every case is a regression, not a slow runner.
+    # (the cap times the timing limit, 2.45x, is what a slow runner may add)
+    for uniform in (3.0, 10.0):
+        slow = _run(*(_entry(name, median=300.0 * uniform) for name in slowdowns))
+        assert runner_factor(base, slow) == 1.75
+        assert len(regressions(evaluate(base, slow))) == len(slowdowns)
+
     # A faster runner leaves the limits alone, and too few cases estimate no speed.
     assert runner_factor(cand, base) == 1.0
     assert runner_factor(_run(_entry("a")), _run(_entry("a", median=200.0))) == 1.0

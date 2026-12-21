@@ -42,6 +42,8 @@ TIMING_LIMIT = 0.40
 TIMING_FLOOR_MS = 5.0
 # Fewer comparable timings than this and the runner's speed isn't estimated.
 RUNNER_MIN_CASES = 4
+# Observed runner spread is 1.27-1.66x; a larger median is a regression shared by every case.
+RUNNER_MAX_FACTOR = 1.75
 MEMORY_LIMIT = 0.40
 MEMORY_FLOOR_MB = 1.0
 # How much a run grows the process RSS moves with the allocator and the
@@ -156,7 +158,8 @@ def runner_factor(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> f
     The median over the cases of the candidate's median time over main's, so
     one case that regressed doesn't move it. A faster runner isn't scaled down:
     a case bound by the browser or by sleeps barely speeds up with it, and would
-    then read as a regression.
+    then read as a regression. It is capped at ``RUNNER_MAX_FACTOR`` so a change
+    that slows every case alike can't be divided out.
     """
     ratios = sorted(
         float(c["median_ms"]) / float(b["median_ms"])
@@ -167,7 +170,7 @@ def runner_factor(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> f
         return 1.0
     mid = len(ratios) // 2
     median = ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
-    return max(1.0, median)
+    return min(RUNNER_MAX_FACTOR, max(1.0, median))
 
 
 def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[Check]:

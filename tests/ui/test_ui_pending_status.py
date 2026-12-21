@@ -48,8 +48,7 @@ class SlowDouble(Viewer):
     async def doubled(self):
         n = self.n
         if n:
-            while not RELEASE.is_set():
-                await asyncio.sleep(0.05)
+            await asyncio.to_thread(RELEASE.wait, 60)
         return n * 2
 
     def __panel__(self):
