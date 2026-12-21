@@ -1,13 +1,12 @@
 [workspace]
 name = "panel-flowdash"
-# The dev label is only used for packages pinned to it below.
-channels = ["conda-forge", "pyviz", { channel = "pyviz/label/dev", priority = -1 }]
+channels = ["conda-forge", "pyviz"]
 platforms = ["osx-arm64", "linux-64", "win-64"]
 preview = ["pixi-build"]
-# Name the PyPI packages that the dev label's conda packages provide, so PyPI
+# Name the PyPI packages that the pyviz channel's conda packages provide, so PyPI
 # packages depending on them (panel-agents, panel-reactflow, ...) do not install
 # a second copy from PyPI.
-conda-pypi-map = { "pyviz/label/dev" = "pixi-dev-label-map.json" }
+conda-pypi-map = { "pyviz" = "pixi-pyviz-map.json" }
 requires-pixi = ">=0.68.1"
 
 [package]
@@ -25,8 +24,8 @@ hatch-vcs = "*"
 # and the camera's with the library on its import map from npm.
 esbuild = "==0.28.1"
 nodejs = "*"
-panel = { version = ">=1.12.0rc3", channel = "pyviz/label/dev" }
-panel-material-ui = { version = ">=0.18.0rc8", channel = "pyviz/label/dev" }
+panel = ">=1.12.0"
+panel-material-ui = ">=0.18.0"
 
 [package.run-dependencies]
 python = ">=3.12"
@@ -36,7 +35,7 @@ narwhals = ">=2.0"
 shapely = ">=2.0"
 numpy = "*"
 pandas = ">=1.5"
-param = ">=2.5.0"
+param = ">=2.6.0"
 pyyaml = "*"
 "ruamel.yaml" = ">=0.18"
 
@@ -45,18 +44,16 @@ panel_flowdash = { path = "." }
 # The compile task; the same pin as in [package.host-dependencies].
 esbuild = "==0.28.1"
 nodejs = "*"
-# The rail needs panel-material-ui 0.18's NavigationRail, and Panel 1.11.3a0 was the first to
-# allow 0.18; both are only on the pyviz dev label so far. They have to come from conda, as
+# The rail needs panel-material-ui 0.18's NavigationRail. They have to come from conda, as
 # conda packages depending on Panel (such as holoviews) would otherwise pull a Panel that
 # pins panel-material-ui below 0.18.
-# TODO: Move them to the pyviz channel once Panel 1.12.0 and panel-material-ui 0.18.0 are out.
-panel = { version = ">=1.12.0rc3", channel = "pyviz/label/dev" }
+panel = ">=1.12.0"
 # 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 drops Table messages for actions
 # and edits a row doesn't offer or has disabled, which fd's admin handlers rely on; 0.18.0rc7
 # adds NestedBreadcrumbs navigation options, live Page helpers, Reveal settled scrolling,
 # RadioBoxGroup card variant, and CommandPalette; 0.18.0rc8 keeps a Feed's scroll position,
 # scopes an inline Drawer and lets layouts keep their height.
-panel-material-ui = { version = ">=0.18.0rc8", channel = "pyviz/label/dev" }
+panel-material-ui = ">=0.18.0"
 
 [tasks]
 # Installing the package compiles the bundles; this recompiles the ones whose source changed since.
@@ -66,7 +63,7 @@ compile = "python scripts/compile_components.py"
 panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
-panel_tiles = ">=0.8.0b0"
+panel_tiles = ">=0.8.0"
 # 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth; 0.2.0rc1 previews
 # an answer's first 10 rows with a Show more toggle.
 panel-agents = ">=0.2.0rc1"
