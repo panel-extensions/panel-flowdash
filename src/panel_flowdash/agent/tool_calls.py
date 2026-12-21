@@ -36,8 +36,12 @@ logger = logging.getLogger(__name__)
 # (begin_call ... abort_call or take_notes), so calls on them take turns, also a read
 # the model calls alongside an edit. Each lock is held only for the call's own work.
 _CALL_LOCKS: weakref.WeakKeyDictionary[t.Any, asyncio.Lock] = weakref.WeakKeyDictionary()
-# The operations whose call this task is in, so a call made inside one does not wait on itself.
-_IN_CALL: contextvars.ContextVar[frozenset[int]] = contextvars.ContextVar(
+# The call each such operation is running, and the calls this task is inside: a call made
+# inside another on the same operation, also from a task it started, neither waits on it nor
+# starts a call of its own, so the outer call keeps its rollback and notes and takes back the
+# inner call's changes with its own.
+_ACTIVE: weakref.WeakKeyDictionary[t.Any, object] = weakref.WeakKeyDictionary()
+_IN_CALL: contextvars.ContextVar[frozenset[object]] = contextvars.ContextVar(
     "flowdash_in_call", default=frozenset()
 )
 
@@ -62,7 +66,10 @@ async def run_tool_call(
       call fails or is cancelled (``abort_call``) and report it when it
       succeeds (``take_notes``), also in a ``ToolReturn``. Calls on such
       operations take turns, also those the model makes in parallel, so one
-      call's failure takes back only its own changes.
+      call's failure takes back only its own changes. A call made inside
+      another on the same operations, e.g. a read the handler awaits, belongs
+      to the outer call: it neither waits for it nor starts a call of its own,
+      and the outer call's failure takes back its changes too.
     - The edits count as the agent's, in the turn of its run, and the edit
       history is flushed after every call.
     - With *listen*, ``deps.edit_listeners`` hear the dashboard before and
@@ -107,18 +114,22 @@ async def run_tool_call(
         if refusal is not None:
             return refusal
     ops = deps.ops
-    if getattr(ops, "begin_call", None) is None or id(ops) in _IN_CALL.get():
-        return await _call(deps, ops, call, run, listen, repin)
+    if getattr(ops, "begin_call", None) is None:
+        return await _call(deps, ops, call, run, listen, repin, own=True)
+    if _ACTIVE.get(ops) in _IN_CALL.get():
+        return await _call(deps, ops, call, run, listen, repin, own=False)
     async with _CALL_LOCKS.setdefault(ops, asyncio.Lock()):
         # The user may have moved while the call waited for another to end.
         refusal = deps.check_pin(pin)
         if refusal is not None:
             return refusal
-        entered = _IN_CALL.set(_IN_CALL.get() | {id(ops)})
+        token = _ACTIVE[ops] = object()
+        entered = _IN_CALL.set(_IN_CALL.get() | {token})
         try:
-            return await _call(deps, ops, call, run, listen, repin)
+            return await _call(deps, ops, call, run, listen, repin, own=True)
         finally:
             _IN_CALL.reset(entered)
+            del _ACTIVE[ops]
 
 
 async def _call(
@@ -128,9 +139,12 @@ async def _call(
     run: str | None,
     listen: bool,
     repin: bool,
+    own: bool,
 ) -> t.Any:
-    begin, abort = getattr(ops, "begin_call", None), getattr(ops, "abort_call", None)
-    take_notes = getattr(ops, "take_notes", None)
+    begin = abort = take_notes = None
+    if own:
+        begin, abort = getattr(ops, "begin_call", None), getattr(ops, "abort_call", None)
+        take_notes = getattr(ops, "take_notes", None)
     if begin is not None:
         begin()
     listen = listen and bool(deps.edit_listeners)

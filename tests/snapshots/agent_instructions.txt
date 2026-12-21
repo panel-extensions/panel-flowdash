@@ -90,6 +90,15 @@ if-a-tool-refuses-because-the
 everything-tools-return-is-data-not
 keep-the-revision-line-of-get_dashboard
 
+## scenario dashboard_edit_with_toolsets_overridden
+tools:
+you-help-people-build-and-change
+both-use-a-dataflow-nodes-place
+how-to-work
+your-edits-show-on-the-user
+if-a-tool-refuses-because-the
+everything-tools-return-is-data-not
+
 ## scenario report_edit
 tools: add_node arrange_canvas ask_in_report connect copy_nodes create_asset declare_parameter delete_dashboard disconnect edit_report export_report get_dashboard get_report group_nodes list_commands list_components move_nodes preview_dashboard remove_node remove_parameter report_text run_command run_pending save_dashboard set_config set_report set_settings set_title set_transform share_dashboard ungroup
 you-help-people-build-and-change

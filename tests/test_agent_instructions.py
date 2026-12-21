@@ -88,6 +88,16 @@ def _no_palette(monkeypatch, agent):
     return app._agent_session.runner
 
 
+def _overridden(runner):
+    """*runner*, run with toolsets of the caller's that replace its own, here none."""
+
+    class Runner:
+        async def run(self, prompt):
+            await runner.run(prompt, toolsets=[])
+
+    return Runner()
+
+
 def _agent(**params):
     return lambda seen: create_agent(_seeing(seen), catalogue="none", **params)
 
@@ -105,6 +115,10 @@ SCENARIOS = {
         _agent(),
     ),
     "dashboard_edit_without_palette": (_no_palette, _agent()),
+    "dashboard_edit_with_toolsets_overridden": (
+        lambda mp, agent: _overridden(_dashboard(mp, agent)),
+        _agent(tools=[]),
+    ),
     "report_edit": (_report, _agent()),
     "report_insert": (_inserting, _agent()),
     "explore": (_exploring, _agent()),
@@ -240,6 +254,7 @@ def test_the_palette_is_mentioned_only_while_the_session_offers_it():
     for scenario, offered in [
         ("dashboard_edit", True),
         ("dashboard_edit_without_palette", False),
+        ("dashboard_edit_with_toolsets_overridden", False),
         ("outside_a_session", False),
         ("outside_a_session_without_tools", False),
     ]:

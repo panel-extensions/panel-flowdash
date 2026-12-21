@@ -1511,3 +1511,52 @@ async def test_a_cancelled_edit_takes_back_its_copies_while_a_read_waits(store, 
         await edit
     assert await read == "Peeked."
     assert _nodes(exploration.editor) == ["base", "sc", "s2"]
+
+
+@pytest.mark.parametrize("nesting", ["await", "task"])
+async def test_a_read_inside_a_failing_edit_leaves_its_copies_to_take_back(
+    store, monkeypatch, nesting
+):
+    from pydantic_ai import ModelRetry
+
+    from panel_flowdash.agent import FlowDashDeps, OperationError, run_tool_call
+
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    await session.explore_runner.run("Scale it")
+    exploration = session.explorations.exploration()
+    deps = FlowDashDeps(session.explorations)
+    reads = []
+
+    async def rescale():
+        deps.ops.set_config("s2", {"factor": 7})
+        read = run_tool_call(deps, deps.ops.get_dashboard, run_id="next")
+        if nesting == "task":
+            read = asyncio.create_task(read)
+        reads.append(await read)
+        raise OperationError("A factor above 5 hides the trend; use at most 5.")
+
+    with pytest.raises(ModelRetry):
+        await run_tool_call(deps, rescale, run_id="next", lock=True)
+    assert "s2_2" in reads[0]
+    assert _nodes(exploration.editor) == ["base", "sc", "s2"]
+
+
+async def test_a_read_inside_an_edit_leaves_its_note_to_the_edit(store, monkeypatch):
+    from panel_flowdash.agent import FlowDashDeps, run_tool_call
+
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    await session.explore_runner.run("Scale it")
+    exploration = session.explorations.exploration()
+    deps = FlowDashDeps(session.explorations)
+
+    async def rescale():
+        deps.ops.set_config("s2", {"factor": 3})
+        read = await run_tool_call(deps, lambda: "Peeked.", run_id="next")
+        assert read == "Peeked."
+        return "Scaled by 3."
+
+    result = await run_tool_call(deps, rescale, run_id="next", lock=True)
+    assert "Use 's2_2'" in result
+    assert _config(exploration, "s2_2") == {"factor": 3}
