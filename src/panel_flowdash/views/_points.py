@@ -22,7 +22,7 @@ from panel_flowdash.queryable import NarwhalsQueryable, Predicate, _unwrap_scala
 from panel_flowdash.selection import Selection, from_geometry
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import TYPE, m, px
 
 try:
     import datashader_rs as ds
@@ -604,7 +604,7 @@ class PointMap:
             size="small",
             align="center",
             margin=0,
-            sx={"& .MuiToggleButton-root": {"py": "3px", "px": 1.25}},
+            sx={"& .MuiToggleButton-root": {"py": px(2), "px": px(4)}},
         )
         self.tool.param.watch(self._tool, "value")
         clear = pn.ui.Button(label="Clear", size="small", variant="text", align="center", margin=0)
@@ -619,7 +619,13 @@ class PointMap:
                 variant="outlined",
                 align="center",
                 margin=0,
-                sx={"& .MuiChip-icon": {"color": color, "fontSize": "10px !important", "ml": 1}},
+                sx={
+                    "& .MuiChip-icon": {
+                        "color": color,
+                        "fontSize": f"{TYPE['text-xs'].size} !important",
+                        "ml": 1,
+                    }
+                },
             )
             chip.on_click(lambda _, label=label: self._legend(label))
             controls.append(chip)
