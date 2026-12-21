@@ -170,6 +170,10 @@ def wind_app(page, tmp_path, monkeypatch):
 
     if not (EXAMPLE / "_data" / "turbines.csv.gz").exists():
         pytest.skip("Example data not available.")
+    # Headless Chromium draws WebGL in software, where the turbine map's 71,790 points
+    # stalled the page for up to a minute when the grid reflowed after the added tile.
+    # The revert is what this measures, so the map's deck.gl doesn't load.
+    page.route(re.compile(r".*/deck\.gl@[^/]+/"), lambda route: route.abort())
     monkeypatch.setenv("WIND_ENERGY_DB", str(tmp_path / "dashboards.db"))
     monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
     spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
