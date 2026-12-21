@@ -4718,18 +4718,23 @@ class TestComponentExtensionDeduplication:
 
         editors = []
         docs: list[Document] = []
-        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega"]
-        expected_doc_exts = [*expected_exts, "notifications"]
+        probe = Document()
+        with set_curdoc(probe):
+            orig_ext()
+        # Panel 1.12 records notifications itself on every extension call; earlier versions don't.
+        baseline = list(panel_extension._loaded_extensions)
+        pn.state._extensions_.pop(probe, None)
+        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega", *baseline]
+        expected_doc_exts = [*expected_exts, *({"notifications"} - set(expected_exts))]
+        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
         try:
             doc1 = Document()
             docs.append(doc1)
             with set_curdoc(doc1):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                # Panel 1.12 also records notifications here; earlier versions don't.
                 loaded = list(panel_extension._loaded_extensions)
-                assert set(loaded) - {"notifications"} == set(expected_exts)
-                assert len(loaded) == len(set(loaded))
+                assert loaded == expected_exts
                 assert pn.state._extensions_[doc1] == expected_doc_exts
 
                 # Second FlowDash on the same Document must not re-call pn.extension or append duplicates.

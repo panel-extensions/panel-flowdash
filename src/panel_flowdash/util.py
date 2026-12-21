@@ -167,7 +167,7 @@ class _Stepped:
         self._started = False
 
     def close(self) -> None:
-        """Close the wrapped coroutine if it was never awaited, as closing a coroutine does."""
+        """Close the wrapped coroutine unless it already started, so an unused run doesn't warn that it was never awaited."""
         if not self._started and inspect.iscoroutine(self._awaitable):
             self._awaitable.close()
 

@@ -21,8 +21,8 @@ The probe wraps a handful of library entry points for the duration of a
   to the client, as after its ``PULL-DOC-REPLY``: see
   ``run_benchmarks.connect_client``.
 - ``Parameters._run_watchers`` (``_execute_watcher`` before Param 2.6, which
-  calls synchronous watchers inline): ``param_watchers`` counts every watcher
-  call.
+  calls synchronous watchers inline): ``param_watchers`` counts the watcher
+  calls Param schedules.
 - ``panel_flowdash.editor._current``, which every evaluation of a node's
   output method enters, and ``panel_flowdash.editor.panel_call``, which calls
   a function component's body when its node is placed: ``node_executions``.
@@ -127,7 +127,7 @@ class CounterProbe:
 
             return wrapper
 
-        def execute_watcher(original):
+        def count_watchers(original):
             if WATCHER_ENTRY == "_run_watchers":
 
                 @functools.wraps(original)
@@ -195,7 +195,7 @@ class CounterProbe:
 
         try:
             self._patch(DocumentCallbackManager, "change_callbacks", delivered)
-            self._patch(param.parameterized.Parameters, WATCHER_ENTRY, execute_watcher)
+            self._patch(param.parameterized.Parameters, WATCHER_ENTRY, count_watchers)
             self._patch(fd_editor, "_current", output_run)
             self._patch(fd_editor, "panel_call", function_run)
             for cls in (NarwhalsQueryable, XarrayQueryable):
