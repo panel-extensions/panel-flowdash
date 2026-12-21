@@ -151,8 +151,7 @@ def test_escape_deselects_on_the_canvas_before_leaving_edit_mode(page):
     store, (plant,) = _store_with("Plant")
     apps = []
     _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
-    page.get_by_role("button", name="Done").wait_for()
-    page.get_by_role("button", name="Dataflow", exact=True).click()
+    choose_dataflow(page)
     node = page.locator(".react-flow__node[data-id='n1']")
     node.click()
     wait_until(lambda: apps[0]._editor._flow.selection["nodes"] == ["n1"], page, timeout=10000)

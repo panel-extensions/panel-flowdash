@@ -1,0 +1,5 @@
+/* Chips wrap a row each once they outgrow the field. Past two rows the field
+   scrolls instead, showing the top of the third so the scroll is apparent. */
+.MuiSelect-select.MuiSelect-multiple {
+  max-height: 100px;
+}

@@ -1,0 +1,7 @@
+/* The outline's notch is sized for the label's text, not the icon before it, so the label
+   covers the outline behind it, padded and on the surface the field sits on. */
+.MuiInputLabel-root.MuiInputLabel-outlined.MuiInputLabel-outlined {
+  background-color: var(--mui-palette-background-paper, Canvas);
+  padding: 0 4px;
+  border-radius: 4px;
+}
