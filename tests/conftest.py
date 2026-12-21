@@ -110,6 +110,12 @@ def pytest_addoption(parser):
     )
     parser.addoption("--repeat", action="store", help="Number of times to repeat each test")
     parser.addoption(
+        "--trace-reruns",
+        action="store_true",
+        default=False,
+        help="Trace only a test's reruns (needs --reruns), keeping the trace of one that fails.",
+    )
+    parser.addoption(
         "--shard",
         action="store",
         default=None,
@@ -281,6 +287,13 @@ def _mark_flaky(config, items):
     for item in items:
         if item.nodeid.split("[")[0] in FLAKY_UI_TESTS:
             item.add_marker(pytest.mark.flaky(reruns=3, reruns_delay=10))
+
+
+def pytest_runtest_setup(item):
+    # Tracing every test made the UI run about a sixth slower, and a passing test's trace is dropped.
+    if item.config.getoption("--trace-reruns"):
+        rerun = getattr(item, "execution_count", 1) > 1
+        item.config.option.tracing = "retain-on-failure" if rerun else "off"
 
 
 def pytest_collection_modifyitems(config, items):

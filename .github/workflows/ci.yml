@@ -225,7 +225,7 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
           WORKERS: ${{ matrix.workers }}
         run: |
-          FAIL="--screenshot only-on-failure --full-page-screenshot --output ui_screenshots --tracing retain-on-failure"
+          FAIL="--screenshot only-on-failure --full-page-screenshot --output ui_screenshots --trace-reruns"
           pixi run -e "${ENV}" test-ui --shard "${SHARD}" -n "${WORKERS}" --write-durations ui_durations.json $FAIL
 
       - name: Upload UI Screenshots
