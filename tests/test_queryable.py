@@ -1351,6 +1351,48 @@ def test_one_delivery_kind_answers_every_delivery_question(name, port_type, kind
     assert accepts_queryable_delivery(parameter, port_type) is accepted
 
 
+class _TableWithOwnParams(pn.widgets.Tabulator):
+    value = param.Parameter()
+    threshold = param.Number(default=0)
+
+
+@pytest.mark.parametrize(
+    "parameter, kind",
+    [
+        (_TableWithOwnParams.param.value, "pandas"),
+        (pn.widgets.Tabulator.param.value, "pandas"),
+        (_TableWithOwnParams.param.threshold, None),
+        (pn.widgets.Tabulator.param.page_size, None),
+        (pn.widgets.Tabulator.param.selection, None),
+    ],
+)
+def test_only_a_table_widgets_value_is_delivered_as_pandas(parameter, kind):
+    assert delivery_kind(parameter) == kind
+    assert accepts_queryable_delivery(parameter) is (kind is not None)
+
+
+def test_a_table_widgets_own_number_refuses_a_queryable():
+    from panel_flowdash.component_spec import InputPort
+
+    port = InputPort(name="threshold", type="float", parameter=_TableWithOwnParams.param.threshold)
+    error = port.check_value(as_queryable(pd.DataFrame({"a": [1]})))
+    assert error is not None and "numeric" in error
+
+
+def test_port_delivery_cache_does_not_keep_a_class_alive():
+    import gc
+    import weakref
+
+    class Ports(param.Parameterized):
+        lazy = param.ClassSelector(class_=nw.LazyFrame)
+
+    deliver_inputs(Ports(), {"lazy": NarwhalsQueryable(pd.DataFrame({"n": [1]}))})
+    ref = weakref.ref(Ports)
+    del Ports
+    gc.collect()
+    assert ref() is None
+
+
 def test_deliver_inputs_classifies_each_port_of_a_class_once(monkeypatch):
     class Ports(param.Parameterized):
         frame = param.DataFrame()

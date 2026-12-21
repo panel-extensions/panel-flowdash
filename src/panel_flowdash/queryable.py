@@ -1540,8 +1540,9 @@ def _is_pandas_dataframe(value: t.Any) -> bool:
 
 
 def _owner_requires_pandas(parameter: t.Any) -> bool:
+    """Whether *parameter* is the ``value`` a Panel table widget (a ``BaseTable``) shows."""
     owner = getattr(parameter, "owner", None)
-    if not isinstance(owner, type):
+    if not isinstance(owner, type) or getattr(parameter, "name", None) != "value":
         return False
     return any(
         c.__name__ == "BaseTable" and c.__module__.startswith("panel.widgets")
@@ -1662,10 +1663,9 @@ def delivery_kind(
     return "pandas" if _annotation_wants_pandas(annotation) else None
 
 
-def _deliver(value: t.Any, kind: DeliveryKind | None, parameter: t.Any) -> t.Any:
+def _deliver(value: t.Any, kind: DeliveryKind | None, class_: t.Any) -> t.Any:
     if kind is None or value is None or not is_queryable(value):
         return value
-    class_ = _declared_class(parameter)
     if class_ is not None and isinstance(value, class_):
         return value
     if kind == "pandas":
@@ -1708,17 +1708,21 @@ def deliver_for_port(
 
     See :func:`delivery_kind`; a value already of a ``ClassSelector``'s class is kept.
     """
-    return _deliver(value, delivery_kind(parameter, port_type, annotation), parameter)
+    return _deliver(
+        value, delivery_kind(parameter, port_type, annotation), _declared_class(parameter)
+    )
 
 
-# Per component class, the delivery of each (input name, port type).
+# Per component class, the delivery kind and declared ClassSelector class of each
+# (input name, port type). The parameter itself is not kept: its owner is usually
+# the key class, which would keep the class alive.
 _PORT_DELIVERY: weakref.WeakKeyDictionary[
     type, dict[tuple[str, str | None], tuple[DeliveryKind | None, t.Any]]
 ] = weakref.WeakKeyDictionary()
 
 
 def _port_delivery(instance: t.Any, name: str, spec: t.Any) -> tuple[DeliveryKind | None, t.Any]:
-    """Return the delivery kind of input *name* of *instance* and the parameter declaring it."""
+    """Return the delivery kind of input *name* of *instance* and its declared class."""
     port = next((p for p in spec.inputs if p.name == name), None) if spec is not None else None
     port_type = port.type if port is not None else None
     cls = type(instance)
@@ -1732,7 +1736,7 @@ def _port_delivery(instance: t.Any, name: str, spec: t.Any) -> tuple[DeliveryKin
     annotation = getattr(cls, "__annotations__", {}).get(name)
     ports[(name, port_type)] = found = (
         delivery_kind(parameter, port_type, annotation),
-        parameter,
+        _declared_class(parameter),
     )
     return found
 
