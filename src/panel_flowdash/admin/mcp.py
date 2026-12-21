@@ -107,6 +107,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.compiled import AssetSheet
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m
 from panel_flowdash.value_text import error_text, redact_secrets
@@ -1106,7 +1107,7 @@ class MCPSettings(Viewer):
         )
 
         # Auto-approve
-        self._auto_approve = pn.ui.MultiChoice(
+        self._auto_approve = ChipsMultiChoice(
             label="Auto-approved tools",
             placeholder="None (all tools require approval)",
             options=[],

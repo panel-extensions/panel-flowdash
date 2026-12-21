@@ -501,6 +501,45 @@ def test_gate_timings_fail_forty_percent_beyond_noise(bench):
     assert statuses[("c", "median_ms")] == "ok"
 
 
+def test_gate_timings_allow_for_a_uniformly_slower_runner(bench):
+    from bench_gate import evaluate, raw_runner_ratio, regressions, runner_factor, to_markdown
+
+    # As on CI run 50683429905: every case 35-65% slower on a slower runner,
+    # and one case that slowed down well beyond the rest.
+    slowdowns = {"a": 1.66, "b": 1.55, "c": 1.6, "d": 1.35, "e": 1.5, "f": 3.0}
+    base = _run(*(_entry(name, median=300.0) for name in slowdowns))
+    cand = _run(*(_entry(name, median=300.0 * ratio) for name, ratio in slowdowns.items()))
+    factor = runner_factor(base, cand)
+    assert factor == pytest.approx(1.575)
+    checks = evaluate(base, cand)
+    assert [c.scenario for c in regressions(checks)] == ["f"]
+    timing = _statuses(checks)
+    assert all(timing[(name, "median_ms")] == "ok" for name in "abcde")
+    assert f"{factor:.2f}x main's time" in to_markdown(checks, {}, {}, runner=factor)
+
+    # A slowdown shared by every case is a regression, not a slow runner.
+    # (the cap times the timing limit, 2.45x, is what a slow runner may add)
+    for uniform in (3.0, 10.0):
+        slow = _run(*(_entry(name, median=300.0 * uniform) for name in slowdowns))
+        assert runner_factor(base, slow) == 1.75
+        report = to_markdown(
+            evaluate(base, slow),
+            {},
+            {},
+            runner=1.75,
+            raw_runner=raw_runner_ratio(base, slow),
+        )
+        assert f"median case took {uniform:.2f}x main's time" in report
+        assert "scaled by 1.75x only" in report
+        assert len(regressions(evaluate(base, slow))) == len(slowdowns)
+
+    # A faster runner leaves the limits alone, and too few cases estimate no speed.
+    assert runner_factor(cand, base) == 1.0
+    assert runner_factor(_run(_entry("a")), _run(_entry("a", median=200.0))) == 1.0
+    single = evaluate(_run(_entry("a")), _run(_entry("a", median=200.0)))
+    assert _statuses(single)[("a", "median_ms")] == "regressed"
+
+
 def test_gate_the_python_heap_peak_fails_forty_percent_beyond_a_megabyte(bench):
     from bench_gate import evaluate
 

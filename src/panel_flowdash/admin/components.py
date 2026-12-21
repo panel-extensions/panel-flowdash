@@ -40,6 +40,7 @@ from panel_flowdash.ui.gallery import (
     gallery_entry,
     usage_index,
 )
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import error_text
@@ -508,7 +509,7 @@ class ComponentsSettings(Viewer):
         )
         self._details = cell("", stylesheets=[AssetSheet("admin-details")])
         self._presets_list = cell("", stylesheets=[AssetSheet("admin-details")])
-        self._placed_by = pn.ui.MultiChoice(
+        self._placed_by = ChipsMultiChoice(
             label="Who can place it",
             placeholder="Everyone",
             options=[],

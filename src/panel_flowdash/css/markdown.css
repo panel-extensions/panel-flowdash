@@ -6,6 +6,7 @@
   color: var(--mui-palette-text-primary, var(--panel-on-background-color));
 }
 :host > div {
+  overflow-wrap: anywhere;
   box-sizing: border-box;
   padding: 0 12px;
 }

@@ -18,6 +18,7 @@ on:
       - "pixi.lock"
       - "pyproject.toml"
       - ".github/workflows/benchmarks.yml"
+      - ".github/actions/**"
   push:
     branches:
       - main
@@ -29,6 +30,7 @@ on:
       - "pixi.lock"
       - "pyproject.toml"
       - ".github/workflows/benchmarks.yml"
+      - ".github/actions/**"
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
@@ -72,7 +74,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Pixi
-        uses: prefix-dev/setup-pixi@f00437f565399d418b0acc85936d12c1fb668347 # v0.10.1
+        uses: ./.github/actions/setup-pixi
         with:
           environments: test-ui
 

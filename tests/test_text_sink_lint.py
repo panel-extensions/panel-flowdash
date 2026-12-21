@@ -476,13 +476,16 @@ def _escaped(title):
 
 def test_typography_and_alert_text_is_escaped():
     paths = sorted(SRC.rglob("*.py"))
-    trees = {path: ast.parse(path.read_text()) for path in paths}
+    trees = {path: ast.parse(path.read_text(encoding="utf-8")) for path in paths}
     factories = {name for tree in trees.values() for name in sink_factories(tree)}
     attributes = {name for tree in trees.values() for name in sink_attributes(tree, factories)}
     found: list[str] = []
     for path in trees:
         found += unescaped_sinks(
-            path.read_text(), str(path.relative_to(SRC.parent)), factories, attributes
+            path.read_text(encoding="utf-8"),
+            str(path.relative_to(SRC.parent)),
+            factories,
+            attributes,
         )
     assert not found, (
         "Pass user and data text to pn.ui.Typography / pn.ui.Alert through "

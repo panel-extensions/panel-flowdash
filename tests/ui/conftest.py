@@ -1,8 +1,27 @@
 """Fixtures shared by the UI tests."""
 
+import pathlib
+
 import pytest
 
 from .util import ModuleServer, serve_module_app
+
+_HERE = pathlib.Path(__file__).parent
+
+
+def pytest_collection_modifyitems(items):
+    """Ignore Bokeh's "reference already known" warning in every UI test.
+
+    A browser event can carry a model the server already knows, which Bokeh
+    reports with a warning and then applies. The suite turns warnings into
+    errors, and in the server thread that error drops the whole message, so the
+    click it carried never arrives.
+    """
+    ignore = pytest.mark.filterwarnings("ignore:reference already known")
+    for item in items:
+        if item.path.is_relative_to(_HERE):
+            item.add_marker(ignore)
+
 
 # panel-material-ui links its Roboto and Material Icons stylesheets (and any
 # uncompiled module) from esm.sh, so every page would fetch them over the
