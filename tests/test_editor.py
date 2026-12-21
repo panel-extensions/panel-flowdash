@@ -4722,21 +4722,29 @@ class TestComponentExtensionDeduplication:
 
         editors = []
         docs: list[Document] = []
-        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega"]
-        expected_doc_exts = [*expected_exts, "notifications"]
+        probe = Document()
+        with set_curdoc(probe):
+            orig_ext()
+        # Panel 1.12 records notifications itself on every extension call; earlier versions don't.
+        baseline = list(panel_extension._loaded_extensions)
+        pn.state._extensions_.pop(probe, None)
+        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega", *baseline]
+        expected_doc_exts = [*expected_exts, *({"notifications"} - set(expected_exts))]
+        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
         try:
             doc1 = Document()
             docs.append(doc1)
             with set_curdoc(doc1):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                loaded = list(panel_extension._loaded_extensions)
+                assert loaded == expected_exts
                 assert pn.state._extensions_[doc1] == expected_doc_exts
 
                 # Second FlowDash on the same Document must not re-call pn.extension or append duplicates.
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
                 assert pn.state._extensions_[doc1] == expected_doc_exts
 
             # New Document session gets curdoc extensions registered without duplicating _loaded_extensions.
@@ -4745,7 +4753,7 @@ class TestComponentExtensionDeduplication:
             with set_curdoc(doc2):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
                 assert pn.state._extensions_[doc2] == expected_doc_exts
                 assert extension_declared(DataTabulator)
                 assert extension_declared(AcePlot)
@@ -4757,7 +4765,7 @@ class TestComponentExtensionDeduplication:
             with set_curdoc(None):
                 editors.append(FlowDash({}, notifications=False))
                 assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
+                assert panel_extension._loaded_extensions == loaded
         finally:
             for ed in editors:
                 ed.dispose()
