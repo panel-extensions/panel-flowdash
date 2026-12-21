@@ -105,7 +105,8 @@ def test_empty_canvas_adds_the_first_data_source(page):
     apps = []
     _serve_app(page, store, f"/asset/{empty}?edit=true&view=dataflow", apps)
 
-    expect(page.get_by_text("Start with a data source")).to_be_visible()
+    start = page.get_by_text("Start with a data source")
+    expect(start).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     page.get_by_role("button", name="Add Feed Source").click()
     wait_until(
         lambda: [i["component_id"] for i in apps[0]._editor._tile_items] == ["Test/feed"],
