@@ -1571,6 +1571,33 @@ def _annotation_wants_pandas(annotation: t.Any) -> bool:
     return False
 
 
+def is_table(value: t.Any) -> bool:
+    """Return whether *value* is an in-memory table.
+
+    That is a pandas DataFrame or an eager frame Narwhals wraps, such as a
+    Polars or PyArrow table. A lazy frame or a :class:`Queryable` is not one:
+    reading it may run a query.
+    """
+    return _is_pandas_dataframe(value) or isinstance(_wrap_narwhals(value), nw.DataFrame)
+
+
+def pandas_table(value: t.Any) -> pd.DataFrame:
+    """Return the in-memory table *value* (see :func:`is_table`) as a pandas DataFrame.
+
+    A pandas DataFrame, including a subclass such as a GeoDataFrame, is
+    returned as it is.
+    """
+    if _is_pandas_dataframe(value):
+        return value
+    frame = _wrap_narwhals(value)
+    if not isinstance(frame, nw.DataFrame):
+        raise TypeError(f"{type(value).__name__} is not an in-memory table.")
+    import pandas as pd
+
+    native = frame.to_native()
+    return native if isinstance(native, pd.DataFrame) else frame.to_pandas()
+
+
 def to_pandas_frame(value: t.Any) -> pd.DataFrame:
     """Return *value* as a pandas DataFrame (zero-copy no-op if already pandas-backed)."""
     if _is_pandas_dataframe(value):
@@ -1781,7 +1808,9 @@ __all__ = [
     "deliver_for_port",
     "deliver_inputs",
     "is_queryable",
+    "is_table",
     "lazy_method",
+    "pandas_table",
     "queryable_aggregate",
     "queryable_dataset",
     "queryable_frame",

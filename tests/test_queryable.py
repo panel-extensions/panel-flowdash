@@ -48,6 +48,8 @@ from panel_flowdash.queryable import (
     _ADAPTERS,
     _implements_queryable,
     deliver_for_port,
+    is_table,
+    pandas_table,
     queryable_dataset,
     queryable_span,
     to_pandas_frame,
@@ -138,6 +140,56 @@ def backend_frame(request):
 # ---------------------------------------------------------------------------
 # Protocol, types, and Predicate
 # ---------------------------------------------------------------------------
+
+
+def _table_case(kind: str) -> Any:
+    data = {"n": [1, 2]}
+    if kind == "pandas":
+        return pd.DataFrame(data)
+    if kind == "pandas subclass":
+        return type("Sub", (pd.DataFrame,), {})(data)
+    if kind == "narwhals":
+        return nw.from_native(pd.DataFrame(data))
+    if kind == "narwhals lazy":
+        return nw.from_native(pd.DataFrame(data)).lazy()
+    if kind == "queryable":
+        return NarwhalsQueryable(pd.DataFrame(data))
+    if kind == "series":
+        return pd.Series(data["n"])
+    if kind in ("records", "none"):
+        return [data] if kind == "records" else None
+    module = pytest.importorskip(kind.split()[0])
+    if kind == "pyarrow":
+        return module.table(data)
+    return module.LazyFrame(data) if kind == "polars lazy" else module.DataFrame(data)
+
+
+@pytest.mark.parametrize(
+    "kind, table",
+    [
+        ("pandas", True),
+        ("pandas subclass", True),
+        ("polars", True),
+        ("pyarrow", True),
+        ("narwhals", True),
+        ("polars lazy", False),
+        ("narwhals lazy", False),
+        ("queryable", False),
+        ("series", False),
+        ("records", False),
+        ("none", False),
+    ],
+)
+def test_is_table_holds_for_in_memory_frames_only(kind, table):
+    value = _table_case(kind)
+    assert is_table(value) is table
+    if table:
+        frame = pandas_table(value)
+        assert isinstance(frame, pd.DataFrame) and frame["n"].tolist() == [1, 2]
+        assert frame is value or kind not in ("pandas", "pandas subclass")
+    else:
+        with pytest.raises(TypeError):
+            pandas_table(value)
 
 
 class TestProtocolAndTypes:

@@ -863,7 +863,7 @@ async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
     editor, _, node = _editor(service, arguments={"data": "{{ data.kind }}"}, **config)
     tool = _tool(editor, node)
     editor.read_only = policy == "viewer"
-    tool_node.remember(
+    tool_node._CACHE.put(
         service.shared_key(tool.tool, tool._bind()[0]),
         ToolResult(
             tool="count", key=tool.key(), kind="text", at="2026-12-06T10:00:00", value="cached"
@@ -901,7 +901,7 @@ async def test_cached_mcp_results_are_not_shared_between_projects():
 
     first = node("project-a")
     key = first.key()
-    tool_node.remember(
+    tool_node._CACHE.put(
         first.service.shared_key(first.tool, first.arguments),
         ToolResult(
             tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
@@ -1249,3 +1249,22 @@ async def test_a_failed_listing_logs_no_credentials(caplog):
     with caplog.at_level("WARNING", logger=tool_node.logger.name):
         assert await service.discover() == {}
     assert "github" in caplog.text and secret not in caplog.text
+
+
+def _in_memory_table(backend: str, data: dict):
+    if backend == "narwhals":
+        return pytest.importorskip("narwhals").from_native(pd.DataFrame(data))
+    module = pytest.importorskip(backend)
+    return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
+def test_an_in_memory_table_of_any_backend_is_sent_shown_and_stored_as_rows(backend):
+    frame = _in_memory_table(backend, {"n": [1, 2]})
+    assert tool_node._json_ready({"data": frame}) == {"data": [{"n": 1}, {"n": 2}]}
+    assert tool_node.shown_arguments({"data": frame}) == {
+        "data": "(a table of 2 rows; columns: n)"
+    }
+    assert tool_node.result_kind(frame) == "table"
+    stored = ToolResult(tool="t", key="k", kind="table", at="now", value=frame).to_data()
+    assert stored["value"] == {"columns": ["n"], "index": [0, 1], "data": [[1], [2]]}

@@ -51,7 +51,6 @@ import time
 import typing as t
 import uuid
 import weakref
-from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -73,11 +72,12 @@ from panel_flowdash.model_node import (
     _AutoRefresh,
     dollars,
 )
+from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.registry import register
 from panel_flowdash.ui.choice_widgets import ARGUMENTS_WIDGET
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
-from panel_flowdash.util import is_failure
+from panel_flowdash.util import ResultCache, is_failure
 
 if t.TYPE_CHECKING:
     from panel_flowdash.mcp import MCPServerConfig
@@ -307,14 +307,10 @@ def _mcp_infos(config: MCPServerConfig, tools: Sequence[t.Any]) -> dict[str, Too
 # --------------------------------------------------------------------------
 
 
-def _is_frame(value: t.Any) -> bool:
-    return hasattr(value, "columns") and hasattr(value, "dtypes") and hasattr(value, "to_dict")
-
-
 def _json_ready(value: t.Any) -> t.Any:
     """Return *value* as JSON can carry it: a table as records, a series as a list."""
-    if _is_frame(value):
-        return json.loads(value.to_json(orient="records", date_format="iso"))
+    if is_table(value):
+        return json.loads(pandas_table(value).to_json(orient="records", date_format="iso"))
     if hasattr(value, "tolist") and callable(value.tolist):
         return value.tolist()
     if isinstance(value, Mapping):
@@ -335,7 +331,8 @@ def shown_arguments(args: Mapping[str, t.Any]) -> dict[str, t.Any]:
     """
 
     def shown(value: t.Any) -> t.Any:
-        if _is_frame(value):
+        if is_table(value):
+            value = pandas_table(value)
             columns = ", ".join(str(c) for c in list(value.columns)[:_SHOWN_ITEMS])
             more = ", …" if len(value.columns) > _SHOWN_ITEMS else ""
             return f"(a table of {len(value):,} rows; columns: {columns}{more})"
@@ -355,7 +352,8 @@ def shown_arguments(args: Mapping[str, t.Any]) -> dict[str, t.Any]:
 def _lookup(value: t.Any, key: str | None) -> t.Any:
     if key is None or value is None:
         return value
-    if _is_frame(value):
+    if is_table(value):
+        value = pandas_table(value)
         if key not in value.columns:
             raise ToolRefused(f"The table has no column `{key}`.")
         return value[key].tolist()
@@ -489,7 +487,7 @@ def result_kind(value: t.Any, declared: str = "auto") -> str:
     """Return the kind of a tool's *value*: the *declared* one, or as told from the value."""
     if declared != "auto":
         return declared
-    if _is_frame(value):
+    if is_table(value):
         return "table"
     if isinstance(value, str):
         return "text"
@@ -508,8 +506,8 @@ def _is_image(value: t.Any) -> bool:
 
 
 def as_table(value: t.Any) -> t.Any:
-    """Return *value* as a DataFrame, None when it cannot be one."""
-    if _is_frame(value):
+    """Return *value* as a table, None when it cannot be one."""
+    if is_table(value):
         return value
     try:
         import pandas as pd
@@ -577,7 +575,9 @@ class ToolResult:
         if self.kind == "table":
             frame = as_table(value)
             if frame is not None and len(frame) <= _MAX_STORED_ROWS:
-                data["value"] = json.loads(frame.to_json(orient="split", date_format="iso"))
+                data["value"] = json.loads(
+                    pandas_table(frame).to_json(orient="split", date_format="iso")
+                )
         elif self.kind in ("text", "json"):
             try:
                 text = json.dumps(_json_ready(value))
@@ -637,27 +637,7 @@ class ToolResult:
         return " · ".join(parts)
 
 
-_CACHE: OrderedDict[str, ToolResult] = OrderedDict()
-
-
-def cached(key: str | None) -> ToolResult | None:
-    """Return the result cached under *key* in this process, None if there is none."""
-    if key is None:
-        return None
-    result = _CACHE.get(key)
-    if result is not None:
-        _CACHE.move_to_end(key)
-    return result
-
-
-def remember(key: str | None, result: ToolResult) -> None:
-    """Cache shareable calls separately from the key stored with the result."""
-    if key is None:
-        return
-    _CACHE[key] = result
-    _CACHE.move_to_end(key)
-    while len(_CACHE) > _CACHE_SIZE:
-        _CACHE.popitem(last=False)
+_CACHE: ResultCache[str, ToolResult] = ResultCache(_CACHE_SIZE)
 
 
 # --------------------------------------------------------------------------
@@ -1451,7 +1431,7 @@ class Tool(_AutoRefresh, Viewer):
     def _cached(self, service, args):
         if self.approval == "always" or service.approval_rule(self.tool, args) is not None:
             return None
-        return cached(service.shared_key(self.tool, args))
+        return _CACHE.get(service.shared_key(self.tool, args))
 
     async def _run(self, force: bool) -> ToolResult | None:
         service = self.service
@@ -1528,7 +1508,7 @@ class Tool(_AutoRefresh, Viewer):
         )
         if self._disposed or key != self.key():
             return None
-        remember(cache_key, result)
+        _CACHE.put(cache_key, result)
         self._use(result)
         return result
 

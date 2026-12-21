@@ -11,6 +11,7 @@ import pathlib
 import threading
 import typing as t
 import weakref
+from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
@@ -73,6 +74,41 @@ def is_skipped(value: t.Any) -> bool:
 def is_failure(value: t.Any) -> bool:
     """Whether *value* is a failure carried along an edge as a ``param.ReactiveError``."""
     return isinstance(value, ReactiveError)
+
+
+class ResultCache[K, V]:
+    """A process-wide cache of results by key that keeps the *size* most recently used.
+
+    A key of None names a result that must not be shared, so it reads and
+    keeps nothing.
+    """
+
+    def __init__(self, size: int):
+        self.size = size
+        self._entries: OrderedDict[K, V] = OrderedDict()
+
+    def __len__(self) -> int:
+        """Return how many results are kept."""
+        return len(self._entries)
+
+    def get(self, key: K | None) -> V | None:
+        """Return the result kept under *key*, None if there is none."""
+        if key is None or (result := self._entries.get(key)) is None:
+            return None
+        self._entries.move_to_end(key)
+        return result
+
+    def put(self, key: K | None, result: V) -> None:
+        """Keep *result* under *key*, dropping the least recently used beyond the size."""
+        if key is None:
+            return
+        self._entries[key] = result
+        self._entries.move_to_end(key)
+        while len(self._entries) > self.size:
+            self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        self._entries.clear()
 
 
 # One dialog per served session. Once rendered, the dialog's models reference their

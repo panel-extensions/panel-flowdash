@@ -50,6 +50,7 @@ from panel_flowdash.config_check import CheckResult
 from panel_flowdash.config_choices import node_choices, node_completions, spec_fields
 from panel_flowdash.dataflow_engine import exception_text, failure_text
 from panel_flowdash.port_types import Converter, convert_value, single_number, table_conversion
+from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.spec_settings import (
     SpecPathError,
     declared_settings,
@@ -144,10 +145,6 @@ def _utf16(line: str, column: int) -> int:
     return len(line[:column].encode("utf-16-le")) // 2
 
 
-def _is_frame(value: t.Any) -> bool:
-    return hasattr(value, "columns") and hasattr(value, "head") and hasattr(value, "shape")
-
-
 def _one_number(frame: t.Any) -> t.Any:
     """Return the number of a one-row, one-column table, or None for any other table."""
     try:
@@ -180,7 +177,7 @@ def _received(value: t.Any, chain: list[Converter], failed: bool = False) -> str
             return _described(str(chain[-1].describe(value)))
         except Exception:
             logger.exception("Describing a %s failed", type(value).__name__)
-    if _is_frame(value):
+    if is_table(value):
         rows = _rows(value) or 0
         return f"{rows:,} row{'' if rows == 1 else 's'}"
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -1012,7 +1009,7 @@ class CodePanel(Viewer):
     def _default_output(self, node: param.Parameterized | None, outputs: list[str]) -> str | None:
         """Return the output to show first: a table before a lazy value, e.g. a query's pipeline."""
         for name in outputs:
-            if _is_frame(getattr(node, name, None)):
+            if is_table(getattr(node, name, None)):
                 return name
         return outputs[0] if outputs else None
 
@@ -1742,7 +1739,7 @@ class CodePanel(Viewer):
                 )
             )
         self._shown_results += 1
-        self._frame = shown if _is_frame(shown) else None
+        self._frame = shown if is_table(shown) else None
         converted = self._table_chain() and shown is not None and not is_failure(shown)
         # A converted result says its rows once it has them, which may be before the view returns.
         self._summary.object = _bar(self._ran_text() if converted else self._summary_text(shown))
@@ -1851,7 +1848,7 @@ class CodePanel(Viewer):
             if generation != self._shown_results:
                 return
             frame, error = result
-            if error is not None or not _is_frame(frame):
+            if error is not None or not is_table(frame):
                 text = error or "No result yet."
                 holder[:] = [
                     AssetHTML(
@@ -1928,7 +1925,7 @@ class CodePanel(Viewer):
     def _summary_text(self, value: t.Any) -> str:
         parts = []
         if value is not None:
-            if _is_frame(value):
+            if is_table(value):
                 rows, columns = value.shape[0], value.shape[1]
                 parts.append(
                     f"{rows:,} row{'s' if rows != 1 else ''} &times; {columns} column{'s' if columns != 1 else ''}"
@@ -1955,7 +1952,7 @@ class CodePanel(Viewer):
             value = self._frame
             if value is None:
                 value = self._output_value()[1]
-            rows = _rows(value) if _is_frame(value) else None
+            rows = _rows(value) if is_table(value) else None
             text = f"First {MAX_ROWS:,} of {rows:,} rows" if rows and rows > MAX_ROWS else ""
         self._result_footer.object = _bar(text)
 
@@ -1974,6 +1971,7 @@ def _is_pandas(value: t.Any) -> bool:
 
 def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
     """Show a table's first rows, under its number when it is one row of one number."""
+    frame = pandas_table(frame)
     table = pn.pane.DataFrame(
         safe_frame(frame.head(MAX_ROWS)),
         index=_shows_index(frame),
