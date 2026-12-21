@@ -22,6 +22,18 @@ class DashboardSettings(param.Parameterized):
         A sentence or two on what the dashboard shows. Empty by default.""",
     )
 
+    refresh_enabled = param.Boolean(
+        default=False,
+        label="Viewers can refresh",
+        doc="""
+        Whether people viewing the dashboard can refresh its data: a Refresh
+        button and an auto-refresh menu in its bar, a Refresh command in the
+        command palette and the R shortcut. The ``refresh_period`` schedule
+        only runs while it is on. Editors can always refresh in edit mode.
+        Off for new dashboards; a saved dashboard without the setting has it
+        on when it has a ``refresh_period``.""",
+    )
+
     refresh_period = param.Number(
         default=0.0,
         bounds=(0, 86400),
@@ -29,8 +41,8 @@ class DashboardSettings(param.Parameterized):
         label="Refresh period (s)",
         doc="""
         Seconds between automatic refreshes of the dashboard, which the editor
-        announces by triggering its ``refresh`` event. 0 turns automatic
-        refreshing off.""",
+        announces by triggering its ``refresh`` event, while
+        ``refresh_enabled`` is on. 0 turns automatic refreshing off.""",
     )
 
     controls_position = param.Selector(

@@ -145,6 +145,7 @@ def test_toggle_targets_the_editor_holding_the_focus(page):
         for i, editor in enumerate(pair):
             editor.new_dashboard(f"Board {i}")
             editor.add_component("Test/note")
+            editor.settings.refresh_enabled = True
             editor.editable = False
         editors.extend(pair)
         return pn.Row(*pair, sizing_mode="stretch_both")

@@ -36,7 +36,7 @@ class OutputChart(Viewer):
 COMPONENTS = {"Test/picker": UnitPicker, "Test/chart": OutputChart}
 
 
-def _store(description="", period=0, waiting=True):
+def _store(description="", period=0, waiting=True, refresh_enabled=True):
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
@@ -48,7 +48,11 @@ def _store(description="", period=0, waiting=True):
             AssetItem(instance_id="waiting", component_id="Test/chart", x=300, y=200)
         )
     model.edges = [AssetEdge("picker", "picked", "wired", "unit")]
-    model.settings = {"description": description, "refresh_period": period}
+    model.settings = {
+        "description": description,
+        "refresh_enabled": refresh_enabled,
+        "refresh_period": period,
+    }
     store.save_asset(model)
     return store, model.asset_id
 

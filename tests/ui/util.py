@@ -73,6 +73,11 @@ def ask_button(page):
     ).filter(visible=True)
 
 
+def edit_button(page):
+    """The dashboard bar's Edit button, shown in view mode to whoever may edit."""
+    return page.get_by_role("button", name="Edit", exact=True).filter(visible=True).first
+
+
 def refresh_button(page):
     """The dashboard bar's Refresh button, named by its description and the last refresh.
 

@@ -7102,6 +7102,9 @@ class FlowDash(Viewer):
             except (TypeError, ValueError) as exc:
                 if not quiet:
                     logger.warning("Saved setting '%s' rejected: %s", name, exc)
+        # Dashboards saved before `refresh_enabled` existed keep refreshing if they had a schedule.
+        if "refresh_enabled" not in (stored or {}) and fresh.refresh_period:
+            fresh.refresh_enabled = True
         return fresh
 
     def _apply_settings(self, stored: dict[str, t.Any]):
@@ -7154,15 +7157,16 @@ class FlowDash(Viewer):
                 args={"keys": sorted({event.name for event in events})},
             )
 
-    @param.depends("dashboard", "settings.refresh_period", watch=True)
+    @param.depends("dashboard", "settings.refresh_period", "settings.refresh_enabled", watch=True)
     def _schedule_refresh_timer(self, *_events):
         # The period can change before the page has loaded, and a callback added
         # then would start ahead of the session being ready.
         pn.state.onload(self._sync_refresh_timer)
 
     def _sync_refresh_timer(self):
-        """Run one periodic callback while a dashboard is shown and a period is set."""
-        period = self.settings.refresh_period if self.dashboard is not None else 0
+        """Run one periodic callback while a dashboard is shown with refresh on and a period set."""
+        scheduled = self.dashboard is not None and self.settings.refresh_enabled
+        period = self.settings.refresh_period if scheduled else 0
         period_ms = int(period * 1000)
         if period_ms == self._refresh_ms:
             return
@@ -7221,6 +7225,14 @@ class FlowDash(Viewer):
         if changed:
             self.refresh_provenance(changed)
         return changed
+
+    def _offers_refresh(self) -> bool:
+        """Whether the dashboard on screen offers refreshing it now.
+
+        Always while editing; in view mode only when its settings turn
+        ``refresh_enabled`` on.
+        """
+        return self.editable or self.shown_settings.refresh_enabled
 
     def _stop_refresh_timer(self):
         if self._refresh_timer is not None:

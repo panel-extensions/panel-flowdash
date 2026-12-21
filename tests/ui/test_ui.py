@@ -778,7 +778,7 @@ def _serve_live_dashboard(page, *, refresh_period=0, view=False):
                 user_id="alice",
                 title="Live",
                 items=[AssetItem(instance_id="count", component_id="Test/count")],
-                settings={"refresh_period": refresh_period},
+                settings={"refresh_enabled": True, "refresh_period": refresh_period},
             )
         }
     )

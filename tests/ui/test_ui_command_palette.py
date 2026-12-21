@@ -18,7 +18,7 @@ from tests._helpers.ui.command_palette import (
     expect,
 )
 from tests._helpers.ui.shell import _store_with
-from tests.ui.util import choose_dataflow, refresh_button
+from tests.ui.util import choose_dataflow, edit_button
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
@@ -101,7 +101,7 @@ def test_field_opens_arrows_move_and_escape_closes(page):
     page.get_by_role("button", name=PLACEHOLDER, exact=True).click()
     search = page.get_by_role("combobox", name=PLACEHOLDER)
     expect(search).to_be_focused()
-    expect(page.get_by_role("option").filter(has_text="Refresh all tiles")).to_be_visible()
+    expect(page.get_by_role("option").filter(has_text="Edit dashboard")).to_be_visible()
     expect(page.get_by_label("Keyboard shortcuts")).to_contain_text(
         "Clear the selection, then back to view mode"
     )
@@ -143,7 +143,7 @@ def test_shortcuts_switch_modes_and_are_ignored_while_typing(page):
 
     page.keyboard.press("Escape")
     wait_until(lambda: "edit=true" not in page.url, page, timeout=10000)
-    refresh_button(page).wait_for()
+    edit_button(page).wait_for()
     assert not apps[0]._editor.editable
 
 

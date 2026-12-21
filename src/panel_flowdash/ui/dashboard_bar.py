@@ -753,6 +753,7 @@ class DashboardBar(Viewer):
         editor.param.watch(lambda _event: self._sync_overflow(), "asset_kinds")
         self.param.watch(lambda _event: self.refresh_related(), "related_assets")
         editor.settings.param.watch(self._sync_view_meta, ["description", "refresh_period"])
+        editor.settings.param.watch(self._on_refresh_enabled, "refresh_enabled")
         self.health.param.watch(self._sync_view_meta, ["tiles"])
 
     @property
@@ -855,9 +856,9 @@ class DashboardBar(Viewer):
         actions = [self.ask_button]
         if not editor.read_only:
             actions.append(self.edit_button)
+        if editor._offers_refresh():
+            actions += [self.refresh_button, self.refresh_period]
         actions += [
-            self.refresh_button,
-            self.refresh_period,
             *editor.toolbar_extra,
             self.fullscreen_button,
         ]
@@ -940,7 +941,8 @@ class DashboardBar(Viewer):
             and not (mode == "report" and not editor.shows_report)
         ]
         about = [_PHONE_ABOUT] if self._offers_info() else []
-        return [*items, _PHONE_REFRESH, *self._comments_items(), _PHONE_FULLSCREEN, *about]
+        refresh = [_REFRESH] if editor._offers_refresh() else []
+        return [*items, *refresh, *self._comments_items(), _PHONE_FULLSCREEN, *about]
 
     def _comments_items(self) -> list[dict]:
         """Return the Comments entry when the host offers comments on the open asset."""
@@ -995,7 +997,8 @@ class DashboardBar(Viewer):
             if not editor.read_only:
                 rest = [_DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
         elif not editor.read_only:
-            rest = [_DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
+            # Edit mode's only refresh, as viewers' Refresh button may be turned off.
+            rest = [_REFRESH, None, _DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
             if (
                 dashboard is not None
                 and editor._auto_edit_view
@@ -1323,6 +1326,10 @@ class DashboardBar(Viewer):
         # A phone's menu offers the info popup while there is a description.
         self._sync_overflow()
 
+    def _on_refresh_enabled(self, _event):
+        if not self.editor.editable:
+            self.sync()
+
     def stamp_refresh(self):
         """Record that the dashboard was refreshed now."""
         self._refreshed_at = time.strftime("%H:%M")
@@ -1594,7 +1601,7 @@ _PHONE_TABS = [
     ("wiring", "Dataflow", "account_tree"),
     ("dashboard", "Layout", "dashboard"),
 ]
-_PHONE_REFRESH = {"label": "Refresh now", "icon": "refresh", "action": "refresh"}
+_REFRESH = {"label": "Refresh now", "icon": "refresh", "action": "refresh"}
 _PHONE_FULLSCREEN = {"label": "Full screen", "icon": "fullscreen", "action": "fullscreen"}
 _PHONE_SHARE = {"label": "Share", "icon": "share", "action": "share"}
 _PHONE_ABOUT = {"label": "About this dashboard", "icon": "info_outline", "action": "about"}

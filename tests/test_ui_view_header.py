@@ -140,6 +140,7 @@ class TestRefreshMeta:
         assert bar.refresh_text.endswith("auto-refresh every 1 hour")
 
     async def test_period_menu_sits_next_to_refresh(self, editor):
+        editor.settings.refresh_enabled = True
         bar = _view(editor)
         actions = bar._actions.objects
         assert actions.index(bar.refresh_period) == actions.index(bar.refresh_button) + 1

@@ -39,6 +39,14 @@ def _item(controller, item_id):
     return next(i for i in controller.items() if i["id"] == item_id)
 
 
+def _shortcut_labels(controller):
+    return [s["label"] for s in controller.palette.shortcuts]
+
+
+# Refresh is only listed on a dashboard that offers it.
+NO_REFRESH = [s for s in SHORTCUTS if s["label"] != "Refresh"]
+
+
 class TestPlacement:
     async def test_fills_the_shell_search_slot(self, app):
         palette = app._command_palette.palette
@@ -49,7 +57,7 @@ class TestPlacement:
             {k: v for k, v in s.items() if k != "id"}
             for s in palette.shortcuts
             if s is not RAIL_SHORTCUT
-        ] == SHORTCUTS
+        ] == NO_REFRESH
 
     async def test_needs_the_shell(self, tmp_path):
         _create_project(tmp_path)
@@ -92,7 +100,6 @@ class TestItems:
         current = _item(controller, f"dashboard:{model.asset_id}")
         assert current["description"] == "Current dashboard"
         assert _ids(controller, "Actions") == [
-            "action:refresh",
             "action:edit",
             "action:fullscreen",
             "action:settings",
@@ -159,7 +166,6 @@ class TestItems:
         app._dashboard_rights = lambda _dashboard: (False, False)
         app._editor.read_only = True
         assert _ids(app._command_palette, "Actions") == [
-            "action:refresh",
             "action:fullscreen",
             "action:create_report",
             "action:theme",
@@ -390,10 +396,35 @@ class TestRun:
 
     async def test_refresh(self, app):
         _open(app)
+        app._editor.settings.refresh_enabled = True
         refreshed = []
         app._editor.param.watch(lambda _event: refreshed.append(1), "refresh")
         app._command_palette.run("action:refresh")
         assert refreshed == [1]
+
+    async def test_refresh_follows_the_dashboard_setting_in_view_mode(self, app):
+        _open(app)
+        controller, editor = app._command_palette, app._editor
+        refreshed = []
+        editor.param.watch(lambda _event: refreshed.append(1), "refresh")
+        assert "action:refresh" not in _ids(controller)
+        assert "Refresh" not in _shortcut_labels(controller)
+        controller.run("action:refresh")
+        controller.run("shortcut:refresh")
+        assert refreshed == []
+        editor.settings.refresh_enabled = True
+        assert _ids(controller, "Actions")[0] == "action:refresh"
+        refresh = next(s for s in controller.palette.shortcuts if s["label"] == "Refresh")
+        assert (refresh["id"], refresh["keys"]) == ("refresh", ["R"])
+        controller.run("shortcut:refresh")
+        assert refreshed == [1]
+
+    async def test_refresh_is_always_offered_while_editing(self, app):
+        _open(app, edit=True)
+        controller = app._command_palette
+        assert not app._editor.settings.refresh_enabled
+        assert _ids(controller, "Actions")[0] == "action:refresh"
+        assert "Refresh" in _shortcut_labels(controller)
 
     async def test_theme(self, app):
         dark = app._page.dark_theme
@@ -603,7 +634,6 @@ class TestRailCommand:
         controller = app._command_palette
         actions = [i["id"] for i in controller.items() if i["group"] == "Actions"]
         assert actions == [
-            "action:refresh",
             "action:edit",
             "action:fullscreen",
             "action:settings",
@@ -631,7 +661,7 @@ class TestRailCommand:
         assert "action:rail" not in [i["id"] for i in controller.items()]
         assert [
             {k: v for k, v in s.items() if k != "id"} for s in controller.palette.shortcuts
-        ] == (SHORTCUTS)
+        ] == NO_REFRESH
         controller.run("action:rail")
         assert app._page.rail_open is True
 

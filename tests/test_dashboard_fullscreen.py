@@ -26,6 +26,7 @@ def _presenting(editor) -> bool:
 
 class TestEditor:
     async def test_button_follows_the_view_actions(self, editor):
+        editor.settings.refresh_enabled = True
         bar = editor._dashboard_bar
         actions = bar._actions.objects
         assert bar.fullscreen_button in actions
