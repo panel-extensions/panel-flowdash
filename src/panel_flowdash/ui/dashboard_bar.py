@@ -22,7 +22,13 @@ from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_typography
-from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS
+from panel_flowdash.ui.tokens import (
+    BAR_CONTAINER,
+    BAR_CONTAINER_STYLE,
+    BREAKPOINTS,
+    aligned_children,
+    host_limits,
+)
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
 if t.TYPE_CHECKING:
@@ -689,17 +695,24 @@ class DashboardBar(Viewer):
 
         self._lead = pn.ui.FlexBox(
             align_items="center",
+            sx=aligned_children(),
             flex_wrap="nowrap",
             gap="8px",
             margin=0,
             sizing_mode=None,
-            styles={"min-width": "0", "flex": "0 1 auto"},
+            styles={"flex": "0 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-dashboard-lead"],
         )
         # The full layout's line under the title, which wraps so the
         # description can take a line of its own.
         self._meta = pn.ui.FlexBox(
-            align_items="center", flex_wrap="wrap", gap="2px 12px", margin=0, sizing_mode=None
+            align_items="center",
+            sx=aligned_children(),
+            flex_wrap="wrap",
+            gap="2px 12px",
+            margin=0,
+            sizing_mode=None,
         )
         self._title_block = pn.ui.Column(self.title, self._meta, margin=(0, 8, 0, 0), min_width=0)
         self._actions = pn.ui.FlexBox(
@@ -707,9 +720,9 @@ class DashboardBar(Viewer):
             flex_wrap="wrap",
             margin=0,
             sizing_mode=None,
-            # Material layouts wrap each child, so centre the children inside them.
-            sx={"& > * > *": {"alignSelf": "center !important"}},
-            styles={"width": "fit-content", "max-width": "100%"},
+            sx=aligned_children(),
+            styles={"width": "fit-content"},
+            stylesheets=[host_limits(max_width="100%")],
             css_classes=["fd-dashboard-actions"],
         )
         # A FlexBox rather than a Paper, so the actions wrap below the title on narrow screens.
@@ -728,7 +741,7 @@ class DashboardBar(Viewer):
                 self.param.layout,
             ),
             css_classes=["fd-dashboard-bar"],
-            sx={"gap": "8px 16px"},
+            sx=aligned_children({"gap": "8px 16px"}),
             styles={
                 "padding": "8px 16px",
                 "background": "var(--mui-palette-background-paper)",

@@ -16,7 +16,7 @@ from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponen
 from panel_flowdash.ui.node_card import NodeCard
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import aligned_children, m
 
 # The bar's horizontal padding, which container queries on it do not count.
 _BAR_PADDING = 12
@@ -348,8 +348,7 @@ class StatusBar(Viewer):
             height=32,
             visible=self.param.visible,
             css_classes=["fd-status-bar"],
-            # Material layouts wrap each child, so centre the children inside them.
-            sx={"& > * > *": {"alignSelf": "center !important"}},
+            sx=aligned_children(),
             styles={
                 "padding": f"0 {_BAR_PADDING}px",
                 "overflow": "hidden",

@@ -15,7 +15,7 @@ from panel_flowdash.auth import Permission
 from panel_flowdash.routing import route_url
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import host_limits, m
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -264,7 +264,8 @@ class SettingsDialog(param.Parameterized):
             sizing_mode="stretch_width",
             min_height=360,
             margin=0,
-            styles={"min-width": "0", "flex": "1 1 320px"},
+            styles={"flex": "1 1 320px"},
+            stylesheets=[host_limits(min_width="0")],
         )
 
         self._footer_note = pn.ui.Typography(

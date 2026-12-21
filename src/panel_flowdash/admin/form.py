@@ -34,6 +34,7 @@ from panel_flowdash.project import (
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import host_limits
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -575,7 +576,8 @@ class SettingsForm(Viewer):
                 *items,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"flex": "1 1 380px", "min-width": "0"},
+                styles={"flex": "1 1 380px"},
+                stylesheets=[host_limits(min_width="0")],
             )
             for items in columns
         ]
@@ -613,8 +615,8 @@ class SettingsForm(Viewer):
             "",
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[AssetSheet("admin-setting")],
-            styles={"flex": "1 1 auto", "min-width": "0"},
+            stylesheets=[AssetSheet("admin-setting"), host_limits(min_width="0")],
+            styles={"flex": "1 1 auto"},
         )
         self._texts[setting.key] = text
         if setting.kind in _STACKED:
@@ -813,7 +815,8 @@ class SettingsForm(Viewer):
             sizing_mode="stretch_width",
             margin=0,
             placeholder="No one yet",
-            styles={"flex": "1 1 180px", "min-width": "180px"},
+            styles={"flex": "1 1 180px"},
+            stylesheets=[host_limits(min_width="180px")],
         )
         unit = setting.unit or "a name"
         add = pn.ui.TextInput(

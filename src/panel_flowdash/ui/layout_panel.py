@@ -21,7 +21,7 @@ from panel_flowdash.ui.tile_bands import (
     base_band,
 )
 from panel_flowdash.ui.tile_layout import GRID, move_buttons, off_grid, update_tile
-from panel_flowdash.ui.tokens import SURFACE_CARD, m
+from panel_flowdash.ui.tokens import SURFACE_CARD, aligned_children, m
 
 if t.TYPE_CHECKING:
     from panel.viewable import Viewable
@@ -124,6 +124,7 @@ class LayoutPanel(Viewer):
             self.scale,
             self.reset_band_button,
             align_items="center",
+            sx=aligned_children(),
             gap="8px",
             justify_content="center",
             margin=0,

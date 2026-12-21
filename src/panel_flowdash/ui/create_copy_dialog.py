@@ -11,7 +11,7 @@ import panel as pn
 from panel_flowdash.asset_store import REPORT_KIND, AssetModel
 from panel_flowdash.ui.report_view import notice_icon
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.ui.tokens import m, notice_sx, px
+from panel_flowdash.ui.tokens import aligned_children, host_limits, m, notice_sx, px
 from panel_flowdash.util import close_dialog, open_dialog
 
 
@@ -119,10 +119,12 @@ def build_create_copy_dialog(
                 variant="body2",
                 margin=0,
                 sx={"color": "inherit"},
-                styles={"flex": "1 1 auto", "min-width": "0"},
+                styles={"flex": "1 1 auto"},
+                stylesheets=[host_limits(min_width="0")],
             ),
             flex_wrap="nowrap",
             align_items="center",
+            sx=aligned_children(),
             gap=px(3),
             margin=0,
             sizing_mode="stretch_width",

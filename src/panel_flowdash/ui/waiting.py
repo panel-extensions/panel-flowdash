@@ -33,12 +33,11 @@ class WaitingPlaceholder(pn.ui.Column):
         )
         params.setdefault("css_classes", ["flowdash-waiting"])
         super().__init__(
-            pn.ui.VSpacer(),
             icon_badge("input", color="text.secondary"),
             self.headline,
             self.hint,
-            pn.ui.VSpacer(),
             margin=0,
+            sx={"justifyContent": "center"},
             sizing_mode="stretch_both",
             # Canvas nodes shrink to their content, so a stretching placeholder
             # needs its own minimum size to leave the node any room.

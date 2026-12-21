@@ -85,7 +85,7 @@ from panel_flowdash.ui.text import (
 )
 from panel_flowdash.ui.tile_layout import tile_entry, update_tile
 from panel_flowdash.ui.tile_options import TileOptions
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import aligned_children, host_limits, m
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import held_table_names, is_plain, safe_frame, safe_str
 
@@ -813,7 +813,8 @@ class Inspector(Viewer):
             *self._expand_buttons.values(),
             sizing_mode="stretch_both",
             margin=0,
-            styles={"overflow": "auto", "min-width": "0", "min-height": "0"},
+            styles={"overflow": "auto"},
+            stylesheets=[host_limits(min_width="0", min_height="0")],
             sx=_PANEL_SX,
         )
         self.handle = DockHandle(
@@ -1175,7 +1176,8 @@ class Inspector(Viewer):
                 "whiteSpace": "nowrap",
                 "& > p": {"marginBlock": "0 !important"},
             },
-            styles={"min-width": "0", "flex-shrink": "1"},
+            styles={"flex-shrink": "1"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-inspector-title"],
         )
         stack_items: list[Viewable] = [name_text]
@@ -1220,11 +1222,12 @@ class Inspector(Viewer):
                 pn.ui.FlexBox(
                     *sub_parts,
                     align_items="center",
+                    sx=aligned_children(),
                     flex_wrap="nowrap",
                     gap="4px",
                     margin=0,
                     sizing_mode="fixed",
-                    styles={"min-width": "0"},
+                    stylesheets=[host_limits(min_width="0")],
                 )
             )
         title_stack = pn.ui.FlexBox(
@@ -1762,8 +1765,7 @@ class Inspector(Viewer):
                 margin=0,
                 sizing_mode="stretch_width" if self.sheet else "stretch_both",
                 css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
-                styles=self._spec_styles(),
-                stylesheets=[stylesheet("inspector-spec")],
+                stylesheets=self._spec_sheets(),
             )
             pages.insert(1, (SPEC, self._spec_column))
         if editor.made_by_agent(instance_id):
@@ -1958,11 +1960,13 @@ class Inspector(Viewer):
         """Whether the component has a Spec tab: a spec field to edit, or a definition to read."""
         return self.editor._spec_to_edit(instance_id) is not None
 
-    def _spec_styles(self):
+    def _spec_sheets(self) -> list[str]:
         # The two panes share the height only in the sidebar.
         if self.bottom:
-            return {"min-height": "220px", "min-width": "500px"}
-        return {"min-height": "360px", "min-width": "0"}
+            limits = host_limits(min_height=220, min_width=500)
+        else:
+            limits = host_limits(min_height=360, min_width=0)
+        return [stylesheet("inspector-spec"), limits]
 
     def _spec_tab_active(self) -> bool:
         tabs = self._node_tabs
@@ -2717,6 +2721,7 @@ class Inspector(Viewer):
         self.bottom_handle.visible = not collapsed and bottom
         if self.sheet:
             self._frame.styles = {}
+            self._frame.stylesheets = []
             self._frame.sx = {}
             return
         # Only the content scrolls at strip sizes. The handle stays on the outer edge.
@@ -2725,18 +2730,22 @@ class Inspector(Viewer):
             sx.update(minWidth="300px", minHeight="220px")
         self._panel.sx = sx
         if self._spec_column is not None:
-            self._spec_column.styles = self._spec_styles()
+            self._spec_column.stylesheets = self._spec_sheets()
         size = self.height if bottom else self.width
         self._frame.sx = {"flexDirection": "column" if bottom else "row"}
         self._frame.styles = {
             "flex": f"0 0 {FOLDED_WIDTH if collapsed else size}px",
-            "min-width": "0",
-            "min-height": "0",
             "width": "100%",
             "height": "100%",
-            "max-width": "none" if bottom else f"calc(100% - {CANVAS_STRIP}px)",
-            "max-height": f"calc(100% - {CANVAS_STRIP}px)" if bottom else "none",
         }
+        self._frame.stylesheets = [
+            host_limits(
+                min_width=0,
+                min_height=0,
+                max_width="none" if bottom else f"calc(100% - {CANVAS_STRIP}px)",
+                max_height=f"calc(100% - {CANVAS_STRIP}px)" if bottom else "none",
+            )
+        ]
         self._sync_badge()
 
     def _sync_badge(self):

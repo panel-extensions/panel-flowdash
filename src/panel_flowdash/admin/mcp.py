@@ -109,7 +109,7 @@ from panel_flowdash.secret_store import (
 from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD, m
+from panel_flowdash.ui.tokens import SURFACE_CARD, host_limits, m
 from panel_flowdash.value_text import error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -768,7 +768,8 @@ class MCPSettings(Viewer):
             variant="outlined",
             margin=0,
             width=None,
-            styles={"flex": "1 1 320px", "min-width": "280px", "max-width": "480px"},
+            styles={"flex": "1 1 320px"},
+            stylesheets=[host_limits(min_width="280px", max_width="480px")],
             sx={
                 "p": 2,
                 "bgcolor": SURFACE_CARD,
@@ -1247,9 +1248,9 @@ class MCPSettings(Viewer):
                 "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
-                "min-height": "0",
                 "box-sizing": "border-box",
             },
+            stylesheets=[host_limits(min_height="0")],
         )
         foot = pn.ui.Row(
             self._remove_btn,

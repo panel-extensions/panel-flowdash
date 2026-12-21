@@ -38,6 +38,7 @@ from panel_flowdash.ui.launcher import (
     thumbnail_tiles,
     unique_title,
 )
+from panel_flowdash.ui.tokens import page_column_limit
 
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
@@ -766,7 +767,7 @@ class TestEmptyState:
         assert (browser.title, browser.new_label, browser.new_primary) == ("Browse", "New", "")
         assert browser.show_kinds
         assert browser.columns == ["kind", "owner", "edited", "sharing"]
-        assert launcher._layout.styles["max-width"].startswith("calc(var(--fd-width-wide")
+        assert page_column_limit("wide") in launcher._layout.stylesheets
 
     async def test_first_dashboard_replaces_empty_state(self, app):
         launcher = app._build_launcher()

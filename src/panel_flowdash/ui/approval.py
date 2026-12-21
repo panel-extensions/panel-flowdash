@@ -24,6 +24,7 @@ from panel_flowdash.ui.answer_card import MENTION_PATTERN
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.tokens import aligned_children
 
 _MENTION = re.compile(rf"^\s*{MENTION_PATTERN}\s*$")
 
@@ -110,6 +111,7 @@ class ChatApprovalCard(ApprovalCard):
                 flex_wrap="wrap",
                 justify_content="space-between",
                 align_items="center",
+                sx=aligned_children(),
                 gap="4px",
                 sizing_mode="stretch_width",
                 margin=0,

@@ -7,14 +7,14 @@ function editorsUnder(root, found = []) {
 }
 
 function siblings(el) {
-  // Material layouts wrap each child, so climb until an ancestor holds an editor.
+  // Material layouts wrap each child, so climb to the spec field's own column
+  // and look no further: another field's editor is never this one's.
   let node = el.getRootNode().host
   while (node) {
-    const root = node.parentNode
-    if (root && root.querySelectorAll) {
-      const found = editorsUnder(root)
-      if (found.length) return found
+    if (node.classList && node.classList.contains("fd-spec-text")) {
+      return node.shadowRoot ? editorsUnder(node.shadowRoot) : []
     }
+    const root = node.parentNode
     node = root && (root.host || root)
     if (node && node.nodeType === 9) break
   }

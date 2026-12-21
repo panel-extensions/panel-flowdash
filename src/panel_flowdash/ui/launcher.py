@@ -34,7 +34,7 @@ from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column, page_column_limit
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -643,7 +643,7 @@ class Launcher(Viewer):
             sizing_mode="stretch_width",
             margin=0,
             styles=page_column("wide"),
-            stylesheets=[stylesheet("launcher-layout")],
+            stylesheets=[stylesheet("launcher-layout"), page_column_limit("wide")],
             css_classes=["flowdash-launcher", PAGE_COLUMN_CLASS],
         )
         self.refresh()

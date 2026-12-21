@@ -43,6 +43,7 @@ from panel_flowdash.ui.gallery import (
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import host_limits
 from panel_flowdash.value_text import error_text
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -562,9 +563,9 @@ class ComponentsSettings(Viewer):
                 "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
-                "min-height": "0",
                 "box-sizing": "border-box",
             },
+            stylesheets=[host_limits(min_height="0")],
         )
         foot = pn.ui.Row(
             open_list,

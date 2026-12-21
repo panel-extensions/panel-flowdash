@@ -56,7 +56,7 @@ from panel_flowdash.project import (
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD
+from panel_flowdash.ui.tokens import SURFACE_CARD, host_limits
 
 logger = logging.getLogger(__name__)
 
@@ -774,7 +774,8 @@ class ThemePreview(Viewer):
             variant="outlined",
             margin=(16, 0, 0, 0),
             sizing_mode="stretch_width",
-            styles={"flex": "1 1 420px", "min-width": "0", "max-width": "520px"},
+            styles={"flex": "1 1 420px"},
+            stylesheets=[host_limits(min_width="0", max_width="520px")],
             sx={"p": 2, "bgcolor": SURFACE_CARD},
             css_classes=["flowdash-theme-preview"],
         )

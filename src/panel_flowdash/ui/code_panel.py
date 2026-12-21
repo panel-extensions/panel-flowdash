@@ -77,6 +77,7 @@ from panel_flowdash.ui.inspector import hooked_preview, value_preview, wants_pre
 from panel_flowdash.ui.node_preview import call_definition_hook, run_off_loop, summarize_value
 from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.text import escape_markdown, field_label, text_alert
+from panel_flowdash.ui.tokens import host_limits
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text, safe_frame
 
@@ -376,7 +377,10 @@ class CodePanel(Viewer):
             styles={},
             css_classes=[*self.spec_editor.editor.css_classes, _SPEC_TEXT_CLASS],
         )
-        self.spec_editor.spec.param.update(sizing_mode="stretch_both", styles={"min-height": "0"})
+        self.spec_editor.spec.param.update(
+            sizing_mode="stretch_both",
+            stylesheets=[*self.spec_editor.spec.stylesheets, host_limits(min_height=0)],
+        )
         self.spec_editor.status.margin = (4, 12)
         self.spec_editor.param.watch(self._spec_edited, "value")
         self.spec_editor.param.watch(self._spec_typed, ["unsent", "error"])
@@ -410,7 +414,8 @@ class CodePanel(Viewer):
         self._spec_form = pn.ui.Column(
             self.spec_editor.form,
             margin=0,
-            styles={"padding": "8px 16px", "box-sizing": "border-box", "min-height": "0"},
+            styles={"padding": "8px 16px", "box-sizing": "border-box"},
+            stylesheets=[host_limits(min_height="0")],
             sizing_mode="stretch_both",
             scroll="y-auto",
             css_classes=["fd-code-spec-form"],
@@ -419,7 +424,7 @@ class CodePanel(Viewer):
             self.spec_editor.spec,
             margin=0,
             sizing_mode="stretch_both",
-            styles={"min-height": "0"},
+            stylesheets=[host_limits(min_height="0")],
             css_classes=["fd-code-spec-text"],
         )
         self._empty = AssetHTML(
@@ -489,7 +494,8 @@ class CodePanel(Viewer):
             align="center",
             visible=False,
             # Many fields scroll sideways rather than push the header's other controls out.
-            styles={"min-width": "0", "overflow-x": "auto", "flex": "0 1 auto"},
+            styles={"overflow-x": "auto", "flex": "0 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
             sx={
                 "flexWrap": "nowrap",
                 "& .MuiToggleButton-root": {
@@ -579,7 +585,8 @@ class CodePanel(Viewer):
             # editor shrinks to its pane and the footer stays in view.
             min_height=0,
             sizing_mode="stretch_both",
-            styles={"min-width": "0", "overflow": "hidden"},
+            styles={"overflow": "hidden"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-code-panel-code"],
         )
 
@@ -686,7 +693,8 @@ class CodePanel(Viewer):
             result_footer,
             margin=0,
             sizing_mode="stretch_both",
-            styles={"min-width": "0", "overflow": "hidden"},
+            styles={"overflow": "hidden"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-code-panel-result"],
         )
         self._body = self._make_body()

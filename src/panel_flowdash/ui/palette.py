@@ -19,7 +19,7 @@ from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.compiled import CompiledJSComponent
 from panel_flowdash.ui.roles import ROLE_ICONS, component_role
-from panel_flowdash.ui.tokens import SURFACE_CARD
+from panel_flowdash.ui.tokens import SURFACE_CARD, host_limits
 
 logger = logging.getLogger(__name__)
 
@@ -450,7 +450,7 @@ class ComponentPalette(Viewer):
             margin=0,
             # Panel caps a child at its parent's height, which would let the
             # entries overflow the list instead of extending its scroll area.
-            styles={"max-height": "none"},
+            stylesheets=[host_limits(max_height="none")],
             sx=_PALETTE_SX,
         )
         self.menu.on_click(on_click)

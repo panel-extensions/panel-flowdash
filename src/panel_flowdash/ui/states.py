@@ -17,7 +17,7 @@ from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
+from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, host_limits, m, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 logger = logging.getLogger(__name__)
@@ -101,7 +101,8 @@ class EmptyState(Viewer):
             margin=(8, 0, 0, 0),
             align="center",
             sx={"color": "text.secondary"},
-            styles={"text-align": "center", "max-width": "480px"},
+            styles={"text-align": "center"},
+            stylesheets=[host_limits(max_width="480px")],
             visible=bool(self.text),
         )
         self._layout = pn.ui.Column(
@@ -312,10 +313,10 @@ class LoadingSkeleton(Viewer):
                 sizing_mode="stretch_width",
                 styles={
                     "flex": "1 1 calc(50% - 16px)",
-                    "min-width": "280px",
                     "border": "1px solid var(--mui-palette-divider)",
                     "border-radius": "12px",
                 },
+                stylesheets=[host_limits(min_width="280px")],
                 margin=0,
             )
             for _ in range(self.tiles)
@@ -369,10 +370,10 @@ def _tile_skeleton(width: float, height: int) -> Viewable:
         margin=0,
         styles={
             "flex": f"1 1 calc({width:g}% - {px(5)})",
-            "min-width": "280px",
             "border": "1px solid var(--mui-palette-divider)",
             "border-radius": f"{RADIUS['lg']}px",
         },
+        stylesheets=[host_limits(min_width="280px")],
     )
 
 
@@ -435,11 +436,8 @@ def _report_skeleton(model: AssetModel, title: Viewable) -> list[Viewable]:
             title,
             *objects,
             sx={"gap": px(5)},
-            styles={
-                "width": "100%",
-                "max-width": f"{WIDTH['reading']}px",
-                "margin-inline": "auto",
-            },
+            styles={"width": "100%", "margin-inline": "auto"},
+            stylesheets=[host_limits(max_width=f"{WIDTH['reading']}px")],
             sizing_mode="stretch_width",
             margin=0,
         )

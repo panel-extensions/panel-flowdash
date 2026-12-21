@@ -29,7 +29,13 @@ from panel_flowdash.project import Problem, Project, ProjectSection, sections
 from panel_flowdash.sidebar import SECTION_NAV_CLASS
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import alert_pane, escape_markdown, text_typography
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
+from panel_flowdash.ui.tokens import (
+    PAGE_COLUMN_CLASS,
+    host_limits,
+    m,
+    page_column,
+    page_column_limit,
+)
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -184,7 +190,8 @@ class AdminPage(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 min_width=0,
-                styles={"min-width": "0", "flex": "1 1 240px"},
+                styles={"flex": "1 1 240px"},
+                stylesheets=[host_limits(min_width="0")],
             ),
             pn.ui.Row(
                 self._section_actions,
@@ -200,10 +207,8 @@ class AdminPage(Viewer):
                     "flexWrap": "wrap",
                     "justifyContent": "flex-end",
                 },
-                styles={
-                    "margin-left": "auto",
-                    "max-width": "100%",
-                },
+                styles={"margin-left": "auto"},
+                stylesheets=[host_limits(max_width="100%")],
             ),
             sizing_mode="stretch_width",
             min_width=0,
@@ -218,7 +223,7 @@ class AdminPage(Viewer):
             min_width=0,
             margin=0,
             styles=self._content_styles("reading"),
-            stylesheets=[stylesheet("admin-content")],
+            stylesheets=self._content_sheets("reading"),
             css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
         )
         self._menus: dict[str, pn.ui.MenuList] = {}
@@ -230,7 +235,7 @@ class AdminPage(Viewer):
             min_width=0,
             margin=0,
             sx={"alignItems": "stretch"},
-            styles={"min-height": "100%", "min-width": "0"},
+            stylesheets=[host_limits(min_height="100%", min_width="0")],
             css_classes=["flowdash-admin"],
         )
         first = next(iter(self._sections), None)
@@ -328,12 +333,11 @@ class AdminPage(Viewer):
             width=240,
             margin=0,
             sizing_mode="stretch_height",
-            styles={
-                "flex": "0 0 240px",
-                "border-right": "1px solid var(--mui-palette-divider)",
-                "min-height": "calc(100vh - 56px)",
-            },
-            stylesheets=[stylesheet("hide-below-lg")],
+            styles={"flex": "0 0 240px", "border-right": "1px solid var(--mui-palette-divider)"},
+            stylesheets=[
+                stylesheet("hide-below-lg"),
+                host_limits(min_height="calc(100vh - 56px)"),
+            ],
             css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
         )
 
@@ -415,8 +419,9 @@ class AdminPage(Viewer):
             self._body[:] = [view]
             self._section_actions[:] = list(getattr(view, "header_actions", None) or [])
             # Forms read as a column; tables and the other views get the wide one.
-            self._content.styles = self._content_styles(
-                "reading" if isinstance(view, SettingsForm) else "wide"
+            width = "reading" if isinstance(view, SettingsForm) else "wide"
+            self._content.param.update(
+                styles=self._content_styles(width), stylesheets=self._content_sheets(width)
             )
             # Setup can be run again from General, e.g. after skipping it.
             self._wizard_button.visible = name == "general" and self._on_select is not None
@@ -435,9 +440,12 @@ class AdminPage(Viewer):
             **page_column(width),
             "padding-top": "24px",
             "padding-bottom": "48px",
-            "min-width": "0",
             "flex": "1 1 auto",
         }
+
+    @staticmethod
+    def _content_sheets(width: str) -> list[str]:
+        return [stylesheet("admin-content"), page_column_limit(width), host_limits(min_width=0)]
 
     def _form(self) -> SettingsForm | None:
         view = self._views.get(self.section) if self.section else None

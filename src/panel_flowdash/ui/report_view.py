@@ -88,6 +88,8 @@ from panel_flowdash.ui.tokens import (
     SURFACE_CARD,
     SURFACE_OVERLAY,
     WIDTH,
+    aligned_children,
+    host_limits,
     m,
     notice_sx,
     px,
@@ -119,6 +121,8 @@ RESTRICTED_TEXT = "This output uses a component you may not see."
 
 VALUE_CLASS = "fd-report-value"
 
+#: Lets a view in a row shrink below its content width.
+_SHRINKS = host_limits(min_width=0)
 _COALESCE_MS = 50
 
 
@@ -319,6 +323,7 @@ class ReportView(Viewer):
             self._controls,
             self._controls_hint,
             align_items=_ROW_ALIGN,
+            sx=aligned_children(),
             flex_wrap="wrap",
             gap=_ROW_GAP,
             margin=0,
@@ -358,8 +363,8 @@ class ReportView(Viewer):
             "",
             margin=0,
             sizing_mode="stretch_width",
-            styles={"flex": "1 1 auto", "min-width": "0"},
-            stylesheets=[AssetSheet("report-meta")],
+            styles={"flex": "1 1 auto"},
+            stylesheets=[AssetSheet("report-meta"), host_limits(min_width="0")],
         )
         self._title = pn.ui.Typography(
             "",
@@ -420,6 +425,7 @@ class ReportView(Viewer):
             self._origin_suffix,
             flex_wrap="wrap",
             align_items="center",
+            sx=aligned_children(),
             gap=px(2),
             margin=0,
             sizing_mode="stretch_width",
@@ -431,7 +437,8 @@ class ReportView(Viewer):
             variant="body2",
             margin=0,
             sx={"color": "inherit"},
-            styles={"flex": "1 1 auto", "min-width": "0"},
+            styles={"flex": "1 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
         )
         self._notice = pn.ui.Paper(
             pn.ui.FlexBox(
@@ -439,6 +446,7 @@ class ReportView(Viewer):
                 self._notice_text,
                 flex_wrap="nowrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="12px",
                 margin=0,
                 sizing_mode="stretch_width",
@@ -485,7 +493,8 @@ class ReportView(Viewer):
             variant="body2",
             margin=0,
             sx={"color": "inherit"},
-            styles={"flex": "1 1 auto", "min-width": "0"},
+            styles={"flex": "1 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
         )
         self._ask_cancel_btn = pn.ui.Button(
             label="Cancel",
@@ -503,6 +512,7 @@ class ReportView(Viewer):
                 self._ask_cancel_btn,
                 flex_wrap="nowrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="12px",
                 margin=0,
                 sizing_mode="stretch_width",
@@ -518,7 +528,8 @@ class ReportView(Viewer):
             variant="body2",
             margin=0,
             sx={"color": "inherit"},
-            styles={"flex": "1 1 auto", "min-width": "0"},
+            styles={"flex": "1 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
         )
         self._ask_retry_input = pn.ui.TextInput(
             placeholder="Describe what to add to the report…",
@@ -554,6 +565,7 @@ class ReportView(Viewer):
                 self._ask_error_text,
                 flex_wrap="nowrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="8px",
                 margin=0,
                 sizing_mode="stretch_width",
@@ -565,6 +577,7 @@ class ReportView(Viewer):
                 self._ask_retry_btn,
                 flex_wrap="nowrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="8px",
                 margin=0,
                 sizing_mode="stretch_width",
@@ -603,10 +616,11 @@ class ReportView(Viewer):
                 self._export.button,
                 flex_wrap="nowrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="8px",
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"min-height": "30px"},
+                stylesheets=[host_limits(min_height="30px")],
             ),
             self._title,
             self._title_input,
@@ -1130,10 +1144,10 @@ class ReportView(Viewer):
                     view,
                     margin=0,
                     width=_row_width(view),
-                    styles={"max-width": "100%"},
                     stylesheets=[
                         *([] if getattr(view, "height", None) else [stylesheet("control-fit")]),
                         stylesheet("control-row"),
+                        host_limits(max_width="100%"),
                     ],
                     css_classes=["fd-report-control"],
                 )
@@ -1623,13 +1637,16 @@ class ReportView(Viewer):
                 rows.append(row)
                 continue
             for obj in run:
-                if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
-                    obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
+                if obj.styles.get("flex") != "1 1 140px":
+                    obj.styles = {**obj.styles, "flex": "1 1 140px"}
+                if _SHRINKS not in obj.stylesheets:
+                    obj.stylesheets = [*obj.stylesheets, _SHRINKS]
             if row is None:
                 row = pn.ui.FlexBox(
                     *run,
                     flex_wrap="wrap",
                     align_items="stretch",
+                    sx=aligned_children(),
                     gap="12px",
                     margin=0,
                     sizing_mode="stretch_width",
@@ -1706,7 +1723,9 @@ class ReportView(Viewer):
             meta: list[Viewable] = [who_text]
             if made_by_agent is not None:
                 meta.append(self._how_made_button(made_by_agent))
-            meta_row = pn.ui.FlexBox(*meta, align_items="center", gap="8px", margin=0)
+            meta_row = pn.ui.FlexBox(
+                *meta, align_items="center", sx=aligned_children(), gap="8px", margin=0
+            )
             header = self._section(heading, meta_row, step=2)
             empty = self._caption("The nodes this request made are no longer here.")
             body = nodes if self._authoring else self._rows(nodes)
@@ -1797,6 +1816,7 @@ class ReportView(Viewer):
         return pn.ui.FlexBox(
             button,
             align_items="center",
+            sx=aligned_children(),
             margin=0,
             css_classes=["fd-report-block-provenance"],
         )
@@ -1841,7 +1861,8 @@ class ReportView(Viewer):
             ),
             text_typography(PENDING_NOTE, variant="body2", margin=0, sx={"color": "inherit"}),
             step=1,
-            styles={"flex": "1 1 220px", "min-width": "0"},
+            styles={"flex": "1 1 220px"},
+            stylesheets=[host_limits(min_width="0")],
         )
         return pn.ui.Paper(
             pn.ui.FlexBox(
@@ -1850,6 +1871,7 @@ class ReportView(Viewer):
                 run,
                 flex_wrap="wrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="12px 16px",
                 margin=0,
                 sizing_mode="stretch_width",
@@ -2059,6 +2081,7 @@ class ReportView(Viewer):
                 button,
                 justify_content="center",
                 align_items="center",
+                sx=aligned_children(),
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=["fd-report-insert"],
@@ -2138,7 +2161,8 @@ class ReportView(Viewer):
             css_classes=["fd-report-block", f"fd-report-block-{kind}"],
             stylesheets=[stylesheet("report-block"), stylesheet("report-selected")],
         )
-        layout.styles = {"flex": "1 1 auto", "min-width": "0"}
+        layout.styles = {"flex": "1 1 auto"}
+        layout.stylesheets = [*layout.stylesheets, _SHRINKS]
         item = _EditItem(
             kind=kind, key=key, layout=row, menu=menu, page_break=page_break, handle=handle
         )
@@ -2181,7 +2205,8 @@ class ReportView(Viewer):
                     item.text,
                     margin=0,
                     sizing_mode="stretch_width",
-                    styles={"flex": "1 1 auto", "min-width": "0"},
+                    styles={"flex": "1 1 auto"},
+                    stylesheets=[host_limits(min_width="0")],
                 ),
                 menu,
                 flex_wrap="nowrap",
@@ -2197,7 +2222,8 @@ class ReportView(Viewer):
             variant="caption",
             margin=0,
             sx={"color": "text.secondary"},
-            styles={"flex": "1 1 auto", "min-width": "0"},
+            styles={"flex": "1 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
         )
         name = AssetHTML(
             "",
@@ -2213,6 +2239,7 @@ class ReportView(Viewer):
             menu,
             flex_wrap="nowrap",
             align_items="center",
+            sx=aligned_children(),
             gap="8px",
             margin=m(b=3),
             sizing_mode="stretch_width",
@@ -2243,6 +2270,7 @@ class ReportView(Viewer):
                 item.resize,
                 justify_content="center",
                 align_items="center",
+                sx=aligned_children(),
                 margin=0,
                 sizing_mode="stretch_width",
                 visible=False,

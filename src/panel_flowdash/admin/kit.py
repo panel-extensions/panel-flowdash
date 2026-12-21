@@ -11,7 +11,7 @@ from panel.util import edit_readonly
 
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
+from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, host_limits, m
 
 KIT_CSS = AssetSheet("admin-kit")
 
@@ -118,7 +118,8 @@ def field_size(width: int) -> dict[str, t.Any]:
     return {
         "sizing_mode": "stretch_width",
         "max_width": width,
-        "styles": {"flex": f"0 1 {width}px", "min-width": "140px"},
+        "styles": {"flex": f"0 1 {width}px"},
+        "stylesheets": [host_limits(min_width=140)],
     }
 
 
@@ -133,10 +134,15 @@ _HEADER_SX = {"fontWeight": 500, "fontSize": "0.875rem", "letterSpacing": "0.15p
 def _sized(obj, width: str):
     if width.endswith("fr"):
         flex = f"{width[:-2]} 1 0"
-        styles = {"flex": flex, "min-width": "0"}
+        styles = {"flex": flex}
     else:
-        styles = {"flex": f"0 0 {width}", "min-width": "0"}
-    return pn.ui.Column(obj, margin=0, styles={**styles, "align-self": "center"})
+        styles = {"flex": f"0 0 {width}"}
+    return pn.ui.Column(
+        obj,
+        margin=0,
+        styles={**styles, "align-self": "center"},
+        stylesheets=[host_limits(min_width=0)],
+    )
 
 
 class Table(pn.viewable.Viewer):
@@ -176,6 +182,7 @@ class Table(pn.viewable.Viewer):
             sizing_mode="stretch_width",
             sx={"alignItems": "center", "gap": f"{_ROW_GAP}px"},
             styles=self._row_styles(header=True),
+            stylesheets=self._row_limits(),
         )
         self._rows = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         body = pn.ui.Column(
@@ -214,9 +221,11 @@ class Table(pn.viewable.Viewer):
             "padding": f"{14 if header else 10}px {_ROW_PAD_X}px",
             "border-bottom": "1px solid var(--mui-palette-divider)",
             "width": "100%",
-            "min-width": f"{self._min_width()}px",
             "box-sizing": "border-box",
         }
+
+    def _row_limits(self) -> list[str]:
+        return [host_limits(min_width=self._min_width())]
 
     def set_rows(self, rows: Sequence[tuple[str, Sequence[t.Any]]]):
         """Show *rows*, each a key (its CSS class suffix) and its cells."""
@@ -233,6 +242,7 @@ class Table(pn.viewable.Viewer):
                 sizing_mode="stretch_width",
                 sx={"alignItems": "center", "gap": f"{_ROW_GAP}px"},
                 styles=self._row_styles(),
+                stylesheets=self._row_limits(),
                 css_classes=["flowdash-admin-row", f"flowdash-admin-row-{_css(key)}"],
             )
             for key, cells in rows

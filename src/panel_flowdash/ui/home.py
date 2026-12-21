@@ -49,8 +49,11 @@ from panel_flowdash.ui.tokens import (
     PAGE_COLUMN_CLASS,
     SURFACE_CARD,
     SURFACE_OVERLAY,
+    aligned_children,
+    host_limits,
     m,
     page_column,
+    page_column_limit,
     px,
 )
 
@@ -216,6 +219,7 @@ def _heading(title: str, line: str | None = None) -> pn.ui.Column:
 def _reading_column(layout):
     """Make *layout* the page's one centred reading column."""
     layout.styles = {**layout.styles, **page_column("reading"), "padding-bottom": "32px"}
+    layout.stylesheets = [*layout.stylesheets, page_column_limit("reading")]
     layout.css_classes = [*layout.css_classes, PAGE_COLUMN_CLASS]
     return layout
 
@@ -316,10 +320,12 @@ class AskLanding(Viewer):
         self._chip_row = pn.ui.FlexBox(
             gap=px(3),
             align_items="center",
+            sx=aligned_children(),
             margin=0,
             sizing_mode=None,
             # As wide as the chips, so the picker shares their row while it fits.
-            styles={"flex": "1 1 auto", "width": "auto", "min-width": "0"},
+            styles={"flex": "1 1 auto", "width": "auto"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["flowdash-home-chips"],
         )
         footer: list = [self._chip_row]

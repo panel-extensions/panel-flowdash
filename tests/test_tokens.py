@@ -38,6 +38,7 @@ from panel_flowdash.ui.tokens import (
     m,
     notice_sx,
     page_column,
+    page_column_limit,
     px,
     space,
 )
@@ -305,8 +306,9 @@ class TestPageColumn:
     @pytest.mark.parametrize("width", ["reading", "wide"])
     def test_the_width_sits_inside_the_gutters_and_is_centred(self, width):
         styles = page_column(width)
-        assert styles["max-width"] == (
-            f"calc(var(--fd-width-{width}, {WIDTH[width]}px) + 2 * var(--fd-gutter, {GUTTER['narrow']}px))"
+        assert page_column_limit(width) == (
+            f":host {{ max-width: calc(var(--fd-width-{width}, {WIDTH[width]}px)"
+            f" + 2 * var(--fd-gutter, {GUTTER['narrow']}px)) !important; }}"
         )
         assert (
             styles["padding-left"]

@@ -21,7 +21,7 @@ from panel.viewable import Viewer
 from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text_editor import TextEditor
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import aligned_children, m
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -243,6 +243,7 @@ class TextBlockEditor(Viewer):
             pn.ui.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
             self.done,
             align_items="center",
+            sx=aligned_children(),
             flex_wrap="wrap",
             gap="2px",
             margin=m(b=3),
@@ -475,6 +476,7 @@ class InsertBar(Viewer):
                 ask,
                 flex_wrap="wrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="8px",
                 margin=0,
                 sizing_mode="stretch_width",
@@ -493,6 +495,7 @@ class InsertBar(Viewer):
                 pn.ui.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
                 close,
                 align_items="center",
+                sx=aligned_children(),
                 flex_wrap="wrap",
                 gap="8px",
                 margin=0,

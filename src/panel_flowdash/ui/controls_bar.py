@@ -12,7 +12,15 @@ from panel.viewable import Viewer
 
 from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
-from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_EDGE, m, px, space
+from panel_flowdash.ui.tokens import (
+    BREAKPOINTS,
+    SURFACE_EDGE,
+    aligned_children,
+    host_limits,
+    m,
+    px,
+    space,
+)
 
 # The report view also uses these rules for its controls and content wrappers.
 _FIT_CONTENT = AssetSheet("control-fit").text()
@@ -298,6 +306,7 @@ class ControlsBar(Viewer):
             self._filter_bar,
             self._controls,
             align_items=_ROW_ALIGN,
+            sx=aligned_children(),
             flex_wrap="wrap",
             gap=_ROW_GAP,
             # Material UI reserves the floating label's room above the widgets' top margin.
@@ -487,8 +496,8 @@ class ControlsBar(Viewer):
                 note,
                 view,
                 margin=0,
-                styles={"max-width": "100%", "position": "relative"},
-                stylesheets=sheets,
+                styles={"position": "relative"},
+                stylesheets=[*sheets, host_limits(max_width="100%")],
                 css_classes=[f"fd-control-{self._uid}", f"fd-key-{key}"],
             )
         wrapper[0].visible = self.editing

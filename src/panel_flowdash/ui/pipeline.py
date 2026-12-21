@@ -10,6 +10,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.ui.health import FAILED, OK, WAITING, worst
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import aligned_children, host_limits
 
 _DOT_COLORS = {OK: "success.main", WAITING: "warning.main", FAILED: "error.main"}
 
@@ -141,12 +142,13 @@ class PipelineStrip(Viewer):
         )
         self._strip = pn.ui.FlexBox(
             align_items="center",
+            sx=aligned_children(),
             flex_wrap="wrap",
             margin=0,
             sizing_mode=None,
             visible=False,
             gap="6px",
-            styles={"max-width": "100%"},
+            stylesheets=[host_limits(max_width="100%")],
             css_classes=["fd-pipeline"],
         )
 

@@ -276,7 +276,7 @@ from panel_flowdash.ui.tile_bands import (
     reference_width,
 )
 from panel_flowdash.ui.tile_drag import TileDrag
-from panel_flowdash.ui.tokens import m, space
+from panel_flowdash.ui.tokens import host_limits, m, space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.util import (
@@ -375,6 +375,9 @@ _EMPTY_GRID_CONFIG = {"breakpoints": [], "responsive_layouts": {}, "reference_wi
 # Keys of a persisted layout entry the editor applies itself rather than TileGrid,
 # whose layout the browser rewrites with only the keys it knows.
 _TILE_OPTIONS = ("framed", "area")
+
+#: Lets a layout shrink below its content height while the inspector is docked below.
+_NO_MIN_HEIGHT = host_limits(min_height=0)
 
 
 def _key_layout(layout: list, instance_ids: list[str]) -> list[dict]:
@@ -4922,11 +4925,13 @@ class FlowDash(Viewer):
             css_classes=["fd-ask-dock"],
             styles={
                 "flex": "none",
-                # No wider than half the window, as dragging its edge allows, also as the window narrows.
-                "max-width": f"max({ASK_MIN_WIDTH}px, {ASK_MAX_RATIO * 100:g}vw)",
                 "background": "var(--mui-palette-background-paper)",
                 "border-right": "1px solid var(--mui-palette-divider)",
             },
+            # No wider than half the window, as dragging its edge allows, also as the window narrows.
+            stylesheets=[
+                host_limits(max_width=f"max({ASK_MIN_WIDTH}px, {ASK_MAX_RATIO * 100:g}vw)")
+            ],
         )
         self._ask_dock.visible = False
         # Holds the open surface, with the dock on its left; it stays in the view.
@@ -6626,13 +6631,11 @@ class FlowDash(Viewer):
             self._split_view.left,
             self._split_view.split,
         ):
-            styles = dict(layout.styles or {})
+            sheets = [sheet for sheet in layout.stylesheets if sheet != _NO_MIN_HEIGHT]
             if bottom:
-                styles["min-height"] = "0"
-            else:
-                styles.pop("min-height", None)
-            if styles != (layout.styles or {}):
-                layout.styles = styles
+                sheets.append(_NO_MIN_HEIGHT)
+            if sheets != layout.stylesheets:
+                layout.stylesheets = sheets
         classes = [c for c in self._flow.css_classes if c != "fd-docked"]
         self._flow.param.update(
             min_height=CANVAS_STRIP if bottom else _CANVAS_MIN_HEIGHT,

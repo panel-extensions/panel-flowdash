@@ -23,7 +23,7 @@ from panel_flowdash.auth import Permission
 from panel_flowdash.project import Problem
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD, m
+from panel_flowdash.ui.tokens import SURFACE_CARD, host_limits, m
 
 _SPLIT = re.compile(r"[,\n]+")
 _UNSET: t.Any = object()
@@ -332,7 +332,8 @@ class PermissionEditor(Viewer):
             size="small",
             sizing_mode="stretch_width",
             margin=0,
-            styles={"flex": "1 1 180px", "min-width": "160px"},
+            styles={"flex": "1 1 180px"},
+            stylesheets=[host_limits(min_width="160px")],
             css_classes=[f"flowdash-permission-{css}"],
         )
 

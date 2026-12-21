@@ -25,7 +25,7 @@ from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
+from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, host_limits, px
 
 #: The width of the chat page's reading column, in pixels.
 READING_WIDTH = WIDTH["reading"]
@@ -121,7 +121,8 @@ class ChatBar(Viewer):
             },
             align="center",
             min_width=0,
-            styles={"flex": "0 1 auto", "min-width": "0"},
+            styles={"flex": "0 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-chat-title"],
         )
         self.rename = pn.ui.IconButton(
