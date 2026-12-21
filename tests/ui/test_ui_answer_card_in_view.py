@@ -1,9 +1,11 @@
 """UI tests that switching an answer card's tab or showing more of its rows keeps the card in the chat's view."""
 
 import json
+from importlib.metadata import version
 
 import panel as pn
 import pytest
+from packaging.version import Version
 from panel.tests.util import wait_until
 
 pytest.importorskip("pydantic_ai")
@@ -26,6 +28,16 @@ pytestmark = [
     pytest.mark.xdist_group(__name__),
     pytest.mark.usefixtures("shared_server"),
 ]
+
+# panel-material-ui 0.18.0's Feed pins the latest message to its bottom when the
+# reader resizes it, so a card that grows past the chat or swaps its content is
+# left partly out of view. Strict, so the marker goes once 0.18.1 has the fix.
+KEEP_IN_VIEW_RESIZE_BUG = pytest.mark.xfail(
+    Version(Version(version("panel-material-ui")).base_version) < Version("0.18.1"),
+    reason="panel-material-ui 0.18.0 doesn't keep a resized latest message in view "
+    "(https://github.com/panel-extensions/panel-material-ui/pull/922)",
+    strict=True,
+)
 
 # The top and bottom of *el* and of the area its scrolling ancestors and the
 # window leave visible, across Panel's shadow roots.
@@ -78,13 +90,37 @@ NUDGE = """(el) => {
 }"""
 
 
+# Whether the chat holding *el* and *el* keep their size and place for *frames*
+# animation frames in a row, sampled for at most twice as many.
+STILL = """async (el, frames) => {
+  let box = el
+  while ((box = box.parentElement || box.getRootNode().host)) {
+    if (/(auto|scroll)/.test(getComputedStyle(box).overflowY)) break
+  }
+  const sample = () => JSON.stringify([box.scrollHeight, box.scrollTop, el.getBoundingClientRect()])
+  let last = sample(), still = 0
+  for (let i = 0; i < 2 * frames && still < frames; i++) {
+    await new Promise(requestAnimationFrame)
+    const now = sample()
+    still = now === last ? still + 1 : 0
+    last = now
+  }
+  return still >= frames
+}"""
+
+
 def _settle(page, el):
-    """Wait until the chat holding *el* stops following its latest answer, as a reader would."""
+    """Wait until the chat holding *el* stops following its latest answer, as a reader would.
+
+    While it follows, a chat whose content overflows undoes a scroll. One whose
+    content fits shows no such sign, so the answer also has to keep still for
+    about a second, longer than the chat follows an answer that has stopped moving.
+    """
 
     def settled():
         nudged = el.evaluate(NUDGE)
         page.wait_for_timeout(300)
-        return el.evaluate(SCROLLED) == nudged
+        return el.evaluate(SCROLLED) == nudged and el.evaluate(STILL, 60)
 
     wait_until(settled, page, timeout=10000)
 
@@ -147,6 +183,7 @@ def test_switching_the_last_answers_tab_keeps_the_whole_card_in_view(page):
         _shot(page, f"in-view-{name}")
 
 
+@KEEP_IN_VIEW_RESIZE_BUG
 def test_a_card_taller_than_the_chat_shows_its_top(page):
     _serve_chat(page, 720)
     card = _ask_many(page, 3)
@@ -158,6 +195,7 @@ def test_a_card_taller_than_the_chat_shows_its_top(page):
 
 
 # With one answer the chat's content fits it until the card grows.
+@KEEP_IN_VIEW_RESIZE_BUG
 @pytest.mark.parametrize("answers", [1, 3])
 def test_showing_more_rows_keeps_the_card_in_view(page, answers):
     _serve_chat(page, 900)
@@ -204,6 +242,7 @@ def test_the_readers_own_scrolling_wins(page):
     assert not _in_view(first)
 
 
+@KEEP_IN_VIEW_RESIZE_BUG
 @pytest.mark.parametrize("height", [807, 830, 860])
 def test_a_card_that_nearly_fills_the_chat_has_both_edges_in_view(page, height):
     _serve_chat(page, height)
