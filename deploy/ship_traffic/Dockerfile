@@ -99,7 +99,7 @@ ENV PATH=/opt/venv/bin:$PATH \
     PORT=8080 \
     SHIP_TRAFFIC_DATA=/app/ship_traffic/_data/full \
     FLOWDASH_DATASHADER_BUNDLE=/app/datashader-deckgl-wasm.min.mjs \
-    FLOWDASH_DATASHADER_MAX_BYTES=10e9
+    FLOWDASH_DATASHADER_MAX_BYTES=20e9
 USER ships
 RUN python -c "import panel_flowdash, panel_deckgl, datashader_rs, duckdb, pydantic_ai.providers.openrouter"
 EXPOSE 8080

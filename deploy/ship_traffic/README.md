@@ -127,7 +127,7 @@ the browser's session cookies itself, as Panel does after a sign-in.
 | `SHIPS_SEED_OWNER` | unset (the container's user) | Who owns the four dashboards seeded into a new `assets.db` |
 | `SHIP_TRAFFIC_DATA` | the baked-in month | Directory of `positions-*.parquet` files the maps read |
 | `FLOWDASH_DATASHADER_BUNDLE` | the baked-in bundle | The DatashaderLayer's browser module |
-| `FLOWDASH_DATASHADER_MAX_BYTES` | `10e9` | The point map's memory cap; the month takes about 10 GB of it |
+| `FLOWDASH_DATASHADER_MAX_BYTES` | `20e9` | The memory cap for all point maps together; sessions with the same map share one copy of the month (about 10 GB), so this leaves room for a second, differently filtered one |
 
 The server trusts Cloud Run's `X-Forwarded-*` headers (`--use-xheaders`) and answers
 `/liveness` once it is up. The sign-in secrets are read from the environment only.
