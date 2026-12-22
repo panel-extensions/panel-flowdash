@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import socket
+import time
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
@@ -14,11 +15,16 @@ import pytest
 pytest.importorskip("sqlalchemy")
 
 from bokeh.document import Document
+from panel.auth import OAuthProvider
 from panel.io.state import set_curdoc
+from panel.util import base64url_encode
+from tornado.httputil import HTTPHeaders, HTTPServerRequest, RequestStartLine
+from tornado.web import create_signed_value
 
-from panel_flowdash import MemoryAssetStore, users
+from panel_flowdash import MemoryAssetStore, RequestIdentityResolver, users
 from panel_flowdash.app import ACCESS_DENIED_ROUTE, FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
+from panel_flowdash.oauth_routes import OAuthRouteContext
 from panel_flowdash.project import PROJECT_FILE, Project
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.routing import url_prefix
@@ -165,10 +171,30 @@ def test_the_hosts_own_callback_runs_after_the_apps_gate(two_apps):
     assert request_gate("/a/oauth/start") == (mount_gate("/a"), authorize._flowdash_inner)
 
 
-@pytest.mark.parametrize("mount", ["a", "/a/", "//a", "/a/../b", "/.", "/a b"])
+@pytest.mark.parametrize(
+    "mount",
+    ["a", "/a/", "//a", "/a/../b", "/.", "/a b", "/ä", "/static", "/logout/a", "/login", "/ws"],
+)
 def test_a_mount_is_a_clean_path(tmp_path, mount):
     with pytest.raises(ValueError, match="mount"):
         FlowDashApp.build_routes(registry={}, project_dir=tmp_path, mount=mount)
+
+
+@pytest.mark.parametrize("prefix", ["", "/x"])
+def test_the_no_access_page_signs_out_on_the_servers_prefix(two_apps, prefix):
+    routes = two_apps[2](prefix)
+    request = SimpleNamespace(path=f"{prefix}/b{NO_ACCESS_ROUTE}", app_path="", arguments={})
+    context = SimpleNamespace(request=request, server_context=None)
+    with (
+        patch.object(Document, "session_context", context),
+        set_curdoc(Document()),
+        _session("ann", _info("ann@example.com")),
+    ):
+        page = routes["/b"]()
+    hrefs = {button.label: button.href for button in page.select(pn.ui.Button)}
+    # Panel serves /logout once, on the server's prefix, not under each app's mount.
+    assert hrefs["Sign out"] == hrefs["Use another account"] == f"{prefix}/logout"
+    assert pn.config.authorize_callback(_info("ann@example.com"), f"{prefix}/logout") is True
 
 
 def test_each_app_applies_its_own_page_rules(tmp_path):
@@ -294,3 +320,94 @@ async def test_each_app_serves_its_own_mcp_oauth_routes(tmp_path):
         assert missing.code == 404
     finally:
         server.stop()
+
+
+SECRET = "mounts-cookie-secret"
+
+
+def _github_login(user):
+    info = {
+        "login": user,
+        "email": f"{user}@example.org",
+        "email_verified": True,
+        "exp": int(time.time()) + 3600,
+    }
+    values = {"user": user, "id_token": base64url_encode(json.dumps(info))}
+    cookie = "; ".join(
+        f"{k}={create_signed_value(SECRET, k, v).decode()}" for k, v in values.items()
+    )
+    return cookie, info
+
+
+def _request(path, cookie):
+    return HTTPServerRequest(
+        start_line=RequestStartLine("GET", path, "HTTP/1.1"),
+        headers=HTTPHeaders({"Host": "dash.example.com", "Cookie": cookie}),
+    )
+
+
+@pytest.fixture
+def github_apps(tmp_path, monkeypatch):
+    """Apps on /x/a and /x/b; alice is a member of A and bob of B, signed in with GitHub."""
+    monkeypatch.setenv("PANEL_COOKIE_SECRET", SECRET)
+    monkeypatch.setattr(pn.state, "encryption", None)
+    monkeypatch.setattr(pn.config, "oauth_provider", "github")
+    users._REFUSED.clear()
+    for name, user in (("a", "alice"), ("b", "bob")):
+        project = _project(tmp_path / name)
+        _invite(project, f"{user}@example.org")
+        FlowDashApp.build_routes(registry={}, project=project, mount=f"/{name}", url_prefix="/x")
+        # Opening the app uses up the invite.
+        assert pn.config.authorize_callback(_github_login(user)[1], f"/x/{name}/") is True
+    yield
+    users._REFUSED.clear()
+
+
+@pytest.mark.parametrize("mount, member", [("/a", "alice"), ("/b", "bob"), ("/c", None)])
+def test_mcp_oauth_routes_sign_in_through_their_own_apps_gate(
+    github_apps, monkeypatch, mount, member
+):
+    from panel_flowdash import oauth_routes
+
+    monkeypatch.setattr(oauth_routes, "is_loopback", lambda addr: False)
+    ctx = OAuthRouteContext(
+        get_manager=lambda: None, get_servers=dict, mount=mount, url_prefix=f"/x{mount}"
+    )
+    for user in ("alice", "bob"):
+        handler = SimpleNamespace(
+            request=_request(f"/x{mount}/oauth/start", _github_login(user)[0])
+        )
+        identity = oauth_routes._resolve_request_identity(handler, ctx)[0]
+        # Routes on a mount with no app refuse everyone.
+        assert (None if identity is None else identity.user) == (user if user == member else None)
+
+
+def test_a_request_identity_resolver_answers_for_its_own_apps_mount(github_apps):
+    resolver = RequestIdentityResolver(mount_gate("/b"), get_auth_config=AuthConfig)
+    cookie, info = _github_login("bob")
+    identity = Identity(user="bob", oauth_user="bob", user_info=info)
+
+    class Session:
+        def __init__(self, path):
+            self.request = _request(path, cookie)
+            self.document = Document()
+            self.destroyed = False
+
+    assert not resolver.bind_session(Session("/x/a/"), identity)
+    # Bound sessions are held weakly: keep this one open.
+    session = Session("/x/b/")
+    assert resolver.bind_session(session, identity)
+
+    def resolve(path, prefix="/x"):
+        handler = SimpleNamespace(
+            request=_request(path, cookie),
+            application=SimpleNamespace(auth_provider=OAuthProvider(), prefix=prefix),
+            settings={"cookie_secret": pn.config.cookie_secret},
+        )
+        found = resolver.resolve(handler)
+        return None if found is None else found.user
+
+    assert resolve("/x/b/file") == "bob"
+    assert resolve("/x/a/file") is None
+    # The server's prefix, not the app's, is the one Tornado was given.
+    assert resolve("/x/b/file", prefix="/x/b") is None

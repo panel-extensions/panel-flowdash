@@ -57,7 +57,6 @@ import secrets
 import threading
 import typing as t
 import uuid
-import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1842,19 +1841,25 @@ def _call_host(inner: Callable, user_info: t.Any, path: str) -> t.Any:
 
 
 # A mount's segments: letters, digits and ``_ . ~ -``, never ``.`` or ``..`` alone.
-_MOUNT = re.compile(r"(?:/(?!\.\.?(?:/|$))[\w.~-]+)*")
+_MOUNT = re.compile(r"(?:/(?!\.\.?(?:/|$))[A-Za-z0-9_.~-]+)*")
 
 
 def check_mount(mount: str) -> str:
     """Return *mount*, the path an app is served on below the server's prefix; raises ValueError.
 
     It is ``""`` for an app on the server's root, else ``/segment[/segment…]``
-    without a trailing slash, e.g. ``/a`` or ``/w/energy``.
+    without a trailing slash, e.g. ``/a`` or ``/w/energy``. Its first
+    segment can't be one of the server's or FlowDash's own routes
+    (`~panel_flowdash.sidebar.RESERVED_ROUTE_PREFIXES`), which would shadow it.
     """
+    from panel_flowdash.sidebar import RESERVED_ROUTE_PREFIXES
+
     if not isinstance(mount, str) or not _MOUNT.fullmatch(mount):
         raise ValueError(
             f"A mount is '' or a path such as '/a' or '/w/a' without a trailing slash, not {mount!r}"
         )
+    if mount and mount.split("/")[1] in RESERVED_ROUTE_PREFIXES:
+        raise ValueError(f"The mount {mount!r} starts with a reserved route")
     return mount
 
 
@@ -1872,8 +1877,8 @@ class _Mounted:
 _DECIDING: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "flowdash_deciding_mount", default=None
 )
-#: The mount each session's app is served on.
-_SESSION_MOUNTS: weakref.WeakKeyDictionary[t.Any, str] = weakref.WeakKeyDictionary()
+#: The attribute of a session's Document holding the mount its app is served on.
+_SESSION_MOUNT = "_flowdash_mount"
 _INSTALL_LOCK = threading.Lock()
 
 
@@ -1975,7 +1980,7 @@ def install_gate(
 
 def set_session_mount(doc: t.Any, mount: str) -> None:
     """Record that the app of the session *doc* is served on *mount*."""
-    _SESSION_MOUNTS[doc] = check_mount(mount)
+    setattr(doc, _SESSION_MOUNT, check_mount(mount))
 
 
 def session_mount(doc: t.Any = None) -> str | None:
@@ -1984,7 +1989,7 @@ def session_mount(doc: t.Any = None) -> str | None:
         import panel as pn
 
         doc = pn.state.curdoc
-    return None if doc is None else _SESSION_MOUNTS.get(doc)
+    return None if doc is None else getattr(doc, _SESSION_MOUNT, None)
 
 
 def mount_gate(mount: str | None) -> AccessGate | None:
@@ -2020,6 +2025,23 @@ def request_gate(path: str) -> tuple[AccessGate | None, Callable[..., t.Any] | N
         return None, pn.config.authorize_callback
     found = dispatcher.entry_for(path or "/")
     return (None if found is None else found[1].gate), dispatcher._flowdash_inner
+
+
+def mounted_gate(mount: str) -> tuple[AccessGate | None, Callable[..., t.Any] | None]:
+    """Return the gate installed on *mount* and the host's own ``authorize_callback``.
+
+    Raises LookupError when FlowDash apps are installed but none on *mount*,
+    so routes served with an app that was never built refuse everyone.
+    """
+    import panel as pn
+
+    dispatcher = _dispatcher()
+    if dispatcher is None:
+        return None, pn.config.authorize_callback
+    entry = dispatcher.mounts.get(check_mount(mount))
+    if entry is None:
+        raise LookupError(f"No FlowDash app is installed on {mount or '/'!r}")
+    return entry.gate, dispatcher._flowdash_inner
 
 
 def installed_gate() -> AccessGate | None:
@@ -2059,9 +2081,14 @@ __all__ = [
     "install_gate",
     "installed_gate",
     "is_email",
+    "mount_gate",
+    "mounted_gate",
     "normalize_email",
     "open_directory",
+    "request_gate",
     "saved_access",
+    "session_mount",
+    "set_session_mount",
     "signed_in_email",
     "split_emails",
 ]

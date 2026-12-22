@@ -659,7 +659,7 @@ class TestRouteHardening:
 
         decision = Decision(True, "invite", ADMIN, invite=object(), email="alice@example.org")
         gate = SimpleNamespace(check=lambda info, user: decision)
-        monkeypatch.setattr(github, "request_gate", lambda path: (gate, None))
+        monkeypatch.setattr(github, "mounted_gate", lambda mount: (gate, None))
         assert self._identity(github, _github_login()) is None
         member = Decision(True, "member", None, email="alice@example.org")
         gate.check = lambda info, user: member
@@ -684,7 +684,7 @@ class TestRouteHardening:
         from panel_flowdash.users import Decision
 
         gate = SimpleNamespace(check=lambda info, user: Decision(True, "member"))
-        monkeypatch.setattr(github, "request_gate", lambda path: (gate, lambda info: "/denied"))
+        monkeypatch.setattr(github, "mounted_gate", lambda mount: (gate, lambda info: "/denied"))
         assert self._identity(github, _github_login()) is None
 
     def test_forwarded_headers_use_the_entry_the_proxy_appended(self, monkeypatch):

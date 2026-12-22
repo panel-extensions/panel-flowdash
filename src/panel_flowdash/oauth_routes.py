@@ -55,7 +55,7 @@ from panel_flowdash.oauth import (
     safe_return_to,
 )
 from panel_flowdash.request_identity import _matches_provider, _panel_login
-from panel_flowdash.users import ADMIN, _call_host, check_mount, request_gate
+from panel_flowdash.users import ADMIN, _call_host, check_mount, mounted_gate
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger(__name__)
@@ -166,7 +166,7 @@ def _resolve_request_identity(
             return None, False, False, False
         admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
         # The gate of the app these routes are mounted with, and the host's own callback.
-        gate, host = request_gate(handler.request.path)
+        gate, host = mounted_gate(ctx.mount)
         if gate is not None and pn.config.oauth_provider:
             with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
                 decision = gate.check(identity.user_info, identity.oauth_user)

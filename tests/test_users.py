@@ -599,7 +599,7 @@ def test_a_loaded_gate_follows_a_database_change_made_elsewhere(oauth, tmp_path,
     path.write_text("general:\n  admins: []\n")
     project = Project(str(path))
     assert project.get("database") is None
-    gate, _, _ = FlowDashApp._access_gate({"project": project}, None)
+    gate, *_ = FlowDashApp._access_gate({"project": project}, None)
     assert gate.check(_info("eve@example.com"), "eve").reason == "signed_in"
     shared = tmp_path / "shared.db"
     users.UserDirectory(database(f"sqlite:///{shared}")).set_access(mode=INVITED)

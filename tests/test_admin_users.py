@@ -417,7 +417,7 @@ def test_a_deleted_project_file_grants_no_admin(tmp_path, monkeypatch):
         "      groups: [ops]\n"
     )
     project = load_project(path, lazy=True)
-    gate, _, _ = FlowDashApp._access_gate({"project": project}, None)
+    gate, *_ = FlowDashApp._access_gate({"project": project}, None)
     users.directory_for(project, create=True).set_access(mode=users.INVITED)
     info = {"email": "alice@example.com", "email_verified": True}
     monkeypatch.setattr(type(pn.state), "user", property(lambda s: "alice@example.com"))
