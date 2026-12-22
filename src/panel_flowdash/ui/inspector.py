@@ -2045,7 +2045,12 @@ class Inspector(Viewer):
         """
         editor = self.editor
         config_state = editor._dataflow_graph.get_config_state(instance_id)
-        names = [n for n in (config_state.param if config_state else []) if n != "name"]
+        params = config_state.param.objects("existing") if config_state is not None else {}
+        names = [
+            name
+            for name, p in params.items()
+            if name != "name" and not p.secret and p.serializable
+        ]
         # The spec is edited in the code panel, where it can be shown.
         in_panel = (
             [n for n in spec_fields(spec) if n in names]
@@ -2101,11 +2106,13 @@ class Inspector(Viewer):
         """Build the form of the settings *names*; *has_spec* when the spec is edited elsewhere."""
         editor = self.editor
         if not names:
-            caption = (
-                _caption("This component has no settings.")
-                if not spec.inputs and not has_spec
-                else pn.Column(margin=0, visible=False)
-            )
+            caption = self._rejected_alert(instance_id, config_state)
+            if caption is None:
+                caption = (
+                    _caption("This component has no settings.")
+                    if not spec.inputs and not has_spec
+                    else pn.ui.Column(margin=0, visible=False)
+                )
             if not has_choices(spec) or not any(takes_literal(p) for p in spec.inputs):
                 return caption
             # The choices are offered for the values of the unconnected inputs.
@@ -2204,12 +2211,18 @@ class Inspector(Viewer):
         rejected = self.editor._rejected_config.get(instance_id)
         if not rejected:
             return None
-        lines = [
-            f"{field_label(config_state.param[key]) or key}: {value!r} is not available, "
-            f"using {getattr(config_state, key)!r}."
-            for key, value in rejected.items()
-            if key in config_state.param
-        ]
+        lines = []
+        for key, value in rejected.items():
+            if key not in config_state.param:
+                continue
+            p = config_state.param[key]
+            label = field_label(p) or key
+            if p.secret:
+                lines.append(f"{label}: saved value is invalid, using current value.")
+            else:
+                lines.append(
+                    f"{label}: {value!r} is not available, using {getattr(config_state, key)!r}."
+                )
         if not lines:
             return None
         return text_alert(

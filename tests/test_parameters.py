@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from datetime import date
 
 import param
 import pytest
@@ -322,6 +323,32 @@ class TestBinding:
             bind_document(doc, {"which_one": "b"})
         with pytest.raises(ParameterError, match=r"parameters\.limit: value: must be a whole"):
             bind_document(doc, {"limit": "1.5"})
+
+    def test_binding_accepts_wire_ranges(self):
+        class Ranges(param.Parameterized):
+            span = param.Range()
+            dates = param.DateRange(default=None)
+
+        @register(page=False, component=True, config_schema=Ranges)
+        def ranges(config):
+            return "ranges"
+
+        editor = FlowDash(
+            {"T/ranges": ranges}, notifications=False, include_builtin_components=False
+        )
+        editor.import_dashboard("""\
+flowdash: 1
+parameters:
+  span: {node: r, field: span, type: value}
+  dates: {node: r, field: dates, type: value}
+nodes:
+  r: {component: T/ranges}
+""")
+        editor.bind_parameters({"span": [1, 5], "dates": ["2025-01-01", "2025-01-02"]})
+        state = editor.graph.get_config_state("r")
+        assert state.span == (1, 5)
+        assert state.dates == (date(2025, 1, 1), date(2025, 1, 2))
+        editor.dispose()
 
     def test_binding_recomputes_and_is_one_edit(self, editor):
         versions = len(editor._history.versions)

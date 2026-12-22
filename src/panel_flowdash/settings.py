@@ -11,8 +11,8 @@ class DashboardSettings(param.Parameterized):
     The editor keeps one instance in ``FlowDash.settings``, fills it from the
     loaded dashboard and writes its current values back on save. Subclass it to
     add application-specific parameters and pass the subclass as
-    ``FlowDash(settings_class=...)``. Every parameter must hold a JSON
-    serializable value, since the stores persist settings as JSON.
+    ``FlowDash(settings_class=...)``. Mark runtime state with ``serializable=False``
+    and credentials with ``secret=True``. Stores persist settings as JSON.
     """
 
     description = param.String(

@@ -372,7 +372,7 @@ class AdminTokenExchange(CompiledJSComponent):
     the token is left out of Panel's log of the values the page sends.
     """
 
-    token = param.String(default="", doc="The token the page's URL fragment carried.")
+    token = param.String(default="", secret=True, doc="The token the page's URL fragment carried.")
 
     def _log(self, msg: str, *args, level: str = "debug") -> None:
         super()._log(msg, *("<redacted>" for _ in args), level=level)

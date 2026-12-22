@@ -13,6 +13,9 @@ from typing import Any
 
 import param
 from panel.viewable import Viewable, Viewer
+from param._jsonschema import parameter_from_schema
+from param.parameterized import Comparator
+from param.serializer import UnsafeserializableException
 
 from panel_flowdash.port_types import conversion, convert_value
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
@@ -20,6 +23,96 @@ from panel_flowdash.util import ReactiveError, is_failure, is_skipped
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger("panel_flowdash")
+
+
+def validate_native(p: param.Parameter, value: Any) -> None:
+    """Check a Python value (e.g. a callback or live table) without deserializing it."""
+    # Bind a copy with the current bounds, without running the owner's constructor or watchers.
+    name = p.name or "value"
+    owner = p.owner if isinstance(p.owner, type) else type(p.owner)
+    cls = type(
+        owner.__name__ if p.owner is not None else "Input",
+        (param.Parameterized,),
+        {name: copy.copy(p)},
+    )
+    cls(**{name: value})
+
+
+def parameter_patch(owner, values: dict, *, apply=False, subset=None) -> None:
+    """Check or apply a wire patch, including components with custom descriptors."""
+    allowed = values.keys() if subset is None else subset
+    try:
+        if apply:
+            owner.param.from_dict(values, subset=allowed)
+        else:
+            owner.param.deserialize_parameters(values, mode="dict", subset=allowed)
+        return
+    except UnsafeserializableException:
+        # Param checks the whole subset before validating any values. Retry
+        # per field to report every refusal and handle custom text fields.
+        pass
+
+    errors = []
+    parsed = {}
+    for key, value in values.items():
+        try:
+            parsed.update(
+                owner.param.deserialize_parameters(
+                    {key: value}, mode="dict", subset=[key] if key in allowed else []
+                )
+            )
+        except param.ValidationError as exc:
+            errors.extend(exc.errors)
+        except UnsafeserializableException:
+            p = owner.param[key]
+            # Only direct String subclasses (e.g. MultilineText) take plain text.
+            # Never run a refused path, file or other descriptor's native validator.
+            if type(p).__bases__ != (param.String,) or (
+                value is not None and type(value) is not str
+            ):
+                errors.append(
+                    {
+                        "loc": (key,),
+                        "reason": f"Cannot load {type(p).__name__} from this value.",
+                        "code": "type_error",
+                    }
+                )
+                continue
+            if p.secret and value == "***":
+                continue
+            if p.readonly or (not isinstance(owner, type) and p.constant):
+                current = p.default if isinstance(owner, type) else getattr(owner, key)
+                if not Comparator.is_equal(value, current):
+                    code = "readonly" if p.readonly else "constant"
+                    errors.append(
+                        {
+                            "loc": (key,),
+                            "reason": f"Cannot change a {code} parameter.",
+                            "code": code,
+                        }
+                    )
+                continue
+            try:
+                validate_native(p, value)
+                parsed[key] = value
+            except (TypeError, ValueError) as exc:
+                reason = "Invalid secret value." if p.secret else error_text(exc)
+                errors.append({"loc": (key,), "reason": reason})
+    if errors:
+        raise param.ValidationError(errors)
+    if not apply or not parsed:
+        return
+    before = {key: getattr(owner, key) for key in parsed}
+    try:
+        owner.param.update(parsed)
+    except Exception as exc:
+        with param.discard_events(owner):
+            owner.param.update(before)
+        if any(p.secret for p in owner.param.objects("existing").values()):
+            raise param.ValidationError([{"reason": "Invalid secret value."}]) from None
+        if isinstance(exc, (TypeError, ValueError)):
+            raise param.ValidationError([{"reason": error_text(exc)}]) from None
+        raise
 
 
 @dataclass(frozen=True)
@@ -67,9 +160,9 @@ class InputPort:
                         return f"missing required columns: {', '.join(map(str, missing))}."
             return None
         try:
-            self.parameter._validate(value)
+            validate_native(self.parameter, value)
         except Exception as exc:
-            return error_text(exc)
+            return "Invalid secret value." if self.parameter.secret else error_text(exc)
         return None
 
 
@@ -208,12 +301,14 @@ def _config_from_param_class(
         if names is not None and pname not in names:
             continue
         selected[pname] = p
+        if not p.serializable:
+            continue
         fields.append(
             ConfigField(
                 name=pname,
                 type=_param_type_name(p),
                 label=p.label or pname,
-                default=p.default,
+                default=None if p.secret else p.default,
                 choices=_declared_choices(getattr(p, "metadata", None)),
             )
         )
@@ -272,13 +367,21 @@ def config_json_schema(cls: type[param.Parameterized] | None) -> dict[str, Any] 
     properties = {
         name: _field_schema(p)
         for name, p in cls.param.objects("existing").items()
-        if name not in _BASE_PARAMS and not name.startswith("_")
+        if name not in _BASE_PARAMS and not name.startswith("_") and p.serializable
     }
     return {"type": "object", "properties": properties}
 
 
 def config_value(parameter: param.Parameter, value: Any) -> Any:
     """Return *value* in the form *parameter* takes, e.g. a list read from JSON as a tuple."""
+    if (
+        parameter.owner is not None
+        and isinstance(
+            parameter, (param.Date, param.CalendarDate, param.DateRange, param.CalendarDateRange)
+        )
+        and isinstance(value, (str, list, tuple))
+    ):
+        return parameter.owner.param.deserialize_value(parameter.name, value, mode="dict")
     if isinstance(parameter, param.Tuple) and isinstance(value, list):
         return tuple(value)
     return value
@@ -290,16 +393,6 @@ def _declared_choices(metadata: Any) -> dict[str, Any] | None:
     if not isinstance(flowdash, dict) or not flowdash.get("choices"):
         return None
     return {key: flowdash[key] for key in ("choices", "of") if key in flowdash}
-
-
-_SCHEMA_PARAMS: dict[str, type[param.Parameter]] = {
-    "string": param.String,
-    "integer": param.Integer,
-    "number": param.Number,
-    "boolean": param.Boolean,
-    "array": param.List,
-    "object": param.Dict,
-}
 
 
 def _schema_type(prop: dict[str, Any]) -> tuple[str | None, bool]:
@@ -320,82 +413,62 @@ def _schema_type(prop: dict[str, Any]) -> tuple[str | None, bool]:
     return (kinds if isinstance(kinds, str) else None), nullable
 
 
-def _schema_items(prop: dict[str, Any]) -> dict[str, Any]:
-    items = prop.get("items")
-    if items is None and isinstance(prop.get("anyOf"), list):
-        items = next(
-            (o.get("items") for o in prop["anyOf"] if isinstance(o, dict) and "items" in o), None
-        )
-    return items if isinstance(items, dict) else {}
+def _enum_choices(prop: dict[str, Any]) -> dict[str, Any]:
+    """Collapse a union only when every branch lists literal choices."""
+    choices = []
+    for branch in prop.get("anyOf", []):
+        if not isinstance(branch, dict) or branch == {"const": "***"}:
+            return prop
+        if "const" in branch:
+            choices.append(branch["const"])
+        elif isinstance(branch.get("enum"), list):
+            choices.extend(branch["enum"])
+        elif branch.get("type") == "null":
+            choices.append(None)
+        else:
+            return prop
+    return {**prop, "enum": choices} if choices else prop
 
 
-def _schema_enum(prop: dict[str, Any]) -> tuple[list[Any] | None, bool]:
-    """Return the values an ``enum`` or ``const`` property allows, without null, and whether null is allowed.
-
-    Values listed in an ``anyOf`` with a null option, as Pydantic writes
-    ``Optional[Literal[...]]``, are found too.
-    """
-    options = [prop]
-    if isinstance(prop.get("anyOf"), list):
-        options += [o for o in prop["anyOf"] if isinstance(o, dict)]
-    values: list[Any] | None = None
-    for option in options:
-        if "enum" in option:
-            values = [*(values or []), *option["enum"]]
-        elif "const" in option:
-            values = [*(values or []), option["const"]]
-    if values is None:
-        return None, False
-    _, nullable = _schema_type(prop)
-    nullable = nullable or None in values
-    return [v for v in values if v is not None], nullable
-
-
-def _param_from_schema(prop: dict[str, Any], default: Any) -> param.Parameter:
-    """Build the Parameter a JSON schema property describes, untyped if it cannot be typed."""
-    common: dict[str, Any] = {"default": default}
-    if prop.get("description"):
-        common["doc"] = prop["description"]
-    if prop.get("title"):
-        common["label"] = prop["title"]
-    values, nullable = _schema_enum(prop)
-    kind, type_nullable = _schema_type(prop)
-    item_values, _ = _schema_enum(_schema_items(prop))
+def _param_from_schema(prop: dict[str, Any]) -> param.Parameter:
+    """Use Param's inverse mapping, allowing tool arguments to start unset."""
+    default = prop.get("default")
     try:
-        if values is not None:
-            if default is not None and default not in values:
-                values.append(default)
-            return param.Selector(
-                objects=values,
-                allow_None=nullable or default is None,
-                **common,
-            )
-        if kind == "array" and item_values is not None and not isinstance(default, tuple):
-            return param.ListSelector(
-                objects=item_values, **dict(common, default=list(default or []))
-            )
-    except Exception:
-        return param.Parameter(allow_None=True, **common)
-    cls = _SCHEMA_PARAMS.get(kind or "")
-    if cls is None:
-        return param.Parameter(allow_None=True, **common)
-    kwargs = dict(common, allow_None=type_nullable or default is None)
-    if cls in (param.Integer, param.Number):
-        bounds = (prop.get("minimum"), prop.get("maximum"))
-        if bounds != (None, None):
-            kwargs["bounds"] = bounds
-    elif cls is param.List and isinstance(default, tuple):
-        cls = param.Tuple
-        kwargs["length"] = len(default)
-    elif cls is param.List:
-        item_kind, _ = _schema_type(_schema_items(prop))
-        item_type = {"string": str, "integer": int, "boolean": bool}.get(item_kind or "")
-        if item_type is not None:
-            kwargs["item_type"] = item_type
-    try:
+        prop = _enum_choices(prop)
+        if isinstance(prop.get("items"), dict):
+            prop = {**prop, "items": _enum_choices(prop["items"])}
+        cls, kwargs = parameter_from_schema(prop)
+        if cls is param.ListSelector and "default" not in prop and not kwargs.get("allow_None"):
+            default = kwargs["default"] = []
+        if cls is param.Tuple and "prefixItems" in prop:
+            # Pydantic tuple defaults are already JSON lists in a node's data.
+            cls = param.List
+            kwargs.pop("length", None)
+            kwargs["default"] = default
+        if cls is param.List and isinstance(default, tuple):
+            cls = param.Tuple
+            kwargs.pop("item_type", None)
+            kwargs.pop("bounds", None)
+            kwargs["length"] = len(default)
+        if cls is param.Selector:
+            objects = kwargs["objects"]
+            if None in objects:
+                objects.remove(None)
+                kwargs["allow_None"] = True
+            if default is not None and default not in objects:
+                objects.append(default)
+        if default is None:
+            kwargs.update(default=None, allow_None=True)
         return cls(**kwargs)
-    except Exception:
-        return param.Parameter(allow_None=True, **common)
+    except (TypeError, ValueError, KeyError):
+        # External tools may provide a default that doesn't match their schema.
+        return param.Parameter(
+            default=default,
+            allow_None=True,
+            label=prop.get("title"),
+            doc=prop.get("description"),
+            secret=bool(prop.get("writeOnly") or prop.get("format") == "password"),
+        )
 
 
 def _config_from_mapping(
@@ -416,7 +489,7 @@ def _config_from_mapping(
     for name, prop in properties.items():
         prop = prop if isinstance(prop, dict) else {}
         default = prop.get("default")
-        p = _param_from_schema(prop, default)
+        p = _param_from_schema(prop)
         if isinstance(prop.get("x-flowdash"), dict):
             p.metadata = {**(p.metadata or {}), "flowdash": dict(prop["x-flowdash"])}
         params[name] = p
@@ -426,7 +499,7 @@ def _config_from_mapping(
                 name=name,
                 type=kind,
                 label=prop.get("title", name),
-                default=default,
+                default=None if p.secret else default,
                 choices=_declared_choices({"flowdash": prop.get("x-flowdash")}),
             )
         )
@@ -710,6 +783,7 @@ def _ports_from_viewer_class(
         if (
             pname in _BASE_PARAMS
             or pname.startswith("_")
+            or not p.serializable
             or pname in exclude
             or pname in output_names
             or (own_only and _from_panel(p.owner, own_root))
@@ -754,7 +828,7 @@ def _mark_failure_handlers(
         if port.name in names:
             if port.parameter is not None:
                 try:
-                    port.parameter._validate(ReactiveError(Exception()))
+                    validate_native(port.parameter, ReactiveError(Exception()))
                 except Exception as exc:
                     raise ValueError(
                         f"Input '{port.name}' of '{component_id}' declares handles_failures, "

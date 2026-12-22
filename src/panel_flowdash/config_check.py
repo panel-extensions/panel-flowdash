@@ -52,7 +52,7 @@ def default_config(spec: ComponentSpec) -> dict[str, t.Any]:
         return {
             name: copy.deepcopy(p.default)
             for name, p in cls.param.objects("existing").items()
-            if name != "name"
+            if name != "name" and p.serializable
         }
     return {f.name: copy.deepcopy(f.default) for f in spec.config}
 
@@ -76,7 +76,7 @@ def node_config(editor: FlowDash, instance_id: str, spec: ComponentSpec) -> dict
     if state is None:
         item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), {})
         return effective_config(spec, item.get("config"))
-    return {name: getattr(state, name) for name in state.param if name != "name"}
+    return {field.name: getattr(state, field.name) for field in spec.config}
 
 
 def node_inputs(editor: FlowDash, instance_id: str, spec: ComponentSpec) -> dict[str, t.Any]:

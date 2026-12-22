@@ -356,11 +356,22 @@ def test_a_toast_never_shows_a_password(monkeypatch, caplog):
 
 
 def test_a_rejected_value_names_no_credential():
-    from panel_flowdash.agent.validation import _check_value
+    from panel_flowdash.agent.validation import _check_values
 
-    message = _check_value(param.Selector(objects=["a"]), "password=hunter2")
-    assert "password=***" in message
-    assert "hunter2" not in message
+    class Echo(param.String):
+        def _validate_value(self, value, allow_None):
+            super()._validate_value(value, allow_None)
+            if value:
+                raise ValueError(f"Refused {value}")
+
+    class Owner(param.Parameterized):
+        choice = param.Selector(objects=["a"])
+        text = Echo(default="")
+
+    values = {"choice": "password=hunter2", "text": "password=hunter2"}
+    messages = {i.path: i.message for i in _check_values(Owner, values)}
+    assert "password=***" in messages["text"]
+    assert "hunter2" not in messages["text"] + messages["choice"]
 
 
 def test_the_csv_download_quotes_text_a_spreadsheet_would_run():
