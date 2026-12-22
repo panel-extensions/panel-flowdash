@@ -36,10 +36,16 @@ invite link only explains and pre-fills, the sign-in is the credential.
 Everything the decision reads is read again for every request, and anything
 that can't be read refuses everyone but the admins the project file and
 ``FLOWDASH_ADMINS`` name.
+
+Several apps can share a process, each on its own mount (``/a``, ``/b``):
+`install_gate` registers each app's gate and page rules under its mount in
+one `GateDispatcher`, which sends a request to the app whose mount its path
+is under.
 """
 
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 import datetime as dt
 import inspect
@@ -51,6 +57,7 @@ import secrets
 import threading
 import typing as t
 import uuid
+import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1535,9 +1542,16 @@ class AccessGate:
         self.url_prefix = url_prefix.rstrip("/")
         self.provider = provider
         self.key = key
-        #: Set when another app's gate was installed in the same process: then
+        #: Set when another app's gate was installed on the same mount: then
         #: no one can be told which directory applies, and everyone is refused.
         self.conflict = False
+        #: The path the app is served on below the server's prefix, set by `install_gate`.
+        self.mount = ""
+
+    @property
+    def server_prefix(self) -> str:
+        """The server's prefix: ``url_prefix`` without the mount."""
+        return self.url_prefix[: len(self.url_prefix) - len(self.mount)]
 
     def directory(self, create: bool = False) -> UserDirectory | None:
         """Return the user directory; raises `DirectoryUnavailable` when it can't be opened."""
@@ -1822,51 +1836,195 @@ _REFUSALS = {
 }
 
 
-_GATE_ATTR = "_flowdash_access_gate"
-
-
 def _call_host(inner: Callable, user_info: t.Any, path: str) -> t.Any:
     arity = len(inspect.signature(inner).parameters)
     return inner(user_info) if arity == 1 else inner(user_info, path)
 
 
-def install_gate(gate: AccessGate) -> None:
-    """Make *gate* Panel's ``authorize_callback``, checked before any callback the host set.
+# A mount's segments: letters, digits and ``_ . ~ -``, never ``.`` or ``..`` alone.
+_MOUNT = re.compile(r"(?:/(?!\.\.?(?:/|$))[\w.~-]+)*")
 
-    Installing the gate of the same app again (the same *key*) replaces it
-    and keeps the host's callback. The gate of another app, which may read
-    another directory, can't decide for the first one's requests or the
-    other way around, so then both refuse everyone until the process is
-    restarted with one app; it is logged as an error.
+
+def check_mount(mount: str) -> str:
+    """Return *mount*, the path an app is served on below the server's prefix; raises ValueError.
+
+    It is ``""`` for an app on the server's root, else ``/segment[/segment…]``
+    without a trailing slash, e.g. ``/a`` or ``/w/energy``.
     """
+    if not isinstance(mount, str) or not _MOUNT.fullmatch(mount):
+        raise ValueError(
+            f"A mount is '' or a path such as '/a' or '/w/a' without a trailing slash, not {mount!r}"
+        )
+    return mount
+
+
+def _under(path: str, prefix: str) -> bool:
+    return not prefix or path == prefix or path.startswith(f"{prefix}/")
+
+
+@dataclass(frozen=True)
+class _Mounted:
+    gate: AccessGate
+    pages: Callable[..., t.Any] | None = None
+
+
+#: The mount whose gate and page rules decide the request being authorized.
+_DECIDING: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "flowdash_deciding_mount", default=None
+)
+#: The mount each session's app is served on.
+_SESSION_MOUNTS: weakref.WeakKeyDictionary[t.Any, str] = weakref.WeakKeyDictionary()
+_INSTALL_LOCK = threading.Lock()
+
+
+class GateDispatcher:
+    """Panel's ``authorize_callback`` for every FlowDash app of the process.
+
+    Each app registers its gate and page rules under its mount with
+    `install_gate`. A request goes to the gate of the longest mount its path
+    is under (``""`` is under every path); the gate decides, then the app's
+    page rules and the host's own callback, then an invite is used up. A path
+    under no mount goes to the host's callback alone.
+    """
+
+    def __init__(self, inner: Callable[..., t.Any] | None):
+        #: The callback the host set before, run after an app's gate and page rules.
+        self._flowdash_inner = inner
+        self._mounts: dict[str, _Mounted] = {}
+
+    @property
+    def mounts(self) -> dict[str, _Mounted]:
+        return dict(self._mounts)
+
+    def entry_for(self, path: str) -> tuple[str, _Mounted] | None:
+        """Return the mount *path* is under and what it registered, or None."""
+        found = None
+        for mount, entry in self._mounts.items():
+            if (not mount or _under(path, entry.gate.url_prefix)) and (
+                found is None or len(mount) > len(found[0])
+            ):
+                found = (mount, entry)
+        return found
+
+    def __call__(self, user_info: t.Any, path: str = "") -> bool | str:
+        inner = self._flowdash_inner
+        found = self.entry_for(path or "/")
+        if found is None:
+            return True if inner is None else _call_host(inner, user_info, path)
+        mount, entry = found
+
+        def host() -> t.Any:
+            if entry.pages is not None:
+                result = _call_host(entry.pages, user_info, path)
+                if result is not True:
+                    return result
+            return True if inner is None else _call_host(inner, user_info, path)
+
+        token = _DECIDING.set(mount)
+        try:
+            return entry.gate.authorize(user_info, path, host)
+        finally:
+            _DECIDING.reset(token)
+
+
+def _dispatcher() -> GateDispatcher | None:
     import panel as pn
 
     current = pn.config.authorize_callback
-    installed: AccessGate | None = getattr(current, _GATE_ATTR, None)
-    inner = getattr(current, "_flowdash_inner", current)
-    if installed is not None and (
-        installed.conflict or installed.key is None or installed.key != gate.key
-    ):
-        logger.error(
-            "Two FlowDash apps with different projects or databases are served in one process "
-            "and sign-in limits who gets in: everyone is refused. Serve each app in its own process."
-        )
-        installed.conflict = gate.conflict = True
+    return current if isinstance(current, GateDispatcher) else None
 
-    def authorize(user_info, path=""):
-        host = None if inner is None else (lambda: _call_host(inner, user_info, path))
-        return gate.authorize(user_info, path, host)
 
-    setattr(authorize, _GATE_ATTR, gate)
-    authorize._flowdash_inner = inner  # type: ignore[attr-defined]
-    pn.config.authorize_callback = authorize
+def install_gate(
+    gate: AccessGate, mount: str = "", *, pages: Callable[..., t.Any] | None = None
+) -> None:
+    """Register *gate*, and the app's *pages* rules, for the requests under *mount*.
+
+    The first call makes a `GateDispatcher` Panel's ``authorize_callback``,
+    keeping the callback the host set to run after the gate. *gate*'s
+    ``url_prefix`` is the server's prefix followed by *mount*. Apps on
+    different mounts each decide for their own requests. Installing the gate
+    of the same app on its mount again (the same *key*) replaces it; the gate
+    of another app on the same mount, which may read another directory, can't
+    decide for the first one's requests or the other way around, so then both
+    refuse everyone until the process is restarted; it is logged as an error.
+    """
+    import panel as pn
+
+    check_mount(mount)
+    if mount and not gate.url_prefix.endswith(mount):
+        raise ValueError(f"The gate's URL prefix {gate.url_prefix!r} does not end with {mount!r}")
+    gate.mount = mount
+    with _INSTALL_LOCK:
+        dispatcher = _dispatcher()
+        if dispatcher is None:
+            dispatcher = GateDispatcher(pn.config.authorize_callback)
+        installed = dispatcher._mounts.get(mount)
+        if installed is not None and (
+            installed.gate.conflict or installed.gate.key is None or installed.gate.key != gate.key
+        ):
+            logger.error(
+                "Two FlowDash apps with different projects or databases are served on %r "
+                "in one process and sign-in limits who gets in: everyone is refused there. "
+                "Serve each app on its own path.",
+                mount or "/",
+            )
+            installed.gate.conflict = gate.conflict = True
+        dispatcher._mounts = {**dispatcher._mounts, mount: _Mounted(gate, pages)}
+        pn.config.authorize_callback = dispatcher
+
+
+def set_session_mount(doc: t.Any, mount: str) -> None:
+    """Record that the app of the session *doc* is served on *mount*."""
+    _SESSION_MOUNTS[doc] = check_mount(mount)
+
+
+def session_mount(doc: t.Any = None) -> str | None:
+    """Return the mount of the session *doc* (the current one by default), if recorded."""
+    if doc is None:
+        import panel as pn
+
+        doc = pn.state.curdoc
+    return None if doc is None else _SESSION_MOUNTS.get(doc)
+
+
+def mount_gate(mount: str | None) -> AccessGate | None:
+    """Return the gate installed on *mount*; with None, the only one installed, if any."""
+    dispatcher = _dispatcher()
+    if dispatcher is None:
+        return None
+    mounts = dispatcher.mounts
+    if mount is None and len(mounts) == 1:
+        mount = next(iter(mounts))
+    entry = mounts.get(mount) if mount is not None else None
+    return None if entry is None else entry.gate
+
+
+def gate_for(doc: t.Any = None) -> AccessGate | None:
+    """Return the gate of the session *doc*'s app.
+
+    Without *doc*: the gate deciding the request being authorized, else the
+    gate of the current session's app, else the only gate installed.
+    """
+    mount = None if doc is not None else _DECIDING.get()
+    if mount is None:
+        mount = session_mount(doc)
+    return mount_gate(mount)
+
+
+def request_gate(path: str) -> tuple[AccessGate | None, Callable[..., t.Any] | None]:
+    """Return the gate deciding requests to *path* and the host's own ``authorize_callback``."""
+    import panel as pn
+
+    dispatcher = _dispatcher()
+    if dispatcher is None:
+        return None, pn.config.authorize_callback
+    found = dispatcher.entry_for(path or "/")
+    return (None if found is None else found[1].gate), dispatcher._flowdash_inner
 
 
 def installed_gate() -> AccessGate | None:
-    """Return the gate `install_gate` installed, if any."""
-    import panel as pn
-
-    return getattr(pn.config.authorize_callback, _GATE_ATTR, None)
+    """Return the gate of the current session or request, or the only one installed (`gate_for`)."""
+    return gate_for()
 
 
 __all__ = [
@@ -1886,15 +2044,18 @@ __all__ = [
     "AccessSettings",
     "Decision",
     "DirectoryUnavailable",
+    "GateDispatcher",
     "Invite",
     "Person",
     "UserDirectory",
     "access_settings",
+    "check_mount",
     "decide",
     "directory_admins",
     "directory_url",
     "email_unverified",
     "env_admins",
+    "gate_for",
     "install_gate",
     "installed_gate",
     "is_email",

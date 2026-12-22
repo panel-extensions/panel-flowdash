@@ -1321,7 +1321,7 @@ def test_a_directory_admin_gets_in_as_admin(oauth, tmp_path, monkeypatch):
     assert gate.check(_info("ann@example.com"), "ann@example.com").role == ADMIN
 
 
-def test_another_apps_gate_in_the_same_process_refuses_everyone(oauth, tmp_path, monkeypatch):
+def test_another_apps_gate_on_the_same_mount_refuses_everyone(oauth, tmp_path, monkeypatch):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.project import Project
 

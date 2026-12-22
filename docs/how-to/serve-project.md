@@ -453,6 +453,41 @@ create any Panel objects they would hold in an `editor_class` subclass or in
 `configure_layout` instead. `sidebar` and `contextbar` are not read for the same
 reason; set them from `configure_layout`.
 
+## Serving several apps in one process
+
+One `pn.serve` can serve several projects, each as its own FlowDash app on its
+own path. Pass each app's path as `mount` (`/a`, or `/w/sales`, with no trailing
+slash) and the server's prefix, if any, as `url_prefix`:
+
+```python
+import panel as pn
+
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.routing import trailing_slash_redirect
+
+pn.serve(
+    {
+        **FlowDashApp.build_routes("sales", mount="/a"),
+        **FlowDashApp.build_routes("ops", mount="/b"),
+    },
+    subpaths=True,
+    extra_patterns=[
+        trailing_slash_redirect(),
+        *FlowDashApp.oauth_patterns("sales", mount="/a"),
+        *FlowDashApp.oauth_patterns("ops", mount="/b"),
+    ],
+)
+```
+
+Every page, link and Back or Forward step of a session stays under its app's
+path, so `/b/dashboards` opens the dashboards of `ops`. Sign-in is shared, but
+each app decides who gets in on its own path: someone invited only to `sales`
+opens `/a` and sees `ops`'s "not invited" page on `/b`. Page permissions apply
+per app too. `oauth_patterns` serves the MCP OAuth routes of each app under its
+path (`/a/oauth/start`), keeping each app's tokens in its own project. Two
+apps with different projects on the same path refuse everyone there, as no one
+can tell which project's invitations apply.
+
 ---
 
 ## The admin view
