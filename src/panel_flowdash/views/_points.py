@@ -493,7 +493,8 @@ class PointData:
 
     def __setattr__(self, name, value):
         # Setting one here would hide the shared value from this map only.
-        if name in vars(self.__dict__.get("points", object)):
+        points = self.__dict__.get("points")
+        if points is not None and name in vars(points):
             raise AttributeError(f"{name!r} belongs to the shared point columns.")
         super().__setattr__(name, value)
 
@@ -570,7 +571,9 @@ class _PointStore:
     """
 
     def __init__(self):
-        self._lock = threading.Lock()
+        # Reentrant: a closed map's columns can be collected, and their finalizer call
+        # `_release`, during any allocation made while this thread holds the lock.
+        self._lock = threading.RLock()
         self._live = weakref.WeakValueDictionary()
         self._building = {}
         self.reserved = 0
@@ -597,6 +600,8 @@ class _PointStore:
         """Return the live columns for *key*, or those `build(reserve)` makes, once per key.
 
         *build* calls `reserve(nbytes)` with the bytes it will hold before building them.
+        Maps waiting on another session's build get its exception too, even one specific
+        to that session; the next map to open builds again.
         """
         with self._lock:
             points = self._live.get(key)

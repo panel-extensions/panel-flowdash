@@ -1,5 +1,6 @@
 """The committed AIS sample, the derived tables and the dashboards served from them."""
 
+import gc
 import io
 import runpy
 import sys
@@ -269,6 +270,18 @@ def test_sessions_share_the_map_columns(load):
     first.selection = Selection((Predicate("vessel", "in", ("Cargo",)),), first.node_id())
     assert first._points.data.mask is not None
     assert second._points.data.mask is None
+
+
+def test_closing_a_session_frees_its_shared_columns(load, monkeypatch):
+    from panel_flowdash.views import _points
+
+    store = _points._PointStore()
+    monkeypatch.setattr(_points, "_store", store)
+    editor = load("us-waters")
+    assert store._live and store.reserved > 0
+    editor.dispose()
+    gc.collect()
+    assert not store._live and store.reserved == 0
 
 
 def test_baltimore_report(load):

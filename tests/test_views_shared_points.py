@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import gc
+import runpy
 import threading
 import weakref
+from concurrent.futures import Future
 
 import duckdb
 import numpy as np
@@ -242,12 +244,12 @@ def test_shared_columns_are_read_only(spec):
 
 def test_share_data_declarations():
     relation = _relation(("ais", 1))
-    assert shared_key(relation) == ("ais", 1)
-    assert shared_key(NarwhalsQueryable(relation)) == ("ais", 1)
+    assert shared_key(relation) == (__file__, ("ais", 1))
+    assert shared_key(NarwhalsQueryable(relation)) == (__file__, ("ais", 1))
     assert shared_key(relation.filter("lon < 0")) is None
     assert shared_key(_frame()) is None
     frame = share_data(_frame(), "frame")
-    assert shared_key(frame) == "frame"
+    assert shared_key(frame) == (__file__, "frame")
     with pytest.raises(TypeError):
         share_data(_frame(), ["unhashable"])
     with pytest.raises(TypeError, match="cannot be declared shared"):
@@ -258,3 +260,76 @@ def test_share_data_declarations():
     del frame, relation
     gc.collect()
     assert not idents & declared.keys()
+
+
+def test_equal_keys_declared_by_different_projects_are_not_shared(spec, tmp_path):
+    declare = {}
+    for project in ("harbour", "fleet", "harbour"):
+        source = tmp_path / project / "Sources" / "ais.py"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(
+            "from panel_flowdash import share_data\n\n"
+            "def positions(data):\n"
+            "    return share_data(data, ('positions', 1))\n"
+        )
+        declare.setdefault(project, []).append(runpy.run_path(str(source))["positions"])
+    harbour, again = (_map(f(_relation()), spec) for f in declare["harbour"])
+    fleet = _map(declare["fleet"][0](_relation()), spec)
+    assert harbour._points.data.points is again._points.data.points
+    assert harbour._points.data.points is not fleet._points.data.points
+
+
+class _Cyclic:
+    def __init__(self):
+        self.cycle = self
+
+
+def _returns(target, timeout=5):
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return not thread.is_alive()
+
+
+@pytest.fixture
+def no_gc():
+    gc.collect()
+    gc.disable()
+    yield
+    gc.enable()
+
+
+def test_columns_collected_while_the_store_is_locked_are_released(monkeypatch, store, no_gc):
+    def build(nbytes):
+        def build(reserve):
+            reserve(nbytes)
+            return _Cyclic()
+
+        return build
+
+    # A closed map's columns, left for the cycle collector.
+    store.get("closed", build(10), 100)
+    assert store.reserved == 10 and store._live
+    # The collector runs in an allocation the store makes while it holds its lock.
+    monkeypatch.setattr(_points, "Future", lambda: (gc.collect(), Future())[1])
+    opened = []
+    assert _returns(lambda: opened.append(store.get("open", build(20), 100)))
+    assert list(store._live) == ["open"] and store.reserved == 20
+
+
+def test_data_collected_while_declaring_is_forgotten(monkeypatch, no_gc):
+    from panel_flowdash import queryable
+
+    class Collecting(dict):
+        def __setitem__(self, key, value):
+            gc.collect()
+            super().__setitem__(key, value)
+
+    declared = Collecting(queryable._shared_keys)
+    monkeypatch.setattr(queryable, "_shared_keys", declared)
+    stale = share_data(_Cyclic(), "stale")
+    del stale
+    fresh = []
+    assert _returns(lambda: fresh.append(share_data(_Cyclic(), "fresh")))
+    assert shared_key(fresh[0]) == (__file__, "fresh")
+    assert all(ref() is not None for ref, _ in declared.values())

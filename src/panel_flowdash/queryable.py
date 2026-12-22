@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import sys
 import threading
 import typing as t
 import weakref
@@ -1765,7 +1766,9 @@ def deliver_inputs(
 # id(data) -> (weak reference to data, key). The reference guards against a new object
 # reusing the id of a collected one, which would otherwise inherit its key.
 _shared_keys: dict[int, tuple[weakref.ref, t.Hashable]] = {}
-_shared_lock = threading.Lock()
+# Reentrant: `_forget_shared` runs when the collector frees declared data, which can
+# happen during any allocation made while this thread holds the lock.
+_shared_lock = threading.RLock()
 
 
 def _forget_shared(ident: int, ref: weakref.ref) -> None:
@@ -1782,12 +1785,16 @@ def share_data(data: t.Any, key: t.Hashable) -> t.Any:
     instead of loading one per session. The key must change whenever the rows may:
     include the data's version (e.g. file modification times), and for data scoped to a
     user or group, that user or group, or don't declare it at all. FlowDash adds what it
-    applies itself, such as global filters and the columns a view reads.
+    applies itself, such as global filters and the columns a view reads, and the file
+    that calls `share_data`, so equal keys declared by different components or projects
+    served from one process stay apart. Keys must still be unique among the declarations
+    a file makes.
 
     *data* is the frame, relation or Queryable a component outputs, e.g. a DuckDB
     relation; the declaration lasts as long as that object.
     """
     hash(key)
+    key = (sys._getframe(1).f_code.co_filename, key)
     ident = id(data)
     try:
         ref = weakref.ref(data, lambda r, ident=ident: _forget_shared(ident, r))
@@ -1799,7 +1806,10 @@ def share_data(data: t.Any, key: t.Hashable) -> t.Any:
 
 
 def shared_key(data: t.Any) -> t.Hashable | None:
-    """Return the key *data* was declared with by :func:`share_data`, or None."""
+    """Return the key *data* was declared with by :func:`share_data`, or None.
+
+    The key is qualified by the file that declared it, as ``(filename, key)``.
+    """
     candidates = [data]
     if isinstance(data, NarwhalsQueryable):
         candidates.append(data.to_native())

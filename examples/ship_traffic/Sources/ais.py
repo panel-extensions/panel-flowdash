@@ -60,7 +60,8 @@ def relations(connection):
         )
         files.append(str(DATA / "baltimore.parquet"))
     # Every visitor sees the same rows, so their maps share one copy, rebuilt when a file changes.
-    version = tuple((f, Path(f).stat().st_mtime_ns, Path(f).stat().st_size) for f in files)
+    stats = {f: Path(f).stat() for f in files}
+    version = tuple((f, s.st_mtime_ns, s.st_size) for f, s in stats.items())
     share_data(positions, ("ship_traffic.positions", version))
     share_data(harbour, ("ship_traffic.harbour", version))
     return positions, harbour, full
