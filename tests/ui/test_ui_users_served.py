@@ -50,7 +50,7 @@ def _sign_in(context, port, email):
 
 
 @pytest.fixture
-def served(page, tmp_path, monkeypatch, request):
+def served(page, tmp_path, monkeypatch, request, new_cached_context):
     """Serve the app's routes behind a provider that trusts the signed ``user`` cookie."""
     from bokeh.server.auth_provider import AuthProvider
     from tornado.web import decode_signed_value
@@ -85,24 +85,20 @@ def served(page, tmp_path, monkeypatch, request):
         include_builtin_components=False,
     )
     port = serve_and_wait(routes, page, auth_provider=CookieAuth(), prefix=prefix, subpaths=True)
-    contexts = []
 
     def open_as(email, path="/"):
-        context = page.context.browser.new_context()
-        contexts.append(context)
+        context = new_cached_context()
         _sign_in(context, port, email)
         opened = context.new_page()
         opened.goto(f"http://127.0.0.1:{port}{prefix}{path}", wait_until="domcontentloaded")
         return opened
 
-    yield SimpleNamespace(
+    return SimpleNamespace(
         open_as=open_as,
         directory=users.directory_for(project, create=True),
         host_calls=host_calls,
         rail_choice=lambda email: ledger_for(tmp_path).preference(email, "rail"),
     )
-    for context in contexts:
-        context.close()
 
 
 def _in_the_app(page):

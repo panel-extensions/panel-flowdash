@@ -1,7 +1,6 @@
 """Tests for the command palette's items and the actions it and the shortcuts run."""
 
 import dataclasses
-import sys
 from types import SimpleNamespace
 
 import panel as pn
@@ -19,42 +18,11 @@ from panel_flowdash.ui.command_palette import (
 )
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.command_palette import _open
+from tests._helpers.projects import project_package
 
 SELECTOR = "Analytics/selector"
 CHART = "Analytics/chart"
-
-
-@pytest.fixture
-async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    # Toggling a page's theme sets the global one, which the next page starts from.
-    theme = pn.config.theme
-    try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
-        await instance._ensure_components_loaded()
-        yield instance
-    finally:
-        pn.config.theme = theme
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
-
-
-def _open(app, title="Plant", edit=False, components=()):
-    model = app.store.create_asset(app._user_id, title)
-    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
-    app._load_dashboard_sync(model.asset_id, edit=True)
-    for component_id in components:
-        app._editor.add_component(component_id)
-    if components:
-        app._editor.save()
-    if not edit:
-        app._show_view_mode()
-    return model
 
 
 def _ids(controller, group=None):
@@ -70,6 +38,14 @@ def _item(controller, item_id):
     return next(i for i in controller.items() if i["id"] == item_id)
 
 
+def _shortcut_labels(controller):
+    return [s["label"] for s in controller.palette.shortcuts]
+
+
+# Refresh is only listed on a dashboard that offers it.
+NO_REFRESH = [s for s in SHORTCUTS if s["label"] != "Refresh"]
+
+
 class TestPlacement:
     async def test_fills_the_shell_search_slot(self, app):
         palette = app._command_palette.palette
@@ -80,17 +56,15 @@ class TestPlacement:
             {k: v for k, v in s.items() if k != "id"}
             for s in palette.shortcuts
             if s is not RAIL_SHORTCUT
-        ] == SHORTCUTS
+        ] == NO_REFRESH
 
     async def test_needs_the_shell(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
-            app = FlowDashApp(project_dir=tmp_path, store=store, nav_variant="left")
+            app = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant="left"
+            )
             assert app._command_palette is None
-        finally:
-            sys.path.remove(str(tmp_path))
 
 
 class TestItems:
@@ -123,7 +97,6 @@ class TestItems:
         current = _item(controller, f"dashboard:{model.asset_id}")
         assert current["description"] == "Current dashboard"
         assert _ids(controller, "Actions") == [
-            "action:refresh",
             "action:edit",
             "action:fullscreen",
             "action:settings",
@@ -190,7 +163,6 @@ class TestItems:
         app._dashboard_rights = lambda _dashboard: (False, False)
         app._editor.read_only = True
         assert _ids(app._command_palette, "Actions") == [
-            "action:refresh",
             "action:fullscreen",
             "action:create_report",
             "action:theme",
@@ -421,9 +393,61 @@ class TestRun:
 
     async def test_refresh(self, app):
         _open(app)
+        app._editor.settings.refresh_enabled = True
         refreshed = []
         app._editor.param.watch(lambda _event: refreshed.append(1), "refresh")
         app._command_palette.run("action:refresh")
+        assert refreshed == [1]
+
+    async def test_refresh_follows_the_dashboard_setting_in_view_mode(self, app):
+        _open(app)
+        controller, editor = app._command_palette, app._editor
+        refreshed = []
+        editor.param.watch(lambda _event: refreshed.append(1), "refresh")
+        assert "action:refresh" not in _ids(controller)
+        assert "Refresh" not in _shortcut_labels(controller)
+        controller.run("action:refresh")
+        controller.run("shortcut:refresh")
+        assert refreshed == []
+        editor.settings.refresh_enabled = True
+        assert _ids(controller, "Actions")[0] == "action:refresh"
+        refresh = next(s for s in controller.palette.shortcuts if s["label"] == "Refresh")
+        assert (refresh["id"], refresh["keys"]) == ("refresh", ["R"])
+        controller.run("shortcut:refresh")
+        assert refreshed == [1]
+
+    async def test_refresh_is_always_offered_while_editing(self, app):
+        _open(app, edit=True)
+        controller = app._command_palette
+        assert not app._editor.settings.refresh_enabled
+        assert _ids(controller, "Actions")[0] == "action:refresh"
+        assert "Refresh" in _shortcut_labels(controller)
+
+    async def test_refresh_description_follows_settings_with_a_dirty_canvas(self, app):
+        _open(app, edit=True, components=[SELECTOR])
+        controller, editor = app._command_palette, app._editor
+        editor.settings.param.update(refresh_enabled=True, refresh_period=300)
+        editor.add_component(SELECTOR)
+        assert editor.dirty
+        assert "auto-refresh every 5 min" in _item(controller, "action:refresh")["description"]
+        editor.settings.refresh_enabled = False
+        assert "auto-refresh" not in _item(controller, "action:refresh")["description"]
+        editor.settings.refresh_enabled = True
+        assert "auto-refresh every 5 min" in _item(controller, "action:refresh")["description"]
+
+    async def test_refresh_needs_edit_access_while_editing(self, app):
+        """A refused save leaves `editable` on but sets `read_only`."""
+        _open(app, edit=True)
+        controller, editor = app._command_palette, app._editor
+        refreshed = []
+        editor.param.watch(lambda _event: refreshed.append(1), "refresh")
+        editor.read_only = True
+        assert "action:refresh" not in _ids(controller)
+        assert "Refresh" not in _shortcut_labels(controller)
+        controller.run("shortcut:refresh")
+        assert refreshed == []
+        editor.settings.refresh_enabled = True
+        controller.run("shortcut:refresh")
         assert refreshed == [1]
 
     async def test_theme(self, app):
@@ -634,7 +658,6 @@ class TestRailCommand:
         controller = app._command_palette
         actions = [i["id"] for i in controller.items() if i["group"] == "Actions"]
         assert actions == [
-            "action:refresh",
             "action:edit",
             "action:fullscreen",
             "action:settings",
@@ -662,7 +685,7 @@ class TestRailCommand:
         assert "action:rail" not in [i["id"] for i in controller.items()]
         assert [
             {k: v for k, v in s.items() if k != "id"} for s in controller.palette.shortcuts
-        ] == (SHORTCUTS)
+        ] == NO_REFRESH
         controller.run("action:rail")
         assert app._page.rail_open is True
 

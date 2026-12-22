@@ -3,7 +3,6 @@
 import datetime as dt
 import json
 import sqlite3
-import sys
 from contextlib import closing
 
 import panel as pn
@@ -44,48 +43,34 @@ from panel_flowdash.ui.create_copy_dialog import build_create_copy_dialog
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
 from panel_flowdash.ui.report_view import ReportView
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
-from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project, project_package
+from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
+from tests._helpers.stores import all_stores
 
 SELECTOR = "Analytics/selector"
 CHART = "Analytics/chart"
 AT = "2026-12-01T10:00:00Z"
 
 
-@pytest.fixture(params=["sqlite", "memory", "json"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "test.db")
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "assets")
-    return MemoryAssetStore()
-
-
-def _reopened(store, tmp_path):
-    if isinstance(store, AssetStore):
-        return AssetStore(tmp_path / "test.db")
-    if isinstance(store, JSONFolderAssetStore):
-        return JSONFolderAssetStore(tmp_path / "assets")
-    return store
-
-
 class TestStores:
-    def test_a_new_report_starts_with_an_empty_document(self, store, tmp_path):
+    def test_a_new_report_starts_with_an_empty_document(self, store):
         report = store.create_asset("ana", "Board deck", kind=REPORT_KIND)
         assert report.kind == REPORT_KIND
         assert report.report == {"blocks": []}
-        stored = _reopened(store, tmp_path)._load_any(report.asset_id)
+        stored = store._load_any(report.asset_id)
         assert stored.kind == REPORT_KIND
         assert stored.report == {"blocks": []}
         assert stored.tile_layout == []
 
-    def test_the_source_link_is_kept_by_every_store(self, store, tmp_path):
+    @all_stores
+    def test_the_source_link_is_kept_by_every_store(self, store, make_store):
         report = store.create_asset("ana", "Board deck", kind=REPORT_KIND)
         report.source = "fleet"
         store.save_asset(report)
-        assert _reopened(store, tmp_path)._load_any(report.asset_id).source == "fleet"
+        assert make_store()._load_any(report.asset_id).source == "fleet"
         dashboard = store.create_asset("ana", "Fleet")
-        assert _reopened(store, tmp_path)._load_any(dashboard.asset_id).source is None
+        assert make_store()._load_any(dashboard.asset_id).source is None
 
     def test_listings_keep_reports_apart(self, store):
         store.create_asset("ana", "Fleet")
@@ -347,7 +332,8 @@ class TestStandaloneClone:
             ("fleet", "Dashboard: Fleet", "source"),
         ]
 
-    def test_the_clone_saves_and_reloads_in_every_store(self, store, tmp_path):
+    @all_stores
+    def test_the_clone_saves_and_reloads_in_every_store(self, store, make_store):
         fleet = _fleet()
         created = store.create_asset("ana", "Fleet review", kind=REPORT_KIND)
         report = standalone_report(
@@ -359,7 +345,7 @@ class TestStandaloneClone:
         )
         report.revision = created.revision
         store.save_asset(report)
-        stored = _reopened(store, tmp_path)._load_any(created.asset_id)
+        stored = make_store()._load_any(created.asset_id)
         assert stored.kind == REPORT_KIND and stored.source == "fleet"
         assert {item.instance_id for item in stored.items} == {
             item.instance_id for item in fleet.items
@@ -369,20 +355,21 @@ class TestStandaloneClone:
 
 @pytest.fixture
 async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        instance = FlowDashApp(
-            project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"), notifications=False
-        )
-        await instance._ensure_components_loaded()
-        instance._load_page_layout = lambda: None
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            instance = FlowDashApp(
+                project_dir=project_dir,
+                package=package,
+                store=AssetStore(tmp_path / "test.db"),
+                notifications=False,
+            )
+            await instance._ensure_components_loaded()
+            instance._load_page_layout = lambda: None
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _undo_copy(app):

@@ -13,9 +13,9 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.auth import resolve_identity
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT
 
 pytest.importorskip("playwright")

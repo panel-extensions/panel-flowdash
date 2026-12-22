@@ -1,12 +1,8 @@
 """Tests for editing edge transforms in the inspector: steps, shapes, drafts and issues."""
 
-import pandas as pd
 import panel as pn
-import param
 import pytest
-from panel.viewable import Viewer
 
-from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.transform_editor import (
     TransformEditor,
@@ -18,51 +14,7 @@ from panel_flowdash.transform_editor import (
 from panel_flowdash.transforms import TRANSFORMS, parse_transform
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
-
-TURBINES = pd.DataFrame(
-    {
-        "state": ["TX", "TX", "CA", "IA"],
-        "p_year": [2001, 2008, 2012, 2019],
-        "t_cap": [1500, 2300, 3000, 2500],
-    }
-)
-
-
-@register(
-    page=False,
-    component=True,
-    title="Turbines",
-    provides=[{"key": "turbines", "type": "DataFrame"}],
-)
-class Turbines(Viewer):
-    frame = param.DataFrame(default=TURBINES)
-
-    @param.output(param.DataFrame)
-    @param.depends("frame")
-    def turbines(self):
-        return self.frame
-
-    def __panel__(self):
-        return "turbines"
-
-
-@register(page=False, component=True, title="Chart")
-class Chart(Viewer):
-    rows = param.DataFrame(default=None, allow_None=True)
-
-    def __panel__(self):
-        return "chart"
-
-
-@register(page=False, component=True, title="Total")
-class Total(Viewer):
-    total = param.Number(default=0)
-
-    def __panel__(self):
-        return "total"
-
-
-COMPONENTS = {"Test/turbines": Turbines, "Test/chart": Chart, "Test/total": Total}
+from tests._helpers.edge_inspector import COMPONENTS, TURBINES
 
 
 def _edge(transform=None, target=("Test/chart", "rows")):

@@ -5,7 +5,7 @@ from panel.tests.util import serve_component, wait_until
 
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import tile_entry
-from tests.test_ui_layout_tab import CHART, FILTER, MAP, ChartView, MapView, StateFilter
+from tests._helpers.layout import CHART, FILTER, MAP, ChartView, MapView, StateFilter
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect

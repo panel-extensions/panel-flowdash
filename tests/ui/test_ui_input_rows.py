@@ -3,8 +3,7 @@
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash.editor import FlowDash
-from tests.test_ui_inspector import ROWS, TABLE, TABLE_COMPONENTS
+from tests._helpers.tables import _editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
@@ -42,13 +41,6 @@ _ROWS_MODELS = """() => {
   const sheets = [...models].filter(m => typeof m.url === 'string' && m.url.includes('/panel-flowdash/css/'))
   return [models.size - sheets.length, sheets.map(m => m.url.split('?')[0].split('/').pop())]
 }"""
-
-
-def _editor():
-    editor = FlowDash(TABLE_COMPONENTS, notifications=False, include_builtin_components=False)
-    src = editor.add_component(ROWS, position=(0, 0))
-    table = editor.add_component(TABLE, position=(320, 0))
-    return editor, src, table
 
 
 def _node(page, instance_id):

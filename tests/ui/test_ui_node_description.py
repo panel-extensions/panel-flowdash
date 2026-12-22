@@ -8,8 +8,8 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.editor import FlowDash
+from tests._helpers.ui.view_header import COMPONENTS
 
-from .test_ui_view_header import COMPONENTS
 from .util import serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

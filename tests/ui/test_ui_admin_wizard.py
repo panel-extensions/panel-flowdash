@@ -22,13 +22,6 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 SECRET = "sk-wizard-ui-secret-0123456789abcdef"
 
 
-@pytest.fixture
-def sections(monkeypatch):
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
-
-
 def _serve(page, tmp_path, suffix="/admin/setup", admin=True):
     if admin:
         (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")

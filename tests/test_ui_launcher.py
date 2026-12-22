@@ -4,8 +4,6 @@ import json
 import sys
 from datetime import UTC, datetime, timedelta
 
-import panel as pn
-import param
 import pytest
 
 from panel_flowdash import register
@@ -44,12 +42,7 @@ from panel_flowdash.ui.launcher import (
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
 
-class FakeLocation(param.Parameterized):
-    pathname = param.String(default="/")
-    search = param.String(default="")
-
-
-def _create_project(tmp_path):
+def _create_launcher_project(tmp_path):
     section = tmp_path / "Analytics"
     section.mkdir()
     (section / "__init__.py").write_text("")
@@ -74,18 +67,8 @@ def _create_project(tmp_path):
 
 
 @pytest.fixture
-def location():
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        yield pn.state._location
-    finally:
-        pn.state._location = previous
-
-
-@pytest.fixture
 async def app(tmp_path, location):
-    _create_project(tmp_path)
+    _create_launcher_project(tmp_path)
     sys.path.insert(0, str(tmp_path))
     try:
         yield FlowDashApp(

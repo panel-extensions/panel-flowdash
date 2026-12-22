@@ -1,10 +1,10 @@
 """The asset store, usage ledger and audit log in a database, through SQLAlchemy.
 
-The asset store contract tests (test_asset_store, test_save_conflicts,
-test_chats and test_history) run on the SQLAlchemy store too, as their
-``sql`` backend. These tests hold its ledger and audit log to the files'
-semantics, check that several processes sharing the database lose nothing,
-and cover configuring the database and copying a project into it.
+The SQLAlchemy store runs the full asset store contract in test_asset_store
+and selected persistence and concurrency cases in test_save_conflicts,
+test_chats and test_history. These tests hold its ledger and audit log to the
+files' semantics, check that several processes sharing the database lose
+nothing, and cover configuring the database and copying a project into it.
 
 They run on a SQLite file unless ``FLOWDASH_TEST_DATABASE_URL`` names
 another database, e.g. a PostgreSQL server's; ``pixi run -e test-postgres
@@ -14,9 +14,8 @@ tables of its own (a random prefix) and drops them when it ends.
 
 import datetime as dt
 import json
-import multiprocessing
-import traceback
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -54,6 +53,7 @@ from panel_flowdash.sql_store import (
     SQLUsageLedger,
 )
 from panel_flowdash.turns import AssetTurn
+from tests._helpers.processes import run_workers
 
 from .conftest import sql_test_url
 
@@ -390,36 +390,7 @@ def test_a_save_based_on_an_old_revision_is_refused(sql_database):
 
 PROCESSES = 4
 SHARED_CHAT = "shared-chat"
-
-
-def _run(target, tmp_path: Path, *args) -> None:
-    """Run *target(tmp_path, index, *args)* in PROCESSES spawned processes, released together."""
-    context = multiprocessing.get_context("spawn")
-    start = context.Event()
-    workers = [
-        context.Process(target=_worker, args=(target, start, tmp_path, i, *args))
-        for i in range(PROCESSES)
-    ]
-    for worker in workers:
-        worker.start()
-    start.set()
-    for worker in workers:
-        worker.join(180)
-    for worker in workers:
-        if worker.is_alive():
-            worker.terminate()
-    errors = sorted(tmp_path.glob("error-*.txt"))
-    assert not errors, errors[0].read_text()
-    assert [w.exitcode for w in workers] == [0] * PROCESSES
-
-
-def _worker(target, start, tmp_path: Path, index: int, *args) -> None:
-    start.wait(60)
-    try:
-        target(tmp_path, index, *args)
-    except BaseException:
-        (tmp_path / f"error-{index}.txt").write_text(traceback.format_exc())
-        raise
+_run = partial(run_workers, count=PROCESSES, timeout=180)
 
 
 def _store_work(tmp_path: Path, index: int, url: str, prefix: str, rounds: int) -> None:
@@ -592,7 +563,9 @@ def test_the_project_files_url_reads_the_password_from_the_environment():
 
 
 def test_a_database_prefix_that_skipped_the_file_check_is_still_refused():
-    project = SimpleNamespace(get=lambda name: {"url": "sqlite:///x.db", "prefix": "fd; DROP"})
+    project = SimpleNamespace(
+        path=None, get=lambda name: {"url": "sqlite:///x.db", "prefix": "fd; DROP"}
+    )
     with pytest.raises(ValueError):
         database_config(None, project, {})
 

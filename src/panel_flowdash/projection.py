@@ -7,15 +7,16 @@ from functools import lru_cache
 
 import numpy as np
 import pandas as pd
-import panel as pn
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.queryable import NarwhalsQueryable, as_queryable, queryable_frame
 from panel_flowdash.registry import register
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
 
 _COLUMNS = {"flowdash": {"choices": "columns", "of": "data"}}
+_TUNING = {"flowdash": {"catalogue": False}}
 _SETTINGS = [
     "row_key",
     "columns",
@@ -173,9 +174,13 @@ class EmbedAndProject(Viewer):
         doc="Auto uses UMAP when installed, otherwise PCA. Fewer than four rows use PCA.",
     )
 
-    min_dist = param.Number(default=0.1, bounds=(0, 1), doc="UMAP minimum distance.")
+    min_dist = param.Number(
+        default=0.1, bounds=(0, 1), metadata=_TUNING, doc="UMAP minimum distance."
+    )
 
-    n_neighbors = param.Integer(default=15, bounds=(2, 200), doc="UMAP neighborhood size.")
+    n_neighbors = param.Integer(
+        default=15, bounds=(2, 200), metadata=_TUNING, doc="UMAP neighborhood size."
+    )
 
     row_key = param.String(
         metadata=_COLUMNS,
@@ -188,7 +193,9 @@ class EmbedAndProject(Viewer):
         doc="Maximum rows to project. Larger inputs are sampled.",
     )
 
-    seed = param.Integer(default=42, bounds=(0, 2**32 - 1), doc="Sampling and UMAP random seed.")
+    seed = param.Integer(
+        default=42, bounds=(0, 2**32 - 1), metadata=_TUNING, doc="Sampling and UMAP random seed."
+    )
 
     text_columns = param.List(
         item_type=str,
@@ -307,4 +314,4 @@ class EmbedAndProject(Viewer):
 
     def __panel__(self):
         """Show how the projection was computed and whether rows were sampled."""
-        return pn.ui.Typography(self._summary, variant="body2")
+        return text_typography(self._summary, variant="body2")

@@ -7,8 +7,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.auth import Permission, resolve_identity
-
-from .test_ui_shell import _overflow, _serve_app
+from tests._helpers.ui.shell import _overflow, _serve_app
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect

@@ -49,8 +49,11 @@ def _class_schema(cls: type[param.Parameterized], scope: str, names=None) -> dic
     for name, schema in properties.items():
         p = params[name]
         schema["x-flowdash-type"] = type(p).__name__
-        if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
+        flowdash = (p.metadata or {}).get("flowdash", {})
+        if flowdash.get("agent") is False:
             schema["x-flowdash-hidden"] = True
+        if flowdash.get("catalogue") is False:
+            schema["x-flowdash-catalogue"] = False
     result = {"type": "object", "properties": properties}
     if "$defs" in document:
         # A local schema resource keeps Param's recursive refs relative to

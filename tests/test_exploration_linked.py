@@ -4,35 +4,11 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from panel_flowdash import register
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.ui import tile_layout
-
-from .test_agent_ops import COMPONENTS
-from .test_agent_tools import _app
-from .test_exploration import _agent, _nodes, _open
-
-
-@register(
-    page=False,
-    component=True,
-    title="Picker",
-    tags=["view"],
-    requires=[{"key": "value", "type": "int", "required": True}],
-    provides=[{"key": "picked", "type": "int"}],
-)
-def picker(config):
-    """A view whose selection is an output, like a map's lasso."""
-
-    def update(*_):
-        config.picked = config.value
-
-    config.param.watch(update, "value")
-    update()
-    return "picker"
-
-
-LINKED = {**COMPONENTS, "T/picker": picker}
+from tests._helpers.agent import _app
+from tests._helpers.exploration import _agent, _nodes, _open
+from tests._helpers.exploration_linked import LINKED
 
 
 def _linked_run(*more):
@@ -52,13 +28,6 @@ async def _asked(store, monkeypatch, agent, question="Map it and summarize what 
     await session.explore_runner.run(question)
     run = session.explore_runner.run_id
     return app, session, run, session.explorations.exploration()
-
-
-@pytest.fixture
-def store():
-    from panel_flowdash import MemoryAssetStore
-
-    return MemoryAssetStore()
 
 
 async def test_a_view_feeding_the_answer_is_an_answer_too(store, monkeypatch):

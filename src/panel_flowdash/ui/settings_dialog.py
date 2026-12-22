@@ -28,7 +28,7 @@ SECTION_ICONS = {"general": "info", "refresh": "autorenew", "sharing": "group"}
 
 # Settings with a dedicated control; any other parameter of the settings class
 # is rendered generically in the General section.
-DEDICATED_SETTINGS = ("description", "refresh_period", "viewers_can_inspect")
+DEDICATED_SETTINGS = ("description", "refresh_enabled", "refresh_period", "viewers_can_inspect")
 
 # Shorter labels for the generic form, which shows them as switches.
 TILE_SETTINGS = {
@@ -304,7 +304,7 @@ class SettingsDialog(param.Parameterized):
     # ------------------------------------------------------------------
 
     def _heading(self, text: str):
-        return pn.ui.Typography(
+        return text_typography(
             text, variant="subtitle1", sx={"fontWeight": 500}, margin=(0, 0, 4, 0)
         )
 
@@ -319,14 +319,14 @@ class SettingsDialog(param.Parameterized):
             sizing_mode="stretch_width",
         )
         self._inspect_switch = pn.ui.Switch.from_param(
-            self._draft.param.viewers_can_inspect, margin=(10, 10, 0, 10)
+            self._draft.param.viewers_can_inspect, margin=m(3, 3, 0, 3)
         )
         self._inspect_help = pn.ui.Typography(
             "People who may only view the dashboard get the inspect button on its tiles. "
             "Editors always do.",
             variant="caption",
             sx={"color": "text.secondary"},
-            margin=(0, 10, 4, 10),
+            margin=m(0, 3, 2, 3),
         )
         extra = [name for name in self._draft.param if name not in ("name", *DEDICATED_SETTINGS)]
         widgets = {
@@ -395,15 +395,23 @@ class SettingsDialog(param.Parameterized):
             self._draft.param.refresh_period, visible=False, width=200
         )
         self._draft.param.watch(self._on_draft_period, "refresh_period")
+        self._draft.param.watch(lambda _event: self._update_refresh_info(), "refresh_enabled")
         if "tile_cards" in self._draft.param:
             self._draft.param.watch(self._sync_tile_titles, "tile_cards")
         self._refresh_info = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=(4, 10)
         )
-        return pn.Column(
-            self._heading("Refresh"),
+        self._refresh_switch = pn.ui.Switch.from_param(
+            self._draft.param.refresh_enabled,
+            label="Let viewers refresh this dashboard",
+            # The caption below explains it; the parameter's doc is written for developers.
+            description="",
+            margin=m(3, 3, 0, 3),
+        )
+        self._schedule = pn.ui.Column(
+            pn.ui.Typography("Update automatically", variant="subtitle2", margin=m(4, 3, 0, 3)),
             pn.ui.Typography(
-                "Reload every component's data on a schedule. Viewers can still refresh by hand.",
+                "Reload every component's data on a schedule, or Off to refresh only by hand.",
                 variant="body2",
                 sx={"color": "text.secondary"},
                 margin=(0, 10),
@@ -411,6 +419,21 @@ class SettingsDialog(param.Parameterized):
             self._refresh_choice,
             self._custom_period,
             self._refresh_info,
+            visible=self._draft.param.refresh_enabled,
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        return pn.ui.Column(
+            self._heading("Refresh"),
+            self._refresh_switch,
+            pn.ui.Typography(
+                "Viewers get a Refresh button and a menu to update the dashboard automatically. "
+                "While editing you can always refresh from the More actions menu.",
+                variant="caption",
+                sx={"color": "text.secondary"},
+                margin=m(0, 3, 2, 3),
+            ),
+            self._schedule,
             sizing_mode="stretch_width",
             margin=0,
         )
@@ -516,6 +539,7 @@ class SettingsDialog(param.Parameterized):
             self._description_input,
             self._extra_form,
             self._inspect_switch,
+            self._refresh_switch,
             self._refresh_choice,
             self._custom_period,
         ):
@@ -589,7 +613,7 @@ class SettingsDialog(param.Parameterized):
             note.append("Changes to sharing apply when you save.")
         if editable and self._editor.dirty:
             note.append("Settings are saved with your other unsaved changes.")
-        self._footer_note.param.update(object=" ".join(note), visible=bool(note))
+        self._footer_note.param.update(object=escape_markdown(" ".join(note)), visible=bool(note))
         self._save_button.disabled = not (editable or self._access is not None)
 
     # ------------------------------------------------------------------
@@ -642,8 +666,12 @@ class SettingsDialog(param.Parameterized):
 
     def _update_refresh_info(self):
         parts = []
-        if self._draft.refresh_period != self._editor.settings.refresh_period:
-            if self._draft.refresh_period:
+        draft, settings = self._draft, self._editor.settings
+        if (draft.refresh_period, draft.refresh_enabled) != (
+            settings.refresh_period,
+            settings.refresh_enabled,
+        ):
+            if draft.refresh_period:
                 parts.append("The new schedule starts when you save.")
         else:
             upcoming = self._next_refresh() if self._settings_editable() else None
@@ -653,7 +681,9 @@ class SettingsDialog(param.Parameterized):
                 )
         if self._refresh_duration is not None:
             parts.append(f"Last refresh took {_seconds(self._refresh_duration)}.")
-        self._refresh_info.param.update(object=" ".join(parts), visible=bool(parts))
+        self._refresh_info.param.update(
+            object=escape_markdown(" ".join(parts)), visible=bool(parts)
+        )
 
     # ------------------------------------------------------------------
     # Sharing

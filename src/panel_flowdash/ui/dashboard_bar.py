@@ -13,7 +13,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.asset_store import DASHBOARD_KIND, MAX_DASHBOARD_FILE_BYTES
 from panel_flowdash.ui.chips import chip, chip_sx
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
@@ -21,7 +21,7 @@ from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.menus import menu_stylesheets
-from panel_flowdash.ui.text import escape_markdown, markdown_pane
+from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_typography
 from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
@@ -265,13 +265,14 @@ class DashboardBar(Viewer):
     issues), a chip linking to the report or dashboard made from it (or that it
     was made from), and the view actions: Ask, Edit,
     Refresh (its tooltip says when the dashboard was last refreshed) with the
-    auto-refresh period, the editor's ``toolbar_extra`` items, Full screen and
+    auto-refresh period, both only when the dashboard's ``refresh_enabled``
+    setting is on, the editor's ``toolbar_extra`` items, Full screen and
     an overflow menu (Create report or dashboard from this one, Related,
     Download, Settings). In edit mode it shows the title with
     the save state, the Dataflow/Layout/Split
     tabs (Dataflow/Layout for the report), Ask when the host has an assistant,
-    and the edit actions: Settings, an overflow menu (Download, Import file,
-    Clear canvas), Discard, Save and Done.
+    and the edit actions: Settings, an overflow menu (Refresh now, Download,
+    Import file, Clear canvas), Discard, Save and Done.
 
     ``layout`` arranges these parts. With ``"compact"`` they form one line:
     the description sits behind an info button, and Refresh's tooltip says
@@ -753,6 +754,7 @@ class DashboardBar(Viewer):
         editor.param.watch(lambda _event: self._sync_overflow(), "asset_kinds")
         self.param.watch(lambda _event: self.refresh_related(), "related_assets")
         editor.settings.param.watch(self._sync_view_meta, ["description", "refresh_period"])
+        editor.settings.param.watch(self._on_refresh_enabled, "refresh_enabled")
         self.health.param.watch(self._sync_view_meta, ["tiles"])
 
     @property
@@ -855,9 +857,9 @@ class DashboardBar(Viewer):
         actions = [self.ask_button]
         if not editor.read_only:
             actions.append(self.edit_button)
+        if editor._offers_refresh():
+            actions += [self.refresh_button, self.refresh_period]
         actions += [
-            self.refresh_button,
-            self.refresh_period,
             *editor.toolbar_extra,
             self.fullscreen_button,
         ]
@@ -940,7 +942,8 @@ class DashboardBar(Viewer):
             and not (mode == "report" and not editor.shows_report)
         ]
         about = [_PHONE_ABOUT] if self._offers_info() else []
-        return [*items, _PHONE_REFRESH, *self._comments_items(), _PHONE_FULLSCREEN, *about]
+        refresh = [_REFRESH] if editor._offers_refresh() else []
+        return [*items, *refresh, *self._comments_items(), _PHONE_FULLSCREEN, *about]
 
     def _comments_items(self) -> list[dict]:
         """Return the Comments entry when the host offers comments on the open asset."""
@@ -995,7 +998,8 @@ class DashboardBar(Viewer):
             if not editor.read_only:
                 rest = [_DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
         elif not editor.read_only:
-            rest = [_DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
+            # Edit mode's only refresh, as viewers' Refresh button may be turned off.
+            rest = [_REFRESH, None, _DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
             if (
                 dashboard is not None
                 and editor._auto_edit_view
@@ -1126,7 +1130,7 @@ class DashboardBar(Viewer):
         )
         state, dirty = self._save_state_text()
         self.save_state.param.update(
-            object=state,
+            object=escape_markdown(state),
             sx={**_SAVE_STATE_SX, **(_DIRTY_DOT_SX if dirty else {})},
         )
         self._update_view_meta()
@@ -1289,10 +1293,10 @@ class DashboardBar(Viewer):
         settings = self.editor.shown_settings
         period = settings.refresh_period
         text = f"Refreshed {self._refreshed_at}" if self._refreshed_at else ""
-        if text and period:
+        if text and period and settings.refresh_enabled:
             text += f", auto-refresh every {format_period(period)}"
         self.refresh_text = text
-        self.refresh_label.object = text
+        self.refresh_label.object = escape_markdown(text)
         self.refresh_button.description = f"Refresh now. {text}." if text else "Refresh now"
         description = settings.description.strip()
         self.description.object = self._about.object = escape_markdown(description)
@@ -1317,11 +1321,19 @@ class DashboardBar(Viewer):
 
     def _sync_view_meta(self, *_events):
         if self.editor.editable:
+            if _events and _events[0].name == "refresh_period":
+                self._update_view_meta()
             return
         self._update_view_meta()
         self._sync_lead()
         # A phone's menu offers the info popup while there is a description.
         self._sync_overflow()
+
+    def _on_refresh_enabled(self, _event):
+        if self.editor.editable:
+            self._update_view_meta()
+        else:
+            self.sync()
 
     def stamp_refresh(self):
         """Record that the dashboard was refreshed now."""
@@ -1501,6 +1513,7 @@ class DashboardBar(Viewer):
         chooser = pn.ui.FileInput(
             label="Choose a file",
             accept=".json,.yaml,.yml",
+            max_file_size=MAX_DASHBOARD_FILE_BYTES,
             icon="upload_file",
             variant="outlined",
         )
@@ -1509,12 +1522,24 @@ class DashboardBar(Viewer):
             if not event.new:
                 return
             close_dialog()
+            name = chooser.filename or "dashboard.json"
             content = event.new
+            # The size limit is the browser's alone, so an oversize file is refused before
+            # it is decoded; base64 holds three bytes in four characters.
             if isinstance(content, str):
-                content = base64.b64decode(content.split(",", 1)[-1])
-            self.editor._on_files_dropped(
-                [{"name": chooser.filename or "dashboard.json", "content": content.decode()}]
-            )
+                content = content.split(",", 1)[-1]
+                if len(content) > (MAX_DASHBOARD_FILE_BYTES + 2) // 3 * 4:
+                    content = None
+                else:
+                    content = base64.b64decode(content)
+            if content is None or len(content) > MAX_DASHBOARD_FILE_BYTES:
+                self.editor._notify(
+                    "error",
+                    f"Could not load {name}: larger than {MAX_DASHBOARD_FILE_BYTES // 1_000_000} MB.",
+                    duration=5000,
+                )
+                return
+            self.editor._on_files_dropped([{"name": name, "content": content}])
 
         chooser.param.watch(_on_file, "value")
         open_dialog(
@@ -1581,7 +1606,7 @@ _PHONE_TABS = [
     ("wiring", "Dataflow", "account_tree"),
     ("dashboard", "Layout", "dashboard"),
 ]
-_PHONE_REFRESH = {"label": "Refresh now", "icon": "refresh", "action": "refresh"}
+_REFRESH = {"label": "Refresh now", "icon": "refresh", "action": "refresh"}
 _PHONE_FULLSCREEN = {"label": "Full screen", "icon": "fullscreen", "action": "fullscreen"}
 _PHONE_SHARE = {"label": "Share", "icon": "share", "action": "share"}
 _PHONE_ABOUT = {"label": "About this dashboard", "icon": "info_outline", "action": "about"}
@@ -1610,7 +1635,7 @@ def fullscreen_toolbar(health_chip: pn.ui.Button) -> list:
     The chip follows the text and style of the bar's *health_chip*. The
     dashboard's title is not shown; it names the toolbar for screen readers.
     """
-    chip = pn.ui.Typography(
+    chip = text_typography(
         health_chip.param.label,
         variant="caption",
         # As far from the edge as from the top and bottom, so the pills nest.

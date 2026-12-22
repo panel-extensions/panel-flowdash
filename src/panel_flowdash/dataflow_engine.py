@@ -648,7 +648,7 @@ class DataflowGraph:
             if len(pending) == 1:
                 ready = list(pending)
             else:
-                blocked = self._downstream_of(pending)
+                blocked = self.downstream_of(pending)
                 ready = [node for node in pending if node not in blocked] or list(pending)[:1]
             for node_id in ready:
                 values = pending.pop(node_id)
@@ -673,7 +673,7 @@ class DataflowGraph:
                 if values:
                     # Syncing keeps the inputs bound to their edges, as when
                     # param resolves the references itself.
-                    with param.parameterized._syncing(state, values):
+                    with param.parameterized._syncing(state, list(values)):
                         state.param.update(values)
 
     def _skip(self, node_id: str, port: str, skipped: Skipped):
@@ -695,7 +695,7 @@ class DataflowGraph:
             held = self._held.pop(node_id, {})
             state = self._nodes.get(node_id)
             if held and state is not None:
-                with param.parameterized._syncing(state, held):
+                with param.parameterized._syncing(state, list(held)):
                     state.param.update(held)
         holder.skipped = remaining
 
@@ -718,7 +718,7 @@ class DataflowGraph:
             return {}
         values = {**self._held.pop(node_id, {}), **values}
         state = self._nodes[node_id]
-        with param.parameterized._syncing(state, values):
+        with param.parameterized._syncing(state, list(values)):
             state.param.update(values)
         holder.skipped = {}
         return {}
@@ -742,10 +742,6 @@ class DataflowGraph:
         return seen
 
     def downstream_of(self, nodes) -> set[str]:
-        """Return every node strictly downstream of any of *nodes*."""
-        return self._downstream_of(nodes)
-
-    def _downstream_of(self, nodes) -> set[str]:
         """Return every node strictly downstream of any of *nodes*."""
         seen: set[str] = set()
         queue = deque(target for node in nodes for target in self._successors.get(node, ()))
@@ -794,14 +790,8 @@ class DataflowGraph:
         if not self._pending_lists:
             return
         if before is not None:
-            seen = set()
-            queue = deque(target_id for target_id, _ in self._pending_lists)
-            while queue:
-                node = queue.popleft()
-                if node not in seen:
-                    seen.add(node)
-                    queue.extend(self._successors.get(node, ()))
-            if before not in seen:
+            pending = {target_id for target_id, _ in self._pending_lists}
+            if before not in pending and before not in self.downstream_of(pending):
                 return
         while self._pending_lists:
             target_id, target_port = next(iter(self._pending_lists))
@@ -1082,7 +1072,7 @@ class DataflowGraph:
         held.pop(target_port, None)
         if held:
             state = self._nodes[target_id]
-            with param.parameterized._syncing(state, held):
+            with param.parameterized._syncing(state, list(held)):
                 state.param.update(held)
         holder.skipped = {}
         return False

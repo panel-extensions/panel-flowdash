@@ -12,7 +12,6 @@ from panel.viewable import Viewer
 
 pytest.importorskip("pydantic_ai")
 
-from httpx import URL
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -24,58 +23,9 @@ from panel_flowdash.export.build import ExportContext, _Builder
 from panel_flowdash.gate_nodes import Gate, Route, RowGate
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.util import Skipped
+from tests._helpers.decisions import MODEL, RUNS, Expensive, Genes, Provider
 
 ME = getpass.getuser()
-MODEL = "Models/Model"
-
-
-@register(
-    page=False, component=True, title="Genes", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class Genes(Viewer):
-    """Publishes a few genes, all of them or one subtype's."""
-
-    subtype = param.String(default="All")
-
-    @param.output(param.DataFrame)
-    @param.depends("subtype")
-    def rows(self):
-        df = pd.DataFrame(
-            {
-                "gene": ["EGFR", "KRAS", "MET", "NKX2-1"],
-                "hr": [0.95, 0.55, 0.91, 0.32],
-                "kind": ["a", "b", "a", "b"],
-            }
-        )
-        return df if self.subtype == "All" else df[df.kind == self.subtype].reset_index(drop=True)
-
-    def __panel__(self):
-        return "genes"
-
-
-RUNS: list[str] = []
-
-
-@register(
-    page=False,
-    component=True,
-    title="Expensive",
-    requires=[{"key": "value", "required": False, "blocking": False}],
-    provides=[{"key": "out"}],
-)
-class Expensive(Viewer):
-    """Counts its runs, standing in for a costly summary or query."""
-
-    value = param.Parameter(default=None)
-    out = param.Parameter(default=None)
-
-    @param.depends("value", watch=True)
-    def _run(self):
-        RUNS.append(self.name)
-        self.out = self.value
-
-    def __panel__(self):
-        return "expensive"
 
 
 @register(
@@ -102,22 +52,6 @@ class Pair(Viewer):
 
     def __panel__(self):
         return "pair"
-
-
-class Provider:
-    """A calibrated decision provider: a Noul's p is a row's ``hr``, or a fixed value."""
-
-    label = "Jev Calibrated"
-
-    def __init__(self, p=0.9):
-        self.p = p
-        self.requests = []
-
-    def __call__(self, request):
-        self.requests.append(request)
-        if request.rows is not None:
-            return [{"p": row["hr"], "confidence": 0.8, "cost": 0.001} for row in request.rows]
-        return [{"p": self.p, "confidence": 0.7, "cost": 0.002} for _ in request.items]
 
 
 @pytest.fixture(autouse=True)
@@ -1072,6 +1006,7 @@ def test_invalid_provider_metadata_falls_back_to_the_label(identity):
 
 
 def test_a_provider_model_mapping_can_supply_its_own_endpoint():
+    URL = pytest.importorskip("httpx").URL
     provider = Provider()
     provider.model = {"id": "openai:luna", "base_url": URL("https://first.example/v1")}
     service = _service(provider)

@@ -148,6 +148,7 @@ class CommandPaletteController:
             return None
         controller = cls(app)
         app._editor.param.watch(controller._sync_shortcuts, ["editable", "read_only", "dashboard"])
+        app._editor.settings.param.watch(controller._sync_shortcuts, "refresh_enabled")
         shell.search_slot[:] = [controller.palette]
         return controller
 
@@ -155,9 +156,12 @@ class CommandPaletteController:
         """Sync the palette's shortcuts list and active edit-mode bindings."""
         editing = self._editing()
         self.shortcuts_bridge.editing = editing
+        refresh = self._offers_refresh()
         shortcuts = []
         for entry in SHORTCUTS:
             label = entry["label"]
+            if label == "Refresh" and not refresh:
+                continue
             if label in _VIEW_SHORTCUT_IDS:
                 shortcuts.append({**entry, "id": _VIEW_SHORTCUT_IDS[label]})
             elif editing and label in _EDIT_SHORTCUT_IDS:
@@ -212,6 +216,10 @@ class CommandPaletteController:
     def _editing(self) -> bool:
         editor = self._editor
         return self._dashboard() is not None and editor.editable and not editor.read_only
+
+    def _offers_refresh(self) -> bool:
+        """Whether Refresh and its R shortcut are offered: while editing, or when the dashboard lets viewers."""
+        return self._dashboard() is not None and self._editor._offers_refresh()
 
     def _canvas_shown(self) -> bool:
         """Whether the dataflow canvas, and the status bar with its view controls, is shown."""
@@ -394,16 +402,16 @@ class CommandPaletteController:
         dashboard = self._dashboard()
         actions = []
         if dashboard is not None:
-            refreshed = editor._dashboard_bar.refresh_text
-            actions.append(
-                {
-                    "id": "action:refresh",
-                    "label": "Refresh all tiles",
-                    "description": refreshed or "",
-                    "icon": "refresh",
-                    "shortcut": ["R"],
-                }
-            )
+            if self._offers_refresh():
+                actions.append(
+                    {
+                        "id": "action:refresh",
+                        "label": "Refresh all tiles",
+                        "description": editor._dashboard_bar.refresh_text or "",
+                        "icon": "refresh",
+                        "shortcut": ["R"],
+                    }
+                )
             if editor.editable:
                 if not editor.read_only:
                     actions.append(
@@ -790,7 +798,8 @@ class CommandPaletteController:
         elif dashboard is None:
             return
         elif action == "refresh":
-            editor.trigger_refresh()
+            if self._offers_refresh():
+                editor.trigger_refresh()
         elif action == "edit" and not editor.editable and self._can_edit():
             editor._dashboard_bar.request_mode("edit")
         elif action == "view" and editor.editable:

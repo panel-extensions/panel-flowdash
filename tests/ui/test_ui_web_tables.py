@@ -9,7 +9,7 @@ from panel_flowdash import FlowDash
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.web_tables import COMPONENT, CONTEXT_KEY, WebTables
 from panel_flowdash.web_tables.fetch import Fetcher
-from tests.test_web_tables import CSV, DATA, PAGE, recorded
+from tests._helpers.web_tables import CSV, DATA, PAGE, recorded
 
 from .util import serve_component
 
@@ -31,6 +31,7 @@ def test_select_a_download_and_confirm_its_refresh(monkeypatch, page):
     page.get_by_role("combobox", name="Table", exact=True).click()
     page.get_by_role("option", name="Station names").click()
     expect(page.get_by_text("Riverbank", exact=True)).to_be_visible()
+    expect(page.get_by_text("1 row omitted", exact=False)).to_be_visible()
     page.get_by_role("button", name="Use table").click()
     source = editor._component_instances[node]
     wait_until(lambda: source.snapshot and source.snapshot["url"] == CSV, page)

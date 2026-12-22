@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from io import BytesIO
 from pathlib import Path
 
@@ -339,6 +340,77 @@ def test_datashaded_map_brush_and_legend(page, mode):
     not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
     reason="requires the datashader-js deck.gl build",
 )
+def test_large_categorical_server_map_draws_at_device_scale_2(new_cached_context):
+    """A maximised six-category map on a Retina screen draws inside the aggregate budget."""
+    from PIL import Image
+
+    from panel_flowdash.views._points import _AGGREGATE_CELLS
+
+    rng = np.random.default_rng(7)
+    n = 6000
+    points = pl.DataFrame(
+        {
+            "lon": rng.uniform(-60, 60, n),
+            "lat": rng.uniform(-40, 40, n),
+            "kind": [f"Kind {i % 6}" for i in range(n)],
+        }
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "initialViewState": {"longitude": 0, "latitude": 0, "zoom": 1.5},
+            "layers": [
+                {
+                    "@@type": "DatashaderLayer",
+                    "getPosition": "@@=[lon, lat]",
+                    "category": "kind",
+                    "mode": "server",
+                }
+            ],
+        },
+    )
+    assert not deck._error
+    data = deck._points.data
+    assert len(data.categories) == 6
+    sizes, refused, aggregate = [], [], data.aggregate
+
+    def spy(request, overlay):
+        sizes.append((request["width"], request["height"]))
+        try:
+            return aggregate(request, overlay)
+        except ValueError as exc:
+            refused.append(str(exc))
+            raise
+
+    data.aggregate = spy
+    context = new_cached_context(viewport={"width": 1500, "height": 900}, device_scale_factor=2)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    serve_component(page, pn.ui.Column(deck, width=1440, height=840))
+    wait_until(lambda: deck._points.ready, page, timeout=10000)
+    canvas = page.locator("canvas[data-selection-tool]").first
+    box = stable_box(canvas, page)
+    # The device-pixel viewport alone would exceed the budget.
+    assert box["width"] * box["height"] * 4 * 6 > _AGGREGATE_CELLS
+
+    def chroma():
+        rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
+        return np.ptp(rgb, axis=2).sum()
+
+    wait_until(lambda: len(sizes) and chroma() > 0, page)
+    assert not refused
+    assert all(w * h * 6 <= _AGGREGATE_CELLS for w, h in sizes)
+    w, h = sizes[-1]
+    assert w / h == pytest.approx(box["width"] / box["height"], rel=0.02)
+    assert not errors
+
+
+@pytest.mark.skipif(
+    not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
+    reason="requires the datashader-js deck.gl build",
+)
 @pytest.mark.parametrize("mode", ["resident", "server"])
 def test_lasso_projected_climate_records(page, mode):
     """The Cartesian map draws station years and filters a KPI by their original IDs."""
@@ -631,3 +703,68 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     assert not page_errors, f"Unexpected page errors: {page_errors}"
     # Grid has no 'state' column, so GlobalFilters reports State as unapplied
     expect(page.get_by_text("Not filtered by State")).to_be_visible(timeout=20000)
+
+
+@register(page=False, component=True, title="Vessels")
+def _vessels(config):
+    layer = {"@@type": "DatashaderLayer", "getPosition": "@@=[lon, lat]", "category": "kind"}
+    data = pl.DataFrame(
+        {
+            "lon": [-122.4, -122.3, -122.1, -121.9],
+            "lat": [37.8, 37.8, 37.4, 37.3],
+            "kind": ["Cargo", "Tanker", "Tug and tow", "Passenger"],
+        }
+    )
+    return DeckGL(data=data, spec={"mapStyle": None, "layers": [layer]}).__panel__()
+
+
+VESSELS_DOC = """\
+flowdash: 1
+title: Vessels
+settings: {tile_titles: false}
+nodes:
+  vessels: {component: T/Vessels, position: [0, 0]}
+layout:
+  tiles:
+  - {node: vessels, width: 100, height: 400, framed: true}
+"""
+
+
+@pytest.mark.parametrize("width", [1200, 420])
+def test_point_map_fills_its_tile_below_an_aligned_toolbar(page, monkeypatch, width):
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    editor = FlowDash({"T/Vessels": _vessels}, notifications=False, editable=False)
+    editor.import_dashboard(VESSELS_DOC)
+    page.set_viewport_size({"width": width, "height": 800})
+    serve_component(page, pn.ui.Page(main=[editor]))
+    tile = page.locator(".flowdash-tile")
+    pane = tile.locator(".fd-point-map")
+    expect(pane).to_be_visible(timeout=20000)
+    expect(tile).to_have_class(re.compile(r"\bfd-flush-map\b"))
+    stable_box(tile, page)
+
+    def meets_edges():
+        frame, map_box = tile.bounding_box(), pane.bounding_box()
+        return map_box["x"] == pytest.approx(frame["x"] + 1, abs=1) and (
+            map_box["x"] + map_box["width"],
+            map_box["y"] + map_box["height"],
+        ) == pytest.approx(
+            (frame["x"] + frame["width"] - 1, frame["y"] + frame["height"] - 1), abs=1
+        )
+
+    wait_until(meets_edges, page)
+    controls = [
+        *(page.get_by_role("button", name=name, exact=True) for name in ("Pan", "Lasso", "Clear")),
+        *(tile.locator(".MuiChip-root", has_text=kind) for kind in ("Cargo", "Tug and tow")),
+    ]
+    boxes = [control.bounding_box() for control in controls]
+    # Controls on one row, wrapped or not, share its centre line.
+    for a in boxes:
+        for b in boxes:
+            if a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"]:
+                assert a["y"] + a["height"] / 2 == pytest.approx(b["y"] + b["height"] / 2, abs=1)
+    if width >= 1200:
+        centres = [b["y"] + b["height"] / 2 for b in boxes]
+        assert max(centres) - min(centres) <= 1

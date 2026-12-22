@@ -26,22 +26,20 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.camera import (
     BUNDLE,
-    BUNDLE_PANEL,
     MAX_EDGE,
     MAX_PARTS,
     CaptureUnavailable,
     DashboardCamera,
     Snapshot,
-    bundled,
     look,
     picture,
 )
 from panel_flowdash.agent.tools import FlowDashDeps, _is_picture, dashboard_toolset, render_picture
 from panel_flowdash.asset_store import REPORT_KIND, AssetItem
 from panel_flowdash.ui.compiled import DIST_PATH
+from tests._helpers.editors import _editor
 
 from ._components import compiler
-from .test_agent_ops import _editor
 
 
 def _png(width, height, color=(200, 30, 30)):
@@ -464,24 +462,6 @@ def test_the_camera_loads_only_its_bundle_without_the_remote_import_map():
     assert model.bundle == "url"
     assert model.esm.startswith("./static/extensions/panel-flowdash/DashboardCamera.bundle.js?v=")
     assert model.importmap == {}
-
-
-@pytest.mark.parametrize(
-    ("version", "expected"),
-    [("1.11.3a0", False), ("1.12.0b0", False), (str(BUNDLE_PANEL), True), ("1.13.0", True)],
-)
-def test_the_camera_uses_its_bundle_from_the_first_panel_it_is_safe_on(
-    monkeypatch, version, expected
-):
-    import panel as pn
-
-    monkeypatch.setattr(pn, "__version__", version)
-
-    assert bundled() is expected
-
-
-def test_the_camera_class_follows_the_panel_it_runs_on():
-    assert DashboardCamera._bundle == (BUNDLE if bundled() else None)
 
 
 def test_panel_does_not_pick_up_the_bundle_by_itself(monkeypatch):

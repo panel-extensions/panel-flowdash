@@ -14,9 +14,9 @@ from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.util import _dialogs, open_dialog
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app, _store_with
 from .util import open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
@@ -164,12 +164,16 @@ def wind_app(page, tmp_path, monkeypatch):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
     from panel_flowdash.registry import build_registry
+    from tests._helpers.ui.wind_energy import EXAMPLE, EXAMPLE_LOAD_TIMEOUT
 
-    from .test_ui_example_wind_energy import EXAMPLE, EXAMPLE_LOAD_TIMEOUT
     from .util import serve_component
 
     if not (EXAMPLE / "_data" / "turbines.csv.gz").exists():
         pytest.skip("Example data not available.")
+    # Headless Chromium draws WebGL in software, where the turbine map's 71,790 points
+    # stalled the page for up to a minute when the grid reflowed after the added tile.
+    # The revert is what this measures, so the map's deck.gl scripts fail to load.
+    page.route(re.compile(r".*/deck\.gl@[^/]+/"), lambda route: route.abort())
     monkeypatch.setenv("WIND_ENERGY_DB", str(tmp_path / "dashboards.db"))
     monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
     spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
@@ -248,7 +252,7 @@ def test_reverting_a_large_dashboard_ends_quickly(page, wind_app, monkeypatch):
     wait_until(lambda: not editor.edit_history.busy, page, timeout=20000)
 
     # The browser renders this dashboard slowly on busy runners, so the steps get its load timeout.
-    from .test_ui_example_wind_energy import EXAMPLE_LOAD_TIMEOUT
+    from tests._helpers.ui.wind_energy import EXAMPLE_LOAD_TIMEOUT
 
     page.get_by_role("button", name="Artifacts").click(timeout=EXAMPLE_LOAD_TIMEOUT)
     page.get_by_text(re.compile(r" edited$")).click(timeout=EXAMPLE_LOAD_TIMEOUT)

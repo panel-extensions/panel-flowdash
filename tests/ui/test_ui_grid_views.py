@@ -75,11 +75,16 @@ def _editor(editable=False, sized=True):
     return editor, ids
 
 
-def _boxes(page, editor, instance_id):
+def _tile_and_canvas(page, editor, instance_id):
     key = next(c for c in editor._inspect_tiles[instance_id].css_classes if "-key-" in c)
     tile = page.locator(f".{key}")
     plot = tile.locator(".bk-Canvas").first
     plot.wait_for(state="visible", timeout=15000)
+    return tile, plot
+
+
+def _boxes(page, editor, instance_id):
+    tile, plot = _tile_and_canvas(page, editor, instance_id)
     return tile.bounding_box(), plot.bounding_box()
 
 
@@ -107,8 +112,11 @@ def test_a_responsive_grid_view_fills_a_new_tile(page, editable):
     wait_until(lambda: _fills(page, editor, mesh), page, timeout=15000)
     assert _boxes(page, editor, mesh)[1]["height"] > 250
     tile, plot = _boxes(page, editor, fixed)
-    assert plot["width"] == pytest.approx(360, abs=1)
-    assert plot["height"] == pytest.approx(260, abs=1)
+    # Layout and Split scale the grid to the emulated screen width, so compare unscaled sizes.
+    _, canvas = _tile_and_canvas(page, editor, fixed)
+    width, height = canvas.evaluate("el => [el.clientWidth, el.clientHeight]")
+    assert width == pytest.approx(360, abs=1)
+    assert height == pytest.approx(260, abs=1)
     assert plot["height"] <= tile["height"]
 
 

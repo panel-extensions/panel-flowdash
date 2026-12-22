@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from tests.test_code_panel import make_one_result_editor
+from tests._helpers.code_panel import make_one_result_editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")

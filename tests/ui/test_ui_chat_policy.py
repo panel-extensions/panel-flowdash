@@ -18,9 +18,9 @@ from panel_flowdash.agent.chat_policy import ChatPolicyApp, PrivateAnswer
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import Identity, resolve_identity
+from tests._helpers.chat_policy import CANARY, Host, Vault
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_chat_policy import CANARY, Host, Vault
-from .test_ui_shell import _serve_app, _store_with
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, open_assistant, wait_until
 
 pytest.importorskip("playwright")
@@ -52,7 +52,7 @@ def test_only_the_verified_answer_reaches_the_browser(page, monkeypatch, surface
     agent = Agent(FunctionModel(stream_function=host.stream))
     frames = []
     page.on("websocket", lambda socket: socket.on("framereceived", frames.append))
-    monkeypatch.setattr("tests.ui.test_ui_shell.FlowDashApp", ChatPolicyApp)
+    monkeypatch.setattr("tests._helpers.ui.shell.FlowDashApp", ChatPolicyApp)
     page.set_viewport_size({"width": width, "height": 800})
     if surface == "explore":
         store = MemoryAssetStore()
@@ -107,7 +107,7 @@ def test_ending_the_session_discards_a_displayed_private_answer(page, monkeypatc
 
     host.final = verify
     agent = Agent(FunctionModel(stream_function=host.stream))
-    monkeypatch.setattr("tests.ui.test_ui_shell.FlowDashApp", ChatPolicyApp)
+    monkeypatch.setattr("tests._helpers.ui.shell.FlowDashApp", ChatPolicyApp)
     store = MemoryAssetStore()
     chat = store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND)
     _serve_app(
@@ -151,7 +151,7 @@ def test_private_reload_never_sends_unavailable_content(page, monkeypatch, chang
         return app
 
     monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda config: Identity(user=user))
-    monkeypatch.setattr("tests.ui.test_ui_shell.FlowDashApp", factory)
+    monkeypatch.setattr("tests._helpers.ui.shell.FlowDashApp", factory)
     agent = Agent(FunctionModel(stream_function=host.stream))
     frames = []
     page.on("websocket", lambda socket: socket.on("framereceived", frames.append))

@@ -3,7 +3,6 @@
 import dataclasses
 import json
 import sqlite3
-import sys
 from contextlib import closing
 
 import panel as pn
@@ -31,36 +30,15 @@ from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
-from tests.test_admin_components_dashboards import ME, _app, _section, sections  # noqa: F401
-from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.admin import _app, _section
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project, project_package
+from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
+from tests._helpers.stores import all_stores
 
 
 def _identity(user, *, groups=()):
     return Identity(user=user, oauth_user=user, groups=frozenset(groups))
-
-
-@pytest.fixture(params=["sqlite", "memory", "json", "sql"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "test.db")
-    if request.param == "sql":
-        from panel_flowdash.sql_store import SQLAssetStore
-
-        return SQLAssetStore(request.getfixturevalue("sql_database"))
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    return MemoryAssetStore()
-
-
-def _reopened(store, tmp_path):
-    if isinstance(store, AssetStore):
-        return AssetStore(tmp_path / "test.db")
-    if isinstance(store, JSONFolderAssetStore):
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    if hasattr(store, "db"):
-        return type(store)(store.db)
-    return store
 
 
 class TestModel:
@@ -88,18 +66,20 @@ class TestStores:
         assert chat.permission == Permission(allow_users=frozenset({"ana"}))
         assert store.create_asset("ana", "Fleet").permission == Permission()
 
-    def test_every_store_persists_the_kind(self, store, tmp_path):
+    @all_stores
+    def test_every_store_persists_the_kind(self, store, make_store):
         chat = store.create_asset("ana", "Turbine growth", kind=CHAT_KIND)
         dash = store.create_asset("ana", "Fleet")
-        reopened = _reopened(store, tmp_path)
+        reopened = make_store()
         assert reopened._load_any(chat.asset_id).kind == CHAT_KIND
         assert reopened._load_any(dash.asset_id).kind == DASHBOARD_KIND
 
-    def test_saving_a_chat_keeps_it_a_chat(self, store, tmp_path):
+    @all_stores
+    def test_saving_a_chat_keeps_it_a_chat(self, store, make_store):
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
         chat.title = "Renamed"
         store.save_asset(chat)
-        assert _reopened(store, tmp_path)._load_any(chat.asset_id).kind == CHAT_KIND
+        assert make_store()._load_any(chat.asset_id).kind == CHAT_KIND
 
     def test_listings_leave_chats_out_unless_asked(self, store):
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
@@ -225,18 +205,18 @@ class TestAgent:
 
 @pytest.fixture
 async def chats_app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, chats=True)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, chats=True
+            )
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 class TestApp:
@@ -379,7 +359,7 @@ class TestApp:
 
 
 class TestAdmin:
-    def test_dashboards_admin_hides_chats_until_asked(self, sections, tmp_path):  # noqa: F811
+    def test_dashboards_admin_hides_chats_until_asked(self, sections, tmp_path):
         store = MemoryAssetStore()
         dash = store.create_asset("ana", "Fleet")
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
@@ -392,7 +372,7 @@ class TestAdmin:
         assert view._menu_items(row) == []
         assert view.duplicate(chat.asset_id) is None
 
-    def test_bulk_sharing_skips_chats(self, sections, tmp_path):  # noqa: F811
+    def test_bulk_sharing_skips_chats(self, sections, tmp_path):
         store = MemoryAssetStore()
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
         app = _app(tmp_path, store=store)

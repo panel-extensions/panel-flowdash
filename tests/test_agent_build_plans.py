@@ -1,6 +1,7 @@
 """Predictable assistant build plans: blank dashboards by default, open-dashboard guards and port-type fit."""
 
 import logging
+from unittest.mock import patch
 
 import pytest
 
@@ -30,8 +31,7 @@ from panel_flowdash.agent.tools import (
     unsaved_instructions,
 )
 from panel_flowdash.asset_store import Permission
-
-from .test_agent_tools import _app, _resolve, responses, scripted
+from tests._helpers.agent import _app, _resolve, responses, scripted
 
 
 @register(
@@ -432,7 +432,7 @@ def test_standalone_new_dashboard_guards_and_store():
 
 
 async def test_standalone_template_does_not_wipe_canvas_or_leak_asset():
-    from .test_templates import COMPONENTS
+    from tests._helpers.templates import COMPONENTS
 
     store = MemoryAssetStore()
     editor = FlowDash(
@@ -547,6 +547,15 @@ def test_type_mismatch_without_matching_component_and_valid_subtype():
         assert "before calling add_node" in text
     finally:
         editor.dispose()
+
+
+async def test_save_and_reminder_share_one_review_per_model_step(ops, store):
+    deps = FlowDashDeps(ops, surface="assistant")
+    deps._created.add(ops.editor.dashboard.asset_id)
+    agent = create_agent(responses([("get_dashboard", {})]))
+    with patch.object(store, "_load_any", wraps=store._load_any) as load:
+        await agent.run("What is on the dashboard?", deps=deps)
+    assert load.call_count == 2  # One read per response, including the final answer.
 
 
 async def test_save_prepare_without_open_dashboard_logs_no_error_and_guards_save(

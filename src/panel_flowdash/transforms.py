@@ -34,10 +34,6 @@ class StepInputError(TypeError):
     """Raised when a step is applied to a kind of value it does not accept."""
 
 
-def _is_frame(value) -> bool:
-    return isinstance(value, pd.DataFrame) or is_queryable(value)
-
-
 def _as_pandas(value):
     return value if isinstance(value, pd.DataFrame) else to_pandas_frame(value)
 
@@ -187,7 +183,7 @@ class Column(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
         q = _lazy(value)
@@ -234,7 +230,7 @@ class Filter(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
         q = _lazy(value)
@@ -273,10 +269,10 @@ class Sort(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value) or _is_sequence(value)
+        return is_queryable(value) or _is_sequence(value)
 
     def apply(self, value):
-        if _is_frame(value):
+        if is_queryable(value):
             q = _lazy(value)
             if q is not None:
                 _require(q, self.column)
@@ -303,7 +299,7 @@ class Head(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value) or _is_sequence(value)
+        return is_queryable(value) or _is_sequence(value)
 
     def apply(self, value):
         if isinstance(value, (pd.DataFrame, pd.Series)):
@@ -362,7 +358,7 @@ class Group(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
         q = _lazy(value)
@@ -434,6 +430,32 @@ MAX_FORMAT_WIDTH = 1000
 MAX_FORMAT_PRECISION = 100
 
 
+def format_spec_bound_problem(spec: str) -> str | None:
+    """Return why *spec* asks for more padding or digits than a format may, or None."""
+    match = _STANDARD_SPEC.match(spec)
+    if match is None:
+        return None
+    if _exceeds(match["width"], MAX_FORMAT_WIDTH):
+        return f"Format spec width {_number(match['width'])} exceeds the maximum of {MAX_FORMAT_WIDTH}."
+    if _exceeds(match["precision"], MAX_FORMAT_PRECISION):
+        return (
+            f"Format spec precision {_number(match['precision'])} exceeds the maximum of "
+            f"{MAX_FORMAT_PRECISION}."
+        )
+    return None
+
+
+def _exceeds(digits: str | None, limit: int) -> bool:
+    # Python refuses to read more than 4,300 digits as a number, so compare lengths first.
+    digits = (digits or "").lstrip("0")
+    return len(digits) > len(str(limit)) or (bool(digits) and int(digits) > limit)
+
+
+def _number(digits: str) -> str:
+    digits = digits.lstrip("0") or "0"
+    return digits if len(digits) <= 20 else f"of {len(digits):,} digits"
+
+
 class FormatSpec(param.String):
     """A format spec whose width and precision are bounded."""
 
@@ -441,19 +463,8 @@ class FormatSpec(param.String):
         super()._validate_value(val, allow_None)
         if val is None:
             return
-        match = _STANDARD_SPEC.match(val)
-        if match is None:
-            return
-        width, precision = match["width"], match["precision"]
-        if width and int(width) > MAX_FORMAT_WIDTH:
-            raise ValueError(
-                f"Format spec width {int(width)} exceeds the maximum of {MAX_FORMAT_WIDTH}."
-            )
-        if precision and int(precision) > MAX_FORMAT_PRECISION:
-            raise ValueError(
-                f"Format spec precision {int(precision)} exceeds the maximum of "
-                f"{MAX_FORMAT_PRECISION}."
-            )
+        if (problem := format_spec_bound_problem(val)) is not None:
+            raise ValueError(problem)
 
 
 class Format(Transform):

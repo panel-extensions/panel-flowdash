@@ -4,16 +4,17 @@ import json
 import os
 import socket
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
 
-import httpx
 import pandas as pd
 import pytest
 import yaml
+
+httpx = pytest.importorskip("httpx")
 
 from panel_flowdash import FlowDash
 from panel_flowdash.ai import UsageLedger
@@ -21,17 +22,7 @@ from panel_flowdash.queryable import as_queryable
 from panel_flowdash.web_tables import COMPONENT, CONTEXT_KEY, USAGE, WebTables, frame
 from panel_flowdash.web_tables.fetch import MAX_BYTES, Fetcher, provider_urls
 from panel_flowdash.web_tables.source import _diff
-
-DATA = Path(__file__).parent / "data"
-PAGE = "https://rivers.example/annual"
-CSV = "https://rivers.example/stations.csv"
-
-
-def recorded(self, target, **kwargs):
-    if target == CSV:
-        return CSV, "csv", (DATA / "stations.csv").read_bytes()
-    assert target == PAGE
-    return PAGE, "html", (DATA / "web-tables.html").read_bytes()
+from tests._helpers.web_tables import CSV, DATA, PAGE, recorded
 
 
 @pytest.fixture
@@ -160,7 +151,7 @@ def test_search_charged_once_and_credentials_stay_with_provider(
     assert not web.enabled
     monkeypatch.setenv(key, "test-key")
     assert web.enabled
-    assert web.search("stations")[0]["url"] == CSV
+    assert web.search("stations")[0].snapshot["url"] == CSV
     assert "test-key" in str(dict(requests[0].headers))
     assert all("test-key" not in str(dict(r.headers)) for r in requests[1:])
     with pytest.raises(PermissionError):
@@ -199,13 +190,13 @@ def test_skip_oversized_merged_cells(monkeypatch):
     body = (DATA / "web-tables.html").read_bytes().replace(b'colspan="2"', b'colspan="1000000000"')
     monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "html", body))
     web = WebTables(lambda: {"provider": "url"}, UsageLedger())
-    assert [s["caption"] for s in web.search(PAGE)] == ["Weather"]
+    assert [s.snapshot["caption"] for s in web.search(PAGE)] == ["Weather"]
 
 
 def test_rank_merged_headers_footnotes_and_download(monkeypatch):
     monkeypatch.setattr(Fetcher, "fetch", recorded)
     web = WebTables(lambda: {"provider": "custom"}, UsageLedger(), lambda q, n: [PAGE])
-    results = web.search("upstream basin")
+    results = [r.snapshot for r in web.search("upstream basin")]
     assert len(results) == 3
     top = results[0]
     assert top["index"] == 3 and top["page"] == PAGE
@@ -216,7 +207,7 @@ def test_rank_merged_headers_footnotes_and_download(monkeypatch):
     assert table.iloc[0].tolist() == [pd.Timestamp("2024-01-03"), 1234, 30]
     linked = next(s for s in results if s["url"] == CSV)
     assert linked["page"] == PAGE and linked["shape"] == [6, 2]
-    assert web.search("snow", 1)[0]["caption"] == "Weather"
+    assert web.search("snow", 1)[0].snapshot["caption"] == "Weather"
 
 
 def test_linked_wikitable_with_stacked_footnotes(monkeypatch):
@@ -229,7 +220,7 @@ def test_linked_wikitable_with_stacked_footnotes(monkeypatch):
     monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "html", body))
     web = WebTables(lambda: {"provider": "url"}, UsageLedger())
     (result,) = web.search(PAGE)
-    table = frame(result)
+    table = frame(result.snapshot)
     assert table["Country"].tolist() == ["France", "Italy"]
     assert table["Population"].tolist() == [67000, 59000]
 
@@ -246,10 +237,10 @@ def test_rank_and_refresh_linked_files(monkeypatch):
 
     monkeypatch.setattr(Fetcher, "fetch", fetch)
     web = WebTables(lambda: {"provider": "custom"}, UsageLedger(), lambda q, n: [PAGE])
-    stations, rain = web.search("names")
+    stations, rain = (r.snapshot for r in web.search("names"))
     assert stations["url"] == CSV and stations["description"] == "Station names"
     assert rain["description"] == "rain.csv"
-    (updated,) = web.search(CSV, refresh=stations)
+    updated = web.search(CSV, refresh=stations)[0].snapshot
     assert updated["description"] == "Station names"
     assert updated["title"] == "Survey" and updated["page"] == PAGE
 
@@ -257,10 +248,10 @@ def test_rank_and_refresh_linked_files(monkeypatch):
 def test_refresh_html_checks_locator_and_reports_column_changes(monkeypatch):
     monkeypatch.setattr(Fetcher, "fetch", recorded)
     web = WebTables(lambda: {"provider": "url"}, UsageLedger())
-    weather = next(s for s in web.search(PAGE) if s["caption"] == "Weather")
+    weather = next(s.snapshot for s in web.search(PAGE) if s.snapshot["caption"] == "Weather")
     body = (DATA / "web-tables.html").read_bytes().replace(b"Snow", b"Rain")
     monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "html", body))
-    (updated,) = web.search(PAGE, refresh=weather)
+    updated = web.search(PAGE, refresh=weather)[0].snapshot
     assert _diff(weather, updated) == "Columns: Year, Snow → Year, Rain. Rows: 2 → 2."
     body = body.replace(b"Weather", b"Other")
     with pytest.raises(ValueError, match="Table no longer found"):
@@ -279,7 +270,7 @@ def test_ragged_workbook(monkeypatch):
     monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "xlsx", data.getvalue()))
     web = WebTables(lambda: {"provider": "url"}, UsageLedger())
     (result,) = web.search(PAGE)
-    table = frame(result)
+    table = frame(result.snapshot)
     assert list(table) == ["Name", "Column 2", "Column 3"]
     assert table.iloc[0].tolist() == ["A", 1, 2]
     assert table.iloc[1, 1:].isna().all()
@@ -301,7 +292,7 @@ def test_unreadable_workbook_keeps_html_results(monkeypatch, missing_reader):
 
     monkeypatch.setattr(Fetcher, "fetch", fetch)
     web = WebTables(lambda: {"provider": "url"}, UsageLedger())
-    assert {s["caption"] for s in web.search(PAGE)} == {"Weather", "Annual streamflow"}
+    assert {s.snapshot["caption"] for s in web.search(PAGE)} == {"Weather", "Annual streamflow"}
 
 
 @pytest.mark.parametrize("kind", ["xlsx", "parquet", "json", "tsv"])
@@ -319,10 +310,11 @@ def test_other_downloads(monkeypatch, kind):
     monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, kind, data.getvalue()))
     web = WebTables(lambda: {"provider": "url"}, UsageLedger())
     (result,) = web.search(PAGE)
-    pd.testing.assert_frame_equal(frame(result), original)
+    pd.testing.assert_frame_equal(frame(result.snapshot), original)
 
 
 async def test_agent_cannot_supply_a_snapshot(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps, OperationError
     from panel_flowdash.agent.tools import (
         FlowDashDeps,
@@ -333,7 +325,7 @@ async def test_agent_cannot_supply_a_snapshot(monkeypatch):
     )
 
     monkeypatch.setattr(Fetcher, "fetch", recorded)
-    (snapshot,) = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)
+    snapshot = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)[0].snapshot
     ops = DashboardOps(FlowDash())
     ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run")
     config = {"snapshot": snapshot}
@@ -353,11 +345,12 @@ async def test_agent_cannot_supply_a_snapshot(monkeypatch):
 
 
 async def test_restore_published_version_with_web_snapshot(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.session import AgentSession
 
     monkeypatch.setattr(Fetcher, "fetch", recorded)
-    (snapshot,) = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)
+    snapshot = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)[0].snapshot
     editor = FlowDash(history=False)
     dashboard = editor.new_dashboard("Rivers")
     ops = DashboardOps(editor)
@@ -375,11 +368,12 @@ async def test_restore_published_version_with_web_snapshot(monkeypatch):
 
 
 async def test_approval_only_for_changes_to_saved_web_table(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.tools import FlowDashDeps, approval_policy, get_dashboard
 
     monkeypatch.setattr(Fetcher, "fetch", recorded)
-    (snapshot,) = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)
+    snapshot = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)[0].snapshot
     editor = FlowDash()
     node = editor.add_component(COMPONENT, config={"snapshot": snapshot})
     ops = DashboardOps(editor)
@@ -399,14 +393,107 @@ async def test_approval_only_for_changes_to_saved_web_table(monkeypatch):
     assert editor._component_instances[node].snapshot == snapshot
 
 
+async def test_model_read_redacts_before_dump_but_review_tracks_rows(monkeypatch):
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai.tools import ToolDefinition
+
+    from panel_flowdash import MemoryAssetStore
+    from panel_flowdash.agent.ops import DashboardOps, OperationError, read_revision
+    from panel_flowdash.agent.tools import (
+        FlowDashDeps,
+        _describe_save,
+        get_dashboard,
+        save_dashboard,
+    )
+
+    monkeypatch.setattr(Fetcher, "fetch", recorded)
+    snapshot = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)[0].snapshot
+    editor = FlowDash(store=MemoryAssetStore())
+    editor.new_dashboard("Rivers")
+    node = editor.add_component(COMPONENT, config={"snapshot": snapshot})
+    editor.end_turn()
+    ops = DashboardOps(editor)
+    saved_id = ops.save()
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    revision = ops.revision()
+    dump = yaml.dump
+
+    def without_rows(value, *args, **kwargs):
+        assert "Riverbank" not in str(value)
+        return dump(value, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(yaml, "dump", without_rows)
+        summary = get_dashboard(ctx)
+        assert "saved: true" in summary and read_revision(summary) == revision
+        await _describe_save(ctx, tool)
+        updated = {**snapshot, "data": snapshot["data"].replace("Riverbank", "Inlet")}
+        editor._set_config(node, {"snapshot": updated})
+        assert read_revision(get_dashboard(ctx)) != revision
+        with pytest.raises(OperationError, match="changed"):
+            save_dashboard(ctx)
+        ctx.run_step += 1
+        review = await _describe_save(ctx, tool)
+        assert "snapshot changed" in review.description and "Inlet" not in review.description
+        editor.new_dashboard("Other")
+        assert "saved: true" in get_dashboard(ctx, saved_id)
+
+
+async def test_bounded_preview_keeps_the_full_snapshot_off_the_loop(monkeypatch):
+    pytest.importorskip("pydantic_ai")
+    from panel_flowdash.agent.ops import DashboardOps
+    from panel_flowdash.agent.tools import FlowDashDeps, search_web_tables
+
+    row = {"Date": "2024-01-03", "Notes": "x" * 5000, **{f"C{i}": i for i in range(98)}}
+    body = json.dumps([row] * 6).encode()
+    monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "json", body))
+    web = WebTables(lambda: {"provider": "url"}, UsageLedger())
+    deps = FlowDashDeps(DashboardOps(FlowDash(context={CONTEXT_KEY: web})))
+    deps.start_request("find stations")
+    loop = threading.get_ident()
+    loads = json.loads
+
+    def check_decode(value, *args, **kwargs):
+        if isinstance(value, str) and len(value) > 20000:
+            assert threading.get_ident() != loop
+        return loads(value, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "loads", check_decode)
+        text = await search_web_tables(SimpleNamespace(deps=deps, run_id="run"), CSV)
+    (result,) = json.loads(text.splitlines()[2])["untrusted_table_data"]
+    assert result["shape"] == [6, 100]
+    assert result["preview"][0][0] == "2024-01-03T00:00:00.000"
+    assert len(result["preview"][0][1]) <= 120
+    assert len(result["types"]) == len(result["preview"][0]) == 12
+    assert "88 columns omitted" in result["omissions"]
+    assert "cells truncated" in result["omissions"]
+    snapshot = deps.web_candidates[result["candidate_id"]]
+    assert "preview" not in snapshot and "omissions" not in snapshot
+    table = frame(snapshot)
+    assert table.iloc[-1, -1] == 97 and table.iloc[-1, 1] == row["Notes"]
+    assert table.iloc[0, 0] == pd.Timestamp(row["Date"])
+
+
+def test_preview_character_budget_counts_escaped_text(monkeypatch):
+    body = json.dumps([{f"C{i}": "<>" * 50 for i in range(12)}] * 5).encode()
+    monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "json", body))
+    web = WebTables(lambda: {"provider": "url"}, UsageLedger())
+    (result,) = web.search(CSV)
+    assert len(json.dumps(result.preview).replace("<", r"\u003c").replace(">", r"\u003e")) <= 2048
+    assert result.omissions
+
+
 async def test_tools_store_only_the_selected_snapshot(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.tools import (
         FlowDashDeps,
         OperationError,
         add_web_table,
         get_dashboard,
-        in_profile,
+        run_offers,
         search_web_tables,
     )
 
@@ -424,11 +511,11 @@ async def test_tools_store_only_the_selected_snapshot(monkeypatch):
     deps = FlowDashDeps(DashboardOps(editor))
     ctx = SimpleNamespace(deps=deps, run_id="run")
     deps.start_request("find stations")
-    assert not in_profile(deps, "search_web_tables")
+    assert not run_offers(deps, "search_web_tables")
     config["provider"] = "custom"
-    assert in_profile(deps, "search_web_tables")
+    assert run_offers(deps, "search_web_tables")
     editor.authorize_component = lambda entry: entry.app_id != COMPONENT
-    assert not in_profile(deps, "search_web_tables")
+    assert not run_offers(deps, "search_web_tables")
     with pytest.raises(PermissionError):
         await search_web_tables(ctx, "stations")
     editor.authorize_component = None

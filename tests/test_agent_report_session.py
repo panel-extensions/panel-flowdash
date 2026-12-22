@@ -7,69 +7,20 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from panel_agents import ModelChoice
-from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import Permission
-from panel_flowdash.config_check import CheckWarning
 from panel_flowdash.report import turn_outputs
-
-from .test_agent_tools import WITH_FETCH, _app, _resolve, scripted
-
-
-@register(page=False, component=True, sidebar=True, title="Sidebar control")
-def _sidebar_control(config):
-    return "control"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Warn sink",
-    requires=[{"key": "table", "type": "str", "required": False}],
-    check_config=lambda _cfg, _in: [CheckWarning("missing title")],
+from tests._helpers.agent import _resolve, scripted
+from tests._helpers.agent_report_session import (
+    REPORT_COMPONENTS,
+    _open,
+    _seeing,
 )
-def _warn_sink(config):
-    return "warn"
-
-
-REPORT_COMPONENTS = {
-    **WITH_FETCH,
-    "P/control": _sidebar_control,
-    "P/warn_sink": _warn_sink,
-}
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-
-
-def _seeing(seen):
-    """A model that notes the tools and instructions of its request, and answers."""
-
-    def model(messages, info):
-        seen["tools"] = {tool.name for tool in info.function_tools}
-        seen["instructions"] = info.instructions or ""
-        return ModelResponse(parts=[TextPart("ok")])
-
-    async def stream(messages, info):
-        model(messages, info)
-        yield "ok"
-
-    return FunctionModel(model, stream_function=stream)
-
-
-def _open(monkeypatch, kind, **agents):
-    store = MemoryAssetStore()
-    model = store.create_asset("alice", "Notes", kind=kind)
-    app = _app(store, monkeypatch, components=REPORT_COMPONENTS, **agents)
-    app._load_dashboard_sync(model.asset_id)
-    return store, app, app._agent_session
 
 
 async def test_switching_assets_restores_each_drawer_and_its_model_history(monkeypatch):

@@ -1,10 +1,27 @@
-"""Fixtures shared by the UI tests.
+"""Fixtures shared by the UI tests."""
 
-Tests that open their own context with ``browser.new_context`` don't get the
-cached route and still fetch from esm.sh.
-"""
+import pathlib
 
 import pytest
+
+from .util import ModuleServer, serve_module_app
+
+_HERE = pathlib.Path(__file__).parent
+
+
+def pytest_collection_modifyitems(items):
+    """Ignore Bokeh's "reference already known" warning in every UI test.
+
+    A browser event can carry a model the server already knows, which Bokeh
+    reports with a warning and then applies. The suite turns warnings into
+    errors, and in the server thread that error drops the whole message, so the
+    click it carried never arrives.
+    """
+    ignore = pytest.mark.filterwarnings("ignore:reference already known")
+    for item in items:
+        if item.path.is_relative_to(_HERE):
+            item.add_marker(ignore)
+
 
 # panel-material-ui links its Roboto and Material Icons stylesheets (and any
 # uncompiled module) from esm.sh, so every page would fetch them over the
@@ -37,7 +54,31 @@ def _from_cache(route):
 
 
 @pytest.fixture
-def context(context):
-    """Pytest-playwright's browser context, with esm.sh requests served from the worker's cache."""
-    context.route(_CDN, _from_cache)
-    return context
+def new_cached_context(new_context):
+    """Serve esm.sh from the worker's cache in contexts pytest-playwright closes at teardown."""
+
+    def create(**kwargs):
+        context = new_context(**kwargs)
+        context.route(_CDN, _from_cache)
+        return context
+
+    return create
+
+
+@pytest.fixture
+def context(new_cached_context):
+    return new_cached_context()
+
+
+@pytest.fixture(scope="module")
+def _module_server():
+    server = ModuleServer()
+    with serve_module_app(server.create, subpaths=True) as server.base_url:
+        yield server
+
+
+@pytest.fixture
+def shared_server(page, _module_server):
+    """Opt a module into server reuse together with its xdist_group mark."""
+    with _module_server.for_page(page):
+        yield

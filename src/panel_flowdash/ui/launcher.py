@@ -17,6 +17,7 @@ from panel.viewable import Viewer
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
+    MAX_DASHBOARD_FILE_BYTES,
     REPORT_KIND,
     AssetConflictError,
     AssetModel,
@@ -32,6 +33,7 @@ from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 
 if t.TYPE_CHECKING:
@@ -864,7 +866,7 @@ class Launcher(Viewer):
 
     def _section_heading(self, title: str, aside) -> pn.Row:
         return pn.Row(
-            pn.ui.Typography(
+            text_typography(
                 title, variant="h6", margin=0, sx={"fontSize": "1.25rem", "fontWeight": 500}
             ),
             pn.HSpacer(),
@@ -899,6 +901,7 @@ class Launcher(Viewer):
             label=label,
             icon="upload_file",
             accept=".json,.yaml,.yml,application/json",
+            max_file_size=MAX_DASHBOARD_FILE_BYTES,
             variant="outlined",
             margin=0,
             css_classes=["flowdash-import"],

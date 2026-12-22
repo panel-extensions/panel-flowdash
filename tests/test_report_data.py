@@ -1,5 +1,6 @@
 """The data catalogue get_report gives the agent, and placeholders pointed at a node's data."""
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -10,8 +11,7 @@ from panel_flowdash.agent import DashboardOps, OperationError, report_data
 from panel_flowdash.agent.assistant import INSTRUCTIONS
 from panel_flowdash.agent.report_data import data_outputs, data_upstream, report_catalogue
 from panel_flowdash.report import PlaceholderHint
-
-from .test_agent_tools import _runner
+from tests._helpers.agent import _runner
 
 
 class Pipeline:
@@ -289,3 +289,177 @@ class TestAnchors:
 def test_the_instructions_tell_the_story_rules():
     assert "Write a report as a story" in INSTRUCTIONS
     assert '"after": "<node>"' in INSTRUCTIONS
+
+
+class TestSampling:
+    @pytest.fixture
+    def fanned(self):
+        from .test_queryable import FLEET_PD, QueryableConsumer, QueryableSource, TrackingQueryable
+
+        editor = FlowDash(
+            {"T/source": QueryableSource, "T/view": QueryableConsumer},
+            include_builtin_components=False,
+            notifications=False,
+        )
+        editor.new_dashboard("Fleet")
+        source = editor.add_component("T/source")
+        query = TrackingQueryable(FLEET_PD)
+        editor._component_instances[source].data = query
+        for _ in range(6):
+            view = editor.add_component("T/view")
+            editor.connect(source, "data", view, "data")
+        editor.end_turn()
+        query.log.clear()
+        yield DashboardOps(editor), query, source
+        editor.dispose()
+
+    def test_a_shared_source_is_read_once_per_catalogue(self, fanned):
+        ops, query, source = fanned
+        text = report_catalogue(ops)
+        assert [call for call in query.log if call[0] == "to_frame"] == [("to_frame", 4)]
+        name = ops._names()[source]
+        assert text.count(f"reads its data from {name}") == 6
+        assert f"{name}.data: a table of more than 3 rows; e.g." in text
+        assert "a table of 3 rows" not in text
+        assert "TX | 2001 | 1\n" in text and "TX | 2010 | 3" in text and "CA |" not in text
+
+    def test_a_count_is_given_only_when_it_is_known(self, fanned):
+        from .test_queryable import FLEET_PD, TrackingQueryable
+
+        ops, _, source = fanned
+        name = ops._names()[source]
+        ops.editor._component_instances[source].data = TrackingQueryable(FLEET_PD.head(2))
+        assert f"{name}.data: a table of 2 rows;" in report_catalogue(ops)
+        ops.editor._component_instances[source].data = TrackingQueryable(FLEET_PD.head(3))
+        assert f"{name}.data: a table of 3 rows;" in report_catalogue(ops)
+
+    def test_numeric_column_labels_are_listed_not_looked_up(self, ops, monkeypatch):
+        table = pd.DataFrame({1: [3, 4], 2: [4, 5], "ok": [1, 2]})
+        monkeypatch.setattr(report_data, "output_value", lambda *a: table)
+        text = report_catalogue(ops)
+        assert "a table of 2 rows; e.g. {{ q.data.ok }}" in text
+        assert "columns placeholders cannot name (rename them in the query): 1, 2" in text
+        assert "    ok\n    1\n    2" in text
+        monkeypatch.setattr(report_data, "output_value", lambda *a: table[[1, 2]])
+        assert "no column a placeholder can name" in report_catalogue(ops)
+
+    def test_a_node_without_data_is_sampled_once(self, ops, monkeypatch):
+        calls = []
+        output_value = report_data.output_value
+
+        def counted(editor, name, port, *args):
+            calls.append((name, port))
+            return output_value(editor, name, port, *args)
+
+        monkeypatch.setattr(report_data, "output_value", counted)
+        report_catalogue(ops)
+        assert len(calls) == len(set(calls))
+
+    @pytest.mark.parametrize("wrap", ["arrow", "narwhals"])
+    @pytest.mark.parametrize("rows", [0, 1])
+    def test_a_table_no_placeholder_can_read_gets_no_invented_count(self, fanned, wrap, rows):
+        pa = pytest.importorskip("pyarrow")
+        from panel_flowdash.queryable import NarwhalsQueryable
+
+        ops, _, source = fanned
+        table = pa.table({"total USD": pa.array([3] * rows, pa.int64())})
+        ops.editor._component_instances[source].data = (
+            table if wrap == "arrow" else NarwhalsQueryable(table)
+        )
+        name = ops._names()[source]
+        text = report_catalogue(ops)
+        # Arrow is read eagerly, so its length is known; a lazy table without a column to read is not read.
+        size = f"a table of {rows} row{'s' * (rows != 1)}" if wrap == "arrow" else "a table"
+        assert f"{name}.data: {size}; no column a placeholder can name" in text
+        assert "more than" not in text
+        assert "'total USD'" in text
+        view = next(n for iid, n in ops._names().items() if iid != source)
+        refusal = _refusal(ops, f"{{{{ {view}.data.total }}}}")
+        assert "'None'" not in refusal and "e.g. None" not in refusal
+
+    def test_labels_placeholders_cannot_name_are_shown_as_plain_data(self, fanned):
+        class Opaque:
+            def __repr__(self):
+                return "SECRET CONTENTS"
+
+        ops, _, source = fanned
+        frame = pd.DataFrame([[1, 2, 3, 4]], columns=[1, "with space", Opaque(), "ok"])
+        ops.editor._component_instances[source].data = frame
+        text = report_catalogue(ops)
+        assert (
+            "columns placeholders cannot name (rename them in the query): "
+            "1, 'with space', <Opaque label>"
+        ) in text
+        assert "SECRET" not in text
+
+    def test_labels_only_plain_types_are_written_out(self, fanned):
+        class Label(str):
+            def __repr__(self):
+                return "CUSTOM_REPR"
+
+            def __str__(self):
+                return "CUSTOM_STR"
+
+            def __format__(self, spec):
+                return "CUSTOM_FORMAT"
+
+        class Raising(str):
+            def __repr__(self):
+                raise RuntimeError("repr ran")
+
+            __format__ = __repr__
+
+        class Number(int):
+            def __repr__(self):
+                return "CUSTOM_NUMBER"
+
+            __str__ = __repr__
+
+        class Named(type):
+            @property
+            def __name__(cls):
+                return "CUSTOM_NAME"
+
+        class Opaque(metaclass=Named):
+            pass
+
+        ops, _, source = fanned
+        columns = pd.Index(
+            [Label("total"), Raising("raises"), Number(7), Opaque(), "ok", np.int64(3)],
+            dtype=object,
+        )
+        frame = pd.DataFrame([[1, 2, 3, 4, 5, 6]], columns=columns)
+        ops.editor._component_instances[source].data = frame
+        text = report_catalogue(ops)
+        assert "CUSTOM" not in text and "repr ran" not in text
+        assert (
+            "columns placeholders cannot name (rename them in the query): "
+            "<Label label>, <Raising label>, <Number label>, <Opaque label>, 3"
+        ) in text
+        name = ops._names()[source]
+        assert f"{{{{ {name}.data.ok }}}}" in text
+
+    def test_one_report_edit_samples_each_output_once(self, fanned, monkeypatch):
+        ops, query, source = fanned
+        name = ops._names()[source]
+        views = [n for iid, n in ops._names().items() if iid != source]
+        indexes = []
+        report_ids = ops._report_ids
+        monkeypatch.setattr(ops, "_report_ids", lambda: indexes.append(1) or report_ids())
+
+        class Data(report_data._Data):
+            def __init__(self, *args, **kwargs):
+                indexes.append(2)
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(report_data, "_Data", Data)
+        with pytest.raises(OperationError) as exc:
+            ops.edit_report(
+                [
+                    {"op": "insert", "block": {"text": f"{{{{ {node}.data.missing }}}}"}}
+                    for node in [name, views[0], views[1]]
+                ]
+            )
+        assert str(exc.value).count("has data placeholders can read") == 1
+        assert [call for call in query.log if call[0] == "to_frame"] == [("to_frame", 4)]
+        assert indexes == [1, 2]

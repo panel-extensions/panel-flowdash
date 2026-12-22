@@ -85,7 +85,7 @@ def sheet_header(
     close.on_click(lambda _event: on_close())
     return pn.Row(
         pn.Column(
-            pn.ui.Typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
+            text_typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
             text_typography(title, variant="h6", margin=0),
             margin=0,
             sizing_mode="stretch_width",
@@ -154,7 +154,7 @@ def facts(rows: list[tuple[str, str | None]]) -> pn.Column:
     return pn.Column(
         *(
             pn.Row(
-                pn.ui.Typography(
+                text_typography(
                     label, variant="body2", width=110, margin=0, sx={"color": "text.secondary"}
                 ),
                 text_typography(text, variant="body2", margin=0, sizing_mode="stretch_width"),
@@ -172,9 +172,7 @@ def facts(rows: list[tuple[str, str | None]]) -> pn.Column:
 
 def heading(text: str) -> pn.ui.Typography:
     """Return a section heading for the sheet."""
-    return pn.ui.Typography(
-        text, variant="subtitle2", margin=(16, 0, 8, 0), sx={"fontWeight": 500}
-    )
+    return text_typography(text, variant="subtitle2", margin=(16, 0, 8, 0), sx={"fontWeight": 500})
 
 
 def _cell(value: t.Any) -> str:
@@ -330,7 +328,7 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
             sizing_mode="stretch_width",
             stylesheets=[AssetSheet("inspect-table")],
         ),
-        pn.ui.Typography(
+        text_typography(
             shown, variant="caption", margin=(4, 0, 12, 0), sx={"color": "text.secondary"}
         ),
         pn.Row(download, copy, margin=0),
@@ -347,7 +345,7 @@ def output_section(
     extra: Viewable | None = None,
 ) -> pn.Column:
     """Describe one output: its status, facts about it and a preview of the value."""
-    chip = pn.ui.Typography(
+    chip = text_typography(
         status, variant="caption", margin=(0, 0, 12, 0), sx=status_chip_sx(_STATUS_COLORS[status])
     )
     objects: list[Viewable] = [pn.Row(chip, margin=0), facts(rows)]

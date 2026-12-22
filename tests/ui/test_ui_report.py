@@ -8,54 +8,16 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import FlowDash
+from tests._helpers.ui.report import DOC, REPORT, _editor, _report
 
 from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, serve_component, stable_box
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-DOC = """\
-flowdash: 1
-title: Plant
-turns:
-- {id: t1, actor: agent, at: '2026-11-20T10:00:00Z', run: r1, question: 'How much does the plant make?'}
-- {id: t2, status: pending, question: 'Which month was the best?'}
-groups:
-  output: {label: Plant output}
-nodes:
-  level: {component: Widgets/Slider, config: {label: Level, default_value: 40}, position: [0, 0]}
-  output:
-    component: Widgets/KPI
-    config: {label: Output, suffix: ' MW'}
-    origin: t1
-    group: output
-    position: [300, 0]
-edges:
-- {from: level.selected, to: output.value}
-layout:
-  tiles:
-  - {node: level}
-  - {node: output}
-"""
-
-REPORT = """\
-report:
-  title: Plant review
-  blocks:
-  - heading: Summary
-  - text: The plant runs at {{ level.selected }} today.
-  - turn: t1
-  - turn: t2
-"""
-
-
-def _editor(report=True):
-    editor = FlowDash({}, notifications=False, editable=False)
-    editor.import_dashboard(DOC + (REPORT if report else ""))
-    return editor
-
-
-def _report(page):
-    return page.locator(".flowdash-report")
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
@@ -153,6 +115,137 @@ def test_live_values_follow_a_control(page):
     expect(value).to_have_text("75")
     expect(report.get_by_text("75 MW")).to_be_visible()
     expect(report.locator(".fd-report-meta")).to_contain_text("Level: 75")
+
+
+_NOTE = (
+    "Over budget: 170% of the hour budget is used. As a fixed-fee project, revenue stops "
+    "at the fee while costs keep coming. Losing money: cost exceeds revenue"
+)
+
+_UNITS = """\
+report:
+  title: Plant review
+  blocks:
+  - text: 'Revenue is ${{ revenue.selected:,.0f }}, a margin of {{ margin.selected }}%. {{ note.text }}.'
+"""
+
+# Each value's text against the text beside it: the gap between the last glyph
+# before (or the first after) and the value's own glyphs, measured with Ranges
+# so the highlight's padding and margins are left out.
+_GAPS = """(span) => {
+    const rect = (node, start, end) => {
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        return range.getBoundingClientRect();
+    };
+    const text = span.firstChild;
+    const value = [rect(text, 0, 1), rect(text, text.length - 1, text.length)];
+    const before = span.previousSibling, after = span.nextSibling;
+    return {
+        before: before.textContent.slice(-1),
+        after: after.textContent.slice(0, 1),
+        left: value[0].left - rect(before, before.length - 1, before.length).right,
+        right: rect(after, 0, 1).left - value[1].right,
+    };
+}"""
+
+
+@pytest.mark.parametrize("editable", [False, True], ids=["read", "edit"])
+def test_live_values_wrap_and_sit_against_their_units(page, editable):
+    page.set_viewport_size({"width": 520, "height": 900})
+    doc = DOC.replace(
+        "edges:\n",
+        "  revenue: {component: Widgets/NumberInput, config: {default_value: 380000}, "
+        "position: [0, 200]}\n"
+        "  margin: {component: Widgets/NumberInput, config: {default_value: -7.4}, "
+        "position: [0, 400]}\n"
+        f"  note: {{component: Widgets/TextInput, config: {{default_value: '{_NOTE}'}}, "
+        "position: [0, 600]}\nedges:\n",
+    )
+    editor = FlowDash({}, notifications=False, editable=editable)
+    editor.import_dashboard(doc + _UNITS)
+    editor.read_only = not editable
+    editor.surface = "report"
+    serve_component(page, editor)
+    report = _report(page)
+    values = report.locator(".fd-report-value")
+    expect(values).to_have_text(["380,000", "-7.4", _NOTE])
+    paragraph = values.first.locator("xpath=..")
+    expect(paragraph).to_have_text(f"Revenue is $380,000, a margin of -7.4%. {_NOTE}.")
+
+    money, margin, note = (values.nth(i).evaluate(_GAPS) for i in range(3))
+    assert (money["before"], money["after"], margin["after"], note["after"]) == (
+        "$",
+        ",",
+        "%",
+        ".",
+    )
+    for gap in (money["left"], money["right"], margin["right"], note["right"]):
+        assert abs(gap) < 1, (money, margin, note)
+
+    # The long value breaks over lines, each inside the text's column.
+    column = paragraph.bounding_box()
+    lines = values.nth(2).evaluate("el => Array.from(el.getClientRects(), r => [r.left, r.right])")
+    assert len(lines) > 1
+    assert all(
+        column["x"] - 4 <= left and right <= column["x"] + column["width"] + 4
+        for left, right in lines
+    ), (lines, column)
+
+
+_TOKEN = "A" * 160
+
+_OVERFLOW = "el => [el.scrollWidth, el.clientWidth]"
+
+
+def _token_editor():
+    editor = FlowDash({}, notifications=False, editable=False)
+    note = f"  note: {{component: Widgets/TextInput, config: {{default_value: {_TOKEN}}}, position: [0, 200]}}\n"
+    report = (
+        "report:\n  title: Plant review\n  blocks:\n  - text: 'Before {{ note.text }} after'\n"
+    )
+    editor.import_dashboard(DOC.replace("edges:\n", note + "edges:\n", 1) + report)
+    prose = editor.add_component("Text/Markdown", config={"text": "Before {{ value }} after"})
+    assert editor.connect("note", "text", prose, "value") is True
+    return editor
+
+
+def test_an_unbroken_live_value_wraps_in_the_report_tile_and_export(page, tmp_path):
+    page.set_viewport_size({"width": 520, "height": 900})
+    editor = _token_editor()
+    editor.read_only = True
+    editor.surface = "report"
+    serve_component(page, editor)
+    report = _report(page)
+    paragraph = report.locator(".fd-report-value").locator("xpath=..")
+    expect(paragraph).to_contain_text(_TOKEN)
+    scroll, client = paragraph.evaluate(_OVERFLOW)
+    # The highlight reaches 2px past the text on each side by design.
+    assert scroll <= client + 4, (scroll, client)
+
+    report.locator(".fd-report-export").click()
+    dialog = page.get_by_role("dialog", name="Export report")
+    with page.expect_download() as download:
+        dialog.get_by_role("button", name="Export", exact=True).click()
+    path = tmp_path / "report.html"
+    download.value.save_as(path)
+    for media in ("screen", "print"):
+        page.emulate_media(media=media)
+        page.goto(path.as_uri())
+        text = page.locator(".fd-text").first
+        expect(text).to_contain_text(_TOKEN)
+        scroll, client = text.evaluate(_OVERFLOW)
+        assert scroll <= client, (media, scroll, client)
+    page.emulate_media(media="screen")
+
+    editor = _token_editor()
+    editor.mode = "dashboard"
+    serve_component(page, editor)
+    prose = page.locator(".fd-text-view").first
+    expect(prose).to_contain_text(_TOKEN)
+    scroll, client = prose.evaluate(_OVERFLOW)
+    assert scroll <= client, (scroll, client)
 
 
 def test_derived_and_authored_reports(page):
@@ -815,8 +908,7 @@ def test_viewers_read_the_report(page):
 def _serve_report_app(page, agent, **app_kwargs):
     from panel_flowdash import MemoryAssetStore
     from panel_flowdash.auth import resolve_identity
-
-    from .test_ui_shell import _serve_app
+    from tests._helpers.ui.shell import _serve_app
 
     store = MemoryAssetStore()
     user = resolve_identity().user
@@ -835,7 +927,15 @@ report:
     saved = seed.save()
     seed.dispose()
     apps = []
-    _serve_app(page, store, f"/asset/{saved.asset_id}", apps, agent=agent, **app_kwargs)
+    _serve_app(
+        page,
+        store,
+        f"/asset/{saved.asset_id}",
+        apps,
+        agent=agent,
+        include_builtin_components=True,
+        **app_kwargs,
+    )
     expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
     in_session(page, editor, lambda: setattr(editor, "surface", "report"))

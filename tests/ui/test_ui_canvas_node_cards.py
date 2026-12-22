@@ -11,12 +11,17 @@ from panel_flowdash.agent import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.node_card import CardBridge
 from panel_flowdash.ui.status_bar import CanvasShortcuts
+from tests._helpers.ui.palette import _editor, _item, _search
+from tests._helpers.ui.view_header import COMPONENTS
 
-from .test_ui_palette import _editor, _item, _search
-from .test_ui_view_header import COMPONENTS
 from .util import serve_component
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def test_canvas_handlers_are_removed_on_unmount(page):

@@ -7,7 +7,6 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import (
-    ComponentSpec,
     DataflowGraph,
     InputPort,
     OutputPort,
@@ -32,6 +31,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.port_types import _ALIASES, _SUPERTYPES
 from panel_flowdash.registry import RegistryEntry, build_registry
+from tests._helpers.components import make_spec
 
 
 @pytest.fixture
@@ -42,19 +42,6 @@ def restore_type_registry():
     _ALIASES.update(aliases)
     _SUPERTYPES.clear()
     _SUPERTYPES.update(supertypes)
-
-
-def make_spec(component_id, inputs=None, outputs=None):
-    return ComponentSpec(
-        component_id=component_id,
-        title=component_id,
-        description=None,
-        icon=None,
-        tags=[],
-        outputs=outputs or [],
-        inputs=inputs or [],
-        default_size=None,
-    )
 
 
 def _connect(source_type, target_type):

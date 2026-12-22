@@ -103,6 +103,8 @@ def ranges(ops, name):
 
 def test_projected_lasso_round_trip(linked, monkeypatch):
     """Send key predicates back to the original rows, intersect peer brushes and clear."""
+    pytest.importorskip("datashader_rs")
+    pytest.importorskip("panel_deckgl")
     monkeypatch.setattr(
         "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
     )

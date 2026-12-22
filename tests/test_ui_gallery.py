@@ -26,7 +26,7 @@ from panel_flowdash.ui.launcher import component_role as launcher_role
 from panel_flowdash.ui.palette import palette_entry
 from panel_flowdash.ui.roles import component_role
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
-from tests.test_navigation import FakeLocation
+from tests._helpers.fakes import FakeLocation
 
 SOURCE = "Test/source"
 FILTER = "Test/filter"
@@ -103,11 +103,6 @@ def _seed(store, owner, title, components, kind=DASHBOARD_KIND, **kwargs):
         setattr(model, key, value)
     store.save_asset(model)
     return model
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 @pytest.fixture
@@ -278,7 +273,7 @@ class TestFilters:
             for app_id, entry in normalize_components(BUILTIN_COMPONENTS).items()
             if component_role(entry, (), ()) == "view"
         ]
-        assert counts["source"] == 1
+        assert counts["source"] == 1 + roles.count("source")
         assert counts["transform"] == 1 + roles.count("transform")
         assert counts["view"] == 2 + len(views)
         assert counts["widget"] == roles.count("widget")

@@ -1,49 +1,44 @@
 """An agent can be given a subset of the dashboard tools, its own instructions only, and a shorter catalogue."""
 
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
 
 pytest.importorskip("pydantic_ai")
 
 from panel_agents.adapters.pydantic_ai import AgentRunner
-from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import (
+    _ASK,
+    _COMMANDS,
     _FILTERS,
     _REPORT,
+    _REPORT_DATA,
     _REVISION,
+    _RUN_PENDING,
     _TITLE,
     INSTRUCTIONS,
     SAFETY,
+    catalogue,
     create_agent,
 )
 from panel_flowdash.agent.live import LiveDashboardOps
-from panel_flowdash.agent.tools import REPORT_TOOLS, TOOLS, approval_policy, dashboard_toolset
+from panel_flowdash.agent.schema import component_schema
+from panel_flowdash.agent.tools import (
+    REPORT_TOOLS,
+    TOOLS,
+    approval_policy,
+    dashboard_toolset,
+    list_components,
+)
 from panel_flowdash.editor import FlowDash
-
-from .test_agent_ops import _editor
-from .test_agent_tools import _app, _resolve, ops, scripted, store  # noqa: F401
-
-
-async def _request(surface="report", **params):
-    seen = {}
-
-    def respond(messages, info):
-        seen["tools"] = [tool.name for tool in info.function_tools]
-        seen["instructions"] = info.instructions or ""
-        return ModelResponse(parts=[TextPart("ok")])
-
-    editor = FlowDash()
-    # On its report the dashboard is offered every tool, the report's too.
-    editor.surface = surface
-    try:
-        agent = create_agent(FunctionModel(respond), **params)
-        await agent.run("Hi", deps=FlowDashDeps(DashboardOps(editor)))
-    finally:
-        editor.dispose()
-    return seen
+from tests._helpers.agent import _app, _request, _resolve, scripted
+from tests._helpers.editors import _editor, number
 
 
 def _runner(target, tools, *calls, policy=None):
@@ -66,7 +61,8 @@ async def test_default_agent_offers_every_tool_and_the_full_instructions():
     # view_dashboard is offered only while a browser shows the dashboard, which this run has not.
     assert seen["tools"] == [func.__name__ for func in TOOLS if func.__name__ not in UNAVAILABLE]
     instructions, catalogue = seen["instructions"].split("\n\nComponents you may place", 1)
-    assert instructions + "\n" == INSTRUCTIONS
+    # A run outside a session is not offered the command palette's tools, nor told of them.
+    assert instructions + "\n" == INSTRUCTIONS.replace(_COMMANDS, "")
     assert "in(" in catalogue or "out(" in catalogue
 
 
@@ -78,9 +74,10 @@ async def test_a_dashboard_without_a_report_is_offered_no_report_tools_nor_their
         if func.__name__ not in UNAVAILABLE and func.__name__ not in REPORT_TOOLS
     ]
     instructions = seen["instructions"].split("\n\nComponents you may place", 1)[0]
-    assert instructions + "\n" == INSTRUCTIONS.replace(_REPORT, "")
+    report_rules = _REPORT + _REPORT_DATA + _ASK + _RUN_PENDING
+    assert instructions + "\n" == INSTRUCTIONS.replace(report_rules, "").replace(_COMMANDS, "")
     own = await _request(surface="workspace", default_instructions=False, catalogue="none")
-    assert own["instructions"] == (SAFETY + _REVISION + _TITLE + _FILTERS).strip()
+    assert own["instructions"] == (_TITLE + _FILTERS + SAFETY + _REVISION).strip()
 
 
 async def test_subset_keeps_tool_order_and_collapses_duplicates():
@@ -96,7 +93,9 @@ async def test_own_instructions_keep_the_safety_rules():
     assert (
         seen["instructions"]
         == "Answer questions about data.\n\n"
-        + (SAFETY + _REVISION + _TITLE + _FILTERS + _REPORT).strip()
+        + (
+            _TITLE + _FILTERS + _REPORT + _REPORT_DATA + _ASK + _RUN_PENDING + SAFETY + _REVISION
+        ).strip()
     )
     assert "never put\n  links or images" in seen["instructions"]
     assert all(rule in INSTRUCTIONS for rule in SAFETY.splitlines())
@@ -116,13 +115,83 @@ async def test_own_instructions_keep_the_revision_rule_only_with_replace_dashboa
 
 async def test_compact_catalogue_points_to_list_components_only_when_offered():
     offered = await _request(catalogue="compact", default_instructions=False)
-    assert "call list_components with their ids or a query" in offered["instructions"]
+    assert "call list_components with their ids for ports and config" in offered["instructions"]
     assert "out(" not in offered["instructions"]
     without = await _request(
         catalogue="compact", default_instructions=False, tools=["get_dashboard"]
     )
     assert "Components you may place:\n" in without["instructions"]
     assert "list_components" not in without["instructions"]
+
+
+def test_compact_catalogue_and_lookups_only_build_requested_schemas(ops):
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops))
+    with patch("panel_flowdash.agent.ops.component_schema", wraps=component_schema) as build:
+        assert "T/scaled (Scaled)" in catalogue(ops, compact=True)
+        build.assert_not_called()
+        result = list_components(ctx, components=["T/scaled", "T/scaled", "T/secret", "T/missing"])
+        data, note = result.split("\n")
+        assert note == "No component T/missing, T/secret you may place."
+        (scaled,) = json.loads(data)
+        assert scaled["config"]["properties"]["factor"]["maximum"] == 10
+        assert build.call_count == 1
+        assert list_components(ctx, "fixed", ["T/scaled"]).startswith("[]")
+        assert json.loads(list_components(ctx, "fixed NUMBER"))[0]["component"] == "T/number"
+        assert build.call_count == 2
+
+
+@pytest.mark.parametrize("query", ["", "fixed"])
+def test_broad_lookup_pages_through_placeable_ids_without_building_schemas(query):
+    components = {f"T/{i}": number for i in range(75)}
+    editor = FlowDash(components, include_builtin_components=False, notifications=False)
+    editor.refuse_placement = lambda cid: "Disabled" if cid == "T/0" else None
+    try:
+        ctx = SimpleNamespace(deps=FlowDashDeps(DashboardOps(editor)))
+        with patch("panel_flowdash.agent.ops.component_schema", wraps=component_schema) as build:
+            page = json.loads(list_components(ctx, query))
+            assert "list_components(components=" in page["lookup"]
+            assert page["remaining"] > 0
+            ids = page["components"]
+            while page["remaining"]:
+                assert page["remaining"] == 74 - len(ids)
+                assert page["next_offset"] == len(ids)
+                page = json.loads(list_components(ctx, query, offset=page["next_offset"]))
+                assert page["components"]
+                ids.extend(page["components"])
+            assert sorted(ids) == sorted(set(components) - {"T/0"})
+            build.assert_not_called()
+    finally:
+        editor.dispose()
+
+
+def test_discovery_tracks_access_and_placed_singletons():
+    @register(page=False, component=True, title="Header", singleton=True)
+    def header(config):
+        return "Header"
+
+    editor = FlowDash({"T/header": header}, include_builtin_components=False, notifications=False)
+    try:
+        editor.new_dashboard("Mine")
+        target = DashboardOps(editor)
+        ctx = SimpleNamespace(deps=FlowDashDeps(target))
+
+        def available(expected):
+            assert ("T/header" in catalogue(target, compact=True)) is expected
+            assert bool(target.list_components()) is expected
+            assert bool(json.loads(list_components(ctx))["components"]) is expected
+            result = list_components(ctx, components=["T/header"])
+            assert ('"config"' in result) is expected
+
+        available(True)
+        editor.authorize_component = lambda entry: False
+        available(False)
+        editor.authorize_component = None
+        name = target.add_node("T/header")
+        available(False)
+        target.remove_node(name)
+        available(True)
+    finally:
+        editor.dispose()
 
 
 async def test_agent_without_catalogue():
@@ -145,7 +214,7 @@ def test_unknown_tool_string_or_catalogue_is_refused():
 
 
 @pytest.mark.parametrize("approved", [True, False])
-async def test_save_in_a_subset_still_needs_approval_with_its_summary(ops, approved):  # noqa: F811
+async def test_save_in_a_subset_still_needs_approval_with_its_summary(ops, approved):
     runner = _runner(
         ops,
         ["add_node", "save_dashboard"],
@@ -160,7 +229,7 @@ async def test_save_in_a_subset_still_needs_approval_with_its_summary(ops, appro
     assert ("Saved dashboard" in output) is approved
 
 
-async def test_edit_in_a_subset_publishes_an_artifact_and_calls_listeners(ops):  # noqa: F811
+async def test_edit_in_a_subset_publishes_an_artifact_and_calls_listeners(ops):
     calls = []
     runner = _runner(ops, ["add_node"], ("add_node", {"component": "T/number"}))
     runner.deps.edit_listeners.append(lambda before, after: calls.append((before, after)))
@@ -170,7 +239,7 @@ async def test_edit_in_a_subset_publishes_an_artifact_and_calls_listeners(ops): 
     assert artifact.versions
 
 
-async def test_viewer_is_refused_in_a_subset(store):  # noqa: F811
+async def test_viewer_is_refused_in_a_subset(store):
     model = store.create_asset("bob", "Bob's")
     editor = _editor(store, access={model.asset_id: "view"})
     viewer = DashboardOps(editor)

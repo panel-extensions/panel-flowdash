@@ -13,9 +13,9 @@ from panel_flowdash.ui.number_widgets import (
     format_problem,
 )
 from panel_flowdash.ui.status_bar import select_on_canvas
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.widgets import KPI, check_kpi
-
-from .test_config_choices import _settle
+from tests._helpers.config_choices import _settle
 
 
 def _widgets(kpi):
@@ -172,7 +172,7 @@ class TestThresholds:
         _, editor = _widgets(kpi)
         assert len(editor._rows) == 4
         (unreadable,) = editor._rows[1]
-        assert unreadable[0].object == "Can't read [2]; the KPI ignores it."
+        assert unreadable[0].object == escape_markdown("Can't read [2]; the KPI ignores it.")
         editor._rows[3][0][0].value = 90.0
         assert kpi.thresholds == [[50, "error"], [2], "junk", [90, "success"]]
         unreadable[1].clicks += 1

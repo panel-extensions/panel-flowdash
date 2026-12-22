@@ -21,10 +21,9 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-from panel_flowdash.agent.camera import BUNDLE_PANEL, bundled
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from .test_ui_shell import _serve_app, _store_with
 from .util import AGENT_RUN_TIMEOUT, open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
@@ -122,7 +121,6 @@ def test_a_tile_is_pictured_on_its_own(page):
     assert 50 < tile.width < 1568 and tile.height > 20
 
 
-@pytest.mark.skipif(not bundled(), reason=f"the camera loads its bundle from Panel {BUNDLE_PANEL}")
 def test_with_its_bundle_the_camera_shows_the_dashboard_and_needs_no_cdn(page):
     fetched = []
     # Block any modern-screenshot or unexpected esm.sh fetch while letting

@@ -33,7 +33,7 @@ from panel_flowdash.ui.ask_mode import ask_mode_bar
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
-from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.util import confirm
 
 logger = logging.getLogger(__name__)
@@ -380,16 +380,18 @@ class AgentSession:
         editor.run_pending = self.run_pending
         editor.ask_report = self.ask_report
         editor.ask_report_models = self._report_ask_models
+        self._history_text = text_typography("", variant="body2", margin=0)
         self.history_notice = pn.ui.Alert(
-            text_typography("", variant="body2", margin=0),
+            self._history_text,
             severity="warning",
             variant="outlined",
             visible=False,
             margin=(8, 12, 0, 12),
         )
         # Says that the assistant's request waits for the Explore view's to finish its edits.
+        self._wait_text = text_typography("", variant="body2", margin=0)
         self.wait_notice = pn.ui.Alert(
-            text_typography("", variant="body2", margin=0),
+            self._wait_text,
             severity="info",
             variant="outlined",
             visible=False,
@@ -1094,7 +1096,7 @@ class AgentSession:
 
     def _on_drawer_wait(self, waiting: str | None):
         if waiting is not None:
-            self.wait_notice.objects[0].object = f"Waiting for {waiting} to finish…"
+            self._wait_text.object = f"Waiting for {escape_markdown(waiting)} to finish…"
         self.wait_notice.visible = waiting is not None
 
     def _place_notice(self, notice):
@@ -1122,7 +1124,7 @@ class AgentSession:
     def _on_history_loaded(self):
         refused = self.app._editor.edit_history.refused
         if refused:
-            self.history_notice.objects[0].object = refused
+            self._history_text.object = escape_markdown(refused)
         self.history_notice.visible = bool(refused)
 
     def publish_user_edits(self):
@@ -1160,14 +1162,21 @@ class AgentSession:
         state = self.runner.state
         artifact = state.artifacts[artifact_id] if artifact_id in state.artifacts else None
         latest = artifact.applied_version if artifact is not None else None
-        if latest is None or read_revision(latest.value) == self.ops.revision():
+        if latest is None:
             return
         try:
-            text = self.ops.get_dashboard()
+            canvas = self.ops.snapshot()
         except PermissionError:
             return
+        if read_revision(latest.value) == canvas.revision:
+            return
         state.publish_artifact(
-            artifact_id, text, kind=ARTIFACT_KIND, title=current.title, applied=True, **who
+            artifact_id,
+            canvas.versioned_text,
+            kind=ARTIFACT_KIND,
+            title=current.title,
+            applied=True,
+            **who,
         )
 
     def dock(self, content):
@@ -1487,6 +1496,9 @@ class _SessionRunner(AgentRunner):
         editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)
+        # The toolsets the run gets: the caller's replace the runner's own unless some were added.
+        effective = kwargs["toolsets"] if "toolsets" in kwargs else self.run_kwargs.get("toolsets")
+        self.deps.offers_palette = any(isinstance(ts, ActionToolset) for ts in effective or ())
         if answering is not None:
             try:
                 editor.answer_pending(answering, run_id)

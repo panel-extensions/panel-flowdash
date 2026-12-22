@@ -19,9 +19,8 @@ from panel_flowdash.agent.ops import read_revision
 from panel_flowdash.agent.tools import FlowDashDeps, _fenced, dashboard_toolset
 from panel_flowdash.report import remove_block, turn_outputs
 from panel_flowdash.turns import agent_edits
-
-from .test_agent_tools import _app, _runner, scripted
-from .test_report import DOC, REPORT, _editor
+from tests._helpers.agent import _app, _runner, scripted
+from tests._helpers.report import DOC, REPORT, _editor
 
 
 @pytest.fixture
@@ -319,13 +318,8 @@ class TestRunPending:
 
 
 @pytest.fixture
-def store():
-    return MemoryAssetStore()
-
-
-@pytest.fixture
 def ops(store):
-    from .test_agent_ops import _editor as ops_editor
+    from tests._helpers.editors import _editor as ops_editor
 
     editor = ops_editor(store)
     editor.new_dashboard("Mine")
@@ -342,7 +336,7 @@ class TestTools:
         assert list(toolset.tools) == list(REPORT_TOOLS)
 
     async def test_an_agent_with_its_own_instructions_learns_where_prose_goes(self):
-        from .test_agent_tool_subset import _request
+        from tests._helpers.agent import _request
 
         seen = await _request(
             default_instructions=False, tools=["get_report", "edit_report"], catalogue="none"
@@ -647,7 +641,7 @@ async def test_inline_ask_report_inserts_prose_and_nodes_at_index_without_prompt
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     async def stream(messages, info):
         results = [
@@ -721,7 +715,7 @@ async def test_inline_ask_report_inserts_prose_and_nodes_at_index_without_prompt
 
 
 async def test_inline_ask_report_explicit_edit_report_does_not_duplicate(monkeypatch):
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     store = MemoryAssetStore()
     asset = store.create_asset("alice", "Plant")
@@ -767,7 +761,7 @@ async def test_inline_ask_report_explicit_edit_report_does_not_duplicate(monkeyp
 
 
 async def test_inline_ask_report_groups_nodes_into_group_block(monkeypatch):
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     store = MemoryAssetStore()
     asset = store.create_asset("alice", "Plant")
@@ -799,7 +793,7 @@ async def test_inline_ask_report_failure_and_cancel_roll_back_edits(monkeypatch)
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     gate = asyncio.Event()
     mode = {"fail": True}
@@ -859,7 +853,7 @@ async def test_inline_ask_report_failure_and_cancel_roll_back_edits(monkeypatch)
 async def test_inline_ask_report_refuses_read_only_and_busy_runner(monkeypatch):
     from pydantic_ai.models.function import FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     gate = asyncio.Event()
 
@@ -902,7 +896,7 @@ async def test_inline_ask_report_dashboard_switch_does_not_overwrite_target(monk
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     gate = asyncio.Event()
 
@@ -993,7 +987,7 @@ async def test_inline_ask_report_cancel_preserves_concurrent_user_edit(monkeypat
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     gate = asyncio.Event()
 
@@ -1076,7 +1070,7 @@ async def test_inline_ask_report_cancel_reverts_unpublished_tail_after_user_edit
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     before_tool = asyncio.Event()
     after_tool = asyncio.Event()
@@ -1146,7 +1140,7 @@ async def test_inline_ask_report_shifts_slot_on_insert_remove_and_move_above(mon
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     def agent_with_ops(operations, prose):
         async def stream(messages, info):
@@ -1288,7 +1282,7 @@ async def test_inline_ask_report_abandoned_pin_same_artifact_rolls_back(monkeypa
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     gate = asyncio.Event()
 
@@ -1353,7 +1347,7 @@ async def test_inline_ask_report_abandoned_pin_same_artifact_rolls_back(monkeypa
 async def test_inline_ask_report_stale_cancel_does_not_cancel_later_chat_run(monkeypatch):
     from pydantic_ai.models.function import FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     gate = asyncio.Event()
     calls = {"n": 0}
@@ -1443,7 +1437,7 @@ async def test_inline_ask_report_drops_bare_done_reply_when_views_added(monkeypa
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     async def stream(messages, info):
         results = [

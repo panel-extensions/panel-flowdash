@@ -141,10 +141,13 @@ instructions is sent with each request. `create_agent` takes three options for t
 - `tools`: the names of the dashboard tools to offer, e.g. `["set_config",
   "remove_node"]`. It selects tools; approvals and the user's rights apply as before.
 - `default_instructions=False`: leave out the instructions about the YAML format and
-  how to work on a dashboard, which name every dashboard tool. The agent still gets
-  the rules about saving, refusals and untrusted text after your own `instructions`,
-  and, when it is offered `replace_dashboard`, the rule to keep the `# revision:`
-  line of the YAML `get_dashboard` returns, which `replace_dashboard` needs.
+  how to work on a dashboard. The agent still gets the rules about saving, refusals
+  and untrusted text after your own `instructions`, and the rules the tools it is
+  offered need: to keep the `# revision:` line of the YAML `get_dashboard` returns
+  for `replace_dashboard`, to title with `set_title`, to filter with `add_filter`
+  and how to write a report with `edit_report` or `set_report`. Either way the
+  instructions of each run name only the dashboard tools that run is offered, and
+  the command palette only while the session offers its tools.
 - `catalogue`: `"full"` (the default), `"compact"` for component ids and titles only,
   or `"none"`. Without `list_components` and with `"none"` the agent cannot discover
   components. The full catalogue takes up to 13,500 characters; past that it lists
@@ -164,6 +167,29 @@ agent = create_agent(
     tools=["set_config", "remove_node"],
     default_instructions=False,
     catalogue="none",
+)
+```
+
+Tools of your own that read or change the open dashboard should run the way the
+dashboard tools do: refused once the person has switched to another dashboard,
+waiting for another request's edits before they change it, recorded as the agent's
+edits, and with refusals (`PermissionError`, `NotApplied`) reported to the model
+rather than retried. Name them in a `DashboardToolCalls` capability, those that
+change the dashboard as `editing`, or wrap each function with
+`guarded(func, lock=True, listen=True)` before adding it to a toolset with
+`sequential=True`. Either way an editing call runs on its own rather than alongside
+the model's other calls of the step, and calls on an Explore answer take turns, so a
+failed edit takes back only its own copies. To run your own code this way outside a
+tool function, call `run_tool_call(deps, call, run_id=ctx.run_id, ...)`: without
+`run_id`, the call belongs to the run the request is already pinned to.
+
+```python
+from panel_flowdash.agent import DashboardToolCalls
+
+agent = create_agent(
+    "anthropic:<model>",
+    toolsets=[my_data_tools],
+    capabilities=[DashboardToolCalls(["describe_table"], editing=["add_chart"])],
 )
 ```
 

@@ -39,6 +39,8 @@ from panel_flowdash.permissions import (
 )
 from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import escape_markdown
 
 POLICY_GROUPS = (
     Group(
@@ -298,7 +300,7 @@ class PermissionsForm(SettingsForm):
             sizing_mode="stretch_width",
         )
         # Who gets Ask.
-        self._assistant_groups = pn.ui.MultiChoice(
+        self._assistant_groups = ChipsMultiChoice(
             options=[],
             value=[],
             placeholder="Everyone",
@@ -765,7 +767,7 @@ class PermissionsForm(SettingsForm):
             rule["when"] = {name.strip(): value.strip()}
         problems = rule_problems(rule)
         if problems:
-            self._agent_alert.param.update(object=problems[0][1], visible=True)
+            self._agent_alert.param.update(object=escape_markdown(problems[0][1]), visible=True)
             return False
         self._agent_alert.visible = False
         self._extra["approval_rules"].append(rule)

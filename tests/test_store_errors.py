@@ -1,16 +1,13 @@
 """Tests for how the app shell reports a store that refuses or fails an operation."""
 
 import logging
-import sys
 
-import panel as pn
 import pytest
 
 from panel_flowdash import AssetStoreError, JSONFolderAssetStore, Permission
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.editor import FlowDash
-from tests.test_navigation import FakeLocation, _create_project
 
 REFUSAL = "Dashboards cannot be changed right now."
 LOGGED = "Could not {} the dashboard. The error has been logged."
@@ -76,38 +73,6 @@ class VanishingStore(MemoryAssetStore):
     def rename_asset(self, user_id, asset_id, new_title):
         super().delete_asset(user_id, asset_id)
         return False
-
-
-@pytest.fixture
-def location():
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        yield pn.state._location
-    finally:
-        pn.state._location = previous
-
-
-@pytest.fixture
-def make_app(tmp_path, location):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-
-    async def make(store):
-        instance = FlowDashApp(project_dir=tmp_path, store=store)
-        await instance._ensure_components_loaded()
-        instance.notices = []
-        notify = lambda severity, message, duration=3000: instance.notices.append(
-            (severity, message)
-        )
-        instance._notify = notify
-        instance._editor._notify = notify
-        return instance
-
-    try:
-        yield make
-    finally:
-        sys.path.remove(str(tmp_path))
 
 
 async def _app_with_dashboard(make_app, store, title="Sales"):

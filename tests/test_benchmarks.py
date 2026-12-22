@@ -116,6 +116,7 @@ def _check_case_metrics(bench, name, metrics, res):
 
 
 @pytest.mark.parametrize("name", _IN_PROCESS)
+@pytest.mark.benchmarks
 def test_benchmark_case_runs_twice_and_releases_its_documents(bench, name, unrelated_view):
     case = next(c for c in bench.build_benchmark_cases() if c.name == name)
     if reason := case.unavailable():
@@ -159,6 +160,7 @@ def test_benchmark_case_runs_twice_and_releases_its_documents(bench, name, unrel
         assert first["base_nodes"] == second["base_nodes"]
 
 
+@pytest.mark.benchmarks
 def test_authoring_full_fixture_has_40_nodes(bench):
     ctx = bench._setup_authoring_ops(False)
     try:
@@ -167,6 +169,7 @@ def test_authoring_full_fixture_has_40_nodes(bench):
         ctx["tmp"].cleanup()
 
 
+@pytest.mark.benchmarks
 def test_benchmark_suite_quick_run_and_compare_cli(bench, tmp_path, capsys):
     base_json = tmp_path / "base.json"
     rc = bench.main(
@@ -279,28 +282,46 @@ def _counted_runs(bench, name):
 
 def test_counters_restore_what_they_wrap(bench):
     import param
-    from bench_counters import CounterProbe
+    from bench_counters import WATCHER_ENTRY, CounterProbe
     from bokeh.document.callbacks import DocumentCallbackManager
 
     from panel_flowdash import editor
 
     originals = (
-        DocumentCallbackManager.trigger_on_change,
-        param.parameterized.Parameters._execute_watcher,
+        DocumentCallbackManager.change_callbacks,
+        getattr(param.parameterized.Parameters, WATCHER_ENTRY),
         editor._current,
         param.Parameterized.__init__,
     )
     with CounterProbe() as probe:
-        assert DocumentCallbackManager.trigger_on_change is not originals[0]
+        assert DocumentCallbackManager.change_callbacks is not originals[0]
         pn.ui.Markdown("counted")
     counts = probe.collect()
     assert counts["parameterized_created"] > 0
     assert (
-        DocumentCallbackManager.trigger_on_change,
-        param.parameterized.Parameters._execute_watcher,
+        DocumentCallbackManager.change_callbacks,
+        getattr(param.parameterized.Parameters, WATCHER_ENTRY),
         editor._current,
         param.Parameterized.__init__,
     ) == originals
+
+
+def test_counters_count_each_watcher_a_change_runs(bench):
+    import param
+    from bench_counters import CounterProbe
+
+    class Source(param.Parameterized):
+        value = param.Integer(default=0)
+
+    source = Source()
+    calls = []
+    source.param.watch(lambda event: calls.append(event.new), "value")
+    source.param.watch_values(lambda value: calls.append(value), "value")
+    with CounterProbe() as probe:
+        source.value = 1
+        source.param.update(value=2)
+    assert calls == [1, 1, 2, 2]
+    assert probe.collect()["param_watchers"] == 4
 
 
 def _assert_same_work(first, second):
@@ -321,10 +342,10 @@ def test_counters_restore_what_they_wrap_when_the_block_raises(bench):
 
     from panel_flowdash import editor
 
-    originals = (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call)
+    originals = (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call)
     with pytest.raises(RuntimeError, match="boom"), CounterProbe():
         raise RuntimeError("boom")
-    assert (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call) == (
+    assert (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call) == (
         originals
     )
 
@@ -336,12 +357,12 @@ def test_counters_restore_what_they_wrapped_when_wrapping_fails(bench, monkeypat
     from panel_flowdash import editor
     from panel_flowdash.asset_store import AssetStore
 
-    originals = (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call)
+    originals = (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call)
     # The probe wraps the store after the Bokeh, param and editor entry points.
     monkeypatch.delattr(AssetStore, "_connection")
     with pytest.raises(KeyError, match="_connection"), CounterProbe():
         pass
-    assert (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call) == (
+    assert (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call) == (
         originals
     )
 
@@ -382,6 +403,7 @@ def test_measuring_a_connected_document_still_sends_its_new_models_in_full(bench
     bench.dispose_doc(doc)
 
 
+@pytest.mark.benchmarks
 def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
     first, second = _counted_runs(bench, "hydrate_medium_dashboard")
     assert second == first
@@ -393,6 +415,7 @@ def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
     assert first["param_watchers"] > 0
 
 
+@pytest.mark.benchmarks
 def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_set):
     first, second = _counted_runs(bench, "global_filter_propagate")
     assert second == first
@@ -401,6 +424,7 @@ def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_se
     assert first["queries"] == first["queryable_reads"] > 0
 
 
+@pytest.mark.benchmarks
 def test_a_connected_document_sends_the_patches_of_a_mode_switch(bench, event_loop_set):
     # Without a client Panel drops held changes, and the switch would send nothing.
     first, second = _counted_runs(bench, "editor_mode_and_surface_switch")
@@ -411,12 +435,14 @@ def test_a_connected_document_sends_the_patches_of_a_mode_switch(bench, event_lo
 @pytest.mark.parametrize(
     "name", ["editor_node_selection", "agent_turn_fake_model", "climate_example_session"]
 )
+@pytest.mark.benchmarks
 def test_counters_of_a_connected_document_are_the_same_every_run(bench, event_loop_set, name):
     first, second = _counted_runs(bench, name)
     _assert_same_work(first, second)
     assert first["bokeh_patches"] > 0
 
 
+@pytest.mark.benchmarks
 def test_counters_of_a_report_send_the_models_editing_adds(bench, event_loop_set):
     first, second = _counted_runs(bench, "report_render_20_blocks")
     _assert_same_work(first, second)
@@ -424,11 +450,13 @@ def test_counters_of_a_report_send_the_models_editing_adds(bench, event_loop_set
     assert first["ws_patch_bytes"] > 100_000
 
 
+@pytest.mark.benchmarks
 def test_counters_count_the_function_components_of_the_climate_example(bench, event_loop_set):
     first, _second = _counted_runs(bench, "climate_example_session")
     assert first["node_executions"] > 0
 
 
+@pytest.mark.benchmarks
 def test_counters_count_the_store_statements(bench, event_loop_set):
     _first, second = _counted_runs(bench, "store_list_200")
     assert second["store_statements"] > 0
@@ -489,6 +517,45 @@ def test_gate_timings_fail_forty_percent_beyond_noise(bench):
     assert statuses[("b", "median_ms")] == "regressed"
     # Within 40% of the baseline plus the 30 ms its repeats spread over.
     assert statuses[("c", "median_ms")] == "ok"
+
+
+def test_gate_timings_allow_for_a_uniformly_slower_runner(bench):
+    from bench_gate import evaluate, raw_runner_ratio, regressions, runner_factor, to_markdown
+
+    # As on CI run 50683429905: every case 35-65% slower on a slower runner,
+    # and one case that slowed down well beyond the rest.
+    slowdowns = {"a": 1.66, "b": 1.55, "c": 1.6, "d": 1.35, "e": 1.5, "f": 3.0}
+    base = _run(*(_entry(name, median=300.0) for name in slowdowns))
+    cand = _run(*(_entry(name, median=300.0 * ratio) for name, ratio in slowdowns.items()))
+    factor = runner_factor(base, cand)
+    assert factor == pytest.approx(1.575)
+    checks = evaluate(base, cand)
+    assert [c.scenario for c in regressions(checks)] == ["f"]
+    timing = _statuses(checks)
+    assert all(timing[(name, "median_ms")] == "ok" for name in "abcde")
+    assert f"{factor:.2f}x main's time" in to_markdown(checks, {}, {}, runner=factor)
+
+    # A slowdown shared by every case is a regression, not a slow runner.
+    # (the cap times the timing limit, 2.45x, is what a slow runner may add)
+    for uniform in (3.0, 10.0):
+        slow = _run(*(_entry(name, median=300.0 * uniform) for name in slowdowns))
+        assert runner_factor(base, slow) == 1.75
+        report = to_markdown(
+            evaluate(base, slow),
+            {},
+            {},
+            runner=1.75,
+            raw_runner=raw_runner_ratio(base, slow),
+        )
+        assert f"median case took {uniform:.2f}x main's time" in report
+        assert "scaled by 1.75x only" in report
+        assert len(regressions(evaluate(base, slow))) == len(slowdowns)
+
+    # A faster runner leaves the limits alone, and too few cases estimate no speed.
+    assert runner_factor(cand, base) == 1.0
+    assert runner_factor(_run(_entry("a")), _run(_entry("a", median=200.0))) == 1.0
+    single = evaluate(_run(_entry("a")), _run(_entry("a", median=200.0)))
+    assert _statuses(single)[("a", "median_ms")] == "regressed"
 
 
 def test_gate_the_python_heap_peak_fails_forty_percent_beyond_a_megabyte(bench):

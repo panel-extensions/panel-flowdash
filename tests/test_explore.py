@@ -12,9 +12,8 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui.tokens import SURFACE_CARD
-
-from .test_agent_ops import COMPONENTS, _editor
-from .test_editor import _session_doc
+from tests._helpers.components import _session_doc
+from tests._helpers.editors import COMPONENTS, _editor
 
 
 @register(page=False, component=True, title="Note", tags=["view"])

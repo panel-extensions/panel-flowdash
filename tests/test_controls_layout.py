@@ -7,7 +7,7 @@ from bokeh.document import Document
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import SIDEBAR, move_to_area
-from tests.test_ui_layout_tab import CHART, FILTER, MAP, ChartView, MapView, StateFilter
+from tests._helpers.layout import CHART, FILTER, MAP, ChartView, MapView, StateFilter
 
 COMPONENTS = {MAP: MapView, CHART: ChartView, FILTER: StateFilter}
 

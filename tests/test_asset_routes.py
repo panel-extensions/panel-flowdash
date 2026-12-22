@@ -3,18 +3,13 @@ import importlib.machinery
 import sys
 
 import panel as pn
-import param
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, DASH_ROUTE_PREFIX, FlowDashApp
-
-
-class _Location(param.Parameterized):
-    pathname = param.String(default="/")
-    search = param.String(default="")
+from tests._helpers.fakes import FakeLocation as _Location
 
 
 @pytest.fixture

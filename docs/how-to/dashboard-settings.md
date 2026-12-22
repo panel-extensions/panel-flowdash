@@ -11,9 +11,11 @@ shared `refresh` signal.
 
 `FlowDash.settings` is a `param.Parameterized` instance filled from the loaded
 dashboard. Its built-in parameters include `description`, a sentence or two on
-what the dashboard shows (empty by default); `refresh_period`, the number of
-seconds between automatic refreshes (the default of 0 turns automatic refreshing
-off); and `viewers_can_inspect`, which opens output inspection to people who may
+what the dashboard shows (empty by default); `refresh_enabled`, which gives
+viewers a way to refresh the dashboard and runs its schedule (off by default,
+see [Refresh](#refresh)); `refresh_period`, the number of seconds between
+automatic refreshes while `refresh_enabled` is on (the default of 0 turns
+automatic refreshing off); and `viewers_can_inspect`, which opens output inspection to people who may
 only view the dashboard (see [Inspecting outputs](embed-the-editor.md#inspecting-outputs)). `viewers_run_models` (off by default) lets them generate
 and regenerate the answers of its [Model nodes](model-nodes.md), which
 otherwise only editors run.
@@ -49,7 +51,7 @@ from panel_flowdash import FlowDash, MemoryAssetStore
 
 editor = FlowDash("my_project", store=MemoryAssetStore())
 editor.new_dashboard("Sales")
-editor.settings.refresh_period = 10  # marks the dashboard as having unsaved changes
+editor.settings.param.update(refresh_enabled=True, refresh_period=10)  # unsaved changes
 editor.save()  # writes the current values with the dashboard
 ```
 
@@ -69,9 +71,11 @@ section. A list on the left switches between its sections:
   outputs**, which is only offered when the editor has `inspect_outputs` on. Only
   people who may administer the dashboard can rename it; for everyone else, and
   for a standalone `FlowDash`, the name is read-only.
-- **Refresh**: presets for the refresh period (Off, 1 min, 5 min, 15 min, 1 hour)
-  and **Custom** for any number of seconds. Below them the dialog says when the
-  next automatic refresh runs and how long the last refresh took, once it knows.
+- **Refresh**: **Let viewers refresh this dashboard** (`refresh_enabled`) and,
+  while it is on, presets for the refresh period (Off, 1 min, 5 min, 15 min,
+  1 hour) and **Custom** for any number of seconds. Below them the dialog says
+  when the next automatic refresh runs and how long the last refresh took, once
+  it knows.
 - **Sharing**, for people who may administer the dashboard in a `FlowDashApp`
   (see [Manage Permissions](manage-permissions.md#restricting-dashboards)). For
   them a **Delete** button sits below the list of sections.
@@ -133,8 +137,10 @@ options a served project can set this way.
 
 `FlowDash.refresh` is a `param.Event`. It fires:
 
-- every `refresh_period` seconds while a dashboard is shown and the period is above 0,
-- when the user clicks **Refresh**, and
+- every `refresh_period` seconds while a dashboard is shown with `refresh_enabled`
+  on and the period is above 0,
+- when the user clicks **Refresh**, chooses **Refresh now** in edit mode's
+  **More actions** menu, picks Refresh in the command palette or presses R, and
 - whenever you call `editor.trigger_refresh()`.
 
 `trigger_refresh()` delivers everything the refresh changes as one propagation
@@ -148,11 +154,19 @@ is unloaded, the editor is disposed or the session ends. In a `FlowDashApp`,
 navigating to a page or the launcher unloads the dashboard, and a dashboard whose
 load is overtaken by a newer navigation never applies its settings.
 
-In view mode the dashboard bar shows a **Refresh** split button whose tooltip
-says "Refreshed HH:MM, auto-refresh every 15 min" (the full header layout also
-shows it under the title). The button is shown whether or
-not a period is set, because a dashboard that does not poll can still be refreshed
-by hand. Its menu picks the period (Off, every minute, 5 min, 15 min or hour) for
+Refreshing is something the dashboard's author turns on. With `refresh_enabled`
+off, the default for a new dashboard, viewers get no Refresh button, no
+auto-refresh menu, no Refresh command in the command palette and no R shortcut,
+and the schedule does not run. In edit mode the author can always refresh, from
+**Refresh now** in the **More actions** menu, the command palette or R. A
+dashboard saved without the setting has it on when it has a `refresh_period`,
+so dashboards that refreshed on a schedule keep doing so.
+
+With it on, the dashboard bar in view mode shows a **Refresh** split button whose
+tooltip says "Refreshed HH:MM, auto-refresh every 15 min" (the full header layout
+also shows it under the title). The button is shown whether or not a period is
+set, because a dashboard that does not poll can still be refreshed by hand. Its
+menu picks the period (Off, every minute, 5 min, 15 min or hour) for
 the current session: it restarts the timer without marking the dashboard as
 changed, and is only saved if someone saves the dashboard afterwards.
 

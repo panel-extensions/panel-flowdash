@@ -71,9 +71,7 @@ SPACING = {
         # Captions, pills, switches and buttons line up with the dialog's inputs,
         # which keep panel-material-ui's default (5, 10) margin.
         "margin=(0, 10)": 5,
-        "margin=(0, 10, 4, 10)": 1,
         "margin=(10, 10)": 1,
-        "margin=(10, 10, 0, 10)": 1,
         "margin=(4, 10)": 1,
         "margin=(4, 12, 4, 10)": 1,
         "margin=(8, 10)": 1,

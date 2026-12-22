@@ -14,8 +14,9 @@ source, recompile the bundles whose source changed with:
 pixi run compile
 ```
 
-The `test` and `test-ui` tasks run it first, and the tests stop at once when
-a bundle is missing. `pixi install`, or `pip install -e .` with esbuild and npm
+The `test` and `test-ui` tasks run it first. `pytest --ui` stops when a bundle
+is missing, but you can run unit tests that don't use bundles without compiling.
+`pixi install`, or `pip install -e .` with esbuild and npm
 on the PATH, sets the bundles up. A clone from before the bundles left git
 loses them on its next pull, so run `pixi run compile` (or reinstall) once
 after that.
@@ -23,6 +24,13 @@ after that.
 An sdist ships the bundles, so building from it needs no esbuild or npm, and
 `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda
 recipe; a build that would package no bundles fails instead.
+
+## Extended unit tests
+
+Pass `--benchmarks` to pytest to run the benchmark scenarios in
+`tests/test_benchmarks.py`. The checks for the regression thresholds run by default.
+Set `FLOWDASH_ALL_SEEDS=1` to run all 12 layout and 20 history seeds instead of
+three and five. The weekly CI run enables both options.
 
 ## Docs screenshots
 

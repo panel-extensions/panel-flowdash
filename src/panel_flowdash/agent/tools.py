@@ -29,11 +29,9 @@ from pydantic_ai.tools import ToolDefinition
 from panel_flowdash import web_tables
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.config_check import CheckResult
-from panel_flowdash.editor import export_model
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
 from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.transforms import parse_transform
-from panel_flowdash.turns import agent_edits
 from panel_flowdash.value_text import error_text
 
 from .camera import CaptureUnavailable, look
@@ -44,13 +42,13 @@ from .ops import (
     _NO_OPEN_DASHBOARD,
     DashboardOps,
     NotApplied,
-    NothingChanged,
     OperationError,
-    OutputUnavailable,
     read_revision,
 )
-from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
-from .yaml_format import dashboard_to_dict, dashboard_to_yaml
+from .snapshot import DashboardSnapshot
+from .steps import NOT_AVAILABLE, REFUSED
+from .tool_calls import guarded, text_of as _text
+from .yaml_format import dashboard_to_dict
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -83,6 +81,9 @@ _UNPINNED = object()
 
 #: Seconds an agent request waits for another request's edits to a dashboard before giving up.
 EDIT_WAIT_TIMEOUT = 180
+
+_COMPONENT_PAGE = 32
+_QUERY_SCHEMA_LIMIT = 4
 
 
 def _duration(seconds: float) -> str:
@@ -196,6 +197,14 @@ def run_profile(ops: t.Any, surface: str | None = None) -> str:
     return "report_edit" if getattr(editor, "is_report", False) else "dashboard_edit"
 
 
+@dataclass(frozen=True)
+class _SaveReview:
+    step: tuple[str | None, int]
+    asset_id: str | None
+    revision: str | None = None
+    changes: tuple[str, ...] = ()
+
+
 @dataclass
 class FlowDashDeps:
     """What the dashboard tools run against: the operations of one user's session.
@@ -219,8 +228,7 @@ class FlowDashDeps:
     _explicit: bool = field(default=False, repr=False)
     _run_id: str | None = field(default=None, repr=False)
     _pin_refusal: str | None = field(default=None, repr=False)
-    # The revision the save approval's summary was written for, set at each model step.
-    _save_revision: str | None = field(default=None, repr=False)
+    _save_review: _SaveReview | None = field(default=None, repr=False)
     _question: str | None = field(default=None, repr=False)
     # Whether this request already created a new dashboard (blank or from a template); one per request.
     _templated: bool = field(default=False, repr=False)
@@ -234,6 +242,9 @@ class FlowDashDeps:
     #: Called with what a request waits for while it waits to edit, then with None.
     on_edit_wait: t.Callable[[str | None], None] | None = field(default=None, repr=False)
     _locked: str | None = field(default=None, repr=False)
+    #: Whether the request is offered the command palette's tools, which the session
+    #: adds; its instructions tell the agent about them only then.
+    offers_palette: bool = field(default=False, repr=False)
     #: The agent the runs are of, ``"assistant"`` or ``"explore"``; None tells it by *ops*,
     #: ``"explore"`` for an exploration's.
     surface: str | None = field(default=None, repr=False)
@@ -296,6 +307,7 @@ class FlowDashDeps:
         sized = getattr(self.ops, "sized_tiles", None)
         if sized is not None:
             sized.clear()
+        self._save_review = None
         self._reset(_open_id(self.ops), run_id)
         self._explicit = True
         self._question = question if isinstance(question, str) else None
@@ -314,6 +326,8 @@ class FlowDashDeps:
             self.ops.editor.end_agent_turns(self._run_id)
         finally:
             self._release_edits()
+            self._save_review = None
+            self.offers_palette = False
             self._reset(_UNPINNED)
 
     def _reset(self, pinned: t.Any, run_id: str | None = None):
@@ -451,18 +465,26 @@ def _sensitive_nodes(
     return found
 
 
-def _changes_sensitive(text: t.Any, ops: DashboardOps, sensitive: t.Callable[[str], bool]) -> bool:
-    """Whether loading YAML *text* would add, remove or change a sensitive node, its inputs or a node feeding it."""
+def _changes_sensitive(
+    text: t.Any,
+    ops: DashboardOps,
+    sensitive: t.Callable[[str], bool],
+    canvas: DashboardSnapshot | None = None,
+) -> bool:
+    """Whether loading YAML *text* would add, remove or change a sensitive node, its inputs or a node feeding it.
+
+    *canvas* is the editor's canvas when the caller already read it.
+    """
     if not isinstance(text, str):
         return False
     # The same reader the operations use, so the policy sees what they would load.
     try:
-        doc = ops._parse(text)
+        doc = ops._parse(text, canvas)
     except OperationError:
         return False
     new = _sensitive_nodes(doc, ops, sensitive)
     try:
-        current = _sensitive_nodes(dashboard_to_dict(ops.editor), ops, sensitive)
+        current = _sensitive_nodes((canvas or ops._read()).document, ops, sensitive)
     except Exception:
         logger.exception("Could not read the canvas to compare its sensitive nodes.")
         return True
@@ -633,94 +655,28 @@ def _open_id(ops: DashboardOps) -> str | None:
     return current.asset_id if current is not None else None
 
 
-def _guarded(
-    func: t.Callable, local_filter: t.Callable[..., t.Any] | str | None = None
-) -> t.Callable:
-    """Turn refusals into messages: a fixable request is retried, a forbidden one is reported.
+def _guarded(func: t.Callable, local_filter: t.Callable[..., t.Any] | str | None = None):
+    """Run dashboard tool *func* by :func:`run_tool_call`, with its lock, listen and pin policy.
 
-    A request asking again cannot fix (:class:`NotApplied`) is reported too, so
-    several refused calls in one step do not use up the tool's retries.
-
-    An output that is not available yet (:class:`OutputUnavailable`) is
-    reported too, since asking again does not help until the dashboard changes.
-
-    Every tool first checks the request's pin, see :class:`FlowDashDeps`. Only
-    ``open_dashboard``, called while the user is still on the pinned
-    dashboard, moves the pin to the dashboard it opens.
-
-    The edits a tool makes count as the agent's, in the turn of its run.
+    Only ``open_dashboard``, called while the user is still on the pinned
+    dashboard, moves the pin to the dashboard it opens. add_filter answers a
+    local filter by *local_filter*, see :func:`dashboard_toolset`.
     """
+    call = guarded(
+        func, lock=func in LOCKED_TOOLS, listen=func in EDIT_TOOLS, repin=func is open_dashboard
+    )
+    if func is not add_filter:
+        return call
 
     @functools.wraps(func)
-    async def wrapper(ctx: RunContext[FlowDashDeps], *args, **kwargs):
-        deps = ctx.deps
-        refusal = deps.check_pin(ctx.run_id)
-        if refusal is not None:
-            return refusal
-        if func in LOCKED_TOOLS:
-            refusal = await deps.wait_to_edit(current_run_id() or ctx.run_id)
-            if refusal is None:
-                # The user may have moved to another dashboard while the request waited.
-                refusal = deps.check_pin(ctx.run_id)
-            if refusal is not None:
-                return refusal
-        # Operations that change more than asked, e.g. Explore copying an earlier answer's
-        # node to edit it, take that back when the call fails and report it when it succeeds.
-        begin, abort = getattr(deps.ops, "begin_call", None), getattr(deps.ops, "abort_call", None)
-        take_notes = getattr(deps.ops, "take_notes", None)
-        if begin is not None:
-            begin()
-        listen = func in EDIT_TOOLS and bool(deps.edit_listeners)
-        before = _snapshot(deps.ops) if listen else None
+    async def routed(ctx: RunContext[FlowDashDeps], *args, **kwargs):
         route = _LOCAL_FILTER.set(local_filter)
         try:
-            with agent_edits(current_run_id() or ctx.run_id, deps.question):
-                try:
-                    result = func(ctx, *args, **kwargs)
-                    if inspect.isawaitable(result):
-                        result = await result
-                except BaseException:
-                    if abort is not None:
-                        abort()
-                    raise
-        except NotApplied as exc:
-            return f"{NOT_APPLIED} {error_text(exc)}"
-        except OperationError as exc:
-            raise ModelRetry(error_text(exc)) from exc
-        except PermissionError as exc:
-            return f"{REFUSED} {error_text(exc)}"
-        except (OutputUnavailable, NothingChanged) as exc:
-            prefix = f"{NOT_AVAILABLE} " if isinstance(exc, OutputUnavailable) else ""
-            return f"{prefix}{error_text(exc)}"
+            return await call(ctx, *args, **kwargs)
         finally:
             _LOCAL_FILTER.reset(route)
-            deps.ops.editor.edit_history.flush()
-        notes = take_notes() if take_notes is not None else None
-        if notes:
-            result = f"{_text(result)} {notes}"
-        if func is open_dashboard:
-            deps.repin()
-        after = _snapshot(deps.ops) if listen else None
-        if after is not None:
-            for listener in list(deps.edit_listeners):
-                try:
-                    listener(before, after)
-                except Exception:
-                    logger.exception("An edit listener failed")
-        return result
 
-    return wrapper
-
-
-def _snapshot(ops: DashboardOps) -> str | None:
-    try:
-        return ops.get_dashboard()
-    except (OperationError, PermissionError):
-        return None
-
-
-def _text(value: t.Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, default=str, indent=1)
+    return routed
 
 
 # --------------------------------------------------------------------------
@@ -729,24 +685,39 @@ def _text(value: t.Any) -> str:
 
 
 def list_components(
-    ctx: RunContext[FlowDashDeps], query: str = "", components: list[str] | None = None
+    ctx: RunContext[FlowDashDeps],
+    query: str = "",
+    components: list[str] | None = None,
+    offset: int = 0,
 ) -> str:
-    """List the components you may place, with their inputs, outputs and config fields.
+    """List placeable ids or look up ports and config.
 
     Args:
-        query: Only list components matching all of these words, e.g. "map" or "table".
-        components: Only list these component ids, e.g. ["Views/kpi", "Views/map"],
-            to look up several components in one call.
+        query: Match all words, e.g. "map".
+        components: Get full schemas for these ids together.
+        offset: Pass next_offset for the next page. Ignored with explicit component ids.
     """
-    # The full descriptions are what a lookup is for; the catalogue has the summaries.
-    listed = [
-        {k: v for k, v in c.items() if k != "summary"} for c in ctx.deps.ops.list_components(query)
-    ]
-    if not components:
-        return _text(listed)
-    listed = [c for c in listed if c["component"] in components]
-    missing = sorted(set(components) - {c["component"] for c in listed})
-    text = _text(listed)
+    ops = ctx.deps.ops
+    requested = set(components or ())
+    specs = ops._placeable_specs(query, requested)
+    if not requested and (not query.strip() or len(specs) > _QUERY_SCHEMA_LIMIT or offset):
+        start = max(0, offset)
+        page = specs[start : start + _COMPONENT_PAGE]
+        end = start + len(page)
+        index = {
+            "components": [spec.component_id for spec in page],
+            "lookup": "Call list_components(components=[...]) with the ids you need.",
+            "remaining": max(0, len(specs) - end),
+        }
+        if end < len(specs):
+            index["next_offset"] = end
+        return json.dumps(index, separators=(",", ":"))
+
+    listed = [ops._component_schema(spec) for spec in specs]
+    for component in listed:
+        del component["summary"]  # The catalogue has the short form.
+    text = json.dumps(listed, default=str, separators=(",", ":"))
+    missing = sorted(requested - {spec.component_id for spec in specs})
     return text + (f"\nNo component {', '.join(missing)} you may place." if missing else "")
 
 
@@ -827,13 +798,15 @@ async def open_dashboard(ctx: RunContext[FlowDashDeps], dashboard_id: str) -> st
     return get_dashboard(ctx) if web_tables.COMPONENT in text else text
 
 
-def validate_dashboard(ctx: RunContext[FlowDashDeps], dashboard_yaml: str | None = None) -> str:
+async def validate_dashboard(
+    ctx: RunContext[FlowDashDeps], dashboard_yaml: str | None = None
+) -> str:
     """Check dashboard YAML, or the open dashboard, and list its problems.
 
     Args:
         dashboard_yaml: A whole dashboard in the YAML format.
     """
-    issues = ctx.deps.ops.validate(dashboard_yaml)
+    issues = await ctx.deps.ops.validate_async(dashboard_yaml)
     return "\n".join(f"{i.severity}: {i}" for i in issues) or "No problems found."
 
 
@@ -992,7 +965,7 @@ async def add_node(
     and reuse the node.
 
     Args:
-        component: A component id from list_components, e.g. "Views/kpi".
+        component: A component id from the catalogue or list_components.
         config: Values for some of its config fields.
         name: A short descriptive name for the node, e.g. "paid_by_region":
             letters, digits, "_" and "-", starting with a letter or "_", no "__",
@@ -1332,6 +1305,9 @@ def arrange_tiles(
 
 def set_settings(ctx: RunContext[FlowDashDeps], settings: dict[str, t.Any]) -> t.Any:
     """Change some dashboard settings, e.g. {"description": "...", "refresh_period": 60}.
+
+    Viewers get a Refresh button only with {"refresh_enabled": true}; setting
+    a refresh_period above 0 turns it on too.
 
     Args:
         settings: The settings to change and their new values.
@@ -1696,7 +1672,10 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
     """Save the open dashboard. The user approves each save."""
     deps = ctx.deps
     deps.ops._require_open_dashboard()
-    if deps._save_revision is not None and deps._save_revision != deps.ops.revision():
+    review = deps._save_review
+    if review is None or review.step != (ctx.run_id, ctx.run_step) or review.revision is None:
+        raise NotApplied("Could not review the dashboard changes, so nothing was saved.")
+    if review.asset_id != _open_id(deps.ops) or review.revision != deps.ops.revision():
         raise OperationError(
             "The dashboard changed after the user was shown what saving stores. Call "
             "save_dashboard again, on its own, so the user approves what is saved now."
@@ -1714,18 +1693,20 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
     """Describe what saving the open dashboard would store, flagging changes of who sees what."""
     if not ops.has_open_dashboard:
         return []
+    return _changes_since_save(ops, ops.snapshot())
+
+
+def _changes_since_save(ops: DashboardOps, canvas: DashboardSnapshot) -> list[str]:
     editor = ops.editor
     current = editor.dashboard
+    model = ops._stored_if_present(current.asset_id) if current is not None else None
     stored = None
-    model = editor.store._load_any(current.asset_id) if current and editor.store else None
     if model is not None:
-        restricted = editor._restricted_ids(model)
-        stored = dashboard_to_yaml(
-            export_model(model, restricted=restricted), asset_id=model.asset_id
-        )
+        exported, hidden, _ = ops._stored_exported(model)
+        stored = dashboard_to_dict(exported, hidden, asset_id=model.asset_id)
     defaults = editor.settings_class(**editor._layout_defaults())
     lines = []
-    for change in dashboard_changes(stored, ops.get_dashboard()):
+    for change in dashboard_changes(stored, canvas.document):
         if (
             change.path[0] == "settings"
             and change.old is None
@@ -1740,7 +1721,25 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
     return lines
 
 
-def unsaved_instructions(deps: FlowDashDeps) -> str:
+def _review_for_step(deps: FlowDashDeps, step: tuple[str | None, int]) -> _SaveReview:
+    # The reminder and the tool description may be prepared in either order.
+    if deps._save_review is not None and deps._save_review.step == step:
+        return deps._save_review
+    ops = deps.ops
+    asset_id = _open_id(ops)
+    review = _SaveReview(step, asset_id)
+    if ops.has_open_dashboard:
+        try:
+            canvas = ops.snapshot()
+            changes = _changes_since_save(ops, canvas)
+            review = _SaveReview(step, asset_id, canvas.revision, tuple(changes))
+        except Exception:
+            logger.exception("Could not describe what saving the dashboard stores")
+    deps._save_review = review
+    return review
+
+
+def unsaved_instructions(deps: FlowDashDeps, *, step: tuple[str | None, int] | None = None) -> str:
     """Return the line telling the model that a dashboard it created is not saved yet, or ``""``.
 
     Creating a new dashboard (blank or from a template) stores only its initial
@@ -1752,7 +1751,10 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
     if current is None or current.asset_id not in deps._created:
         return ""
     try:
-        if not unsaved_changes(deps.ops):
+        changes = (
+            unsaved_changes(deps.ops) if step is None else _review_for_step(deps, step).changes
+        )
+        if not changes:
             return ""
     except Exception:
         logger.exception("Could not tell whether the dashboard has unsaved changes")
@@ -1766,18 +1768,11 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
 async def _describe_save(
     ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
 ) -> ToolDefinition:
-    deps = ctx.deps
-    if not deps.ops.has_open_dashboard:
-        deps._save_revision = ""
+    review = _review_for_step(ctx.deps, (ctx.run_id, ctx.run_step))
+    if review.revision is None:
         return tool_def
-    try:
-        changes = unsaved_changes(deps.ops)
-        deps._save_revision = deps.ops.revision()
-    except Exception:
-        logger.exception("Could not describe what saving the dashboard stores")
-        deps._save_revision = None
-        return tool_def
-    shown = changes[:30]
+    changes = review.changes
+    shown = list(changes[:30])
     if len(changes) > 30:
         shown.append(f"and {len(changes) - 30} more")
     summary = "; ".join(shown) or "no changes"
@@ -2006,16 +2001,23 @@ async def search_web_tables(
         return f"{NOT_AVAILABLE} Check the URL or search provider configuration."
     if refusal := deps.check_pin(ctx.run_id):
         return refusal
-    deps.web_candidates = {uuid.uuid4().hex: item for item in results}
     found = []
-    for key, item in deps.web_candidates.items():
-        rows = json.loads(item["data"])["data"][:5]
-        preview = [[str(v)[:120] if isinstance(v, str) else v for v in row] for row in rows]
-        info = {k: v for k, v in item.items() if k != "data"}
-        found.append(dict(info, candidate_id=key, preview=preview))
-    payload = (
-        json.dumps({"untrusted_table_data": found}).replace("<", "\\u003c").replace(">", "\\u003e")
-    )
+    candidates = {}
+    for result in results:
+        key = uuid.uuid4().hex
+        candidates[key] = result.snapshot
+        info = {k: v for k, v in result.snapshot.items() if k not in ("data", "types")}
+        found.append(
+            dict(
+                info,
+                candidate_id=key,
+                types=result.types,
+                preview=result.preview,
+                omissions=result.omissions,
+            )
+        )
+    deps.web_candidates = candidates
+    payload = web_tables.preview_json({"untrusted_table_data": found})
     return _fenced("Web table data", payload)
 
 
@@ -2277,55 +2279,64 @@ def _has_report(ops: t.Any) -> bool:
     )
 
 
-def in_profile(deps: t.Any, name: str) -> bool:
-    """Whether a run with *deps* may be offered dashboard tool *name*, by its profile.
+#: The tools that lay out tiles, which a standalone report does not have.
+_TILE_TOOLS = ("place_tile", "arrange_tiles")
 
-    Always, without ``FlowDashDeps``. The tool's own conditions, e.g. a
-    vision model for view_dashboard, apply besides.
+#: The tools that make or list dashboards, offered only while dashboards are turned on.
+_DASHBOARD_LISTING = (
+    "list_dashboards",
+    "new_dashboard",
+    "list_templates",
+    "new_dashboard_from_template",
+)
+
+
+def run_offers(deps: t.Any, name: str) -> bool:
+    """Whether a run with *deps* is offered dashboard tool *name*.
+
+    By its profile, see ``PROFILE_TOOLS``, and what the open session has:
+    tiles, dashboards turned on, a report of its own, a web tables service
+    or an asset to hand over to. Always, without ``FlowDashDeps``. The
+    toolset offers its tools and the default agent's instructions name them
+    by this predicate; only view_dashboard's condition, a model that reads
+    images, is checked by the tool itself.
     """
     if not isinstance(deps, FlowDashDeps):
         return True
     profile = deps.profile
-    if name in ("search_web_tables", "add_web_table") and not web_tables.service(deps.ops.editor):
+    ops = deps.ops
+    editor = getattr(ops, "editor", None)
+    if name in ("search_web_tables", "add_web_table") and not web_tables.service(editor):
         return False
     if name == "create_asset":
         return (
             profile in PALETTE_PROFILES
             and deps.surface is not None
-            and isinstance(deps.ops, LiveDashboardOps)
-            and deps.ops.handover_kind() is not None
+            and isinstance(ops, LiveDashboardOps)
+            and ops.handover_kind() is not None
         )
-    if name in _OTHER_ASSETS and deps.surface is not None and open_model(deps.ops) is not None:
+    if name in _OTHER_ASSETS and deps.surface is not None and open_model(ops) is not None:
         return False
     if name not in PROFILE_TOOLS[profile]:
         return False
-    return not (profile == "dashboard_edit" and name in REPORT_TOOLS and not _has_report(deps.ops))
+    if name in _TILE_TOOLS and getattr(editor, "is_report", False):
+        return False
+    if name in _DASHBOARD_LISTING:
+        kinds = getattr(editor, "asset_kinds", None)
+        if kinds is not None and DASHBOARD_KIND not in kinds:
+            return False
+    return not (profile == "dashboard_edit" and name in REPORT_TOOLS and not _has_report(ops))
 
 
-def _in_profile(name: str, prepare):
-    """Return *prepare* for tool *name*, leaving the tool out of runs whose profile lacks it."""
+def _offered(name: str, prepare):
+    """Return *prepare* for tool *name*, leaving the tool out of runs not offered it, see :func:`run_offers`."""
 
     async def offer(ctx: RunContext[t.Any], tool_def: ToolDefinition) -> ToolDefinition | None:
-        if not in_profile(ctx.deps, name):
+        if not run_offers(ctx.deps, name):
             return None
         return tool_def if prepare is None else await prepare(ctx, tool_def)
 
     return offer
-
-
-async def _while_dashboards_on(
-    ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
-) -> ToolDefinition | None:
-    """Offer a tool for dashboards only while dashboards are turned on."""
-    kinds = getattr(ctx.deps.ops.editor, "asset_kinds", None)
-    return tool_def if kinds is None or DASHBOARD_KIND in kinds else None
-
-
-async def _offer_tiles(
-    ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
-) -> ToolDefinition | None:
-    """Offer the tools that lay out tiles only where there are tiles: a standalone report has none."""
-    return None if ctx.deps.ops.editor.is_report else tool_def
 
 
 async def _describe_handover(ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition):
@@ -2347,12 +2358,6 @@ _PREPARE = {
     create_asset: _describe_handover,
     save_dashboard: _describe_save,
     view_dashboard: _offer_view,
-    list_dashboards: _while_dashboards_on,
-    new_dashboard: _while_dashboards_on,
-    list_templates: _while_dashboards_on,
-    new_dashboard_from_template: _while_dashboards_on,
-    place_tile: _offer_tiles,
-    arrange_tiles: _offer_tiles,
 }
 
 
@@ -2386,7 +2391,7 @@ def dashboard_toolset(
 
     The tools that change the dashboard run one at a time when the model
     calls several at once; the tools that only read it run in parallel.
-    Each run is offered only those its profile has, see ``PROFILE_TOOLS``.
+    Each run is offered only those :func:`run_offers` offers it.
 
     Raises
     ------
@@ -2411,7 +2416,7 @@ def dashboard_toolset(
             _guarded(func, local_filter if func is add_filter else None),
             takes_ctx=True,
             name=func.__name__,
-            prepare=_in_profile(func.__name__, _PREPARE.get(func)),
+            prepare=_offered(func.__name__, _PREPARE.get(func)),
             args_validator=_validate_handover if func is create_asset else None,
             sequential=func in SEQUENTIAL_TOOLS,
         )

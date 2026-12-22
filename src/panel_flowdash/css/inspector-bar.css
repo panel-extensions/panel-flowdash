@@ -1,5 +1,5 @@
 .fd-inspector-heading, .fd-inspector-summary { min-width: 0; }
-:host(.fd-stacked) .fd-inspector-heading { flex: 1 1 0; margin-block: 10px; }
+:host(.fd-stacked) .fd-inspector-heading { flex: 1 1 0; margin-block: var(--fd-space-3, 8px); }
 :host(.fd-stacked) .fd-inspector-status-text { flex: 0 0 100%; order: 1; }
 :host(.fd-stacked) .fd-inspector-summary { flex: 0 0 100%; order: 2; margin-bottom: 4px; }
 :host(.fd-stacked) .fd-inspector-provenance { flex: 0 0 100%; order: 3; }

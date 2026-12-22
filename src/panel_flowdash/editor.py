@@ -663,6 +663,10 @@ _FAILED_NODE_STYLE = {
 # use. Importing it back restores the stored item, or drops it.
 RESTRICTED_COMPONENT_ID = "flowdash:restricted"
 
+# The only item fields a restricted stand-in keeps: identity and layout, none of
+# which can name the component's config or ports.
+_RESTRICTED_ITEM_FIELDS = ("instance_id", "x", "y", "origin", "collapsed")
+
 # What an editor can show: the canvas or the tile grid, the Explore view or the Report view.
 SURFACES = ("workspace", "explore", "report")
 
@@ -720,11 +724,7 @@ def export_model(
         }
         data["items"] = [
             {
-                **{
-                    k: v
-                    for k, v in item.items()
-                    if k not in ("inputs", "uid", "copied_from", "description", "output_schema")
-                },
+                **{k: v for k, v in item.items() if k in _RESTRICTED_ITEM_FIELDS},
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -1656,7 +1656,8 @@ class FlowDash(Viewer):
     refresh = param.Event(
         doc="""
         Triggered every ``settings.refresh_period`` seconds while a dashboard is
-        shown, and whenever the user clicks the refresh button. Components that
+        shown and ``settings.refresh_enabled`` is on, and whenever the user
+        clicks Refresh (the bar button, or Refresh now in the edit menu). Components that
         show live data subscribe to it, see `current_dashboard`.""",
     )
 
@@ -7179,6 +7180,9 @@ class FlowDash(Viewer):
                         name,
                         "Invalid secret value." if fresh.param[name].secret else exc,
                     )
+        # Dashboards saved before `refresh_enabled` existed keep refreshing if they had a schedule.
+        if "refresh_enabled" not in (stored or {}) and fresh.refresh_period:
+            fresh.refresh_enabled = True
         return fresh
 
     def _apply_settings(self, stored: dict[str, t.Any]):
@@ -7231,15 +7235,16 @@ class FlowDash(Viewer):
                 args={"keys": sorted({event.name for event in events})},
             )
 
-    @param.depends("dashboard", "settings.refresh_period", watch=True)
+    @param.depends("dashboard", "settings.refresh_period", "settings.refresh_enabled", watch=True)
     def _schedule_refresh_timer(self, *_events):
         # The period can change before the page has loaded, and a callback added
         # then would start ahead of the session being ready.
         pn.state.onload(self._sync_refresh_timer)
 
     def _sync_refresh_timer(self):
-        """Run one periodic callback while a dashboard is shown and a period is set."""
-        period = self.settings.refresh_period if self.dashboard is not None else 0
+        """Run one periodic callback while a dashboard is shown with refresh on and a period set."""
+        scheduled = self.dashboard is not None and self.settings.refresh_enabled
+        period = self.settings.refresh_period if scheduled else 0
         period_ms = int(period * 1000)
         if period_ms == self._refresh_ms:
             return
@@ -7298,6 +7303,14 @@ class FlowDash(Viewer):
         if changed:
             self.refresh_provenance(changed)
         return changed
+
+    def _offers_refresh(self) -> bool:
+        """Whether the dashboard on screen offers refreshing it now.
+
+        Always while an authorized editor is editing; otherwise only when its settings turn
+        ``refresh_enabled`` on.
+        """
+        return (self.editable and not self.read_only) or self.shown_settings.refresh_enabled
 
     def _stop_refresh_timer(self):
         if self._refresh_timer is not None:
@@ -9087,7 +9100,7 @@ class FlowDash(Viewer):
         else:
             caption = summarize_value(value)
             body = self._value_preview(value)
-        header = pn.ui.Typography(
+        header = text_typography(
             caption, variant="caption", margin=(0, 0, 8, 0), sx={"color": "text.secondary"}
         )
         open_dialog(
@@ -10329,10 +10342,12 @@ class FlowDash(Viewer):
         # Keys this editor has no parameter for stay, so saving does not erase
         # settings an application with a richer `settings_class` stored.
         stored = current.settings if current else {}
-        model.settings = {
-            **{k: v for k, v in stored.items() if k not in self.settings.param},
-            **self._settings_values(),
-        }
+        model.settings = copy.deepcopy(
+            {
+                **{k: v for k, v in stored.items() if k not in self.settings.param},
+                **self._settings_values(),
+            }
+        )
         cards = {
             node["id"]: card
             for node in self._flow.nodes
@@ -10392,7 +10407,7 @@ class FlowDash(Viewer):
                 source_port=edge["source_port"],
                 target=edge["target"],
                 target_port=edge["target_port"],
-                transform=edge["transform"],
+                transform=copy.deepcopy(edge["transform"]),
             )
             for edge in self._dataflow_graph.edges
         ] + [copy.deepcopy(unresolved.edge) for unresolved in self._unresolved_edges]
@@ -10403,10 +10418,10 @@ class FlowDash(Viewer):
         # Read the layout through `layout` and the pending-config fields so that
         # saving from wiring mode, where the grid is off screen, cannot clobber a
         # layout that was loaded from storage but never rendered.
-        model.tile_layout = self.layout
+        model.tile_layout = copy.deepcopy(self.layout)
         config = self._grid_config()
-        model.breakpoints = config["breakpoints"]
-        model.responsive_layouts = config["responsive_layouts"]
+        model.breakpoints = list(config["breakpoints"])
+        model.responsive_layouts = copy.deepcopy(config["responsive_layouts"])
         model.reference_width = config["reference_width"]
         return model
 
@@ -11904,8 +11919,12 @@ class FlowDash(Viewer):
         *questions* False its turns leave out what was asked of the agent,
         see :func:`export_model`.
         """
+        return self._export_model(self.to_model(), questions=questions)
+
+    def _export_model(self, model: AssetModel, *, questions: bool = True) -> dict:
+        """Return :meth:`export_dashboard` for *model*, a :meth:`to_model` of the canvas taken earlier."""
         private = {iid for iid, placeholder in self._placeholders().items() if placeholder.private}
-        return export_model(self.to_model(), restricted=private, questions=questions)
+        return export_model(model, restricted=private, questions=questions)
 
     def import_dashboard(
         self, data: dict | str | bytes, *, keep_turns: bool = False
@@ -12616,3 +12635,8 @@ class FlowDash(Viewer):
         """Render the editor."""
         self._sync_dialogs()
         return self._fullscreen
+
+
+# History compares the bound exporter's function against this, so a policy
+# installed by replacing the class attribute is still asked.
+_STANDARD_EXPORT_DASHBOARD = FlowDash.export_dashboard

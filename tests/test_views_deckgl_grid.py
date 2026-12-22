@@ -43,8 +43,7 @@ from panel_flowdash.views.deckgl import (
     map_summary,
 )
 from panel_flowdash.views.grid import GRID_ID, grid_fields
-
-from .test_views_vegalite import SpyQueryable
+from tests._helpers.views import SpyQueryable
 
 
 def _geo_points_df() -> pd.DataFrame:
@@ -278,6 +277,11 @@ class TestDeckGLView:
 
 
 class TestDatashaderLayer:
+    @pytest.fixture(autouse=True)
+    def points(self):
+        pytest.importorskip("datashader_rs")
+        pytest.importorskip("panel_deckgl")
+
     layer: ClassVar = {
         "@@type": "DatashaderLayer",
         "getPosition": "@@=[lon, lat]",
@@ -364,6 +368,24 @@ class TestDatashaderLayer:
         data = view._points.data
         assert not data.categories
         assert data.click(-97, 30, 4, "map").empty
+
+    def test_toolbar_is_a_view_heading_with_centred_controls_and_colour_dots(self, point_spec):
+        from panel_flowdash.ui.tile import VIEW_HEADING_CLASS
+        from panel_flowdash.views._points import _COLORS
+
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        toolbar = view._points.layout.objects[0]
+        assert isinstance(toolbar, pn.ui.FlexBox)
+        assert toolbar.gap
+        assert VIEW_HEADING_CLASS in toolbar.css_classes
+        controls = toolbar.objects
+        assert [c.label for c in controls[1:]] == ["Clear", "CA", "NY", "TX"]
+        # panel-material-ui's FlexBox aligns each child by its own align, not align_items.
+        assert {c.align for c in controls} == {"center"}
+        assert {c.margin for c in controls} == {0}
+        for chip, color in zip(controls[2:], _COLORS, strict=False):
+            assert chip.icon == "circle"
+            assert chip.sx["& .MuiChip-icon"]["color"] == color
 
     def test_position_requires_columns(self, point_spec):
         view = DeckGL(data=pd.DataFrame(), spec=point_spec)
@@ -631,6 +653,68 @@ class TestDatashaderLayer:
                 Predicate("x", "range", (0.875, 1.125), "left"),
                 Predicate("y", "range", (2.875, 3.125), "left"),
             )
+
+    @pytest.mark.parametrize("overlay", [False, True])
+    @pytest.mark.parametrize(
+        "width,height",
+        [(2800, 1600), (1600, 2800), (5000, 5000), (100_000, 10), (16385, 1), (10**12, 10**12)],
+    )
+    def test_over_budget_categorical_aggregate_is_downscaled(self, overlay, width, height):
+        import datashader_rs as ds
+
+        from panel_flowdash.views._points import _AGGREGATE_CELLS, _AGGREGATE_SIDE, PointData
+
+        n = 600
+        rows = pd.DataFrame(
+            {
+                "lon": np.linspace(-100, 100, n),
+                "lat": np.linspace(-60, 60, n),
+                "kind": [f"k{i % 6}" for i in range(n)],
+            }
+        )
+        layer = dict(mode="server", category="kind")
+        data = PointData(nw.from_native(rows), ("lon", "lat"), layer)
+        assert len(data.categories) == 6
+        if overlay:
+            data.highlight([Selection((Predicate("kind", "in", ("k0",)),), "peer")])
+        request = dict(id=7, width=width, height=height, x_range=(-2e7, 2e7), y_range=(-1e7, 1e7))
+        counts, _ = ds.decode_aggregate(data.aggregate(request, overlay))
+        h, w = counts.shape[-2:]
+        assert w * h * 6 <= _AGGREGATE_CELLS
+        assert 1 <= w <= _AGGREGATE_SIDE and 1 <= h <= _AGGREGATE_SIDE
+        if max(width, height) / min(width, height) < 100:
+            assert w * h * 6 > 0.99 * _AGGREGATE_CELLS
+            assert w / h == pytest.approx(width / height, rel=0.01)
+        assert counts[0].sum() == (n // 6 if overlay else n)
+
+    def test_in_budget_aggregate_keeps_requested_size(self):
+        import datashader_rs as ds
+
+        from panel_flowdash.views._points import PointData
+
+        rows = pd.DataFrame({"lon": [0.0, 1.0], "lat": [0.0, 1.0], "kind": ["a", "b"]})
+        data = PointData(
+            nw.from_native(rows), ("lon", "lat"), dict(mode="server", category="kind")
+        )
+        request = dict(id=1, width=2048, height=1024, x_range=(-2e7, 2e7), y_range=(-1e7, 1e7))
+        counts, _ = ds.decode_aggregate(data.aggregate(request, False))
+        assert counts.shape[-2:] == (1024, 2048)
+
+    @pytest.mark.parametrize("width,height", [(0, 10), (10, 0), (-5, 10)])
+    def test_empty_aggregate_size_is_refused(self, point_spec, width, height):
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        request = dict(id=1, width=width, height=height, x_range=(0, 1), y_range=(0, 1))
+        msg = dict(kind="aggregate", request=request, overlay=False, token=1)
+        reply = Mock()
+        view._points._message(SimpleNamespace(msg=msg, reply=reply))
+        assert "positive width and height" in reply.call_args.args[0]["error"]
+
+    def test_layer_caps_its_request_by_the_budget(self, point_spec):
+        from panel_flowdash.views._points import _AGGREGATE_CELLS
+
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        (layer,) = view._pane.object["layers"]
+        assert layer["maxPixels"] * len(view._points.data.categories) <= _AGGREGATE_CELLS
 
     def test_overlay_arriving_after_clear(self, point_spec):
         view = DeckGL(data=_geo_points_df(), spec=point_spec)
