@@ -21,7 +21,8 @@ from panel_flowdash.projection import Projection
 from panel_flowdash.queryable import NarwhalsQueryable, Predicate, _unwrap_scalar, queryable_frame
 from panel_flowdash.selection import Selection, from_geometry
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
+from panel_flowdash.ui.tokens import TYPE, m, px
 
 try:
     import datashader_rs as ds
@@ -595,20 +596,36 @@ class PointMap:
         enums = {c: d.categories for c, d in declared.items() if isinstance(d, nw.Enum)}
         self.data = PointData(frame, position, layer, schema_columns=set(schema), categories=enums)
         self.ready = False
+        # panel-material-ui's FlexBox sets each child's align-self from its own align,
+        # so every control is centred here rather than through align_items.
         self.tool = pn.ui.RadioButtonGroup(
-            options=["Pan", "Box", "Lasso"], value="Pan", size="small", margin=0
+            options=["Pan", "Box", "Lasso"],
+            value="Pan",
+            size="small",
+            align="center",
+            margin=0,
+            sx={"& .MuiToggleButton-root": {"py": px(2), "px": px(4)}},
         )
         self.tool.param.watch(self._tool, "value")
-        clear = pn.ui.Button(label="Clear", size="small", variant="text", margin=0)
+        clear = pn.ui.Button(label="Clear", size="small", variant="text", align="center", margin=0)
         clear.on_click(lambda _: self._publish(Selection(source=view.node_id())))
         controls = [self.tool, clear]
         for label, color in zip(self.data.categories, _COLORS, strict=False):
             chip = pn.ui.Chip(
                 label=str(label),
+                icon="circle",
+                color="default",
                 size="small",
                 variant="outlined",
-                margin=2,
-                sx={"borderColor": color, "borderLeftWidth": 6},
+                align="center",
+                margin=0,
+                sx={
+                    "& .MuiChip-icon": {
+                        "color": color,
+                        "fontSize": f"{TYPE['text-xs'].size} !important",
+                        "ml": 1,
+                    }
+                },
             )
             chip.on_click(lambda _, label=label: self._legend(label))
             controls.append(chip)
@@ -652,12 +669,22 @@ class PointMap:
             },
             layer_modules={"points": module},
             tooltips=False,
+            css_classes=["fd-point-map"],
             margin=0,
             sizing_mode="stretch_both",
         )
         self.pane.on_layer_msg("points", self._message)
         self.pane.on_click(self._click)
-        header = [pn.ui.FlexBox(*controls, align_items="center", margin=0)]
+        # As a view heading, the toolbar wraps before the notes floating in an untitled tile's corner.
+        toolbar = pn.ui.FlexBox(
+            *controls,
+            gap="6px",
+            align_items="center",
+            margin=m(3),
+            css_classes=[VIEW_HEADING_CLASS],
+            stylesheets=[VIEW_HEADING_STYLESHEET],
+        )
+        header = [toolbar]
         if self.projected:
             header.append(text_typography(projection.note, variant="caption", margin=m(1, 3)))
         if not self.data.cartesian:

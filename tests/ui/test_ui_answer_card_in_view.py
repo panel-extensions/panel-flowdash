@@ -3,7 +3,6 @@
 import json
 from importlib.metadata import version
 
-import panel as pn
 import pytest
 from packaging.version import Version
 from panel.tests.util import wait_until
@@ -19,10 +18,6 @@ from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, _shot
 pytest.importorskip("playwright")
 
 pytestmark = [
-    pytest.mark.skipif(
-        "keep_in_view" not in pn.ui.Feed.param,
-        reason="needs panel-material-ui with Feed.keep_in_view (panel-material-ui#918)",
-    ),
     pytest.mark.ui,
     pytest.mark.filterwarnings("ignore:reference already known"),
     pytest.mark.xdist_group(__name__),
