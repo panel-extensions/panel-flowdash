@@ -118,6 +118,13 @@ azure = ["adlfs>=2026.8.0"]
 agent = [
     "panel-agents[pydantic-ai]>=0.2.0rc1",
 ]
+# Experimental code mode: the agent writes scripts that call the dashboard tools, run in
+# Pydantic's Monty sandbox. pydantic-ai-harness pins an exact pydantic-ai-slim, so it is held
+# to one minor release until code mode leaves its experiment.
+agent-code = [
+    "panel-agents[pydantic-ai]>=0.2.0rc1",
+    "pydantic-ai-harness[code-mode] >=0.79,<0.80",
+]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
     # 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens;

@@ -628,6 +628,7 @@ def create_agent(
     catalogue: t.Literal["full", "compact", "none"] = "full",
     tool_retries: int = TOOL_RETRIES,
     local_filter: t.Callable[..., t.Any] | str | None = None,
+    code_mode: bool | dict[str, t.Any] = False,
     **kwargs: t.Any,
 ) -> Agent[FlowDashDeps, str]:
     """Create the default FlowDash agent.
@@ -688,6 +689,13 @@ def create_agent(
         How the agent's ``add_filter(scope="local")`` is answered, e.g. by
         the name of a tool of a data library that builds a filter for some
         views; see :func:`dashboard_toolset`.
+    code_mode
+        Experimental. Whether the model builds dashboards by writing Python
+        scripts that call the dashboard tools as functions, in one
+        ``run_code`` call, instead of calling them one by one; see
+        :mod:`panel_flowdash.agent.code_mode`. A dict is passed on to
+        pydantic-ai-harness's ``CodeMode``, e.g. ``{"resource_limits":
+        {"max_duration_seconds": 10}}``. Needs the ``agent-code`` extra.
     **kwargs
         Passed on to ``pydantic_ai.Agent``.
     """
@@ -697,6 +705,11 @@ def create_agent(
     if catalogue not in _CATALOGUES:
         raise ValueError(f"catalogue must be one of {', '.join(_CATALOGUES)}, not {catalogue!r}.")
     configured = None if tools is None else set(tools)
+    script, names = None, []
+    if code_mode is not False:
+        from . import code_mode as script
+
+        names = [n for n in script.CODE_MODE_TOOLS if configured is None or n in configured]
 
     def offered_to(deps: t.Any, name: str) -> bool:
         return (configured is None or name in configured) and run_offers(deps, name)
@@ -706,10 +719,14 @@ def create_agent(
         composed = compose_instructions(offer, default=default_instructions)
         own = instructions(offer) if callable(instructions) else instructions
         if not own:
-            return composed
-        if default_instructions:
-            return f"{composed}\n{own}"
-        return f"{own}\n\n{composed}"
+            text = composed
+        elif default_instructions:
+            text = f"{composed}\n{own}"
+        else:
+            text = f"{own}\n\n{composed}"
+        if script is not None:
+            text = f"{text.strip()}\n\n{script.instructions(offer.tools.intersection(names))}"
+        return text
 
     # Written at the start of each run, so the rules about tools name only those the run
     # offers, and sent as literal text, so the provider's prompt cache keeps them:
@@ -719,15 +736,18 @@ def create_agent(
     def general(ctx: RunContext[FlowDashDeps]) -> Capability[FlowDashDeps]:
         return Capability(instructions=text_for(ctx.deps).strip())
 
+    toolset = dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter)
+    capabilities = [general, _DiscoveryHistory(), *kwargs.pop("capabilities", [])]
+    if script is not None:
+        toolset = script.ScriptResults(toolset, names=names)
+        options = code_mode if isinstance(code_mode, dict) else {}
+        capabilities.append(script.code_mode(names, **options))
     agent = Agent(
         model,
         deps_type=FlowDashDeps,
         name=kwargs.pop("name", "FlowDash"),
-        toolsets=[
-            dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter),
-            *kwargs.pop("toolsets", []),
-        ],
-        capabilities=[general, _DiscoveryHistory(), *kwargs.pop("capabilities", [])],
+        toolsets=[toolset, *kwargs.pop("toolsets", [])],
+        capabilities=capabilities,
         model_settings=model_settings,
         **kwargs,
     )

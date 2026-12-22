@@ -46,6 +46,30 @@ _IN_CALL: contextvars.ContextVar[frozenset[object]] = contextvars.ContextVar(
 )
 
 
+class ToolText(str):
+    """A tool's message to the model, carrying what it found as :attr:`data` too.
+
+    A tool call reads it as the text it is. Code mode hands a script
+    ``{"message": text, **data}`` instead, see :mod:`panel_flowdash.agent.code_mode`.
+    """
+
+    data: dict[str, t.Any]
+
+    def __new__(cls, text: str, **data: t.Any):
+        self = super().__new__(cls, text)
+        self.data = data
+        return self
+
+    def __add__(self, other: str) -> ToolText:
+        """Append to the message, keeping the data."""
+        return ToolText(str(self) + other, **self.data)
+
+
+def retext(original: t.Any, text: str) -> str:
+    """Return *text*, keeping the data of *original* when it is a :class:`ToolText`."""
+    return ToolText(text, **original.data) if isinstance(original, ToolText) else text
+
+
 async def run_tool_call(
     deps: FlowDashDeps,
     call: t.Callable[[], t.Any],
@@ -267,7 +291,7 @@ def _noted(result: t.Any, notes: str) -> t.Any:
     """Append *notes* to the text the model reads of *result*, keeping a ``ToolReturn``'s artifacts."""
     if isinstance(result, ToolReturn):
         return dataclasses.replace(result, return_value=_noted(result.return_value, notes))
-    return f"{text_of(result)} {notes}"
+    return retext(result, f"{text_of(result)} {notes}")
 
 
 def text_of(value: t.Any) -> str:

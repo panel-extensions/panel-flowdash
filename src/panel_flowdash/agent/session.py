@@ -45,6 +45,7 @@ from .actions import palette_actions
 from .assistant import create_agent, create_explore_agent
 from .camera import DashboardCamera
 from .chrome import OVERLAY_BELOW, TOOL_LABELS, SessionChrome
+from .code_mode import ScriptApprovals, uses_code_mode
 from .exploration import ExplorationOps
 from .extensions import ExtensionTools
 from .handover import AddHandover
@@ -1478,6 +1479,10 @@ class _SessionRunner(AgentRunner):
             self.agent = agent
             # The host's agent runs on the model it was built with, e.g. one it wrapped.
             kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
+        if uses_code_mode(self.agent):
+            # A script's calls wait for their approval inside its run_code call.
+            caps = kwargs.get("capabilities", self.run_kwargs.get("capabilities")) or ()
+            kwargs = {**kwargs, "capabilities": [*caps, ScriptApprovals(self)]}
         # An insertion waiting on the runner reaches deps.ops only once the request starts.
         profile = "report_insert" if getattr(self, "report_insert", None) else self.deps.profile
         base_toolsets = list(self.run_kwargs.get("toolsets") or ())
