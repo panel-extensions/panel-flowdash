@@ -1,0 +1,6 @@
+# Only what the Dockerfile copies: the deployment's files and the month of positions.
+*
+!deploy/ship_traffic/
+deploy/ship_traffic/README.md
+deploy/ship_traffic/test_smoke.py
+!examples/ship_traffic/_data/full/positions-*.parquet

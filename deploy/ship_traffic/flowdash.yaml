@@ -1,0 +1,35 @@
+# The project file of the Cloud Run deployment: examples/ship_traffic/flowdash.yaml with the
+# admin, invite-only sign-in and the models Ask and the assistant use. The entrypoint copies it
+# to $SHIPS_FILES_DIR the first time; the admin view edits that copy afterwards.
+general:
+  controls_position: top
+  tile_cards: true
+  live_values: hover
+  explore: ask
+  admins:
+  - auth:philipp.jfr@gmail.com
+
+# With Google sign-in, only admins and the people an admin invites in Admin > Users get in.
+# The directory lives in flowdash.db in $SHIPS_STATE_DIR.
+users:
+  access: invited
+
+theme:
+  title: Ship Traffic
+  primary_color: "#1F5F8B"
+  font_family: Inter
+  border_radius: 8
+
+# OpenRouter reads its key from OPENROUTER_API_KEY. The key is shared with the LUAD
+# deployment, so the limits here are this app's share of it.
+ai:
+  default: openrouter:openai/gpt-6-luna
+  models:
+  - id: openrouter:openai/gpt-6-luna
+    label: Luna
+    description: OpenAI GPT-6 Luna through OpenRouter
+    monthly_limit: 10.0
+  - id: openrouter:openai/gpt-6.2-sol
+    label: Sol
+    description: OpenAI GPT-6.2 Sol through OpenRouter, slower and more thorough
+    monthly_limit: 2.0

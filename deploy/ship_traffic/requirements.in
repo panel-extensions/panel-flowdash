@@ -1,0 +1,11 @@
+# What the image installs besides panel-flowdash's own dependencies (lock.sh adds those): the
+# versions the deployment is meant to run on, and what the ship traffic example imports.
+panel==1.12.0
+panel-material-ui==0.18.0
+param==2.6.0
+bokeh>=3.10,<3.11
+panel-reactflow==0.6.3
+duckdb
+pyarrow
+# Ask and the assistant call their models through OpenRouter.
+pydantic-ai-slim[openrouter]

@@ -1,0 +1,29 @@
+# Build the image for Cloud Run (linux/amd64) on Cloud Build and push it to Artifact Registry in
+# the project the build runs in ($PROJECT_ID, lumen-517700). From the repository root:
+#
+#     gcloud builds submit --project lumen-517700 --region europe-west4 \
+#         --config deploy/ship_traffic/cloudbuild.yaml --ignore-file deploy/ship_traffic/.gcloudignore \
+#         --substitutions _REGION=europe-west4,_REPOSITORY=ships,_TAG=$(git rev-parse --short HEAD) .
+#
+# The upload is about 1.3 GB, nearly all of it the month of positions; the Dockerfile fetches
+# the source packages itself. The datashader-wasm build (Rust, fat LTO) dominates the build.
+substitutions:
+  _REGION: europe-west4
+  _REPOSITORY: ships
+  _TAG: latest
+options:
+  machineType: E2_HIGHCPU_8
+  diskSizeGb: 100
+  env:
+    - DOCKER_BUILDKIT=1
+timeout: 3600s
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --platform=linux/amd64
+      - --file=deploy/ship_traffic/Dockerfile
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/ships:${_TAG}
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/ships:${_TAG}

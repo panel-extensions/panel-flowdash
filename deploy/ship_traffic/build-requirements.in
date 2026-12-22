@@ -1,0 +1,4 @@
+# Build backend of panel-flowdash, installed next to the runtime packages so its component
+# bundles are compiled against the locked Panel and panel-material-ui (no build isolation).
+hatchling
+hatch-vcs

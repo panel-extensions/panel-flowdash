@@ -1,0 +1,16 @@
+# What `gcloud builds submit --ignore-file=deploy/ship_traffic/.gcloudignore` uploads to Cloud
+# Build (cloudbuild.yaml): the files the Dockerfile copies, in gitignore syntax. The month's
+# Parquet files are most of the 1.3 GB.
+/*
+!/deploy/
+/deploy/*
+!/deploy/ship_traffic/
+!/examples/
+/examples/*
+!/examples/ship_traffic/
+/examples/ship_traffic/*
+!/examples/ship_traffic/_data/
+/examples/ship_traffic/_data/*
+!/examples/ship_traffic/_data/full/
+/examples/ship_traffic/_data/full/raw/
+__pycache__/
