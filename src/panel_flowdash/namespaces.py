@@ -95,20 +95,29 @@ def split_id(component_id: str) -> tuple[str | None, str]:
     return None, component_id
 
 
-def pattern_ids(*component_ids: str | None) -> set[str]:
+def pattern_ids(*component_ids: str | None, entry: RegistryEntry | None = None) -> set[str]:
     """Return the ids a component pattern is matched against for *component_ids*.
 
     A qualified id also counts under its local id, so ``Sources/*`` covers the
     ``Sources/...`` components of every namespace and ``lib:Sources/*`` only
-    those of ``lib``.
+    those of ``lib``. The *entry* the ids resolve to adds its qualified and
+    local id, so ``lib:Sources/*`` also covers a ``lib`` component named by
+    its plain id.
     """
     ids = {cid for cid in component_ids if cid}
+    if entry is not None:
+        ids |= {entry.qualified_id, entry.app_id}
     return ids | {split_id(cid)[1] for cid in ids}
 
 
-def matches_pattern(component_ids: Iterable[str | None], patterns: Iterable[str]) -> bool:
+def matches_pattern(
+    component_ids: Iterable[str | None],
+    patterns: Iterable[str],
+    *,
+    entry: RegistryEntry | None = None,
+) -> bool:
     """Whether one of *component_ids*, see :func:`pattern_ids`, matches one of the glob *patterns*."""
-    ids = pattern_ids(*component_ids)
+    ids = pattern_ids(*component_ids, entry=entry)
     return any(fnmatch.fnmatchcase(cid, pattern) for pattern in patterns for cid in ids)
 
 
@@ -218,7 +227,10 @@ class _NamespaceFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
             parent, _, child = fullname.rpartition(".")
             qualified = getattr(sys.modules.get(parent), "__name__", parent) if parent else ""
             if qualified != parent and qualified.startswith(f"{ROOT_PACKAGE}."):
-                return _AliasLoader.spec(fullname, f"{qualified}.{child}")
+                target = f"{qualified}.{child}"
+                if target not in sys.modules and importlib.util.find_spec(target) is None:
+                    return None
+                return _AliasLoader.spec(fullname, target)
             return None
         if not package or "." in package:
             return None

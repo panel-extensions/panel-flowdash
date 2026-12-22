@@ -1,6 +1,7 @@
 """Component namespaces: several project directories and libraries side by side."""
 
 import importlib
+import importlib.util
 import json
 import sys
 import textwrap
@@ -256,6 +257,9 @@ def test_absolute_imports_of_root_packages_share_one_module(directories, files, 
         assert sys.modules[plain] is sys.modules[qualified]
         assert sys.modules[plain].__spec__.name == qualified
         assert sys.modules[package] is sys.modules[f"flowdash_ns.absolute.{package}"]
+        assert importlib.util.find_spec(f"{package}.nope") is None
+        with pytest.raises(ModuleNotFoundError, match=f"'{package}.nope'"):
+            importlib.import_module(f"{package}.nope")
     finally:
         forget_directory(project)
     assert plain not in sys.modules and package not in sys.modules
@@ -327,14 +331,19 @@ def test_component_set_refuses_two_directories_with_one_namespace():
         components.claim("energy", "component library 'energy'", exclusive=False)
 
 
-def test_app_refuses_two_directories_with_one_namespace(directories):
+@pytest.mark.parametrize("forms", [("dir", "dir"), ("registry", "registry"), ("dir", "registry")])
+def test_app_refuses_two_directories_with_one_namespace(forms, directories):
     first = directories("x") / "proj"
     second = directories("y") / "proj"
     _component(first, "Views/map.py", "Map X")
-    _component(second, "Views/map.py", "Map Y")
+    _component(second, "Views/other.py", "Other Y")
     try:
+        components = [
+            build_registry(path) if form == "registry" else path
+            for form, path in zip(forms, (first, second), strict=True)
+        ]
         with pytest.raises(NamespaceError, match="both use the namespace 'proj'"):
-            _editor([first, second])
+            _editor(components)
         with pytest.raises(NamespaceError, match="both use the namespace 'proj'"):
             normalize_components([first, {"Views/other": second}])
     finally:
@@ -432,19 +441,40 @@ def test_sensitive_patterns_cover_shadowed_components(kind, directories, librari
     namespace, local = split_id(qualified)
     section = local.split("/")[0]
 
+    winner = view[local].namespace
+    assert winner != namespace
+    Ops = _ops(view)
+
+    for pattern in (f"{section}/*", local, f"{namespace}:{section}/*", qualified):
+        assert _sensitive_matcher([pattern], Ops)(qualified), pattern
+    for pattern in (f"{section}/*", f"{winner}:{section}/*", f"{winner}:{local}"):
+        assert _sensitive_matcher([pattern], Ops)(local), pattern
+        assert _sensitive_matcher([pattern], Ops)(f"{winner}:{local}"), pattern
+    assert not _sensitive_matcher(["other:*"], Ops)(qualified)
+    assert not _sensitive_matcher([f"{namespace}:{section}/*"], Ops)(local)
+    assert not _sensitive_matcher([f"{winner}:{section}/*"], Ops)(qualified)
+    assert matches_pattern([qualified], [f"{section}/*"])
+
+
+def _ops(view):
     class Editor:
+        _component_entries = view
+
         def _resolve_component_id(self, cid):
             return view.canonical(cid) or cid
 
     class Ops:
         editor = Editor()
 
-    for pattern in (f"{section}/*", local, f"{namespace}:{section}/*", qualified):
-        assert _sensitive_matcher([pattern], Ops)(qualified), pattern
-    assert _sensitive_matcher([f"{section}/*"], Ops)(local)
-    assert not _sensitive_matcher(["other:*"], Ops)(qualified)
-    assert not _sensitive_matcher([f"{namespace}:{section}/*"], Ops)(local)
-    assert matches_pattern([qualified], [f"{section}/*"])
+    return Ops
+
+
+def test_namespaced_pattern_covers_an_unshadowed_component_by_its_plain_id():
+    view = component_registry({}, builtins=True)
+    matches = _sensitive_matcher(["core:Widgets/*"], _ops(view))
+    assert matches("Widgets/Select")
+    assert matches("core:Widgets/Select")
+    assert not _sensitive_matcher(["other:Widgets/*"], _ops(view))("Widgets/Select")
 
 
 # ---------------------------------------------------------------------------

@@ -594,7 +594,8 @@ def _sensitive_matcher(patterns: t.Sequence[str], ops: DashboardOps) -> t.Callab
 
     def matches(component_id: str) -> bool:
         current = ops.editor._resolve_component_id(component_id)
-        return matches_pattern((component_id, current), patterns)
+        entry = ops.editor._component_entries.get(current)
+        return matches_pattern((component_id, current), patterns, entry=entry)
 
     return matches
 

@@ -262,7 +262,7 @@ class ComponentsSettings(Viewer):
         entry = self._entries().get(component_id)
         ids = {component_id, *(entry.metadata.aliases if entry is not None else ())}
         for pattern, where in self._sensitive_patterns():
-            if matches_pattern(ids, (pattern,)):
+            if matches_pattern(ids, (pattern,), entry=entry):
                 return f"{pattern} {where}"
         return None
 

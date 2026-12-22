@@ -20,7 +20,6 @@ from panel_flowdash.namespaces import (
     ComponentSet,
     NamespaceError,
     as_view,
-    directory_namespace,
     library_namespace,
     qualify,
     split_library,
@@ -80,7 +79,35 @@ def _same_component(a: RegistryEntry, b: RegistryEntry) -> bool:
     return (a.module_name, a.module_path) == (b.module_name, b.module_path)
 
 
+def _scanned_directory(entry: RegistryEntry) -> pathlib.Path | None:
+    """Return the project directory a scanned entry comes from, ``<dir>/<Section>/<name>.py``."""
+    if entry.app is not None or entry.module_path is None or entry.namespace is None:
+        return None
+    return pathlib.Path(entry.module_path).resolve().parent.parent
+
+
+def _check_directory_namespace(registry: dict[str, RegistryEntry], entry: RegistryEntry) -> None:
+    """Raise when *entry* comes from another project directory than its namespace's."""
+    directory = _scanned_directory(entry)
+    if directory is None:
+        return
+    for other in registry.values():
+        if other.namespace != entry.namespace:
+            continue
+        claimed = _scanned_directory(other)
+        if claimed is None:
+            continue
+        if claimed != directory:
+            raise NamespaceError(
+                f"The project directories '{claimed}' and '{directory}' both use the namespace "
+                f"{entry.namespace!r}. Give one of them another with `namespace = ...` in its "
+                "__init__.py."
+            )
+        return
+
+
 def _add(registry: dict[str, RegistryEntry], entry: RegistryEntry, unique: bool = False) -> None:
+    _check_directory_namespace(registry, entry)
     existing = registry.get(entry.app_id)
     if existing is not None and None not in (existing.namespace, entry.namespace):
         if existing.namespace != entry.namespace:
@@ -107,30 +134,15 @@ def _normalize_one(
     *,
     app_id: str | None = None,
     unique: bool = False,
-    directories: dict[str, pathlib.Path] | None = None,
 ) -> None:
-    """Fold a single declaration into *registry*.
-
-    *directories* records the project directory scanned for each namespace:
-    two directories with one namespace raise rather than share it.
-    """
+    """Fold a single declaration into *registry*."""
     if obj is None:
         return
-    if directories is None:
-        directories = {}
     if isinstance(obj, RegistryEntry):
         _add(registry, obj, unique)
         return
     if _is_directory(obj):
         path = pathlib.Path(obj).resolve()
-        namespace = directory_namespace(path)
-        claimed = directories.setdefault(namespace, path)
-        if claimed != path:
-            raise NamespaceError(
-                f"The project directories '{claimed}' and '{path}' both use the namespace "
-                f"{namespace!r}. Give one of them another with `namespace = ...` in its "
-                "__init__.py."
-            )
         for entry in _scan_directory(path).values():
             _add(registry, entry, unique)
         return
@@ -139,7 +151,7 @@ def _normalize_one(
             if isinstance(value, RegistryEntry):
                 _add(registry, value, unique)
             else:
-                _normalize_one(registry, value, app_id=key, unique=unique, directories=directories)
+                _normalize_one(registry, value, app_id=key, unique=unique)
         return
     if isinstance(obj, (str, bytes)):
         raise TypeError(
@@ -148,7 +160,7 @@ def _normalize_one(
         )
     if isinstance(obj, Iterable) and not callable(obj):
         for item in obj:
-            _normalize_one(registry, item, unique=unique, directories=directories)
+            _normalize_one(registry, item, unique=unique)
         return
     _add(registry, RegistryEntry.from_app(obj, app_id=app_id), unique)
 
