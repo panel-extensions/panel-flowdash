@@ -133,19 +133,29 @@ for MCP servers). With `SHIPS_STATE_DIR` set both go there, in WAL mode. The pla
 `SHIPS_FILES_DIR`: the project file `flowdash.yaml` (seeded from this directory's copy; the
 admin view edits it) and `.flowdash/` (scheduled reports).
 
-When `LITESTREAM_REPLICA_URL` is set, the entrypoint restores both databases from the replica
-if it has them, seeds and creates whatever is still missing (`init_state.py`), and runs the app
-under `litestream replicate`, which ships every change to the replica within a second. On
-SIGTERM Litestream stops the app and syncs before it exits.
+When `LITESTREAM_REPLICA_URL` is set, every instance replicates to a directory of its own under
+it, `<start time>-<random>/` (`replica.py`). On start the entrypoint restores both databases
+from the newest directory, falling back to older ones if a restore fails, then `init_state.py`
+moves aside any database that fails `PRAGMA integrity_check` (as `<name>.bad-<time>`), seeds
+and creates whatever is missing, and the app runs under `litestream replicate`, which ships
+every change within a second. On SIGTERM Litestream stops the app and syncs before it exits.
+`replica.py prune` keeps the four newest directories and any written to in the last week.
+
+Litestream 0.5 has no generations: two instances writing one replica interleave their
+transaction ids and leave it unrestorable. That happened on 22 December, when a deploy
+started the new revision while the old one still served open tabs, both replicating to the
+same path; the next instance restored a malformed `flowdash.db` and crash-looped. A kill -9
+alone leaves the replica restorable (tested locally, five kills mid-writes), and
+`init_state.py` runs before Litestream starts, never next to it.
 
 On Cloud Run the databases live on the instance's in-memory disk and are replicated to
-`gs://lumen-517700-ships-state/litestream`; the plain files live in `files/` of the same bucket,
+`gs://lumen-517700-ships-state/replicas/`; the plain files live in `files/` of the same bucket,
 mounted with Cloud Storage FUSE. SQLite never goes on the FUSE mount: its locking and
-write-ahead log don't work there. As with LUAD:
+write-ahead log don't work there.
 
-- At most one instance may run. Two would each restore the replica, diverge and overwrite each
-  other's changes. During a deploy the old revision's instance can keep serving open tabs while
-  the new one starts, so deploy when nobody is using the app.
+- Keep to one instance. During a deploy the old revision's instance can keep serving open
+  tabs while the new one starts; what people change there after the new one has restored is
+  not carried over.
 - `flowdash.yaml` is seeded into the bucket the first time and edited there afterwards, so later
   changes to this directory's copy only reach the deployment after deleting
   `gs://lumen-517700-ships-state/files/flowdash.yaml` (or editing it in the admin view).
@@ -183,11 +193,12 @@ and `roles/storage.objectAdmin` on the bucket, nothing else; the Cloud Build; th
 gcloud run deploy ships --project lumen-517700 --region europe-west4 \
     --image europe-west4-docker.pkg.dev/lumen-517700/ships/ships:TAG \
     --service-account ships-run@lumen-517700.iam.gserviceaccount.com --execution-environment gen2 \
-    --cpu 4 --memory 16Gi --no-cpu-throttling --cpu-boost \
+    --cpu 8 --memory 32Gi --no-cpu-throttling --cpu-boost \
+    --startup-probe httpGet.path=/liveness,httpGet.port=8080,initialDelaySeconds=0,periodSeconds=2,timeoutSeconds=2,failureThreshold=90 \
     --min-instances 0 --max-instances 1 --concurrency 80 --session-affinity --timeout 3600 \
     --allow-unauthenticated \
     --set-secrets PANEL_OAUTH_KEY=ships-oauth-client-id:latest,PANEL_OAUTH_SECRET=ships-oauth-client-secret:latest,PANEL_COOKIE_SECRET=ships-cookie-secret:latest,PANEL_OAUTH_ENCRYPTION=ships-oauth-encryption-key:latest,OPENROUTER_API_KEY=luad-openrouter-api-key:latest \
-    --set-env-vars '^;^PANEL_OAUTH_PROVIDER=google;PANEL_OAUTH_REDIRECT_URI=https://ships-337882402729.europe-west4.run.app/login;SHIPS_ALLOW_WEBSOCKET_ORIGIN=ships-337882402729.europe-west4.run.app;FLOWDASH_ADMINS=philipp.jfr@gmail.com;SHIPS_SEED_OWNER=philipp.jfr@gmail.com;SHIPS_STATE_DIR=/state;SHIPS_FILES_DIR=/mnt/files;LITESTREAM_REPLICA_URL=gs://lumen-517700-ships-state/litestream' \
+    --set-env-vars '^;^PANEL_OAUTH_PROVIDER=google;PANEL_OAUTH_REDIRECT_URI=https://ships-337882402729.europe-west4.run.app/login;SHIPS_ALLOW_WEBSOCKET_ORIGIN=ships-337882402729.europe-west4.run.app;FLOWDASH_ADMINS=philipp.jfr@gmail.com;SHIPS_SEED_OWNER=philipp.jfr@gmail.com;SHIPS_STATE_DIR=/state;SHIPS_FILES_DIR=/mnt/files;LITESTREAM_REPLICA_URL=gs://lumen-517700-ships-state/replicas' \
     --add-volume 'name=files,type=cloud-storage,bucket=lumen-517700-ships-state,mount-options=only-dir=files;uid=1000;gid=1000' \
     --add-volume-mount volume=files,mount-path=/mnt/files
 gcloud run services update-traffic ships --project lumen-517700 --region europe-west4 --to-revisions REVISION=100
@@ -195,8 +206,8 @@ gcloud run services update-traffic ships --project lumen-517700 --region europe-
 
 Traffic is pinned to a named revision, so `NO_TRAFFIC=1 deploy-ships.sh` deploys a revision
 tagged `next` (https://next---ships-337882402729.europe-west4.run.app) to try before moving
-traffic to it. That revision restores the same replica, so don't leave it running next to the
-live one while people use the app.
+traffic to it. It restores from the live revision's replica and then writes its own, so what
+people change in either one is not seen by the other.
 
 - `--allow-unauthenticated` lets browsers reach the app, which then asks them to sign in with
   Google; Cloud Run's own IAM check would need a Google identity token no browser sends.
@@ -204,9 +215,12 @@ live one while people use the app.
   which keeps the instance up; Cloud Run stops it about 15 minutes after the last one closes.
   For a demo, `gcloud run services update ships --min-instances 1` keeps it warm, and
   `--min-instances 0` afterwards.
-- `--max-instances 1`: the Litestream replica allows a single writer, see State.
-- 16 GiB: the national map holds the month's columns (about 10 GB at the cap); see
-  Measurements for the peak.
+- `--max-instances 1`: the state is one instance's SQLite databases, see State.
+- 32 GiB, and so 8 vCPU, Cloud Run's minimum for it: every session that opens a national map
+  loads its own copy of the month's columns and spatial index, see Measurements. Two such
+  sessions at once killed a 16 GiB instance.
+- The startup probe holds traffic until `/liveness` answers, so a request never reaches a
+  starting instance.
 - `--no-cpu-throttling` (instance-based billing) keeps CPU for Bokeh and the aggregation
   between requests and for Litestream's syncs after the last tab closes.
 - `--timeout 3600`: Cloud Run closes a websocket after at most 60 minutes. The browser then

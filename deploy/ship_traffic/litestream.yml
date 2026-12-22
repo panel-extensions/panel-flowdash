@@ -1,9 +1,10 @@
-# Litestream replicates the two SQLite databases the app writes (see entrypoint.sh) to
-# $LITESTREAM_REPLICA_URL: gs://<bucket>/litestream on Cloud Run, file:///replica locally.
+# Litestream replicates the two SQLite databases the app writes (see entrypoint.sh) to this
+# instance's own directory under $LITESTREAM_REPLICA_URL (gs://<bucket>/litestream on Cloud Run,
+# file:///replica locally), which entrypoint.sh sets as $SHIPS_REPLICA_URL.
 dbs:
   - path: ${SHIPS_STATE_DIR}/assets.db
     replica:
-      url: ${LITESTREAM_REPLICA_URL}/assets.db
+      url: ${SHIPS_REPLICA_URL}/assets.db
   - path: ${SHIPS_STATE_DIR}/flowdash.db
     replica:
-      url: ${LITESTREAM_REPLICA_URL}/flowdash.db
+      url: ${SHIPS_REPLICA_URL}/flowdash.db

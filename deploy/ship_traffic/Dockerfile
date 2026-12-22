@@ -92,7 +92,7 @@ RUN printf '\n# Added by deploy/ship_traffic/Dockerfile.\nhome = "explore"\n' >>
 COPY deploy/ship_traffic/data.sha256 /app/ship_traffic/_data/full/
 COPY examples/ship_traffic/_data/full/positions-*.parquet /app/ship_traffic/_data/full/
 RUN cd /app/ship_traffic/_data/full && sha256sum --quiet -c data.sha256
-COPY deploy/ship_traffic/init_state.py /app/
+COPY deploy/ship_traffic/init_state.py deploy/ship_traffic/replica.py /app/
 COPY --chown=ships:ships deploy/ship_traffic/flowdash.yaml /app/
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
