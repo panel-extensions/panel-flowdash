@@ -1,14 +1,13 @@
 """The wind energy example: every module imports and every seeded dashboard loads and runs."""
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import panel as pn
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 from panel_flowdash.util import ReactiveError
 
@@ -26,17 +25,13 @@ pytestmark = [
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """The example's ``__init__.py``, executed with its dashboards stored under *tmp_path*."""
+    """The example's package, its ``__init__.py``, with its dashboards stored under *tmp_path*."""
     monkeypatch.setenv("WIND_ENERGY_DB", str(tmp_path / "dashboards.db"))
-    monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
-    spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    forget_directory(EXAMPLE)
+    module = import_directory(EXAMPLE)
     yield module
     module.store.close()
-    for name in list(sys.modules):
-        if name.split(".")[0] in {"Sources", "Controls", "Transforms", "Views", "Explore"}:
-            del sys.modules[name]
+    forget_directory(EXAMPLE)
 
 
 @pytest.fixture

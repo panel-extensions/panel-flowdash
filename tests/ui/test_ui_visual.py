@@ -12,7 +12,6 @@ chat and relative times held still, so that only a change to the UI changes
 the pictures.
 """
 
-import importlib.util
 import io
 import os
 import re
@@ -37,6 +36,7 @@ from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui import home, launcher
@@ -110,17 +110,13 @@ def _project_dir():
 def serve(page, tmp_path, monkeypatch):
     """Serve the example's app at a window *width* in a colour *scheme*; return its base URL."""
     monkeypatch.setenv("ENERGY_DB", str(tmp_path / "dashboards.db"))
-    monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
     monkeypatch.setattr(auth, "_system_user", lambda: USER)
     # "2 hours ago" whenever the page is shown, instead of "just now" turning into "1 minute ago".
     still = lambda when, now=None: None if when is None else "2 hours ago"
     monkeypatch.setattr(launcher, "relative_time", still)
     monkeypatch.setattr(home, "relative_time", still)
-    spec = importlib.util.spec_from_file_location(
-        "energy_transition_init", EXAMPLE / "__init__.py"
-    )
-    project = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(project)
+    forget_directory(EXAMPLE)
+    project = import_directory(EXAMPLE)
     project.store.close()
     store = MemoryAssetStore()
     project.seed_dashboards(store, USER)

@@ -1,9 +1,7 @@
 """The dashboard YAML format: round trips, naming, schema and validation."""
 
 import copy
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -22,6 +20,7 @@ from panel_flowdash.agent import (
 from panel_flowdash.agent.yaml_format import has_own_name, node_names
 from panel_flowdash.asset_store import MODEL_VERSION, AssetEdge, AssetItem
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.port_types import port_types_compatible
 from tests._helpers.yaml_components import _editor, _errors
 
@@ -29,7 +28,6 @@ EXAMPLES = Path(__file__).parents[1] / "examples"
 WIND = EXAMPLES / "wind_energy"
 SEEDS = sorted((WIND / "_dashboards").glob("*.json"))
 PROJECTS = sorted(p.name for p in EXAMPLES.iterdir() if p.is_dir() and not p.name.startswith("."))
-SECTIONS = {"Sources", "Controls", "Transforms", "Views", "Explore", "Components", "Pages"}
 
 pytestmark = pytest.mark.filterwarnings("ignore:The inplace keyword in DataFrame.reset_index")
 
@@ -38,20 +36,27 @@ pytestmark = pytest.mark.filterwarnings("ignore:The inplace keyword in DataFrame
 def wind(tmp_path, monkeypatch):
     """The wind energy project's ``__init__.py``, with its store under *tmp_path*."""
     monkeypatch.setenv("WIND_ENERGY_DB", str(tmp_path / "dashboards.db"))
-    monkeypatch.setattr(sys, "path", [str(WIND), *sys.path])
-    spec = importlib.util.spec_from_file_location("wind_energy_init", WIND / "__init__.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    forget_directory(WIND)
+    module = import_directory(WIND)
     yield module
     module.store.close()
-    for name in list(sys.modules):
-        if name.split(".")[0] in SECTIONS:
-            del sys.modules[name]
+    forget_directory(WIND)
 
 
 def _project_editor(name, monkeypatch, **params):
-    monkeypatch.setattr(sys, "path", [str(EXAMPLES / name), *sys.path])
     return FlowDash(str(EXAMPLES / name), notifications=False, **params)
+
+
+def _structure(exported: dict) -> dict:
+    """*exported* without the output schemas, the last columns each output had.
+
+    Wiring every component in turn leaves some outputs with the columns of an
+    earlier state of the dashboard, which loading the file again cannot know.
+    """
+    return {
+        **exported,
+        "items": [{k: v for k, v in i.items() if k != "output_schema"} for i in exported["items"]],
+    }
 
 
 def _catalog(editor):
@@ -130,12 +135,10 @@ def test_every_example_project_round_trips(project, monkeypatch):
         text = dashboard_to_yaml(exported)
         assert _errors(validate_dashboard(text, **_catalog(editor))) == []
         editor.import_dashboard(text)
-        assert editor.export_dashboard() == exported
+        assert _structure(editor.export_dashboard()) == _structure(exported)
     finally:
         editor.dispose()
-        for name in list(sys.modules):
-            if name.split(".")[0] in SECTIONS:
-                del sys.modules[name]
+        forget_directory(EXAMPLES / project)
 
 
 class TestNames:

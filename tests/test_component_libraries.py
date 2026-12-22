@@ -8,6 +8,7 @@ import pytest
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel, MemoryAssetStore
 from panel_flowdash.auth import Identity
+from panel_flowdash.component_aliases import ComponentAliases
 from panel_flowdash.component_library import (
     ComponentLibraryError,
     library_components,
@@ -236,14 +237,24 @@ class TestMerge:
         again = merge_libraries(merged, ["fdlib_dict:COMPONENTS"])
         assert again == merged
 
-    def test_two_libraries_with_one_id_collide(self, libraries, monkeypatch):
+    def test_two_libraries_with_one_id_load_side_by_side(self, libraries, monkeypatch):
         import fdlib_declared
 
         monkeypatch.setattr(
             fdlib_declared, "OTHER", {"Lib/source": fdlib_declared.secret}, raising=False
         )
-        with pytest.raises(ComponentLibraryError, match="library 'fdlib_dict:COMPONENTS'"):
-            merge_libraries({}, ["fdlib_dict:COMPONENTS", "fdlib_declared:OTHER"])
+        merged = merge_libraries({}, ["fdlib_dict:COMPONENTS", "fdlib_declared:OTHER"])
+        assert merged["Lib/source"].app is sys.modules["fdlib_dict"].SourceNode
+        assert merged["fdlib_declared:Lib/source"].app is fdlib_declared.secret
+
+    def test_two_libraries_in_one_namespace_with_one_id_collide(self, libraries, monkeypatch):
+        import fdlib_declared
+
+        monkeypatch.setattr(
+            fdlib_declared, "OTHER", {"Lib/source": fdlib_declared.secret}, raising=False
+        )
+        with pytest.raises(ComponentLibraryError, match="library 'lib=fdlib_dict:COMPONENTS'"):
+            merge_libraries({}, ["lib=fdlib_dict:COMPONENTS", "lib=fdlib_declared:OTHER"])
 
     def test_unloaded_entries_with_one_id_collide(self, libraries, monkeypatch):
         import fdlib_dict
@@ -265,33 +276,37 @@ class TestMerge:
         with pytest.raises(ComponentLibraryError, match="'Lib/lazy', which library"):
             merge_libraries({}, ["fdlib_dict:FIRST", "fdlib_dict:SECOND"])
 
-    def test_alias_of_a_registered_id_raises(self, libraries, tmp_path):
+    def test_alias_of_a_project_id_resolves_to_the_project(self, libraries, tmp_path):
         registry = build_registry(_project(tmp_path))
+        merged = merge_libraries(registry, ["fdlib_aliased:RENAMED"])
+        aliases = ComponentAliases(merged).ids
+        assert "Lib/chart" not in aliases
+        assert merged[aliases["fdlib_aliased:Lib/chart"]].app.__name__ == "renamed"
+
+    def test_alias_of_an_id_in_the_namespace_raises(self, libraries, monkeypatch):
+        import fdlib_dict
+
+        monkeypatch.setattr(fdlib_dict, "CHART", {"Lib/chart": fdlib_dict.secret}, raising=False)
         with pytest.raises(ComponentLibraryError, match="'Lib/chart' as a former id of"):
-            merge_libraries(registry, ["fdlib_aliased:RENAMED"])
+            merge_libraries({}, ["lib=fdlib_dict:CHART", "lib=fdlib_aliased:RENAMED"])
 
-    def test_alias_of_a_project_alias_raises(self, libraries, tmp_path):
-        registry = build_registry(_project(tmp_path, aliases=["Lib/retired"]))
-        with pytest.raises(ComponentLibraryError, match="already a former id of 'Lib/chart'"):
-            merge_libraries(registry, ["fdlib_aliased:RETIRED"])
+    def test_id_that_is_a_former_id_in_the_namespace_raises(self, libraries, monkeypatch):
+        import fdlib_dict
 
-    def test_id_that_is_a_project_alias_raises(self, libraries, tmp_path):
-        registry = build_registry(_project(tmp_path, aliases=["Lib/source"]))
-        with pytest.raises(ComponentLibraryError, match="'Lib/source', which is a former id"):
-            merge_libraries(registry, ["fdlib_dict:COMPONENTS"])
+        monkeypatch.setattr(fdlib_dict, "CHART", {"Lib/chart": fdlib_dict.secret}, raising=False)
+        with pytest.raises(ComponentLibraryError, match="'Lib/chart', which is a former id"):
+            merge_libraries({}, ["lib=fdlib_aliased:RENAMED", "lib=fdlib_dict:CHART"])
 
-    def test_reserved_id_collides(self, libraries):
-        with pytest.raises(
-            ComponentLibraryError,
-            match="'Lib/source', which the built-in components already offer\\.",
-        ):
-            merge_libraries({}, ["fdlib_dict:COMPONENTS"], reserved=["Lib/source"])
+    def test_alias_of_another_alias_in_the_namespace_raises(self, libraries, monkeypatch):
+        import fdlib_aliased
 
-    def test_alias_of_a_reserved_id_raises(self, libraries):
-        with pytest.raises(
-            ComponentLibraryError, match="an id the built-in components already offer\\."
-        ):
-            merge_libraries({}, ["fdlib_aliased:RENAMED"], reserved=["Lib/chart"])
+        monkeypatch.setattr(
+            fdlib_aliased, "AGAIN", {"Lib/again": fdlib_aliased.retired}, raising=False
+        )
+        with pytest.raises(ComponentLibraryError, match=r"'Lib/retired'.*already a former id of"):
+            merge_libraries({}, ["lib=fdlib_aliased:RETIRED", "lib=fdlib_aliased:AGAIN"])
+        merged = merge_libraries({}, ["fdlib_aliased:RETIRED", "again=fdlib_aliased:AGAIN"])
+        assert ComponentAliases(merged).ids["again:Lib/retired"] == "Lib/again"
 
 
 class TestApp:
@@ -306,23 +321,26 @@ class TestApp:
         instance_id = app._editor.add_component("Lib/source")
         assert app._editor.graph.get_state(instance_id).value == 1
 
-    async def test_project_id_collision_raises(self, tmp_path, libraries):
+    async def test_a_project_id_shadows_the_library_one(self, tmp_path, libraries):
         project = _project(tmp_path, component="source")
-        with pytest.raises(ComponentLibraryError, match="'Lib/source', which the project"):
-            _app(project, component_libraries=["fdlib_dict:COMPONENTS"])
+        app = _app(project, component_libraries=["fdlib_dict:COMPONENTS"])
+        module = sys.modules["fdlib_dict"]
+        assert app._component_entries["Lib/source"].namespace == "project"
+        assert app._component_entries["fdlib_dict:Lib/source"].app is module.SourceNode
+        instance_id = app._editor.add_component("fdlib_dict:Lib/source")
+        assert app._editor.graph.get_state(instance_id).value == 1
 
-    async def test_builtin_collision_only_with_builtins(self, tmp_path, libraries, monkeypatch):
+    async def test_a_library_id_shadows_the_builtin_one(self, tmp_path, libraries, monkeypatch):
         builtin = next(iter(BUILTIN_COMPONENTS))
         module = sys.modules.get("fdlib_dict") or __import__("fdlib_dict")
         monkeypatch.setattr(module, "CLASH", {builtin: module.SourceNode}, raising=False)
-        with pytest.raises(ComponentLibraryError, match="the built-in components"):
-            _app(_project(tmp_path), component_libraries=["fdlib_dict:CLASH"])
-        app = _app(
-            tmp_path / "project",
-            component_libraries=["fdlib_dict:CLASH"],
-            include_builtin_components=False,
-        )
+        app = _app(_project(tmp_path), component_libraries=["fdlib_dict:CLASH"])
         assert app._component_entries[builtin].app is module.SourceNode
+        assert app._component_entries[f"core:{builtin}"].app is BUILTIN_COMPONENTS[builtin]
+
+    async def test_a_library_may_not_take_the_project_namespace(self, tmp_path, libraries):
+        with pytest.raises(ComponentLibraryError, match="both use the namespace 'project'"):
+            _app(_project(tmp_path), component_libraries=["project=fdlib_dict:COMPONENTS"])
 
     async def test_permissions_apply(self, tmp_path, libraries):
         project = _project(tmp_path)

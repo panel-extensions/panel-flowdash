@@ -566,6 +566,8 @@ def _signature(component: dict[str, t.Any]) -> str:
         if not schema.get("x-flowdash-hidden") and schema.get("x-flowdash-catalogue") is not False
     )
     line = f"- {component['component']} ({component['title']})"
+    if note := component.get("note"):
+        line += f" [{note}]"
     if component["control"]:
         line += " [control]"
     if summary := component["summary"] or component["description"]:
@@ -607,7 +609,11 @@ def _describe_components(ops: DashboardOps, compact: bool, lookup: bool) -> str:
                 break
         else:
             return text
-    lines = [f"- {spec.component_id} ({spec.title})" for spec in specs]
+    lines = [
+        f"- {spec.component_id} ({spec.title})"
+        + (f" [{note}]" if (note := ops._namespace_note(spec.component_id)) else "")
+        for spec in specs
+    ]
     hint = " (call list_components with their ids for ports and config)" if lookup else ""
     return f"Components you may place{hint}:\n" + "\n".join(lines)
 

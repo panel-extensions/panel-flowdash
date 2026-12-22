@@ -175,8 +175,9 @@ def gallery_entry(
     *,
     page_path: str | None = None,
     used_in: Iterable[DashboardRef] = (),
+    component_id: str | None = None,
 ) -> GalleryEntry:
-    """Describe *entry* for the gallery.
+    """Describe *entry* for the gallery, offered under *component_id* (by default its own id).
 
     Until the component is imported (*spec* is None) the ports come from the
     ``provides``/``requires`` declared on ``@register``.
@@ -185,7 +186,7 @@ def gallery_entry(
     ports_known = spec is not None or bool(meta.provides or meta.requires)
     inputs, outputs = _ports(spec, entry)
     return GalleryEntry(
-        component_id=entry.app_id,
+        component_id=component_id or entry.app_id,
         title=entry.title,
         role=component_role(entry, inputs, outputs, ports_known=ports_known),
         icon=meta.icon,
@@ -418,6 +419,7 @@ class ComponentGallery(Viewer):
                 specs.get(cid),
                 page_path=self._page_path(cid),
                 used_in=usage.get(cid, ()),
+                component_id=cid,
             )
             for cid, entry in usable.items()
         ]

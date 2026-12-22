@@ -4681,10 +4681,9 @@ class TestSubscriptionLifetime:
                 )
                 raise RuntimeError("boom")
 
-        editor._registry["Demo/failing"] = normalize_components({"Demo/failing": Failing})[
-            "Demo/failing"
-        ]
-        editor._component_entries["Demo/failing"] = editor._registry["Demo/failing"]
+        entry = normalize_components({"Demo/failing": Failing})["Demo/failing"]
+        editor._registry = editor._registry.extended([entry], "demo", "the test")
+        editor._component_entries = editor._registry.filter(lambda e: e.metadata.component)
         editor.ensure_components_loaded(["Demo/failing"])
         with pytest.raises(RuntimeError, match="boom"):
             editor.add_component("Demo/failing")

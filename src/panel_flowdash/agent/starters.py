@@ -89,7 +89,9 @@ def data_tables(editor) -> list[str]:
     for component_id, entry in editor._component_entries.items():
         if entry.app is WebTable or not editor._component_offered(component_id):
             continue
-        base = palette_entry(entry, editor._component_specs.get(component_id))
+        base = palette_entry(
+            entry, editor._component_specs.get(component_id), component_id=component_id
+        )
         if base.role != "source":
             continue
         presets = editor_presets(editor, entry)

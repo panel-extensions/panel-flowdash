@@ -96,6 +96,7 @@ from panel_flowdash.home import (
 )
 from panel_flowdash.lineage import LineageIndex, lineage_index
 from panel_flowdash.model_node import CONTEXT_KEY as MODELS_CONTEXT_KEY, app_service
+from panel_flowdash.namespaces import ComponentView, as_view
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
     auth_code_fields,
@@ -219,7 +220,6 @@ from panel_flowdash.value_text import (
     is_restricted,
     redact_secrets,
 )
-from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 logger = logging.getLogger("panel_flowdash")
 
@@ -938,12 +938,19 @@ class FlowDashApp(Viewer):
         Installed libraries whose components the editor offers next to the
         project's own: module names, e.g. ``"my_library"``, or
         ``"module:attribute"`` naming a mapping of component id to
-        component, a list of components or a single one. A module offers
-        its ``__flowdash_components__``, or else every object it exports
-        that ``@register`` marks as a component. Their permissions and
-        `authorize_component` apply as for the project's components. An id
-        that the project, the built-in components or another library
-        already uses raises a ``ComponentLibraryError``.""",
+        component, a list of components or a single one, optionally
+        prefixed with the namespace the components are in, e.g.
+        ``"mine=my_library"``. A module offers its
+        ``__flowdash_components__``, or else every object it exports that
+        ``@register`` marks as a component. Their permissions and
+        `authorize_component` apply as for the project's components. A
+        library's components are in its namespace (its
+        ``__flowdash_namespace__``, else its top-level package), so it may
+        offer an id the project or another library offers too: the plain id
+        resolves to the project's, then to the first library's in this
+        order, then to a built-in one, and the others are named
+        ``<namespace>:<Section>/<name>``. An id taken twice in one namespace
+        raises a ``ComponentLibraryError``.""",
     )
 
     configure_layout = param.Callable(
@@ -3208,11 +3215,15 @@ class FlowDashApp(Viewer):
 
     @staticmethod
     def _with_libraries(
-        registry: dict[str, RegistryEntry], libraries: t.Sequence[str], builtins: bool = True
-    ) -> dict[str, RegistryEntry]:
-        """Add the components of *libraries* to *registry*, refusing ids already taken."""
-        reserved = BUILTIN_COMPONENTS if builtins else ()
-        return merge_libraries(registry, libraries, reserved=reserved)
+        registry: t.Mapping[str, RegistryEntry], libraries: t.Sequence[str], builtins: bool = True
+    ) -> ComponentView:
+        """Return *registry* and the components of *libraries* as the app's view, in that order.
+
+        Each library's components are in its own namespace, so an id is only
+        refused when it is taken in that namespace. The built-in components,
+        in ``core``, are added by the editor, after them.
+        """
+        return as_view(merge_libraries(registry, libraries))
 
     def _entry_from_key(self, key):
         app_id = "/".join(key)
@@ -3249,9 +3260,14 @@ class FlowDashApp(Viewer):
         as refusing every component rather than offering every one.
         """
         try:
-            return project_components(self._settings_project())
+            settings = project_components(self._settings_project())
         except ComponentSettingsUnavailable:
             return None
+        # A component may be named by its plain or its qualified id.
+        entries = getattr(getattr(self, "_editor", None), "_component_entries", None)
+        if isinstance(entries, ComponentView):
+            settings = {entries.canonical(cid) or cid: value for cid, value in settings.items()}
+        return settings
 
     def _placement_refusal(self, component_id: str) -> str | None:
         """Return why the current identity may not add *component_id* to a dashboard, or None."""

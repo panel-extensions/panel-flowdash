@@ -832,14 +832,19 @@ Libraries add components only: a component registered with `page=True` is not
 served as a page. Permissions from `@register` and the editor's
 `authorize_component` apply to them as to the project's components. Every
 object a library names must carry `@register` metadata, and the app refuses to
-start when a library does not import, offers nothing, gives two components one
-id, or offers an id that the project, the built-in components or another
-library already uses, since letting one replace the other would change what
-saved dashboards load. The same goes for
-[former ids](#renaming-components-and-ports): a library component's `aliases`
-must not name an id or former id of another component, and its id must not be
-another component's former id. To resolve a clash, give the library's
-components other ids through a mapping, for example `"my_library:COMPONENTS"`.
+start when a library does not import, offers nothing or gives two components
+one id.
+
+A library's components are in its [namespace](#namespaces): the module's
+`__flowdash_namespace__`, else its top-level package (`my_library`), or the
+one an entry names with `namespace=module`, e.g.
+`"revenue=my_library:COMPONENTS"` or
+`flowdash serve my_project/ --component-library revenue=my_library`. A
+library may offer an id the project, the built-in components or another
+library offers too; it is then named by its qualified id. Two libraries in one
+namespace must not offer the same id, since letting one replace the other
+would change what saved dashboards load, and the same goes for
+[former ids](#renaming-components-and-ports) in a namespace.
 
 A library can also give the AI agents tools for its components. Its
 `__flowdash_agent_tools__` holds `AgentTools`, toolsets, a list of them, or a
@@ -858,6 +863,55 @@ def __flowdash_agent_tools__():
     return AgentTools(revenue_toolset(), places={"add_revenue_chart": "Revenue/chart"})
 ```
 
-`flowdash serve` puts the project directory first on `sys.path`, so a module in
-the project with the same name as a library, such as `my_project/my_library.py`,
-is imported in its place.
+---
+
+## Namespaces
+
+Every component lives in a namespace: `core` for the built-in components, a
+library's namespace for its components, and the project directory's for the
+project's. A directory's namespace is the `namespace` its `__init__.py`
+assigns, else its name as a slug (`my_project`); `core` and `flowdash` are
+reserved, and a library may not use the project's namespace. Ids are unique
+within a namespace, so two namespaces may both offer `Views/map`.
+
+A plain id resolves through the app's namespaces in order: the project's, then
+the libraries' in `component_libraries` order, then `core`. Project ids
+shadow library ids, which shadow built-in ones. A shadowed component is named
+by its qualified id, `<namespace>:<Section>/<name>`:
+
+```yaml
+nodes:
+  map:
+    component: Views/map             # the project's
+  library_map:
+    component: my_library:Views/map  # the library's
+  select:
+    component: core:Widgets/Select   # the built-in one, if the project has its own
+```
+
+Former ids resolve after current ones, in the same order. The palette shows a
+shadowed component's namespace as a chip and its qualified id in the tooltip,
+and the agent's catalogue lists it by its qualified id. Wherever FlowDash
+writes an id (a placed node, a dashboard file, the `components:` section of
+the project file) it writes the plain id when that resolves to the component
+and the qualified one only when another namespace shadows it, so a project
+whose ids are unique writes the same ids as before. Every place that reads ids
+accepts both forms.
+
+`flowdash serve` imports the project directory as the package
+`flowdash_ns.<namespace>`, with its `__init__.py` as the package's init, and
+puts nothing on `sys.path`. A section's modules are
+`flowdash_ns.<namespace>.<Section>.<name>`, so two directories with a
+`Views/` section never share modules. Import helpers from the project's own
+modules relatively:
+
+```python
+# my_project/Views/map.py
+from .._helpers import load_regions
+```
+
+A plain `from _helpers import load_regions` still works while only one project
+directory in the process has a `_helpers.py` (or `_helpers/__init__.py`) at its
+root and no installed module has that name; with two it raises an
+`ImportError` naming both. `--package` keeps importing the project under the
+installed package's name instead.

@@ -19,7 +19,7 @@ from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.compiled import CompiledJSComponent
 from panel_flowdash.ui.roles import ROLE_ICONS, component_role
-from panel_flowdash.ui.tokens import SURFACE_CARD
+from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,31 @@ _PALETTE_SX = {
         "color": "text.secondary",
     },
     "& > .MuiListItemButton-root .MuiIconButton-root": {"p": 0.25, "color": "text.secondary"},
+    # A namespace chip follows the title as an icon token and the namespace's
+    # name (see PaletteEntry.item), the label's second and third spans.
+    "& .MuiListItemText-primary > span > span:nth-of-type(n+2)": {
+        "bgcolor": "action.selected",
+        "color": "text.secondary",
+        "fontSize": "0.6875rem",
+        "fontWeight": 400,
+        "lineHeight": 1.6,
+    },
+    "& .MuiListItemText-primary > span > span:nth-of-type(2)": {
+        "borderRadius": f"{RADIUS['full']}px 0 0 {RADIUS['full']}px",
+        "pl": 1,
+        "ml": 0.5,
+        "alignSelf": "stretch",
+    },
+    "& .MuiListItemText-primary > span > span:nth-of-type(3)": {
+        "borderRadius": f"0 {RADIUS['full']}px {RADIUS['full']}px 0",
+        "pr": 1,
+        "pl": 0.25,
+        "ml": "-0.25em",
+    },
 }
+
+#: The icon of a namespace chip.
+NAMESPACE_ICON = "inventory_2"
 
 _TOUCH_PALETTE_SX = {
     **_PALETTE_SX,
@@ -130,6 +154,10 @@ class PaletteEntry:
     config: Mapping[str, t.Any] | None = None
     """The config a preset entry places the component with."""
     tooltip: str | None = None
+    namespace: str | None = None
+    """The namespace shown as a chip beside the title, if any."""
+    namespaces: tuple[str, ...] = ()
+    """The namespace the component lives in, matched by the search."""
 
     @property
     def summary(self) -> str:
@@ -151,7 +179,7 @@ class PaletteEntry:
         return ", ".join(parts)
 
     def matches(self, query: str) -> bool:
-        """Whether every word of *query* occurs in the title, description, tags or ports."""
+        """Whether every word of *query* occurs in the title, description, namespace, tags or ports."""
         words = query.lower().split()
         if not words:
             return True
@@ -159,6 +187,7 @@ class PaletteEntry:
             [
                 self.title,
                 self.description or "",
+                *self.namespaces,
                 *self.tags,
                 *(f"{port.name} {port.type or ''}" for port in (*self.inputs, *self.outputs)),
             ]
@@ -171,8 +200,11 @@ class PaletteEntry:
         if self.placed:
             prefix = ":material/check_circle@color=primary: Placed"
             secondary = f"{prefix}, {secondary}" if secondary else prefix
+        label = self.title
+        if self.namespace:
+            label = f"{label}:material/{NAMESPACE_ICON}:{self.namespace}"
         return {
-            "label": self.title,
+            "label": label,
             "secondary": secondary or None,
             "icon": self.icon or ROLE_ICONS[self.role],
             "color": "action" if self.role == "widget" else "primary",
@@ -188,12 +220,19 @@ def palette_entry(
     spec: ComponentSpec | None = None,
     *,
     placed: bool = False,
+    component_id: str | None = None,
+    chip: bool = False,
 ) -> PaletteEntry:
     """Describe *entry* for the palette.
 
     Components are imported lazily, so until *spec* exists the ports come from
-    the ``provides``/``requires`` declared on ``@register``.
+    the ``provides``/``requires`` declared on ``@register``. *component_id* is
+    the id the editor offers the component under, by default its own; a
+    qualified one, of a component another namespace shadows, is named in the
+    tooltip and shows the namespace as a chip, which *chip* shows on any card.
     """
+    component_id = component_id or entry.app_id
+    qualified = ":" in component_id and component_id != entry.app_id
     meta = entry.metadata
     # An undecorated port list is introspected from a Viewer on import.
     ports_known = spec is not None or bool(meta.provides or meta.requires)
@@ -203,17 +242,23 @@ def palette_entry(
         outputs, inputs = spec.outputs, spec.inputs
     in_ports = tuple(PalettePort(p.label or p.name, p.type) for p in inputs)
     out_ports = tuple(PalettePort(p.label or p.name, p.type) for p in outputs)
+    description = meta.description or (spec.description if spec is not None else None)
     return PaletteEntry(
-        component_id=entry.app_id,
+        component_id=component_id,
         title=entry.title,
         role=component_role(entry, in_ports, out_ports, ports_known=ports_known),
         icon=meta.icon,
-        description=meta.description or (spec.description if spec is not None else None),
+        description=description,
         tags=tuple(str(tag) for tag in meta.tags),
         inputs=in_ports,
         outputs=out_ports,
         placed=placed,
         draggable=not (placed and meta.singleton),
+        tooltip=f"{component_id}: {description}"
+        if qualified and description
+        else (component_id if qualified else None),
+        namespace=entry.namespace if (qualified or chip) else None,
+        namespaces=(entry.namespace,) if entry.namespace else (),
     )
 
 
@@ -316,7 +361,7 @@ def editor_presets(editor: t.Any, entry: RegistryEntry) -> list[dict[str, t.Any]
     cache = editor.__dict__.setdefault("_palette_presets_cache", {})
     hook = entry.metadata.palette_presets
     snapshot = _Snapshot(editor.context)
-    cached = cache.get(entry.app_id)
+    cached = cache.get(entry.qualified_id)
     now = time.monotonic()
     if (
         cached is None
@@ -326,7 +371,7 @@ def editor_presets(editor: t.Any, entry: RegistryEntry) -> list[dict[str, t.Any]
     ):
         failed: list[bool] = []
         presets = component_presets(entry, editor.context, failed)
-        cached = cache[entry.app_id] = (
+        cached = cache[entry.qualified_id] = (
             hook,
             snapshot,
             presets,

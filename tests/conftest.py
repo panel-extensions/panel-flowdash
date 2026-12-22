@@ -309,6 +309,18 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(skip)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def example_stores(tmp_path_factory):
+    """Keep the stores the examples' ``__init__.py`` open out of the repository.
+
+    Loading an example's component imports its directory as a package, which
+    runs its ``__init__.py``; a test that names its own store still does.
+    """
+    directory = tmp_path_factory.mktemp("example-stores")
+    for name in ("ENERGY_DB", "WIND_ENERGY_DB", "CLIMATE_DB", "SHIP_TRAFFIC_DB"):
+        os.environ.setdefault(name, str(directory / f"{name.lower()}.db"))
+
+
 @pytest.fixture(autouse=True)
 def no_model(monkeypatch):
     """Only use models configured by the test, not the developer's environment."""

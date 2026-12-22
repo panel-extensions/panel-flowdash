@@ -1,6 +1,5 @@
 """UI tests that the controls sidebar, inspector rows, start card, report notices and transform editor keep to the surface tokens in dark mode."""
 
-import importlib.util
 import sys
 from pathlib import Path
 
@@ -9,6 +8,7 @@ import pytest
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 
 from .util import brightness, in_session, serve_component
@@ -87,12 +87,8 @@ TRANSPARENT = "rgba(0, 0, 0, 0)"
 @pytest.fixture
 def serve_dark(page, tmp_path, monkeypatch):
     monkeypatch.setenv("ENERGY_DB", str(tmp_path / "dashboards.db"))
-    monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
-    spec = importlib.util.spec_from_file_location(
-        "energy_transition_init", EXAMPLE / "__init__.py"
-    )
-    project = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(project)
+    forget_directory(EXAMPLE)
+    project = import_directory(EXAMPLE)
     project.store.close()
     store = MemoryAssetStore()
     user = resolve_identity().user
