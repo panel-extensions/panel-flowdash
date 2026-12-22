@@ -88,6 +88,21 @@ coordinates and category codes. Above that limit, or with `mode: server`,
 only pixel aggregates travel to the browser. The map always dims the full
 view behind the intersection, even when **Filter instead of highlight** is on.
 
+Each session loads its own copy of a map's columns unless the component that
+outputs the data declares it the same for everyone with
+`panel_flowdash.share_data(frame, key)`. Maps over data declared with an equal
+key, and with the same global filters, columns and layer settings, then share
+one copy, which is released when the last of them closes. Together these
+shared copies stay within `FLOWDASH_DATASHADER_MAX_BYTES`. Put the data's
+version in the key, such as its files' modification times, so new data loads
+afresh, and don't declare data that differs between users unless the key
+includes the user:
+
+```python
+version = tuple((p, p.stat().st_mtime_ns) for p in files)
+config.positions = share_data(connection.read_parquet(files), ("positions", version))
+```
+
 ## Map similar records
 
 Which station years had similar weather? Connect the climate example's

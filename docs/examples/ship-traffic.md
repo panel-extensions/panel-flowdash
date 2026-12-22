@@ -10,7 +10,7 @@ export FLOWDASH_DATASHADER_BUNDLE=/path/to/datashader-deckgl-wasm.min.mjs
 flowdash serve examples/ship_traffic
 ```
 
-The maps use a `DatashaderLayer` ([Brush a large point map](../how-to/link-selections.md#brush-a-large-point-map) explains the bundle). A 5 MB sample ships with the example. For the full month, run `python examples/ship_traffic/_data/fetch_data.py` (about 1.3 GB on disk) and set `FLOWDASH_DATASHADER_MAX_BYTES=10e9` before serving, since the map then holds about 10 GB on the server.
+The maps use a `DatashaderLayer` ([Brush a large point map](../how-to/link-selections.md#brush-a-large-point-map) explains the bundle). A 5 MB sample ships with the example. For the full month, run `python examples/ship_traffic/_data/fetch_data.py` (about 1.3 GB on disk) and set `FLOWDASH_DATASHADER_MAX_BYTES=10e9` before serving, since the map then holds about 10 GB on the server. The source declares its positions with `share_data`, so every visitor's map shares that one copy.
 
 ## Every ship in US waters
 

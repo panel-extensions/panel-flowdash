@@ -527,10 +527,14 @@ class SpecView(Viewer):
     # Filtering, defaulting, and rendering
     # ------------------------------------------------------------------
 
-    def _apply_effective_filters(self, q: Queryable) -> tuple[Queryable, dict[str, str]]:
+    def _effective_predicates(self) -> list[Predicate]:
         filters = list(self._global_filters.values())
         if not self.highlight_selections:
             filters.extend(selection_predicates(self._linked_selections))
+        return filters
+
+    def _apply_effective_filters(self, q: Queryable) -> tuple[Queryable, dict[str, str]]:
+        filters = self._effective_predicates()
         if not filters:
             return q, {}
         filtered, unapplied = apply_predicates(q, filters)

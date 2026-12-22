@@ -1762,6 +1762,55 @@ def deliver_inputs(
     }
 
 
+# id(data) -> (weak reference to data, key). The reference guards against a new object
+# reusing the id of a collected one, which would otherwise inherit its key.
+_shared_keys: dict[int, tuple[weakref.ref, t.Hashable]] = {}
+_shared_lock = threading.Lock()
+
+
+def _forget_shared(ident: int, ref: weakref.ref) -> None:
+    with _shared_lock:
+        if _shared_keys.get(ident, (None,))[0] is ref:
+            del _shared_keys[ident]
+
+
+def share_data(data: t.Any, key: t.Hashable) -> t.Any:
+    """Declare that *data* holds the same rows for everyone who receives it, and return it.
+
+    Views that keep large resident copies, such as a DatashaderLayer map, then share one
+    copy between every session and view whose data was declared with an equal *key*,
+    instead of loading one per session. The key must change whenever the rows may:
+    include the data's version (e.g. file modification times), and for data scoped to a
+    user or group, that user or group, or don't declare it at all. FlowDash adds what it
+    applies itself, such as global filters and the columns a view reads.
+
+    *data* is the frame, relation or Queryable a component outputs, e.g. a DuckDB
+    relation; the declaration lasts as long as that object.
+    """
+    hash(key)
+    ident = id(data)
+    try:
+        ref = weakref.ref(data, lambda r, ident=ident: _forget_shared(ident, r))
+    except TypeError:
+        raise TypeError(f"{type(data).__name__} cannot be declared shared.") from None
+    with _shared_lock:
+        _shared_keys[ident] = (ref, key)
+    return data
+
+
+def shared_key(data: t.Any) -> t.Hashable | None:
+    """Return the key *data* was declared with by :func:`share_data`, or None."""
+    candidates = [data]
+    if isinstance(data, NarwhalsQueryable):
+        candidates.append(data.to_native())
+    for obj in candidates:
+        with _shared_lock:
+            ref, key = _shared_keys.get(id(obj), (None, None))
+        if ref is not None and ref() is obj:
+            return key
+    return None
+
+
 from panel_flowdash.queryable_xarray import XarrayQueryable, _xarray_adapter
 
 register_queryable_adapter(_xarray_adapter)
@@ -1797,6 +1846,8 @@ __all__ = [
     "queryable_frame",
     "queryable_span",
     "register_queryable_adapter",
+    "share_data",
+    "shared_key",
     "to_pandas_frame",
     "try_as_queryable",
 ]
