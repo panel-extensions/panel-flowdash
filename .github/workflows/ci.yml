@@ -225,7 +225,10 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
           WORKERS: ${{ matrix.workers }}
         run: |
-          FAIL="--screenshot only-on-failure --full-page-screenshot --output ui_screenshots --tracing retain-on-failure"
+          # PRs trace only reruns, which is faster; other runs keep the trace of a flaky first attempt.
+          TRACE="--tracing retain-on-failure"
+          if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then TRACE="--trace-reruns"; fi
+          FAIL="--screenshot only-on-failure --full-page-screenshot --output ui_screenshots ${TRACE}"
           pixi run -e "${ENV}" test-ui --shard "${SHARD}" -n "${WORKERS}" --write-durations ui_durations.json $FAIL
 
       - name: Upload UI Screenshots
