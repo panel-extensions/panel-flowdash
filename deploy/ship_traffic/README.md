@@ -25,7 +25,15 @@ against `data.sha256`.
 
 ## Measurements
 
-MEASUREMENTS
+Measured on 22 December 2026 with image `20082993` on Cloud Run (8 vCPU, 32 GiB):
+
+| | |
+|---|---|
+| Image | 1.70 GB compressed in Artifact Registry; 2.32 GB unpacked (Python environment 750 MB, the month's Parquet 1.4 GB, the DatashaderLayer bundle 0.9 MB) |
+| Cloud Build | about 4 minutes on `E2_HIGHCPU_8`, plus uploading the 1.4 GB source (1 to 13 minutes, depending on the uplink) |
+| Cold start | 19 to 30 s from instance start to `/liveness` (Cloud Storage mount about 3 s, restoring the replica and `init_state.py` most of the rest) |
+| National map | 45 to 60 s to the first frame of the month (231,990,842 positions) in each new session, which loads its own copy of the columns and spatial index; 6 s locally for four days (30.7M) |
+| Memory | about 0.3 GiB idle; about 23 GiB (72 %) with two sessions loading the national map at once, so roughly 11 GiB a session. Two such sessions killed a 16 GiB instance, and a third at once would not fit in 32 GiB |
 
 ## Build
 
@@ -229,4 +237,12 @@ people change in either one is not seen by the other.
 
 ## Costs
 
-COSTS
+Cloud Run bills the instance (instance-based billing, `--no-cpu-throttling`) while it is up:
+from the first visit until about 15 minutes after the last tab closes. In europe-west4 (tier 1)
+8 vCPU and 32 GiB cost 8 × $0.0648 + 32 × $0.0072 = **about $0.75 an hour**, so an hour-long
+demo costs about $0.95 with the idle tail. With nobody connected it scales to zero and costs
+nothing. `--min-instances 1` would cost about $540 a month.
+
+Besides that: Artifact Registry about $0.17 a month per 1.7 GB image (delete old tags), Cloud
+Build about $0.07 a build, the bucket a few cents. Ask spends OpenRouter credit on LUAD's key,
+capped by the model limits in `flowdash.yaml` ($10 a month on Luna, $2 on Sol).
