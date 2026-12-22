@@ -54,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check for code changes
-        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
         id: filter
         with:
@@ -147,7 +147,7 @@ jobs:
     name: Pixi lock
     runs-on: ubuntu-latest
     steps:
-      - uses: holoviz-dev/holoviz_tasks/pixi-lock@1a9884850782b0b80ba2e91b573e7d63d9d3c3dc # v1
+      - uses: holoviz-dev/holoviz_tasks/pixi-lock@17107a157b32cc1bd2a09c71fbdbc74603efdb40 # v1
         with:
           cache: ${{ github.event.inputs.cache == 'true' || github.event.inputs.cache == '' }}
 
@@ -158,7 +158,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: holoviz-dev/holoviz_tasks/pre-commit@1a9884850782b0b80ba2e91b573e7d63d9d3c3dc # v1
+      - uses: holoviz-dev/holoviz_tasks/pre-commit@17107a157b32cc1bd2a09c71fbdbc74603efdb40 # v1
       - name: Set git credentials
         if: needs.setup.outputs.img_change == 'true'
         run: git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
@@ -166,7 +166,7 @@ jobs:
         if: needs.setup.outputs.img_change == 'true'
         with:
           extra_args: -a --hook-stage manual oxipng || true --
-      - uses: stefanzweifel/git-auto-commit-action@04702edda442b2e678b25b537cec683a1493fcb9 # v7
+      - uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7
         if: needs.setup.outputs.img_change == 'true'
         with:
           commit_message: "Optimize PNG images (lossless)"
@@ -229,7 +229,7 @@ jobs:
           pixi run -e "${ENV}" test-ui --shard "${SHARD}" -n "${WORKERS}" --write-durations ui_durations.json $FAIL
 
       - name: Upload UI Screenshots
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: ui_screenshots_${{ runner.os }}_${{ matrix.shard }}
@@ -241,7 +241,7 @@ jobs:
       #   gh run download <run-id> -p 'ui_durations_Linux_*' -D /tmp/ui-durations
       #   python -c "import glob, json, pathlib; merged = {}; [merged.update(json.loads(pathlib.Path(p).read_text())) for p in sorted(glob.glob('/tmp/ui-durations/*/ui_durations.json'))]; pathlib.Path('tests/ui/durations.json').write_text(json.dumps(dict(sorted(merged.items())), indent=2) + '\n')"
       - name: Upload UI Durations
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: ui_durations_${{ runner.os }}_${{ matrix.shard }}
@@ -275,7 +275,7 @@ jobs:
       # What each failing page looked like, and its .diff.png marking the
       # changed pixels; a changed baseline is the PNG copied to tests/ui/visual/.
       - name: Upload the screenshots that differ
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: ui_visual
