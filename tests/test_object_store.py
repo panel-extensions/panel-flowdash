@@ -1,7 +1,9 @@
 """Asset persistence and concurrent writes on object stores."""
 
 import dataclasses
+import itertools
 import json
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from unittest.mock import Mock
@@ -16,6 +18,7 @@ from panel_flowdash import (
     AssetStoreError,
     JSONFolderAssetStore,
     ObjectAssetStore,
+    object_store,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.project import ProjectError, parse_project
@@ -49,7 +52,16 @@ def store(request):
     return ObjectAssetStore(f"memory://{prefix}", last_writer_wins=True)
 
 
-def test_save_and_list(store):
+def test_save_and_list(store, monkeypatch):
+    # The list is newest first, and Windows on Python 3.12 can stamp two saves alike.
+    seconds = itertools.count()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, tzinfo=tz) + timedelta(seconds=next(seconds))
+
+    monkeypatch.setattr(object_store, "datetime", Clock)
     assert store.all_assets() == []
     first = store.create_asset("ana", "Café")
     second = store.create_asset("ben", "Report", kind="report")

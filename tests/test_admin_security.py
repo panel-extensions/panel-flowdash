@@ -557,6 +557,19 @@ def test_the_admin_token_claims_once_across_the_servers_workers(monkeypatch, tmp
         access.reset_admin_token()
 
 
+def test_a_restart_within_one_clock_tick_claims_the_token_afresh(monkeypatch, tmp_path):
+    monkeypatch.setattr(access.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv(access.TOKEN_ENV, "scripted-token")
+    monkeypatch.setattr("time.time_ns", lambda: 1)
+    access.reset_admin_token()
+    try:
+        assert access.consume_token("scripted-token")
+        access.reset_admin_token()
+        assert access.consume_token("scripted-token")
+    finally:
+        access.reset_admin_token()
+
+
 def test_workers_that_import_flowdash_after_the_fork_claim_the_token_once(monkeypatch, tmp_path):
     import tornado.process
 

@@ -21,9 +21,13 @@ def _open_split(page, editor):
     serve_component(page, editor)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    band = page.get_by_role("button", name="Desktop", exact=True).element_handle()
     page.get_by_role("button", name="Show the dataflow beside").click()
     wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".muuri-grid-item")).to_have_count(2)
+    # Entering Split redraws the sidebar, and a click on the screen sizes it replaces is lost.
+    band.wait_for_element_state("hidden")
+    expect(page.get_by_role("button", name="Desktop", exact=True)).to_be_visible()
 
 
 def _open_layout(page, editor):
