@@ -102,6 +102,7 @@ from panel_flowdash.queryable import (
     queryable_aggregate,
     queryable_frame,
     register_queryable_adapter,
+    share_data,
 )
 from panel_flowdash.registry import (
     PanelAppMetadata,
@@ -312,6 +313,7 @@ __all__: list[str] = [
     "request_filters",
     "resolve_identity",
     "responsive_spec",
+    "share_data",
     "simplify_lasso",
     "tabulator_options",
     "themed_spec",

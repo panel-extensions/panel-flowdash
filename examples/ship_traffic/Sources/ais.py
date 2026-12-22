@@ -7,7 +7,7 @@ import duckdb
 import pandas as pd
 import panel as pn
 
-from panel_flowdash import register
+from panel_flowdash import register, share_data
 
 DATA = Path(__file__).parents[1] / "_data"
 COLLAPSE = pd.Timestamp("2024-03-26")
@@ -58,6 +58,12 @@ def relations(connection):
                 period::ENUM('Before', 'After') AS period
                 FROM ais_harbour"""
         )
+        files.append(str(DATA / "baltimore.parquet"))
+    # Every visitor sees the same rows, so their maps share one copy, rebuilt when a file changes.
+    stats = {f: Path(f).stat() for f in files}
+    version = tuple((f, s.st_mtime_ns, s.st_size) for f, s in stats.items())
+    share_data(positions, ("ship_traffic.positions", version))
+    share_data(harbour, ("ship_traffic.harbour", version))
     return positions, harbour, full
 
 

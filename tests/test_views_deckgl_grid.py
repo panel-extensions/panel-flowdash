@@ -527,7 +527,7 @@ class TestDatashaderLayer:
         view = DeckGL(data=relation, spec=point_spec)
         assert not view._error
         # Arrow drops the ENUM's order when DuckDB collects it; the lazy schema still has it.
-        assert view._points.data.categories == ["Tug", "Tanker"]
+        assert view._points.data.categories == ("Tug", "Tanker")
 
     def test_point_data_releases_the_collected_frame(self):
         import gc
@@ -747,7 +747,10 @@ class TestDatashaderLayer:
         ):
             points._click(SimpleNamespace(coordinate=coordinate))
             assert view.selection is selected
-        points.data.key = None
+        point_spec["layers"][0].pop("key")
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        view.selection = selected
+        points = view._points
         for zoom in (None, "2", False, np.inf, np.nan, 10000, -10000):
             points.pane.view_state = {"zoom": zoom}
             points._click(SimpleNamespace(coordinate=[-74, 40.7]))
@@ -862,7 +865,8 @@ class TestDatashaderLayer:
         assert lasso.predicates[0].op == "within"
         assert not data.highlight([lasso])
         assert data.mask.to_indices().tolist() == [0, 1]
-        data.key = None
+        layer = {k: v for k, v in self.layer.items() if k != "key"}
+        data = PointData(nw.from_native(_geo_points_df()), ("lon", "lat"), layer)
         assert all(p.closed == "left" for p in data.click(-97.6, 30.2, 4, "map").predicates)
 
     @pytest.mark.parametrize("backend", ["datetime", "pandas_date", "polars_date"])

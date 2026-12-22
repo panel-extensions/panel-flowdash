@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import base64
+import gc
 import math
 import os
-from concurrent.futures import ThreadPoolExecutor
+import threading
+import weakref
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from functools import lru_cache, reduce
 from operator import and_
 from pathlib import Path
+from types import MappingProxyType
 
 import narwhals as nw
 import numpy as np
@@ -18,7 +22,13 @@ import panel as pn
 
 from panel_flowdash.geometry import Box, Circle, simplify_lasso
 from panel_flowdash.projection import Projection
-from panel_flowdash.queryable import NarwhalsQueryable, Predicate, _unwrap_scalar, queryable_frame
+from panel_flowdash.queryable import (
+    NarwhalsQueryable,
+    Predicate,
+    _unwrap_scalar,
+    queryable_frame,
+    shared_key,
+)
 from panel_flowdash.selection import Selection, from_geometry
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
@@ -242,13 +252,20 @@ def _range_tests(p):
         }
 
 
-class PointData:
-    """Keep the spatial index in source units so a lasso means the same thing in SQL."""
+class PointColumns:
+    """The resident columns, index and aggregation service of one point source.
+
+    They are read-only once built, so every session and map showing the same data shares
+    one copy; selections live in each map's `PointData`. The spatial index is in source
+    units so a lasso means the same thing in SQL.
+    """
 
     def __init__(self, frame, position, layer, *, schema_columns=None, categories=None):
         if missing := set(position) - set(frame.columns):
             raise ValueError(f"Missing point coordinates: {', '.join(sorted(missing))}.")
-        self.schema_columns = set(frame.columns) if schema_columns is None else schema_columns
+        self.schema_columns = frozenset(
+            frame.columns if schema_columns is None else schema_columns
+        )
         schema = NarwhalsQueryable(frame).schema()
         # Predicates only need the schema, inferred from the values above; an empty slice
         # doesn't keep the rows alive.
@@ -261,10 +278,8 @@ class PointData:
         self.length = len(frame)
         self.columns = {}
         self.labels = {}
-        self.temporal = set()
-        self.cache = {}
-        self.mask = None
-        self.categories = []
+        temporal = set()
+        self.categories = ()
         dtypes = frame.schema
         coordinate_dtype = _coordinate_dtype(
             *(np.float32 if dtypes[f] == nw.Float32 else np.float64 for f in position)
@@ -282,13 +297,14 @@ class PointData:
                 # Float32 sources stay float32: the index and the aggregation accept both.
                 col = np.ascontiguousarray(col, dtype=coordinate_dtype)
             elif kind in ("date", "datetime"):
-                self.temporal.add(name)
+                temporal.add(name)
                 if col.dtype.kind != "M":
                     col = pd.to_datetime(col).to_numpy()
                 col = col.astype("datetime64[ns]", copy=False).view(np.int64)
             elif col.dtype.kind not in "iuf":
                 self.labels[name], col = _category_codes(frame[name])
             self.columns[name] = np.ascontiguousarray(col)
+        self.temporal = frozenset(temporal)
         lon, lat = (self.columns[f] for f in position)
         # The resident columns replace the collected frame, which would double the memory.
         # This view of one of them only gives the view's summary its row count.
@@ -297,7 +313,7 @@ class PointData:
         self.attributes = {"x": lon, "y": lat}
         categories = {}
         if self.category and len(frame):
-            self.categories = self.labels[self.category].tolist()
+            self.categories = tuple(self.labels[self.category].tolist())
             if not 1 <= len(self.categories) <= len(_COLORS):
                 raise ValueError(f"DatashaderLayer needs 1 to {len(_COLORS)} distinct categories.")
             codes = self.columns[self.category]
@@ -317,6 +333,17 @@ class PointData:
         else:
             coords = (lon, lat) if self.cartesian else _mercator(lon, lat)
             self.service = ds.AggregationService(*coords, categories)
+        for col in (*self.columns.values(), *self.attributes.values()):
+            col.flags.writeable = False
+        self.columns = MappingProxyType(self.columns)
+        self.labels = MappingProxyType(self.labels)
+        self.attributes = MappingProxyType(self.attributes)
+        self._frozen = True
+
+    def __setattr__(self, name, value):
+        if getattr(self, "_frozen", False):
+            raise AttributeError("Point columns are shared between maps and read-only.")
+        super().__setattr__(name, value)
 
     def _select(self, predicates):
         tests = []
@@ -379,71 +406,7 @@ class PointData:
             tests.append({"box": [*bounds[x].values, *bounds[y].values]})
         elif bounds:
             tests.extend(_range_tests(next(iter(bounds.values()))))
-        return ds.query({"and": tests}, self.columns, index=self.index)
-
-    def highlight(self, selections):
-        """Re-evaluate only changed brushes, evicting cleared or superseded masks."""
-        cache, errors = {}, {}
-        for selection in selections:
-            if not selection.predicates or selection.unsupported or selection.index is not None:
-                continue
-            if selection in self.cache:
-                cache[selection] = self.cache[selection]
-                continue
-            missing = set(selection.fields) - self.columns.keys()
-            if missing:
-                for field in missing:
-                    errors[field] = (
-                        f"Include {field!r} in selectionFields to highlight it."
-                        if field in self.schema_columns
-                        else f"its data has no column {field!r}"
-                    )
-                continue
-            prepared, skipped = self.queryable._prepare_predicates(selection.predicates)
-            if skipped:
-                errors.update({e.column: e.reason for e in skipped})
-                continue
-            try:
-                cache[selection] = self._select([p for p, _ in prepared])
-            except (TypeError, ValueError, OverflowError) as exc:
-                errors[selection.fields[0]] = str(exc)
-        if self.cache.keys() != cache.keys():
-            self.cache = cache
-            self.mask = reduce(and_, cache.values()) if cache else None
-        return errors
-
-    def aggregate(self, request, overlay):
-        """Answer the layer's viewport request, never a client-supplied data query."""
-        if overlay and self.mask is None:
-            raise ValueError("No active selection for overlay.")
-        w, h = _capped_size(int(request["width"]), int(request["height"]), len(self.categories))
-        req = AggregateRequest(
-            x_range=_finite_pair(request["x_range"]),
-            y_range=_finite_pair(request["y_range"]),
-            width=w,
-            height=h,
-            id=int(request["id"]),
-            reduction="count_cat" if self.categories else "count",
-            column="cat" if self.categories else None,
-            summary="predominance" if self.categories else None,
-        )
-        if not overlay or hasattr(self.service, "handle_overlay"):
-            return self.service.handle(req, mask=self.mask if overlay else None)
-        # datashader-rs 0.1.0 accepts core Selection directly in the reductions,
-        # but AggregationService.handle(mask=...) still expects a dense bool array.
-        xy = self.service.x, self.service.y
-        canvas = req.x_range, req.y_range, w, h
-        if self.categories:
-            counts = ds.points_count_cat(
-                *xy,
-                *self.service.category_codes("cat"),
-                *canvas,
-                parallel=True,
-                selection=self.mask,
-            )
-        else:
-            counts = ds.points_aggregate(*xy, *canvas, "count", parallel=True, selection=self.mask)
-        return self.service.encode(counts, req)
+        return ds.query({"and": tests}, dict(self.columns), index=self.index)
 
     def click(self, lon, lat, zoom, source):
         """Return None for malformed clicks, distinct from a click that clears the selection."""
@@ -509,6 +472,195 @@ class PointData:
         if shape is None:
             return Selection(source=source)
         return Selection((Predicate(x, "within", (shape,), y=y),), source)
+
+
+class PointData:
+    """One map's selections over shared, read-only `PointColumns`.
+
+    Given a frame rather than *points*, it builds columns of its own. Attributes it
+    doesn't have are read from the columns.
+    """
+
+    def __init__(self, *args, points=None, **kwargs):
+        self.points = PointColumns(*args, **kwargs) if points is None else points
+        self.cache = {}
+        self.mask = None
+
+    def __getattr__(self, name):
+        if name == "points":
+            raise AttributeError(name)
+        return getattr(self.points, name)
+
+    def __setattr__(self, name, value):
+        # Setting one here would hide the shared value from this map only.
+        points = self.__dict__.get("points")
+        if points is not None and name in vars(points):
+            raise AttributeError(f"{name!r} belongs to the shared point columns.")
+        super().__setattr__(name, value)
+
+    def highlight(self, selections):
+        """Re-evaluate only changed brushes, evicting cleared or superseded masks."""
+        cache, errors = {}, {}
+        for selection in selections:
+            if not selection.predicates or selection.unsupported or selection.index is not None:
+                continue
+            if selection in self.cache:
+                cache[selection] = self.cache[selection]
+                continue
+            missing = set(selection.fields) - self.columns.keys()
+            if missing:
+                for field in missing:
+                    errors[field] = (
+                        f"Include {field!r} in selectionFields to highlight it."
+                        if field in self.schema_columns
+                        else f"its data has no column {field!r}"
+                    )
+                continue
+            prepared, skipped = self.queryable._prepare_predicates(selection.predicates)
+            if skipped:
+                errors.update({e.column: e.reason for e in skipped})
+                continue
+            try:
+                cache[selection] = self._select([p for p, _ in prepared])
+            except (TypeError, ValueError, OverflowError) as exc:
+                errors[selection.fields[0]] = str(exc)
+        if self.cache.keys() != cache.keys():
+            self.cache = cache
+            self.mask = reduce(and_, cache.values()) if cache else None
+        return errors
+
+    def aggregate(self, request, overlay):
+        """Answer the layer's viewport request, never a client-supplied data query."""
+        if overlay and self.mask is None:
+            raise ValueError("No active selection for overlay.")
+        w, h = _capped_size(int(request["width"]), int(request["height"]), len(self.categories))
+        req = AggregateRequest(
+            x_range=_finite_pair(request["x_range"]),
+            y_range=_finite_pair(request["y_range"]),
+            width=w,
+            height=h,
+            id=int(request["id"]),
+            reduction="count_cat" if self.categories else "count",
+            column="cat" if self.categories else None,
+            summary="predominance" if self.categories else None,
+        )
+        if not overlay or hasattr(self.service, "handle_overlay"):
+            return self.service.handle(req, mask=self.mask if overlay else None)
+        # datashader-rs 0.1.0 accepts core Selection directly in the reductions,
+        # but AggregationService.handle(mask=...) still expects a dense bool array.
+        xy = self.service.x, self.service.y
+        canvas = req.x_range, req.y_range, w, h
+        if self.categories:
+            counts = ds.points_count_cat(
+                *xy,
+                *self.service.category_codes("cat"),
+                *canvas,
+                parallel=True,
+                selection=self.mask,
+            )
+        else:
+            counts = ds.points_aggregate(*xy, *canvas, "count", parallel=True, selection=self.mask)
+        return self.service.encode(counts, req)
+
+
+class _PointStore:
+    """The `PointColumns` of declared shared data, one per key, alive while a map uses them.
+
+    Together they stay within the column budget; a map whose data doesn't fit while
+    others are open is refused rather than evicting theirs.
+    """
+
+    def __init__(self):
+        # Reentrant: a closed map's columns can be collected, and their finalizer call
+        # `_release`, during any allocation made while this thread holds the lock.
+        self._lock = threading.RLock()
+        self._live = weakref.WeakValueDictionary()
+        self._building = {}
+        self.reserved = 0
+
+    def _reserve(self, nbytes, budget):
+        for attempt in range(2):
+            with self._lock:
+                if self.reserved + nbytes <= budget:
+                    self.reserved += nbytes
+                    return
+            if not attempt:
+                # Maps closed with their session may still await the cycle collector.
+                gc.collect()
+        raise ValueError(
+            "Point columns of the maps already open fill the memory cap. Close some, "
+            "filter the source or project fewer columns."
+        )
+
+    def _release(self, nbytes):
+        with self._lock:
+            self.reserved -= nbytes
+
+    def get(self, key, build, budget):
+        """Return the live columns for *key*, or those `build(reserve)` makes, once per key.
+
+        *build* calls `reserve(nbytes)` with the bytes it will hold before building them.
+        Maps waiting on another session's build get its exception too, even one specific
+        to that session; the next map to open builds again.
+        """
+        with self._lock:
+            points = self._live.get(key)
+            if points is not None:
+                return points
+            future = self._building.get(key)
+            owner = future is None
+            if owner:
+                future = self._building[key] = Future()
+        if not owner:
+            return future.result()
+        held = 0
+
+        def reserve(nbytes):
+            nonlocal held
+            if nbytes > held:
+                self._reserve(nbytes - held, budget)
+                held = nbytes
+
+        try:
+            points = build(reserve)
+        except BaseException as exc:
+            self._release(held)
+            with self._lock:
+                del self._building[key]
+            future.set_exception(exc)
+            raise
+        weakref.finalize(points, self._release, held)
+        with self._lock:
+            self._live[key] = points
+            del self._building[key]
+        future.set_result(points)
+        return points
+
+
+_store = _PointStore()
+
+
+def _share_key(view, columns, position, layer, schema, enums):
+    """Return what identifies the columns a map would build, or None when not shared."""
+    declared = shared_key(view.data)
+    if declared is None:
+        return None
+    # Equal values of different types, e.g. 1 and True, are kept apart.
+    filters = frozenset((p, tuple(map(type, p.values))) for p in view._effective_predicates())
+    key = (
+        declared,
+        filters,
+        tuple(columns),
+        tuple(position),
+        tuple((k, layer.get(k)) for k in ("mode", "coordinates", "key", "category")),
+        tuple((name, meta.dtype, meta.kind) for name, meta in schema.items()),
+        tuple(sorted((name, tuple(values)) for name, values in enums.items())),
+    )
+    try:
+        hash(key)
+    except TypeError:
+        return None
+    return key
 
 
 class _PointPane(DeckGL):
@@ -579,22 +731,36 @@ class PointMap:
         over = ValueError(
             "Point columns exceed the memory cap. Filter the source or project fewer columns."
         )
-        fetch = limit + 1
-        if isinstance(queryable, NarwhalsQueryable) and queryable.is_lazy:
-            # A LIMIT keeps DuckDB from reading in parallel: 4.3 rather than 0.5 seconds for
-            # 153M rows. Counting first is cheap, then the whole result is read at once.
-            if queryable.frame.select(nw.len()).collect().item() > limit:
-                raise over
-            fetch = None
-        frame = queryable_frame(queryable, columns=columns, limit=fetch)
-        if len(frame) > limit or frame.estimated_size() > budget:
-            raise over
-        self.view = view
         # Collecting a lazy Enum, e.g. a DuckDB ENUM, to Arrow loses its declared order.
         lazy = queryable.frame if isinstance(queryable, NarwhalsQueryable) else None
         declared = lazy.collect_schema() if isinstance(lazy, nw.LazyFrame) else {}
         enums = {c: d.categories for c, d in declared.items() if isinstance(d, nw.Enum)}
-        self.data = PointData(frame, position, layer, schema_columns=set(schema), categories=enums)
+
+        def build(reserve):
+            fetch = limit + 1
+            if isinstance(queryable, NarwhalsQueryable) and queryable.is_lazy:
+                # A LIMIT keeps DuckDB from reading in parallel: 4.3 rather than 0.5 seconds
+                # for 153M rows. Counting first is cheap, then the whole result is read at once.
+                rows = queryable.frame.select(nw.len()).collect().item()
+                if rows > limit:
+                    raise over
+                reserve(rows * row_bytes)
+                fetch = None
+            frame = queryable_frame(queryable, columns=columns, limit=fetch)
+            if len(frame) > limit or frame.estimated_size() > budget:
+                raise over
+            reserve(len(frame) * row_bytes)
+            return PointColumns(
+                frame, position, layer, schema_columns=set(schema), categories=enums
+            )
+
+        key = _share_key(view, columns, position, layer, schema, enums)
+        if key is None:
+            points = build(lambda nbytes: None)
+        else:
+            points = _store.get(key, build, budget)
+        self.view = view
+        self.data = PointData(points=points)
         self.ready = False
         # panel-material-ui's FlexBox sets each child's align-self from its own align,
         # so every control is centred here rather than through align_items.
@@ -645,7 +811,8 @@ class PointMap:
             state = _cartesian_state(*(self.data.columns[c] for c in position))
         elif not state:
             # The ordinary fit helper converts every coordinate to a Python scalar.
-            sample = frame[:: max(1, len(frame) // 5000)]
+            step = max(1, self.data.length // 5000)
+            sample = pd.DataFrame({c: self.data.columns[c][::step] for c in position})
             state = fit_view_state(spec, sample) or dict(WORLD_VIEW)
         rendered = {
             "@@type": "DatashaderLayer",
@@ -657,7 +824,10 @@ class PointMap:
             "maxPixels": min(_LAYER_PIXELS, _pixel_cap(len(self.data.categories))),
         }
         if not self.data.server:
-            rendered["data"] = {"length": len(frame), "attributes": self.data.attributes}
+            rendered["data"] = {
+                "length": self.data.length,
+                "attributes": dict(self.data.attributes),
+            }
         if view.editor is None:
             pn.extension("deckgl")
         self.pane = _PointPane(
