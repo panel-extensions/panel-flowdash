@@ -902,16 +902,19 @@ accepts both forms.
 `flowdash_ns.<namespace>`, with its `__init__.py` as the package's init, and
 puts nothing on `sys.path`. A section's modules are
 `flowdash_ns.<namespace>.<Section>.<name>`, so two directories with a
-`Views/` section never share modules. Import helpers from the project's own
-modules relatively:
+`Views/` section never share modules. Import helpers and other sections from
+the project's own modules relatively:
 
 ```python
 # my_project/Views/map.py
 from .._helpers import load_regions
+from ..Sources.db import connection
 ```
 
-A plain `from _helpers import load_regions` still works while only one project
-directory in the process has a `_helpers.py` (or `_helpers/__init__.py`) at its
-root and no installed module has that name; with two it raises an
-`ImportError` naming both. `--package` keeps importing the project under the
+A plain `from _helpers import load_regions` or `from Sources.db import
+connection` still works while only one project directory in the process has a
+`_helpers.py`, a `_helpers/` or a `Sources/` directory at its root and no
+installed module has that name, and imports the same module object as the
+relative form. With two such directories it raises a `ModuleNotFoundError`
+naming both. `--package` keeps importing the project under the
 installed package's name instead.

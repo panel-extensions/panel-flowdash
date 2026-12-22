@@ -10,7 +10,6 @@ Done.
 from __future__ import annotations
 
 import copy
-import fnmatch
 import importlib.metadata
 import pathlib
 import typing as t
@@ -28,7 +27,7 @@ from panel_flowdash.component_settings import (
     dump_components,
     load_components,
 )
-from panel_flowdash.namespaces import CORE
+from panel_flowdash.namespaces import CORE, matches_pattern
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.routing import route_url
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
@@ -263,7 +262,7 @@ class ComponentsSettings(Viewer):
         entry = self._entries().get(component_id)
         ids = {component_id, *(entry.metadata.aliases if entry is not None else ())}
         for pattern, where in self._sensitive_patterns():
-            if any(fnmatch.fnmatchcase(cid, pattern) for cid in ids):
+            if matches_pattern(ids, (pattern,)):
                 return f"{pattern} {where}"
         return None
 

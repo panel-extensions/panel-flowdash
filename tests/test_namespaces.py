@@ -1,5 +1,6 @@
 """Component namespaces: several project directories and libraries side by side."""
 
+import importlib
 import json
 import sys
 import textwrap
@@ -9,6 +10,7 @@ import pytest
 import yaml
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash.agent.tools import _sensitive_matcher
 from panel_flowdash.agent.yaml_format import (
     FORMAT_VERSION,
     dashboard_from_yaml,
@@ -23,12 +25,14 @@ from panel_flowdash.component_library import (
 from panel_flowdash.editor import component_registry
 from panel_flowdash.namespaces import (
     CORE,
+    AmbiguousImportError,
     ComponentSet,
     NamespaceError,
     directory_namespace,
     forget_directory,
     import_directory,
     library_namespace,
+    matches_pattern,
     slug,
     split_id,
 )
@@ -47,6 +51,8 @@ from panel_flowdash import register
 def app(config):
     return {value}
 """
+
+VALUE = "VALUE = 'db'\n"
 
 
 def _component(
@@ -215,6 +221,46 @@ def test_plain_helper_import_in_two_directories_is_ambiguous(directories):
     assert "_common" not in sys.modules
 
 
+def test_ambiguous_helper_is_a_module_not_found_error(directories):
+    first = directories("first", {"_common.py": "X = 1\n"})
+    second = directories("second", {"_common.py": "X = 2\n"})
+    build_registry(first)
+    build_registry(second)
+    with pytest.raises(AmbiguousImportError, match="'_common' is ambiguous"):
+        importlib.import_module("_common")
+    assert issubclass(AmbiguousImportError, ModuleNotFoundError)
+
+
+@pytest.mark.parametrize(
+    "files, imports",
+    [
+        ({"Sources/db.py": VALUE}, "from Sources.db import VALUE"),
+        ({"Sources/__init__.py": "", "Sources/db.py": VALUE}, "from Sources.db import VALUE"),
+        ({"_helpers/__init__.py": "", "_helpers/sub.py": VALUE}, "from _helpers.sub import VALUE"),
+        ({"_helpers/sub.py": VALUE}, "from _helpers.sub import VALUE"),
+        (
+            {"_helpers/__init__.py": "from . import sub\n", "_helpers/sub.py": VALUE},
+            "import _helpers.sub; VALUE = _helpers.sub.VALUE",
+        ),
+    ],
+    ids=["section", "section-package", "helper-package", "helper-directory", "attribute"],
+)
+def test_absolute_imports_of_root_packages_share_one_module(directories, files, imports):
+    project = directories("absolute", files)
+    _component(project, "Views/show.py", "Show", imports=imports, value="VALUE")
+    plain = imports.split()[1].rstrip(";")
+    package = plain.partition(".")[0]
+    qualified = f"flowdash_ns.absolute.{plain}"
+    try:
+        assert build_registry(project)["Views/show"].load()({}) == "db"
+        assert sys.modules[plain] is sys.modules[qualified]
+        assert sys.modules[plain].__spec__.name == qualified
+        assert sys.modules[package] is sys.modules[f"flowdash_ns.absolute.{package}"]
+    finally:
+        forget_directory(project)
+    assert plain not in sys.modules and package not in sys.modules
+
+
 def test_an_installed_module_wins_over_a_helper(directories):
     a = directories("shadowing", {"json.py": "X = 'mine'\n"})
     _component(a, "Views/map.py", "Map", imports="import json", value="json.__name__")
@@ -281,6 +327,21 @@ def test_component_set_refuses_two_directories_with_one_namespace():
         components.claim("energy", "component library 'energy'", exclusive=False)
 
 
+def test_app_refuses_two_directories_with_one_namespace(directories):
+    first = directories("x") / "proj"
+    second = directories("y") / "proj"
+    _component(first, "Views/map.py", "Map X")
+    _component(second, "Views/map.py", "Map Y")
+    try:
+        with pytest.raises(NamespaceError, match="both use the namespace 'proj'"):
+            _editor([first, second])
+        with pytest.raises(NamespaceError, match="both use the namespace 'proj'"):
+            normalize_components([first, {"Views/other": second}])
+    finally:
+        forget_directory(first)
+        forget_directory(second)
+
+
 def test_former_ids_resolve_in_namespace_order(directories):
     a = directories("first")
     b = directories("second")
@@ -342,6 +403,48 @@ def test_library_may_not_take_the_project_directory_namespace(libraries, directo
     _component(project, "Views/map.py", "Map")
     with pytest.raises(ComponentLibraryError, match="both use the namespace 'proj'"):
         merge_libraries(build_registry(project), ["proj=nslib_one"])
+
+
+# ---------------------------------------------------------------------------
+# Sensitive components
+# ---------------------------------------------------------------------------
+
+
+def _shadowed(kind, directories):
+    """Return an app's view and the qualified id of a component another namespace shadows in it."""
+    if kind == "builtin":
+        project = directories("proj")
+        _component(project, "Widgets/Select.py", "Mine")
+        return component_registry(build_registry(project), builtins=True), "core:Widgets/Select"
+    if kind == "library-by-project":
+        project = directories("proj")
+        _component(project, "Lib/chart.py", "Mine")
+        view = merge_libraries(build_registry(project), ["nslib_one"])
+        return component_registry(view, builtins=False), "nslib_one:Lib/chart"
+    view = merge_libraries({}, ["nslib_one", "nslib_two"])
+    return component_registry(view, builtins=False), "nslib_two:Lib/chart"
+
+
+@pytest.mark.parametrize("kind", ["builtin", "library-by-project", "library-by-library"])
+def test_sensitive_patterns_cover_shadowed_components(kind, directories, libraries):
+    view, qualified = _shadowed(kind, directories)
+    assert view.is_shadowed(qualified)
+    namespace, local = split_id(qualified)
+    section = local.split("/")[0]
+
+    class Editor:
+        def _resolve_component_id(self, cid):
+            return view.canonical(cid) or cid
+
+    class Ops:
+        editor = Editor()
+
+    for pattern in (f"{section}/*", local, f"{namespace}:{section}/*", qualified):
+        assert _sensitive_matcher([pattern], Ops)(qualified), pattern
+    assert _sensitive_matcher([f"{section}/*"], Ops)(local)
+    assert not _sensitive_matcher(["other:*"], Ops)(qualified)
+    assert not _sensitive_matcher([f"{namespace}:{section}/*"], Ops)(local)
+    assert matches_pattern([qualified], [f"{section}/*"])
 
 
 # ---------------------------------------------------------------------------
@@ -551,14 +654,44 @@ def test_energy_and_wind_share_one_component_set(examples):
             editor.dispose()
 
 
+@pytest.mark.filterwarnings("ignore:The inplace keyword in DataFrame.reset_index")
 @pytest.mark.parametrize("directory", [ENERGY, WIND], ids=["energy", "wind"])
 def test_example_dashboards_save_their_component_ids_unchanged(examples, directory):
-    view = component_registry(build_registry(directory), builtins=True)
     package = import_directory(directory)
     store = MemoryAssetStore()
     package.seed_dashboards(store, "demo")
-    for model in store.all_assets():
-        before = [item.component_id for item in model.nodes()]
-        assert all(":" not in cid for cid in before)
-        assert ComponentAliases(view).resolve(model) is model
-        assert all(view.canonical(cid) == cid for cid in before)
+    options = (
+        {"settings_class": package.settings_class} if hasattr(package, "settings_class") else {}
+    )
+    editor = FlowDash(components=build_registry(directory), store=store, **options)
+    try:
+        for model in list(store.all_assets()):
+            before = sorted(item.component_id for item in model.nodes())
+            assert before and all(":" not in cid for cid in before), model.asset_id
+            editor.load(model.asset_id)
+            exported = yaml.safe_load(dashboard_to_yaml(editor))
+            assert sorted(n["component"] for n in exported["nodes"].values()) == before
+            saved = editor.save()
+            assert sorted(item.component_id for item in saved.nodes()) == before
+            stored = store.find_by_id_or_title(model.asset_id)
+            assert sorted(item.component_id for item in stored.nodes()) == before
+    finally:
+        editor.dispose()
+
+
+def test_shadowed_builtin_keeps_plain_ids_plain_when_saved(directories):
+    project = directories("proj")
+    _component(project, "Widgets/Select.py", "My select")
+    store = MemoryAssetStore()
+    editor = FlowDash(components=build_registry(project), store=store)
+    written = sorted(["Widgets/Select", "core:Widgets/Select", "Widgets/MultiChoice"])
+    editor.import_dashboard(_yaml(*written))
+    assert editor._placeholders() == {}
+    saved = editor.save("Shadowed")
+    assert sorted(item.component_id for item in saved.nodes()) == written
+    entries = editor._component_entries
+    assert entries["Widgets/Select"].title == "My select"
+    assert entries["core:Widgets/Select"].namespace == CORE
+    editor.load(saved.asset_id)
+    exported = yaml.safe_load(dashboard_to_yaml(editor))
+    assert sorted(n["component"] for n in exported["nodes"].values()) == written

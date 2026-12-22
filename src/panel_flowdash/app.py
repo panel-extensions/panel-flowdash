@@ -1590,9 +1590,7 @@ class FlowDashApp(Viewer):
             self.auth_config = AuthConfig()
         if registry is None:
             registry = build_registry(pathlib.Path(self.project_dir), package=self.package)
-        registry = self._with_libraries(
-            registry, self.component_libraries, self.include_builtin_components
-        )
+        registry = self._with_libraries(registry, self.component_libraries)
         if self.project is not None:
             self.project = self._load_project(self.project, registry, self.project_dir)
         self._registry = registry
@@ -3215,7 +3213,7 @@ class FlowDashApp(Viewer):
 
     @staticmethod
     def _with_libraries(
-        registry: t.Mapping[str, RegistryEntry], libraries: t.Sequence[str], builtins: bool = True
+        registry: t.Mapping[str, RegistryEntry], libraries: t.Sequence[str]
     ) -> ComponentView:
         """Return *registry* and the components of *libraries* as the app's view, in that order.
 
@@ -6939,11 +6937,7 @@ class FlowDashApp(Viewer):
                 raise ValueError("build_routes requires either project_dir or registry.")
             registry = build_registry(project_dir, package=params.get("package"))
         # Merged once here, so every session shares the libraries' entries.
-        registry = cls._with_libraries(
-            registry,
-            params.get("component_libraries", ()),
-            params.get("include_builtin_components", True),
-        )
+        registry = cls._with_libraries(registry, params.get("component_libraries", ()))
         # Loaded once, after the libraries had their chance to register sections.
         project = params.get("project")
         if project is not None:

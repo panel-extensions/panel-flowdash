@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-import fnmatch
 import typing as t
 
 import panel as pn
@@ -31,6 +30,7 @@ from panel_flowdash.admin.kit import (
     toolbar,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.namespaces import matches_pattern
 from panel_flowdash.permissions import (
     SCHEMA as PERMISSIONS_SCHEMA,
     describe_rule,
@@ -549,7 +549,7 @@ class PermissionsForm(SettingsForm):
         rows = []
         for pattern in [*code, *(p for p in self._extra["sensitive_components"] if p not in code)]:
             matches = [
-                title for cid, title in components.items() if fnmatch.fnmatchcase(cid, pattern)
+                title for cid, title in components.items() if matches_pattern((cid,), (pattern,))
             ]
             if len(matches) == 1:
                 matched = {"text": matches[0]}

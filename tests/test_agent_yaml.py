@@ -47,12 +47,15 @@ def _project_editor(name, monkeypatch, **params):
     return FlowDash(str(EXAMPLES / name), notifications=False, **params)
 
 
-def _structure(exported: dict) -> dict:
-    """*exported* without the output schemas, the last columns each output had.
+def _structure(exported: dict, project: str) -> dict:
+    """*exported*, for the energy example without the output schemas, the last columns each output had.
 
-    Wiring every component in turn leaves some outputs with the columns of an
-    earlier state of the dashboard, which loading the file again cannot know.
+    Wiring every energy component in turn leaves some outputs with the columns
+    of an earlier state of the dashboard, which loading the file again cannot
+    know.
     """
+    if project != "energy_transition":
+        return exported
     return {
         **exported,
         "items": [{k: v for k, v in i.items() if k != "output_schema"} for i in exported["items"]],
@@ -135,7 +138,7 @@ def test_every_example_project_round_trips(project, monkeypatch):
         text = dashboard_to_yaml(exported)
         assert _errors(validate_dashboard(text, **_catalog(editor))) == []
         editor.import_dashboard(text)
-        assert _structure(editor.export_dashboard()) == _structure(exported)
+        assert _structure(editor.export_dashboard(), project) == _structure(exported, project)
     finally:
         editor.dispose()
         forget_directory(EXAMPLES / project)

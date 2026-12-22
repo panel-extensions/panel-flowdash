@@ -10,9 +10,9 @@ directories may both define ``Views/map``.
 A project directory is imported as the package ``flowdash_ns.<namespace>``
 (:class:`_NamespaceFinder`), its ``__init__.py`` being the package's init, so
 nothing is put on ``sys.path`` and two directories with a ``Views/`` section
-don't share modules. A plain import of a helper module at a directory's root
-(``from _helpers import x``) still resolves while only one directory has it
-(:class:`_HelperFinder`).
+don't share modules. A plain import of a helper module or a section at a directory's root
+(``from _helpers import x``, ``from Sources.db import x``) still resolves
+while only one directory has it (:class:`_HelperFinder`).
 
 An app sees the components through a :class:`ComponentView`, which resolves
 a plain id through the app's namespaces in order, then ``core``.
@@ -21,6 +21,7 @@ a plain id through the app's namespaces in order, then ``core``.
 from __future__ import annotations
 
 import ast
+import fnmatch
 import importlib
 import importlib.abc
 import importlib.machinery
@@ -94,6 +95,23 @@ def split_id(component_id: str) -> tuple[str | None, str]:
     return None, component_id
 
 
+def pattern_ids(*component_ids: str | None) -> set[str]:
+    """Return the ids a component pattern is matched against for *component_ids*.
+
+    A qualified id also counts under its local id, so ``Sources/*`` covers the
+    ``Sources/...`` components of every namespace and ``lib:Sources/*`` only
+    those of ``lib``.
+    """
+    ids = {cid for cid in component_ids if cid}
+    return ids | {split_id(cid)[1] for cid in ids}
+
+
+def matches_pattern(component_ids: Iterable[str | None], patterns: Iterable[str]) -> bool:
+    """Whether one of *component_ids*, see :func:`pattern_ids`, matches one of the glob *patterns*."""
+    ids = pattern_ids(*component_ids)
+    return any(fnmatch.fnmatchcase(cid, pattern) for pattern in patterns for cid in ids)
+
+
 def split_library(name: str) -> tuple[str | None, str]:
     """Split a ``component_libraries`` entry, ``[namespace=]module[:attribute]``."""
     namespace, sep, rest = name.partition("=")
@@ -153,8 +171,42 @@ _PACKAGES: dict[str, Path] = {}
 _DIRECTORIES: dict[Path, str] = {}
 
 
+class _AliasLoader(importlib.abc.Loader):
+    """Imports a module under its qualified name and makes a plain name an alias of it.
+
+    Both names share one module object, so a helper imported either way is
+    only executed once.
+    """
+
+    @staticmethod
+    def spec(fullname: str, target: str) -> importlib.machinery.ModuleSpec:
+        spec = importlib.machinery.ModuleSpec(fullname, _ALIAS_LOADER)
+        spec.loader_state = {"target": target}
+        return spec
+
+    def create_module(self, spec):
+        module = importlib.import_module(spec.loader_state["target"])
+        spec.loader_state["spec"] = module.__spec__
+        return module
+
+    def exec_module(self, module):
+        # Creating the alias replaced the module's own spec; give it back.
+        state = getattr(module.__spec__, "loader_state", None)
+        if isinstance(state, dict) and "spec" in state:
+            module.__spec__ = state["spec"]
+
+
+_ALIAS_LOADER = _AliasLoader()
+
+
 class _NamespaceFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
-    """Finds ``flowdash_ns`` and ``flowdash_ns.<package>``; deeper modules come from their ``__path__``."""
+    """Finds ``flowdash_ns`` and ``flowdash_ns.<package>``; deeper modules come from their ``__path__``.
+
+    It also resolves a submodule of a plain-name alias the helper finder
+    made, ``Sources.db`` for ``flowdash_ns.<package>.Sources.db``, to an
+    alias of the qualified module, before the path finder could import the
+    file a second time under the plain name.
+    """
 
     def find_spec(self, fullname, path=None, target=None):
         if fullname == ROOT_PACKAGE:
@@ -162,7 +214,13 @@ class _NamespaceFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
             spec.submodule_search_locations = []
             return spec
         root, _, package = fullname.partition(".")
-        if root != ROOT_PACKAGE or not package or "." in package:
+        if root != ROOT_PACKAGE:
+            parent, _, child = fullname.rpartition(".")
+            qualified = getattr(sys.modules.get(parent), "__name__", parent) if parent else ""
+            if qualified != parent and qualified.startswith(f"{ROOT_PACKAGE}."):
+                return _AliasLoader.spec(fullname, f"{qualified}.{child}")
+            return None
+        if not package or "." in package:
             return None
         directory = _PACKAGES.get(package)
         if directory is None:
@@ -183,21 +241,27 @@ class _NamespaceFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         pass
 
 
+class AmbiguousImportError(ModuleNotFoundError):
+    """A plain import names a module that several project directories have."""
+
+
 def _helper_candidates(name: str) -> list[tuple[str, Path]]:
     with _lock:
         packages = list(_PACKAGES.items())
     return [
         (package, directory)
         for package, directory in packages
-        if (directory / f"{name}.py").is_file() or (directory / name / "__init__.py").is_file()
+        if (directory / f"{name}.py").is_file() or (directory / name).is_dir()
     ]
 
 
-class _HelperFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+class _HelperFinder(importlib.abc.MetaPathFinder):
     """Resolves a top-level name nothing else provides to the one project directory that has it.
 
-    The module is imported under its qualified name and the plain name is an
-    alias of it, so both share one module object.
+    The name is a module (``_helpers.py``) or a package, with or without an
+    ``__init__.py`` (``_helpers/``, or a section such as ``Sources/``), at a
+    directory's root, as when the directory was on ``sys.path``. The plain
+    name is an alias of the module imported under its qualified name.
     """
 
     def find_spec(self, fullname, path=None, target=None):
@@ -208,27 +272,14 @@ class _HelperFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
             return None
         if len(candidates) > 1:
             places = " and ".join(f"'{directory}'" for _, directory in candidates)
-            raise ImportError(
+            raise AmbiguousImportError(
                 f"'{fullname}' is ambiguous: both {places} have it. Import it relatively "
                 f"from the project's own modules, e.g. 'from .. import {fullname}' or "
                 f"'from ..{fullname} import name'.",
                 name=fullname,
             )
         package, _ = candidates[0]
-        spec = importlib.machinery.ModuleSpec(fullname, self)
-        spec.loader_state = {"target": f"{ROOT_PACKAGE}.{package}.{fullname}"}
-        return spec
-
-    def create_module(self, spec):
-        module = importlib.import_module(spec.loader_state["target"])
-        spec.loader_state["spec"] = module.__spec__
-        return module
-
-    def exec_module(self, module):
-        # Creating the alias replaced the module's own spec; give it back.
-        state = getattr(module.__spec__, "loader_state", None)
-        if isinstance(state, dict) and "spec" in state:
-            module.__spec__ = state["spec"]
+        return _AliasLoader.spec(fullname, f"{ROOT_PACKAGE}.{package}.{fullname}")
 
 
 _FINDER = _NamespaceFinder()

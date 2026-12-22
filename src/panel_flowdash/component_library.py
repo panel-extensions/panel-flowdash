@@ -20,6 +20,7 @@ from panel_flowdash.namespaces import (
     ComponentSet,
     NamespaceError,
     as_view,
+    directory_namespace,
     library_namespace,
     qualify,
     split_library,
@@ -106,15 +107,31 @@ def _normalize_one(
     *,
     app_id: str | None = None,
     unique: bool = False,
+    directories: dict[str, pathlib.Path] | None = None,
 ) -> None:
-    """Fold a single declaration into *registry*."""
+    """Fold a single declaration into *registry*.
+
+    *directories* records the project directory scanned for each namespace:
+    two directories with one namespace raise rather than share it.
+    """
     if obj is None:
         return
+    if directories is None:
+        directories = {}
     if isinstance(obj, RegistryEntry):
         _add(registry, obj, unique)
         return
     if _is_directory(obj):
-        for entry in _scan_directory(pathlib.Path(obj)).values():
+        path = pathlib.Path(obj).resolve()
+        namespace = directory_namespace(path)
+        claimed = directories.setdefault(namespace, path)
+        if claimed != path:
+            raise NamespaceError(
+                f"The project directories '{claimed}' and '{path}' both use the namespace "
+                f"{namespace!r}. Give one of them another with `namespace = ...` in its "
+                "__init__.py."
+            )
+        for entry in _scan_directory(path).values():
             _add(registry, entry, unique)
         return
     if isinstance(obj, Mapping):
@@ -122,7 +139,7 @@ def _normalize_one(
             if isinstance(value, RegistryEntry):
                 _add(registry, value, unique)
             else:
-                _normalize_one(registry, value, app_id=key, unique=unique)
+                _normalize_one(registry, value, app_id=key, unique=unique, directories=directories)
         return
     if isinstance(obj, (str, bytes)):
         raise TypeError(
@@ -131,7 +148,7 @@ def _normalize_one(
         )
     if isinstance(obj, Iterable) and not callable(obj):
         for item in obj:
-            _normalize_one(registry, item, unique=unique)
+            _normalize_one(registry, item, unique=unique, directories=directories)
         return
     _add(registry, RegistryEntry.from_app(obj, app_id=app_id), unique)
 
@@ -152,6 +169,11 @@ def normalize_components(components: Any, *, unique: bool = False) -> dict[str, 
     unique
         Raise a ``ValueError`` when two components share an id, instead of
         suffixing the second one's id.
+
+    Raises
+    ------
+    NamespaceError
+        When two project directories use one namespace.
 
     Returns
     -------

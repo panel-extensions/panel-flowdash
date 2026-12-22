@@ -31,6 +31,7 @@ from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
 from panel_flowdash.home import DataChip, chat_scope
+from panel_flowdash.namespaces import matches_pattern
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.value_text import error_text
 
@@ -593,11 +594,7 @@ def _sensitive_matcher(patterns: t.Sequence[str], ops: DashboardOps) -> t.Callab
 
     def matches(component_id: str) -> bool:
         current = ops.editor._resolve_component_id(component_id)
-        return any(
-            fnmatch.fnmatchcase(candidate, pattern)
-            for candidate in {component_id, current}
-            for pattern in patterns
-        )
+        return matches_pattern((component_id, current), patterns)
 
     return matches
 
