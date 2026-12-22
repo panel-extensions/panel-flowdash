@@ -599,7 +599,7 @@ def test_a_loaded_gate_follows_a_database_change_made_elsewhere(oauth, tmp_path,
     path.write_text("general:\n  admins: []\n")
     project = Project(str(path))
     assert project.get("database") is None
-    gate, _, _ = FlowDashApp._access_gate({"project": project}, None)
+    gate, *_ = FlowDashApp._access_gate({"project": project}, None)
     assert gate.check(_info("eve@example.com"), "eve").reason == "signed_in"
     shared = tmp_path / "shared.db"
     users.UserDirectory(database(f"sqlite:///{shared}")).set_access(mode=INVITED)
@@ -1321,7 +1321,7 @@ def test_a_directory_admin_gets_in_as_admin(oauth, tmp_path, monkeypatch):
     assert gate.check(_info("ann@example.com"), "ann@example.com").role == ADMIN
 
 
-def test_another_apps_gate_in_the_same_process_refuses_everyone(oauth, tmp_path, monkeypatch):
+def test_another_apps_gate_on_the_same_mount_refuses_everyone(oauth, tmp_path, monkeypatch):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.project import Project
 

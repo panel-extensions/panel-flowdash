@@ -36,7 +36,7 @@ from panel.ui.base import MaterialUIComponent
 from panel.viewable import Viewable
 from pyviz_comms import Comm
 
-from panel_flowdash.routing import url_prefix
+from panel_flowdash.routing import server_prefix
 from panel_flowdash.ui._material import CDN_DIST as MUI_CDN_DIST
 
 logger = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ _register_cdn(__version__)
 
 def prefixed(path: str, doc: Document | None = None) -> str:
     """Return *path* anchored under the server's ``--prefix`` and ``--root-path``."""
-    return f"{url_prefix(doc)}{path if path.startswith('/') else '/' + path}"
+    return f"{server_prefix(doc)}{path if path.startswith('/') else '/' + path}"
 
 
 @lru_cache(maxsize=1)

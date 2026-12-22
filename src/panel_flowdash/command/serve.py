@@ -18,7 +18,7 @@ from panel.io.application import build_applications
 
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
-from panel_flowdash.app import ACCESS_DENIED_ROUTE, FlowDashApp
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
     DEFAULT_DB_NAME,
     LEGACY_DB_NAME,
@@ -26,7 +26,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
 )
-from panel_flowdash.auth import AuthConfig, make_authorize_callback, wrap_auth_provider
+from panel_flowdash.auth import AuthConfig, wrap_auth_provider
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import (
     DATABASE_ENV,
@@ -533,17 +533,11 @@ class Serve(_PanelServe):
             print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
             raise SystemExit(1) from None
 
-        # Install the HTTP-boundary authorization callback for page routes.
-        # SPA and dashboard routes are gated in-app by FlowDashApp.
-        # Refused pages redirect to the app's own access-denied view.
+        # build_routes installs the sign-in gate and the page rules, which refuse a
+        # page by redirecting to the app's own access-denied view; SPA and
+        # dashboard routes are gated in-app. Nothing else decides who gets in.
         url_prefix = "/" + args.prefix.strip("/") if getattr(args, "prefix", None) else ""
-        pn.config.authorize_callback = make_authorize_callback(
-            registry,
-            current_auth_config,
-            denied_route=ACCESS_DENIED_ROUTE,
-            url_prefix=url_prefix,
-            trusted_proxies=options.get("trusted_proxies", ()),
-        )
+        pn.config.authorize_callback = None
 
         # Pages whose permissions are not literals in the source are imported now
         # so their rules are known before the first request; one that fails to

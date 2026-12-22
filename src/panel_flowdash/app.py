@@ -63,6 +63,7 @@ from panel_flowdash.auth import (
     Identity,
     Permission,
     entry_authorized,
+    make_authorize_callback,
     regroup,
     resolve_identity,
 )
@@ -1200,6 +1201,8 @@ class FlowDashApp(Viewer):
 
     def __init__(self, registry: dict[str, RegistryEntry] | None = None, **params):
         self._settings_path: pathlib.Path | None = None
+        # The mount `build_routes` served this session's app on, whose gate decides for it.
+        self._mount = user_directory.session_mount()
         super().__init__(**params)
         self._configure(registry, params)
         if self.home == "explore":
@@ -2201,6 +2204,12 @@ class FlowDashApp(Viewer):
         """Return the admin groups as the code and the permissions have them now; raises like `_fresh_auth_config`."""
         return self._fresh_auth_config().admin_groups
 
+    def _session_gate(self) -> user_directory.AccessGate | None:
+        """Return the sign-in gate of the mount this session's app is served on."""
+        if self._mount is not None:
+            return user_directory.mount_gate(self._mount)
+        return user_directory.installed_gate()
+
     def _fresh_identity(self, config: AuthConfig) -> Identity:
         """Return this session's identity with its groups built again under *config*.
 
@@ -2208,7 +2217,7 @@ class FlowDashApp(Viewer):
         `~panel_flowdash.users.DirectoryUnavailable` when they can't be.
         """
         identity = self._identity
-        gate = user_directory.installed_gate()
+        gate = self._session_gate()
         directory = None
         if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
             directory = gate.groups_for(identity.user_info, identity.oauth_user, strict=True)
@@ -2580,7 +2589,7 @@ class FlowDashApp(Viewer):
         if self._access_ended:
             return False
         identity = self._identity
-        gate = user_directory.installed_gate()
+        gate = self._session_gate()
         if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
             decision = gate.check(identity.user_info, identity.oauth_user)
             if not decision.allowed:
@@ -6882,7 +6891,7 @@ class FlowDashApp(Viewer):
         registry: dict[str, RegistryEntry] | None = None,
         **params,
     ) -> dict[str, t.Any]:
-        """Generate the route mapping for ``pn.serve``: the app on ``/``.
+        """Generate the route mapping for ``pn.serve``: the app on ``/``, or on ``mount``.
 
         Serve it on every path below its root, so that a page's URL can be
         reloaded and shared::
@@ -6906,6 +6915,11 @@ class FlowDashApp(Viewer):
         defined on ``cls.param.sections.default`` are checked for clashes
         here; sections added later with :meth:`add_section` load on reload
         too, once the session added them.
+
+        ``mount`` serves the app on a path of its own, e.g. ``/a``, so one
+        ``pn.serve`` can serve several apps: their sign-in gates, page rules
+        and links each apply to their own path. ``url_prefix`` is the
+        server's ``--prefix``, if any.
         """
         try:
             # Define the point map's Bokeh models before the first page loads. Defined
@@ -6955,10 +6969,20 @@ class FlowDashApp(Viewer):
             section_list.append(reports_section())
         cls._validate_section_routes(section_list, page_entries)
 
-        # A routing option for the sign-in gate, not a parameter of the app.
-        url_prefix = str(params.pop("url_prefix", None) or "")
+        # Routing options for the sign-in gate, not parameters of the app.
+        url_prefix = str(params.pop("url_prefix", None) or "").rstrip("/")
+        mount = user_directory.check_mount(params.pop("mount", None) or "")
 
-        gate, branding, contact = cls._access_gate(params, project_dir, url_prefix)
+        gate, branding, contact, auth_config = cls._access_gate(
+            params, project_dir, url_prefix + mount
+        )
+        pages = make_authorize_callback(
+            registry,
+            auth_config,
+            denied_route=ACCESS_DENIED_ROUTE,
+            url_prefix=gate.url_prefix,
+            trusted_proxies=params.get("trusted_proxies") or (),
+        )
         if params.get("store") is not None:
             cls._migrate_aliases(
                 params["store"], registry, params.get("include_builtin_components", True)
@@ -6968,8 +6992,17 @@ class FlowDashApp(Viewer):
             # Never build the app for a route the gate admits without checking membership.
             doc = pn.state.curdoc
             route = None
+            if doc is not None:
+                # Every route and link of the session follows it (`routing.url_prefix`).
+                user_directory.set_session_mount(doc, mount)
             if doc is not None and doc.session_context is not None:
                 request = doc.session_context.request
+                if mount and gate.route(request.path) == request.path:
+                    # The gate and page rules never saw this path: the app was given the wrong prefix.
+                    raise RuntimeError(
+                        f"{request.path} is not under {gate.url_prefix}: pass the server's "
+                        "prefix to build_routes as url_prefix."
+                    )
                 # app_path omits the endpoint suffix (e.g. /autoload.js). Also check
                 # the exact path the gate saw, even if the host set a different prefix.
                 route = user_directory.sign_in_route(
@@ -6979,15 +7012,24 @@ class FlowDashApp(Viewer):
                 return cls(registry=registry, **params)
             if route == user_directory.NO_ACCESS_ROUTE:
                 return no_access_page(
-                    gate, branding(), contact=contact(), url_prefix=gate.url_prefix
+                    gate,
+                    branding(),
+                    contact=contact(),
+                    url_prefix=gate.url_prefix,
+                    server_prefix=url_prefix,
                 )
             invite_id = route.removeprefix(user_directory.INVITE_ROUTE).lstrip("/")
             return invite_page(
-                gate, branding(), invite_id or None, contact=contact(), url_prefix=gate.url_prefix
+                gate,
+                branding(),
+                invite_id or None,
+                contact=contact(),
+                url_prefix=gate.url_prefix,
+                server_prefix=url_prefix,
             )
 
-        user_directory.install_gate(gate)
-        return {"/": factory}
+        user_directory.install_gate(gate, mount, pages=pages)
+        return {mount or "/": factory}
 
     @classmethod
     def _access_gate(
@@ -6995,11 +7037,20 @@ class FlowDashApp(Viewer):
         params: dict[str, t.Any],
         project_dir: str | pathlib.Path | None,
         url_prefix: str = "",
-    ) -> tuple[user_directory.AccessGate, t.Callable[[], Branding], t.Callable[[], str | None]]:
-        """Return the sign-in gate of the app *params* describe, its branding and its contact.
+    ) -> tuple[
+        user_directory.AccessGate,
+        t.Callable[[], Branding],
+        t.Callable[[], str | None],
+        t.Callable[[], AuthConfig],
+    ]:
+        """Return the sign-in gate of the app *params* describe, its branding, contact and permissions.
 
         The gate reads the project file, the user directory and the admins
         on every request, so changes made in Admin apply to the next one.
+        The permissions are the code's ``auth_config`` with the project
+        file's ``permissions`` under it, as the page rules apply them: a file
+        that can't be read keeps what was last read from it (see
+        `project_permissions`).
         """
         fixed = params.get("project") if isinstance(params.get("project"), Project) else None
         base = params.get("project_dir", project_dir)
@@ -7054,6 +7105,14 @@ class FlowDashApp(Viewer):
                     raise PermissionsUnavailable(f"The project file {project.path} is gone")
             elif project is not None:
                 permissions = dict(current_section(project, "permissions") or {})
+            return effective_auth_config(code_auth, permissions, in_code)
+
+        def auth_config() -> AuthConfig:
+            file = path if path is not None else (fixed.path if fixed is not None else None)
+            if file:
+                permissions = project_permissions(file)
+            else:
+                permissions = dict(current_section(fixed, "permissions") or {})
             return effective_auth_config(code_auth, permissions, in_code)
 
         def admins(strict: bool = False) -> list[str]:
@@ -7143,7 +7202,7 @@ class FlowDashApp(Viewer):
                 f"|{database_url or ''}|{url_prefix}|{_group_policy(code_auth, in_code, proxies)!r}"
             ),
         )
-        return gate, branding, contact
+        return gate, branding, contact, auth_config
 
     @classmethod
     def oauth_patterns(
@@ -7158,8 +7217,13 @@ class FlowDashApp(Viewer):
         url_prefix: str = "",
         client_name: str = "FlowDash",
         oauth_manager: t.Any = None,
+        mount: str = "",
     ) -> list[tuple]:
-        """Return Tornado ``extra_patterns`` serving FlowDash's OAuth 2.1 MCP routes."""
+        """Return Tornado ``extra_patterns`` serving FlowDash's OAuth 2.1 MCP routes.
+
+        Pass the *mount* and *url_prefix* given to :meth:`build_routes`: the
+        routes are served under the mount, e.g. ``/a/oauth/start``.
+        """
         from panel_flowdash.admin.sections import project_admins
         from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
 
@@ -7197,5 +7261,6 @@ class FlowDashApp(Viewer):
             url_prefix=url_prefix,
             client_name=client_name,
             oauth_manager=oauth_manager,
+            mount=mount,
         )
         return oauth_extra_patterns(ctx)

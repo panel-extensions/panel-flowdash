@@ -230,14 +230,20 @@ def test_the_ledger_keeps_the_sign_ins_groups_apart(tmp_path):
 
 
 def test_apps_with_different_group_policies_in_code_do_not_share_a_gate(sign_in, tmp_path):
-    def build(config):
-        FlowDashApp.build_routes(registry={}, project_dir=tmp_path, auth_config=config)
-        return users.installed_gate()
+    def build(config, mount=""):
+        FlowDashApp.build_routes(
+            registry={}, project_dir=tmp_path, auth_config=config, mount=mount
+        )
+        return users.mount_gate(mount)
 
     first = build(AuthConfig(admin_groups=frozenset({"ops"})))
     assert not build(AuthConfig(admin_groups=frozenset({"ops"}))).conflict
     assert not first.conflict
-    assert build(AuthConfig(admin_groups=frozenset({"ops"}), resolve_groups=lambda i: ())).conflict
+    other = AuthConfig(admin_groups=frozenset({"ops"}), resolve_groups=lambda i: ())
+    # On a mount of its own the other policy decides for its own requests.
+    assert not build(other, "/other").conflict
+    assert not first.conflict
+    assert build(other).conflict
 
 
 # ---------------------------------------------------------------------------

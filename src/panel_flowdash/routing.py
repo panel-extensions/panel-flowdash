@@ -77,12 +77,13 @@ def relative_route(location, pathname: str) -> str:
     return normalize_route(pathname)
 
 
-def url_prefix(doc: Document | None = None) -> str:
-    """Return the path the server and any proxy serve FlowDash under, e.g. ``/w/x``, or ``''``.
+def server_prefix(doc: Document | None = None) -> str:
+    """Return the path the server and any proxy serve the server under, e.g. ``/x``, or ``''``.
 
     It combines the server's ``--prefix`` with the root path of a proxy that
     strips its own path (``--root-path``, or ``X-Forwarded-Prefix`` with
-    ``--use-xheaders``), the same root ``Location`` anchors on. *doc* is the
+    ``--use-xheaders``), the same root ``Location`` anchors on. Panel serves
+    its resources, such as ``static/extensions``, below it. *doc* is the
     session to answer for, the current one by default.
     """
     base = normalize_root_path(
@@ -94,6 +95,19 @@ def url_prefix(doc: Document | None = None) -> str:
     if root and base != root and not base.startswith(f"{root}/"):
         base = f"{root}{base}"
     return base
+
+
+def url_prefix(doc: Document | None = None) -> str:
+    """Return the path FlowDash is served under, e.g. ``/w/x``, or ``''``.
+
+    It is the `server_prefix` followed by the mount ``build_routes`` served
+    the session's app on, e.g. ``/x/a`` for the app on ``/a`` of a server
+    with the prefix ``/x``. *doc* is the session to answer for, the current
+    one by default.
+    """
+    from panel_flowdash.users import session_mount
+
+    return server_prefix(doc) + (session_mount(doc) or "")
 
 
 def route_url(route: str = "/", search: str = "", location=None, absolute: bool = False) -> str:
