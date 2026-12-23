@@ -1,7 +1,6 @@
 """The energy transition example: modules import, dashboards load and run, the template fills."""
 
-import importlib.util
-import sys
+import importlib
 from pathlib import Path
 
 import panel as pn
@@ -10,12 +9,12 @@ import pytest
 from panel_flowdash import FlowDash, MemoryAssetStore, Predicate, Selection
 from panel_flowdash.agent import dashboard_from_yaml
 from panel_flowdash.export import export_report
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 from panel_flowdash.templates import DataBinding, fill_template, find_templates
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "energy_transition"
 SEEDS = sorted(p.stem for p in (EXAMPLE / "_dashboards").glob("*.yaml"))
-SECTIONS = {"_energy", "Sources", "Controls", "Transforms", "Views", "Explore"}
 
 pytestmark = [
     pytest.mark.skipif(
@@ -27,19 +26,13 @@ pytestmark = [
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """The example's ``__init__.py``, executed with its dashboards stored under *tmp_path*."""
+    """The example's package, its ``__init__.py``, with its dashboards stored under *tmp_path*."""
     monkeypatch.setenv("ENERGY_DB", str(tmp_path / "dashboards.db"))
-    monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
-    spec = importlib.util.spec_from_file_location(
-        "energy_transition_init", EXAMPLE / "__init__.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    forget_directory(EXAMPLE)
+    module = import_directory(EXAMPLE)
     yield module
     module.store.close()
-    for name in list(sys.modules):
-        if name.split(".")[0] in SECTIONS:
-            del sys.modules[name]
+    forget_directory(EXAMPLE)
 
 
 @pytest.fixture
@@ -166,7 +159,7 @@ def test_source_reports_its_provenance(project):
 
 
 def test_point_selection_survives_new_data(project):
-    from _energy import vega
+    vega = importlib.import_module(f"{project.__name__}._energy").vega
 
     pane = vega(
         {

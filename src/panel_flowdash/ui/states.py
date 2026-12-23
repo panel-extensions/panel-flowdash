@@ -14,6 +14,7 @@ import param
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
+from panel_flowdash.namespaces import CORE
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import text_typography
@@ -581,7 +582,7 @@ def _is_source(entry: RegistryEntry, editor: FlowDash) -> bool | None:
     meta = entry.metadata
     if any(str(tag).strip().lower() in _SOURCE_TAGS for tag in meta.tags):
         return True
-    spec = editor._component_specs.get(entry.app_id)
+    spec = editor._component_specs.get(editor._component_id_of(entry))
     if spec is not None:
         consumed = {port.type for port in spec.inputs}
         return any(port.type not in consumed for port in spec.outputs)
@@ -598,7 +599,10 @@ def first_data_source(editor: FlowDash) -> str | None:
     """
     guess = None
     for app_id, entry in editor._component_entries.items():
-        if app_id in BUILTIN_COMPONENTS or not editor._component_authorized(app_id):
+        builtin = entry.namespace == CORE or (
+            entry.namespace is None and app_id in BUILTIN_COMPONENTS
+        )
+        if builtin or not editor._component_authorized(app_id):
             continue
         source = _is_source(entry, editor)
         if source:

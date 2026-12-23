@@ -2,10 +2,11 @@
 
 import panel as pn
 import param
-from _energy import METRIC_OPTIONS
 from panel.viewable import Viewer
 
 from panel_flowdash import register
+
+from .._energy import METRIC_OPTIONS
 
 
 @register(

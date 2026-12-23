@@ -18,6 +18,10 @@ pn.extension("tabulator", "vega", "deckgl")
 
 log = logging.getLogger(__name__)
 
+# The namespace of the project's components: next to another project they are
+# named wind:<Section>/<name> where that project has the same id.
+namespace = "wind"
+
 PROJECT_DIR = Path(__file__).parent
 SEED_DIR = PROJECT_DIR / "_dashboards"
 

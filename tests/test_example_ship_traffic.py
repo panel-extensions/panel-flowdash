@@ -1,9 +1,9 @@
 """The committed AIS sample, the derived tables and the dashboards served from them."""
 
 import gc
+import importlib
 import io
 import runpy
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +15,7 @@ from panel_flowdash import FlowDash
 from panel_flowdash.agent import validate_dashboard
 from panel_flowdash.command.serve import _load_project_init
 from panel_flowdash.export import export_report
+from panel_flowdash.namespaces import forget_directory
 
 pytest.importorskip("duckdb")
 
@@ -38,12 +39,15 @@ def project(monkeypatch, tmp_path):
     monkeypatch.setenv("SHIP_TRAFFIC_DB", str(tmp_path / "assets.db"))
     # Without downloaded days the source reads the committed sample.
     monkeypatch.setenv("SHIP_TRAFFIC_DATA", str(tmp_path / "full"))
-    monkeypatch.syspath_prepend(str(EXAMPLE))
+    forget_directory(EXAMPLE)
     project = _load_project_init(EXAMPLE, None)
     yield project
     project.store.close()
-    sys.modules.pop("Sources.ais", None)
-    sys.modules.pop("Sources", None)
+    forget_directory(EXAMPLE)
+
+
+def _ais(project):
+    return importlib.import_module(f"{project.__name__}.Sources.ais")
 
 
 @pytest.fixture
@@ -284,7 +288,7 @@ def test_closing_a_session_frees_its_shared_columns(load, monkeypatch):
     assert not store._live and store.reserved == 0
 
 
-def test_baltimore_report(load):
+def test_baltimore_report(project, load):
     pytest.importorskip("vl_convert")
     editor = load("baltimore")
     text = export_report(editor, "md").data.decode()
@@ -292,14 +296,14 @@ def test_baltimore_report(load):
     assert f"**{daily[daily.port == 'All US waters'].positions.sum():,} AIS positions**" in text
     assert "**Philadelphia** gained the most" in text
     harbour = pd.read_parquet(DATA / "baltimore.parquet")
-    ais = sys.modules["Sources.ais"]
+    ais = _ais(project)
     assert f"{ais.above_bridge(harbour):.0%} of their reports after the collapse" in text
     assert "could not be drawn" not in text
     assert "{{" not in text
 
 
 def test_above_bridge_counts_commercial_reports_after_the_collapse(project):
-    from Sources import ais
+    ais = _ais(project)
 
     harbour = pd.DataFrame(
         {
@@ -313,7 +317,8 @@ def test_above_bridge_counts_commercial_reports_after_the_collapse(project):
 
 def test_sources_read_downloaded_days_and_paths_with_quotes(project, tmp_path, monkeypatch):
     import duckdb
-    from Sources import ais
+
+    ais = _ais(project)
 
     sample = tmp_path / "it's the sample"
     sample.mkdir()

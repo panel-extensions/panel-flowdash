@@ -13,18 +13,20 @@ import dataclasses
 import importlib
 import logging
 import pathlib
-import sys
-import threading
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from panel_flowdash.namespaces import (
+    ComponentSet,
+    NamespaceError,
+    as_view,
+    library_namespace,
+    qualify,
+    split_library,
+)
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry, build_registry
 
 logger = logging.getLogger("panel_flowdash")
-
-# Sessions building their apps at once would otherwise both find a directory
-# missing from sys.path and add it twice.
-_SYS_PATH_LOCK = threading.Lock()
 
 
 def _is_directory(obj: Any) -> bool:
@@ -32,18 +34,8 @@ def _is_directory(obj: Any) -> bool:
 
 
 def _scan_directory(path: pathlib.Path) -> dict[str, RegistryEntry]:
-    """Scan a project directory, making its modules importable.
-
-    Scanned entries are imported lazily by module name relative to the project
-    directory, so the directory has to be on ``sys.path`` for `RegistryEntry.load`
-    to resolve them later. ``flowdash serve`` does this itself; a programmatic
-    caller should not have to.
-    """
-    resolved = path.resolve()
-    with _SYS_PATH_LOCK:
-        if str(resolved) not in sys.path:
-            sys.path.insert(0, str(resolved))
-    return build_registry(resolved)
+    """Scan a project directory, whose modules are imported under its namespace's package."""
+    return build_registry(path.resolve())
 
 
 def _dedupe_id(app_id: str, taken: set[str]) -> str:
@@ -87,8 +79,42 @@ def _same_component(a: RegistryEntry, b: RegistryEntry) -> bool:
     return (a.module_name, a.module_path) == (b.module_name, b.module_path)
 
 
+def _scanned_directory(entry: RegistryEntry) -> pathlib.Path | None:
+    """Return the project directory a scanned entry comes from, ``<dir>/<Section>/<name>.py``."""
+    if entry.app is not None or entry.module_path is None or entry.namespace is None:
+        return None
+    return pathlib.Path(entry.module_path).resolve().parent.parent
+
+
+def _check_directory_namespace(registry: dict[str, RegistryEntry], entry: RegistryEntry) -> None:
+    """Raise when *entry* comes from another project directory than its namespace's."""
+    directory = _scanned_directory(entry)
+    if directory is None:
+        return
+    for other in registry.values():
+        if other.namespace != entry.namespace:
+            continue
+        claimed = _scanned_directory(other)
+        if claimed is None:
+            continue
+        if claimed != directory:
+            raise NamespaceError(
+                f"The project directories '{claimed}' and '{directory}' both use the namespace "
+                f"{entry.namespace!r}. Give one of them another with `namespace = ...` in its "
+                "__init__.py."
+            )
+        return
+
+
 def _add(registry: dict[str, RegistryEntry], entry: RegistryEntry, unique: bool = False) -> None:
+    _check_directory_namespace(registry, entry)
     existing = registry.get(entry.app_id)
+    if existing is not None and None not in (existing.namespace, entry.namespace):
+        if existing.namespace != entry.namespace:
+            # Another namespace's component with the same id, e.g. a second
+            # project directory's: both are kept, this one under its qualified id.
+            registry.setdefault(entry.qualified_id, entry)
+            return
     if unique and existing is not None:
         if _same_component(existing, entry):
             return
@@ -98,16 +124,7 @@ def _add(registry: dict[str, RegistryEntry], entry: RegistryEntry, unique: bool 
         )
     app_id = _dedupe_id(entry.app_id, set(registry))
     if app_id != entry.app_id:
-        entry = RegistryEntry(
-            app_id=app_id,
-            section=entry.section,
-            name=entry.name,
-            page_path=f"/{app_id}",
-            module_name=entry.module_name,
-            metadata=entry.metadata,
-            module_path=entry.module_path,
-            app=entry.app,
-        )
+        entry = dataclasses.replace(entry, app_id=app_id, page_path=f"/{app_id}")
     registry[app_id] = entry
 
 
@@ -125,7 +142,8 @@ def _normalize_one(
         _add(registry, obj, unique)
         return
     if _is_directory(obj):
-        for entry in _scan_directory(pathlib.Path(obj)).values():
+        path = pathlib.Path(obj).resolve()
+        for entry in _scan_directory(path).values():
             _add(registry, entry, unique)
         return
     if isinstance(obj, Mapping):
@@ -164,6 +182,11 @@ def normalize_components(components: Any, *, unique: bool = False) -> dict[str, 
         Raise a ``ValueError`` when two components share an id, instead of
         suffixing the second one's id.
 
+    Raises
+    ------
+    NamespaceError
+        When two project directories use one namespace.
+
     Returns
     -------
     dict
@@ -182,14 +205,15 @@ class ComponentLibraryError(ValueError):
     """A component library named by ``FlowDashApp.component_libraries`` cannot be used."""
 
 
-def _library_object(name: str) -> tuple[Any, list[str]]:
-    """Import the object a library name refers to: ``module`` or ``module:attribute``.
+def _library_object(name: str) -> tuple[Any, list[str], str]:
+    """Import the object a library name refers to: ``[namespace=]module[:attribute]``.
 
     Also returns the names of the components a module without ``__all__``
-    imports from elsewhere, which it does not offer.
+    imports from elsewhere, which it does not offer, and the library's namespace.
     """
-    module_name, _, attribute = name.partition(":")
-    if not module_name or (":" in name and not attribute):
+    _, spec = split_library(name)
+    module_name, _, attribute = spec.partition(":")
+    if not module_name or (":" in spec and not attribute):
         raise ComponentLibraryError(
             f"Component library {name!r} is not a module name or 'module:attribute'."
         )
@@ -199,9 +223,13 @@ def _library_object(name: str) -> tuple[Any, list[str]]:
         raise ComponentLibraryError(
             f"Cannot import component library {module_name!r}: {type(exc).__name__}: {exc}"
         ) from exc
+    try:
+        namespace = library_namespace(name, module)
+    except NamespaceError as exc:
+        raise ComponentLibraryError(str(exc)) from None
     if not attribute:
         if hasattr(module, LIBRARY_ATTRIBUTE):
-            return getattr(module, LIBRARY_ATTRIBUTE), []
+            return getattr(module, LIBRARY_ATTRIBUTE), [], namespace
         names = getattr(module, "__all__", None)
         own_only = names is None
         if own_only:
@@ -218,7 +246,7 @@ def _library_object(name: str) -> tuple[Any, list[str]]:
                 imported.append(attr)
                 continue
             components.append(obj)
-        return components, imported
+        return components, imported, namespace
     obj = module
     for part in attribute.split("."):
         try:
@@ -227,7 +255,7 @@ def _library_object(name: str) -> tuple[Any, list[str]]:
             raise ComponentLibraryError(
                 f"Component library {name!r}: {module_name!r} has no attribute {attribute!r}."
             ) from None
-    return obj, []
+    return obj, [], namespace
 
 
 def library_components(name: str) -> dict[str, RegistryEntry]:
@@ -240,7 +268,9 @@ def library_components(name: str) -> dict[str, RegistryEntry]:
     ``@register`` marks as a component: those named in its ``__all__``, or
     without one, its public names defined in the module or its submodules.
     Only components are taken: a library adds no pages. Every object a
-    library names must carry ``@register`` metadata.
+    library names must carry ``@register`` metadata. The entries are in the
+    library's namespace: a ``namespace=`` prefix of *name*, else the
+    module's ``__flowdash_namespace__``, else its top-level package.
 
     Raises
     ------
@@ -249,7 +279,7 @@ def library_components(name: str) -> dict[str, RegistryEntry]:
         metadata, gives two components one id, or names nothing that holds
         a component.
     """
-    obj, imported = _library_object(name)
+    obj, imported, namespace = _library_object(name)
     try:
         entries = normalize_components(obj, unique=True)
     except (TypeError, ValueError) as exc:
@@ -263,11 +293,10 @@ def library_components(name: str) -> dict[str, RegistryEntry]:
             )
         if not entry.metadata.component:
             continue
-        if entry.metadata.page:
-            entry = dataclasses.replace(
-                entry, metadata=dataclasses.replace(entry.metadata, page=False)
-            )
-        components[app_id] = entry
+        metadata = entry.metadata
+        if metadata.page:
+            metadata = dataclasses.replace(metadata, page=False)
+        components[app_id] = dataclasses.replace(entry, metadata=metadata, namespace=namespace)
     if not components and imported:
         verb, pronoun = ("is", "it") if len(imported) == 1 else ("are", "them")
         raise ComponentLibraryError(
@@ -292,67 +321,88 @@ def _already(owner: str) -> str:
 
 
 def merge_libraries(
-    registry: dict[str, RegistryEntry],
+    registry: Mapping[str, RegistryEntry],
     names: Iterable[str],
     *,
-    reserved: Iterable[str] = (),
-) -> dict[str, RegistryEntry]:
-    """Return *registry* with the components of each library in *names* added.
+    default_namespace: str | None = None,
+) -> Mapping[str, RegistryEntry]:
+    """Return *registry* with the components of each library in *names* added, as a view.
 
-    An id that is already taken, by *registry*, by another library or by one
-    of *reserved* (e.g. the built-in components), raises instead of letting
-    one component replace another: dashboards store component ids, so either
-    choice would silently change what saved dashboards load. The former ids
-    a library component declares with ``aliases`` must not be taken either,
-    nor may its id be a former id of another component. Adding a library
-    whose components are already in *registry* is a no-op, so a registry can
-    be merged again safely.
+    Each library's components are in its namespace (see
+    :func:`library_components`), after the namespaces of *registry* in
+    resolution order, so a library may offer an id the project or another
+    library offers too: the plain id resolves to the first, the others are
+    named by their qualified ids. Within a namespace an id that is already
+    taken raises instead of letting one component replace another:
+    dashboards store component ids, so either choice would silently change
+    what saved dashboards load. The same holds for the former ids a
+    component declares with ``aliases``. A library may share its namespace
+    with another library or with the components given in code, not with a
+    project directory. Adding a library whose components are already in
+    *registry* is a no-op, so a registry can be merged again safely.
 
     Raises
     ------
     ComponentLibraryError
-        If a library cannot be used (see :func:`library_components`) or an
-        id collides.
+        If a library cannot be used (see :func:`library_components`), its
+        namespace is a project directory's, or an id collides.
     """
     names = list(names)
     if not names:
         return registry
-    merged = dict(registry)
-    owners = dict.fromkeys(registry, "the project offers")
-    owners.update(dict.fromkeys(reserved, "the built-in components offer"))
+    view = as_view(registry, default_namespace)
+    components = ComponentSet()
+    for namespace, (origin, exclusive) in view.sources.items():
+        components.claim(namespace, origin, exclusive=exclusive)
+    owners: dict[str, str] = {}
     former: dict[str, str] = {}
-    for app_id, entry in registry.items():
+    for entry in view.values():
+        components.add(entry.namespace, [entry])
+        owners[entry.qualified_id] = "the project offers"
         for alias in entry.metadata.aliases:
-            former.setdefault(alias, app_id)
+            former.setdefault(qualify(entry.namespace, alias), entry.app_id)
+    order = view.namespaces
     for name in names:
-        for app_id, entry in library_components(name).items():
-            existing = merged.get(app_id)
+        offered = library_components(name)
+        namespace = next(iter(offered.values())).namespace
+        try:
+            components.claim(namespace, f"component library {name!r}", exclusive=False)
+        except NamespaceError as exc:
+            raise ComponentLibraryError(str(exc)) from None
+        if namespace not in order:
+            order.append(namespace)
+        for app_id, entry in offered.items():
+            qualified = qualify(namespace, app_id)
+            existing = components.entries.get(qualified)
             if existing is not None and _same_component(existing, entry):
                 continue
-            if app_id in owners:
+            if qualified in owners:
                 raise ComponentLibraryError(
                     f"Component library {name!r} offers '{app_id}', which "
-                    f"{_already(owners[app_id])}. Component ids must be unique; give the "
-                    "library's components other ids with a mapping, e.g. 'module:COMPONENTS'."
+                    f"{_already(owners[qualified])} in the namespace {namespace!r}. Component "
+                    "ids must be unique within a namespace; give the library another namespace "
+                    "with 'name=module', or its components other ids with a mapping, e.g. "
+                    "'module:COMPONENTS'."
                 )
-            if app_id in former:
+            if qualified in former:
                 raise ComponentLibraryError(
                     f"Component library {name!r} offers '{app_id}', which is a former id "
-                    f"of '{former[app_id]}'. Give the library's component another id."
+                    f"of '{former[qualified]}'. Give the library's component another id."
                 )
             for alias in entry.metadata.aliases:
-                if alias in owners:
-                    clash = f"an id {_already(owners[alias])}"
-                elif alias in former:
-                    clash = f"already a former id of '{former[alias]}'"
+                key = qualify(namespace, alias)
+                if key in owners:
+                    clash = f"an id {_already(owners[key])}"
+                elif key in former:
+                    clash = f"already a former id of '{former[key]}'"
                 else:
                     continue
                 raise ComponentLibraryError(
                     f"Component library {name!r} declares '{alias}' as a former id of "
                     f"'{app_id}', but it is {clash}."
                 )
-            owners[app_id] = f"library {name!r} offers"
-            merged[app_id] = entry
+            owners[qualified] = f"library {name!r} offers"
+            components.add(namespace, [entry])
             for alias in entry.metadata.aliases:
-                former[alias] = app_id
-    return merged
+                former[qualify(namespace, alias)] = app_id
+    return components.view(order)

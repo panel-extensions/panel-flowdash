@@ -111,6 +111,7 @@ from panel_flowdash.groups import (
 )
 from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES, EditHistory, label_for
 from panel_flowdash.input_literals import check_literal, stored_literal
+from panel_flowdash.namespaces import CORE, ComponentView, as_view, split_id
 from panel_flowdash.node_actions import (
     PROVENANCE_HOOK,
     NodeAction,
@@ -330,13 +331,20 @@ PlacementReason = t.Literal["new", "load", "restore"]
 RENAMED_HOOK = "__flowdash_renamed__"
 
 
-def component_registry(components, builtins: bool) -> dict[str, RegistryEntry]:
-    """Include built-ins unless the project already provides an entry under that id."""
-    registry = normalize_components(components)
-    if builtins:
-        for cid, entry in normalize_components(BUILTIN_COMPONENTS).items():
-            registry.setdefault(cid, entry)
-    return registry
+def component_registry(components, builtins: bool) -> ComponentView:
+    """Return the components as the editor offers them, the built-ins in ``core`` after the rest.
+
+    A plain id resolves to the project's or a library's component before a
+    built-in one; a shadowed built-in is named ``core:<Section>/<name>``.
+    """
+    if isinstance(components, ComponentView):
+        view = components
+    else:
+        view = as_view(normalize_components(components))
+    if builtins and CORE not in view.sources:
+        builtin = normalize_components(BUILTIN_COMPONENTS).values()
+        view = view.extended(builtin, CORE, "the built-in components")
+    return view
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -1883,7 +1891,7 @@ class FlowDash(Viewer):
         self.context = copy_context(self.context)
 
         self._registry = component_registry(self.components, self.include_builtin_components)
-        self._component_entries = {k: v for k, v in self._registry.items() if v.metadata.component}
+        self._component_entries = self._registry.filter(lambda entry: entry.metadata.component)
         if self.store is not None:
             ComponentAliases(self._component_entries).migrate(self.store)
         self._component_specs: dict[str, ComponentSpec] = {}
@@ -2260,14 +2268,24 @@ class FlowDash(Viewer):
         wanted = {self._resolve_component_id(cid, aliases) for cid in component_ids}
         return [cid for cid in self._component_entries if cid in wanted]
 
+    def _component_id_of(self, entry: RegistryEntry) -> str:
+        """Return the id this editor offers *entry* under, qualified if another namespace shadows it."""
+        view = self._component_entries
+        cid = view.id_of(entry) if isinstance(view, ComponentView) else None
+        return cid or entry.app_id
+
     def _component_aliases(self) -> dict[str, str]:
         return component_aliases(self._component_entries)
 
     def _resolve_component_id(
         self, component_id: str, aliases: dict[str, str] | None = None
     ) -> str:
-        """Return the current id of a component a saved dashboard may name by a former id."""
-        if component_id in self._component_entries:
+        """Return the id written for the component a saved dashboard names, by any id or a former one."""
+        entries = self._component_entries
+        if isinstance(entries, ComponentView):
+            if (current := entries.canonical(component_id)) is not None:
+                return current
+        elif component_id in entries:
             return component_id
         if aliases is None:
             aliases = self._component_aliases()
@@ -2502,12 +2520,23 @@ class FlowDash(Viewer):
 
     def _palette_items(self) -> list[dict]:
         placed = {item["component_id"] for item in self._tile_items}
+        offered = {
+            app_id: entry
+            for app_id, entry in self._component_entries.items()
+            if self._component_offered(app_id)
+        }
+        # Every card names its namespace once several besides the built-ins are offered.
+        chips = len({entry.namespace for entry in offered.values()} - {CORE}) > 1
         entries = []
-        for app_id, entry in self._component_entries.items():
-            if not self._component_offered(app_id):
-                continue
+        for app_id, entry in offered.items():
             spec = self._component_specs.get(app_id)
-            base = palette_entry(entry, spec, placed=app_id in placed)
+            base = palette_entry(
+                entry,
+                spec,
+                placed=app_id in placed,
+                component_id=app_id,
+                chip=chips and entry.namespace != CORE,
+            )
             entries.append(base)
             entries.extend(preset_entries(base, editor_presets(self, entry)))
         return palette_items(entries, self._palette_panel.query)
@@ -4568,7 +4597,7 @@ class FlowDash(Viewer):
 
     def _instantiate_viewer_for_node(self, viewer_cls, entry, node_state, config_state=None):
         """Instantiate a Viewer and wire its params to the node_state."""
-        spec = self._component_specs.get(entry.app_id)
+        spec = self._component_specs.get(self._component_id_of(entry))
         instance = viewer_cls()
         node_id = node_state.name
         self._dispose_component(node_id)
@@ -8848,6 +8877,7 @@ class FlowDash(Viewer):
             raise KeyError(
                 f"Unknown component '{component_id}'. Available: {sorted(self._component_entries)}"
             )
+        component_id = self._resolve_component_id(component_id)
         if component_id in self._placed_singletons():
             title = self._component_entries[component_id].title
             raise ValueError(f"'{title}' can only be placed once per dashboard.")
@@ -8934,7 +8964,7 @@ class FlowDash(Viewer):
         from panel_flowdash.agent.yaml_format import node_names
 
         items, taken = self._taken_names()
-        type_key = component_id.replace("/", "__")
+        type_key = split_id(component_id)[1].replace("/", "__")
         while True:
             instance_id = f"{type_key}_{uuid.uuid4().hex[:6]}"
             name = node_names([*items, {"instance_id": instance_id}])[instance_id]

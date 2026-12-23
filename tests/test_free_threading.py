@@ -122,23 +122,6 @@ def test_one_exploration_editor_class_per_base():
     hammer(lambda _: exploration._editor_class(bases[-1]), before=before, after=check)
 
 
-def test_component_directory_added_to_sys_path_once(monkeypatch, tmp_path):
-    from panel_flowdash import component_library
-
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setattr(component_library, "build_registry", lambda path: {})
-    directory = str(tmp_path.resolve())
-
-    def before():
-        while directory in sys.path:
-            sys.path.remove(directory)
-
-    def check(_):
-        assert sys.path.count(directory) == 1
-
-    hammer(lambda _: component_library._scan_directory(tmp_path), before=before, after=check)
-
-
 def test_text_model_loaded_once(monkeypatch):
     from panel_flowdash import projection
 

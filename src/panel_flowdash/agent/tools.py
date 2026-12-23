@@ -31,6 +31,7 @@ from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
 from panel_flowdash.home import DataChip, chat_scope
+from panel_flowdash.namespaces import matches_pattern
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.value_text import error_text
 
@@ -48,6 +49,7 @@ from .ops import (
 from .snapshot import DashboardSnapshot
 from .steps import NOT_AVAILABLE, REFUSED
 from .tool_calls import guarded, text_of as _text
+from .validation import _in_other_namespaces
 from .yaml_format import dashboard_to_dict
 
 if t.TYPE_CHECKING:
@@ -592,11 +594,8 @@ def _sensitive_matcher(patterns: t.Sequence[str], ops: DashboardOps) -> t.Callab
 
     def matches(component_id: str) -> bool:
         current = ops.editor._resolve_component_id(component_id)
-        return any(
-            fnmatch.fnmatchcase(candidate, pattern)
-            for candidate in {component_id, current}
-            for pattern in patterns
-        )
+        entry = ops.editor._component_entries.get(current)
+        return matches_pattern((component_id, current), patterns, entry=entry)
 
     return matches
 
@@ -717,8 +716,13 @@ def list_components(
     for component in listed:
         del component["summary"]  # The catalogue has the short form.
     text = json.dumps(listed, default=str, separators=(",", ":"))
-    missing = sorted(requested - {spec.component_id for spec in specs})
-    return text + (f"\nNo component {', '.join(missing)} you may place." if missing else "")
+    found = {spec.component_id for spec in specs}
+    missing = sorted(c for c in requested if ops.editor._resolve_component_id(c) not in found)
+    if not missing:
+        return text
+    offered = [spec.component_id for spec in ops._placeable_specs()]
+    hints = "".join(_in_other_namespaces(cid, offered) for cid in missing)
+    return text + f"\nNo component {', '.join(missing)} you may place.{hints}"
 
 
 def list_dashboards(ctx: RunContext[FlowDashDeps]) -> str:
@@ -965,7 +969,8 @@ async def add_node(
     and reuse the node.
 
     Args:
-        component: A component id from the catalogue or list_components.
+        component: A component id from the catalogue or list_components, plain or
+            qualified with its namespace (e.g. "sales:Charts/trend").
         config: Values for some of its config fields.
         name: A short descriptive name for the node, e.g. "paid_by_region":
             letters, digits, "_" and "-", starting with a letter or "_", no "__",
@@ -977,7 +982,12 @@ async def add_node(
     ops = ctx.deps.ops
     name = await ops.add_node_async(component, config, name=name, description=description)
     checked = ops.last_check
-    message = _checked(f"Added node '{name}'.", name, checked)
+    # The id the dashboard stores, when it is not the one given, e.g. a qualified id's plain form.
+    written = ops.editor._resolve_component_id(component)
+    added = f"Added node '{name}'" + (
+        f" of component '{written}'." if written != component else "."
+    )
+    message = _checked(added, name, checked)
     if getattr(ops, "last_report_block", False):
         if not message.endswith((".", "!", "?")):
             message += "."

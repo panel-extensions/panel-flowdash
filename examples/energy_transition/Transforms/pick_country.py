@@ -2,9 +2,10 @@
 
 import panel as pn
 import param
-from _energy import heading
 
 from panel_flowdash import register
+
+from .._energy import heading
 
 
 @register(

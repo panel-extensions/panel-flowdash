@@ -10,7 +10,6 @@ Done.
 from __future__ import annotations
 
 import copy
-import fnmatch
 import importlib.metadata
 import pathlib
 import typing as t
@@ -28,6 +27,7 @@ from panel_flowdash.component_settings import (
     dump_components,
     load_components,
 )
+from panel_flowdash.namespaces import CORE, matches_pattern
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.routing import route_url
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
@@ -79,7 +79,7 @@ def _icon(name: str) -> str:
 
 def component_source(entry: RegistryEntry, project_dir: str | None = None) -> str:
     """Return where a component comes from: ``project``, ``built in`` or a library and its version."""
-    if entry.app_id in BUILTIN_COMPONENTS:
+    if entry.namespace == CORE or (entry.namespace is None and entry.app_id in BUILTIN_COMPONENTS):
         return "built in"
     path = entry.module_path
     if path is not None and project_dir is not None:
@@ -100,6 +100,11 @@ def component_source(entry: RegistryEntry, project_dir: str | None = None) -> st
         except importlib.metadata.PackageNotFoundError:
             return "project" if path is not None else package
     return f"{package} {version}"
+
+
+def _namespaces(entries: t.Mapping[str, RegistryEntry]) -> list[str | None]:
+    """Return the namespaces of *entries*, in resolution order."""
+    return list(dict.fromkeys(entry.namespace for entry in entries.values()))
 
 
 def _ports(entry: GalleryEntry) -> dict[str, t.Any]:
@@ -214,10 +219,10 @@ class ComponentsSettings(Viewer):
             self._show_problems(exc.problems)
             return {}
 
-    def _entries(self) -> dict[str, RegistryEntry]:
+    def _entries(self) -> t.Mapping[str, RegistryEntry]:
         if self._app is None:
             return {}
-        return dict(self._app._component_entries)
+        return self._app._component_entries
 
     def _dashboards(self) -> list:
         if self._app is None or self._app.store is None:
@@ -257,7 +262,7 @@ class ComponentsSettings(Viewer):
         entry = self._entries().get(component_id)
         ids = {component_id, *(entry.metadata.aliases if entry is not None else ())}
         for pattern, where in self._sensitive_patterns():
-            if any(fnmatch.fnmatchcase(cid, pattern) for cid in ids):
+            if matches_pattern(ids, (pattern,), entry=entry):
                 return f"{pattern} {where}"
         return None
 
@@ -270,7 +275,9 @@ class ComponentsSettings(Viewer):
         project_dir = getattr(self._app, "project_dir", None)
         rows = []
         for cid, entry in entries.items():
-            described = gallery_entry(entry, specs.get(cid), used_in=usage.get(cid, ()))
+            described = gallery_entry(
+                entry, specs.get(cid), used_in=usage.get(cid, ()), component_id=cid
+            )
             own = settings.get(cid) or {}
             rows.append(
                 {
@@ -286,8 +293,15 @@ class ComponentsSettings(Viewer):
                 }
             )
         order = list(ROLE_FILTERS)
+        namespaces = _namespaces(entries)
+        grouped = len(set(namespaces) - {CORE}) > 1
+        for row in rows:
+            if grouped and row["entry"].namespace:
+                row["source"] = f"{row['entry'].namespace}: {row['source']}"
+        # With several namespaces besides the built-ins, each one's components are listed together.
         rows.sort(
             key=lambda r: (
+                namespaces.index(r["entry"].namespace) if grouped else 0,
                 order.index(r["described"].role) if r["described"].role in order else len(order),
                 r["described"].title.casefold(),
             )

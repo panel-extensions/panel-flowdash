@@ -170,7 +170,9 @@ def own_name(instance_id: str) -> str:
 
 def is_generated_id(instance_id: str, component_id: str) -> bool:
     """Whether *instance_id* is one the editor generated for a node of *component_id*."""
-    type_key = re.escape(component_id.replace("/", "__"))
+    from panel_flowdash.namespaces import split_id
+
+    type_key = re.escape(split_id(component_id)[1].replace("/", "__"))
     return re.fullmatch(rf"{type_key}_[0-9a-f]{{6}}", instance_id) is not None
 
 

@@ -56,6 +56,7 @@ from panel_flowdash.global_filters import (
     filter_label,
 )
 from panel_flowdash.input_literals import check_literal, port_literal
+from panel_flowdash.namespaces import ComponentView
 from panel_flowdash.parameters import ContractError, ParameterError
 from panel_flowdash.port_types import ANY, normalize_port_type, port_types_compatible
 from panel_flowdash.report import (
@@ -733,14 +734,24 @@ class DashboardOps:
         placed = editor._placed_singletons()
         words = query.lower().split()
         matches = []
+        if components:
+            components = {editor._resolve_component_id(cid) for cid in components}
         for cid, spec in editor.component_specs.items():
             if components and cid not in components:
                 continue
             if cid in placed or not editor._component_offered(cid):
                 continue
             if words:
+                namespace = getattr(editor._component_entries.get(cid), "namespace", None)
                 text = " ".join(
-                    [cid, spec.title, spec.description or "", spec.summary or "", *spec.tags]
+                    [
+                        cid,
+                        spec.title,
+                        spec.description or "",
+                        spec.summary or "",
+                        namespace or "",
+                        *spec.tags,
+                    ]
                 ).lower()
                 if not all(word in text for word in words):
                     continue
@@ -749,7 +760,21 @@ class DashboardOps:
 
     def _component_schema(self, spec: ComponentSpec) -> dict[str, t.Any]:
         entry = self.editor._component_entries[spec.component_id]
-        return component_schema(spec, control=entry.metadata.sidebar)
+        schema = component_schema(spec, control=entry.metadata.sidebar)
+        if note := self._namespace_note(spec.component_id):
+            schema["note"] = note
+        return schema
+
+    def _namespace_note(self, component_id: str) -> str | None:
+        """Say whose a component offered under a qualified id is, and whose its plain id is."""
+        view = self.editor._component_entries
+        if not isinstance(view, ComponentView) or not view.is_shadowed(component_id):
+            return None
+        entry = view[component_id]
+        winner = view.get(entry.app_id)
+        if winner is None:
+            return None
+        return f"{entry.namespace}'s; {entry.app_id} is {winner.namespace}'s"
 
     def list_components(self, query: str = "") -> list[dict[str, t.Any]]:
         """List the components the user may place, with their ports and config fields.

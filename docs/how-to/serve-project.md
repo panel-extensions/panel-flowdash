@@ -13,7 +13,9 @@ flowdash serve my_project/
 
 This:
 
-1. Adds `my_project/` to `sys.path` (unless it is served with `--package`)
+1. Imports `my_project/` as the package `flowdash_ns.<namespace>` (see
+   [Namespaces](register-components.md#namespaces)), or as the package
+   `--package` names
 2. Scans subdirectories for modules with `@register`-decorated `app` exports
 3. Builds the component registry and specs
 4. Opens the asset store, `my_project/assets.db` unless the project defines a
@@ -375,9 +377,10 @@ os.environ.setdefault("DATABASE_URL", "postgresql://localhost/mydb")
 pn.extension("tabulator", "vega", sizing_mode="stretch_width")
 ```
 
-The file runs with `my_project/` already on `sys.path` and as the working
-directory, so local relative imports work normally. A project served with
-`--package` is imported as that package instead, see below.
+The file runs as the init of the project's package, `flowdash_ns.<namespace>`,
+with `my_project/` as the working directory, so `from ._helpers import x`
+imports `my_project/_helpers.py`. A project served with `--package` is
+imported as that package instead, see below.
 
 ---
 
@@ -630,11 +633,11 @@ general:
 ## Serving a package
 
 By default FlowDash imports `my_project/Analytics/chart.py` as the module
-`Analytics.chart`, which only resolves because the project directory is put on
-`sys.path`. If the catalogue is also an importable package, installed or with
-its parent directory already on the path, its own code and tests import the same
-file as `catalogue.Analytics.chart`. Python then holds two separate module
-objects for one file, each with its own classes and module state.
+`flowdash_ns.<namespace>.Analytics.chart`. If the catalogue is also an
+importable package, installed or with its parent directory already on the
+path, its own code and tests import the same file as
+`catalogue.Analytics.chart`. Python then holds two separate module objects for
+one file, each with its own classes and module state.
 
 Pass the package name with `--package` to make FlowDash use the package's names:
 
@@ -647,7 +650,6 @@ FlowDash then:
 
 - names every module `catalogue.<Section>.<name>`, both when importing it lazily
   and on the served component's `__module__`
-- does not add `path/to/catalogue/` to `sys.path`
 - imports the project's `__init__.py` as `catalogue` itself, so `store`,
   `settings_class`, `editor_class` and the rest of the
   [project configuration](#project-configuration) come from the same module the

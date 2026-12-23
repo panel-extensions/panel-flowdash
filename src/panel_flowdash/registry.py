@@ -534,6 +534,9 @@ class RegistryEntry:
     metadata: PanelAppMetadata
     module_path: pathlib.Path | None = None
     app: Any = None
+    # The namespace the component lives in (see panel_flowdash.namespaces); None
+    # until a component given in code joins its app's default namespace.
+    namespace: str | None = None
     # Cache for the entry's ComponentSpec, populated by build_component_spec.
     # Registry entries are shared across sessions, so a spec is introspected
     # once per process rather than once per session. Untyped to avoid a circular
@@ -548,6 +551,11 @@ class RegistryEntry:
     def title(self) -> str:
         """Human-readable title."""
         return self.metadata.title or self.name.replace("_", " ")
+
+    @property
+    def qualified_id(self) -> str:
+        """``<namespace>:<app_id>``, or the plain id while the entry has no namespace."""
+        return f"{self.namespace}:{self.app_id}" if self.namespace else self.app_id
 
     @classmethod
     def from_app(
@@ -775,23 +783,40 @@ def _check_package(package: str, project_dir: Path) -> None:
         )
 
 
-def build_registry(project_dir: Path, *, package: str | None = None) -> dict[str, RegistryEntry]:
+def build_registry(
+    project_dir: Path, *, package: str | None = None, namespace: str | None = None
+) -> dict[str, RegistryEntry]:
     """Scan *project_dir* for page/component modules without importing them.
 
     Reads each ``.py`` file with the AST to extract ``@register`` metadata.
     Modules are **not** imported at this stage; each ``RegistryEntry.app`` is
     ``None`` until ``RegistryEntry.load()`` is called.
 
-    By default modules are named relative to *project_dir*
-    (``<Section>.<name>``), so the directory itself must be on ``sys.path``.
-    Pass ``package`` when *project_dir* is an importable package: modules are
-    then named ``<package>.<Section>.<name>``, so the project's own imports and
-    flowdash's lazy imports share one module object. Raises
-    ``PackageResolutionError`` (a ``ValueError``) if ``package`` does not
-    resolve to *project_dir*.
+    The entries are in the directory's namespace: *namespace*, else the
+    ``namespace`` its ``__init__.py`` assigns, else its name as a slug (see
+    :mod:`panel_flowdash.namespaces`). By default the directory is imported
+    as the package ``flowdash_ns.<namespace>`` and modules are named
+    ``flowdash_ns.<namespace>.<Section>.<name>``, with nothing added to
+    ``sys.path``. Pass ``package`` when *project_dir* is an importable
+    package: modules are then named ``<package>.<Section>.<name>``, so the
+    project's own imports and flowdash's lazy imports share one module
+    object. Raises ``PackageResolutionError`` (a ``ValueError``) if
+    ``package`` does not resolve to *project_dir*.
     """
+    from panel_flowdash.namespaces import (
+        check_namespace,
+        directory_namespace,
+        register_directory,
+    )
+
+    if namespace is None:
+        namespace = directory_namespace(project_dir)
+    else:
+        check_namespace(namespace, str(project_dir))
     if package is not None:
         _check_package(package, project_dir)
+    else:
+        package = register_directory(project_dir, namespace)
     registry: dict[str, RegistryEntry] = {}
 
     for section_dir in sorted(project_dir.glob("*")):
@@ -862,7 +887,7 @@ def build_registry(project_dir: Path, *, package: str | None = None) -> dict[str
             )
 
             parts = module_path.relative_to(project_dir).with_suffix("").parts
-            module_name = ".".join((package, *parts) if package is not None else parts)
+            module_name = ".".join((package, *parts))
             app_id = f"{section}/{module_path.stem}"
             registry[app_id] = RegistryEntry(
                 app_id=app_id,
@@ -873,6 +898,7 @@ def build_registry(project_dir: Path, *, package: str | None = None) -> dict[str
                 metadata=metadata,
                 module_path=module_path,
                 app=None,
+                namespace=namespace,
             )
 
     return registry
