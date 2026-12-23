@@ -117,16 +117,17 @@ geopandas = "*"
 [feature.test.pypi-dependencies]
 panel-deckgl = ">=0.1.0"
 pytest-asyncio = ">=0.23"
-# Conditional writes need a newer gcsfs than conda-forge provides.
-gcsfs = ">=2026.12.0"
 
 # Test dependencies without free-threaded (cp314t) builds, left out of test-314t. vl-convert-python
-# renders charts for report exports and favicons; datashader-rs aggregates shared point maps.
+# renders charts for report exports and favicons; datashader-rs aggregates shared point maps; gcsfs
+# needs grpcio, which has no cp314t wheels on PyPI or conda-forge.
 [feature.test-gil.dependencies]
 vl-convert-python = "*"
 
 [feature.test-gil.pypi-dependencies]
 datashader-rs = ">=0.1.0"
+# Conditional writes need a newer gcsfs than conda-forge provides.
+gcsfs = ">=2026.12.0"
 
 [feature.test.tasks]
 test = { cmd = "pytest", depends-on = ["compile"] }
@@ -170,6 +171,11 @@ platforms = ["linux-64", "osx-arm64"]
 [feature.py314t.dependencies]
 python = "3.14.*"
 python-freethreading = "*"
+
+# caio (fastmcp's file store) has cp314t wheels only for glibc 2.34+; without this the
+# resolver falls back to building its sdist.
+[feature.py314t.system-requirements]
+libc = "2.34"
 
 [feature.py314t.tasks]
 check-gil = "python scripts/check_gil.py"

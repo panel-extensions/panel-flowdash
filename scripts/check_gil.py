@@ -32,7 +32,6 @@ KNOWN = {
         "lxml, which FlowDash's web tables import, and python-docx, openpyxl and "
         "WeasyPrint (report exports) too"
     ),
-    "grpc._cython.cygrpc": "grpcio, via gcsfs (Google Cloud Storage object stores)",
 }
 
 #: Optional dependencies FlowDash or its tests import, beyond its own modules.
@@ -56,7 +55,6 @@ OPTIONAL = [
     "weasyprint",
     "fsspec",
     "s3fs",
-    "gcsfs",
     "adlfs",
     "httpx",
     "panel_deckgl",
