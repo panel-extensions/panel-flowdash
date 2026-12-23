@@ -17,20 +17,22 @@ on different connections, can corrupt it and abort the interpreter.
 So on such a run :func:`enable` wraps every function and method of the
 binding (the ``_duckdb`` extension module, which duckdb's Python layer calls
 into) in one re-entrant process-wide lock as soon as duckdb is imported,
-whoever imports it. Calls into the binding then run one at a time, as the GIL
-made them, while the rest of the program runs in parallel. The lock is only
-ever taken around a single call into the binding, never around other code,
-so it cannot be taken out of order with another lock. ``interrupt`` stays
-unlocked so a running query can still be cancelled, and Python code DuckDB
-calls back on its own worker threads while a query runs (scans of Arrow,
-Polars or pandas data) takes a second lock, as the thread that started the
-query already holds the first.
+whoever imports it, and from whichever thread it is called. Calls into the
+binding then run one at a time while the rest of the program runs in
+parallel. Unlike the GIL, which duckdb releases while a query executes, the
+lock is held for the whole call, so a running query blocks every other call
+into DuckDB in the process, on any connection, until it finishes; the query
+itself still runs on DuckDB's own worker threads. The lock is only ever taken
+around a single call into the binding, never around other code, so it cannot
+be taken out of order with another lock. ``interrupt`` stays unlocked so a
+running query can still be cancelled.
 """
 
 from __future__ import annotations
 
 import builtins
 import importlib.abc
+import os
 import sys
 import threading
 import types
@@ -42,7 +44,6 @@ from contextlib import nullcontext
 UNLOCKED = frozenset({"interrupt"})
 
 _process_lock = threading.RLock()
-_callback_lock = threading.RLock()
 _connection_locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
 _install_lock = threading.Lock()
@@ -62,7 +63,10 @@ def installed() -> bool:
 
 def is_duckdb(obj) -> bool:
     """Whether *obj* is a DuckDB connection or relation."""
-    return type(obj).__module__.partition(".")[0] in ("duckdb", "_duckdb")
+    duckdb = sys.modules.get("duckdb")
+    return duckdb is not None and isinstance(
+        obj, (duckdb.DuckDBPyRelation, duckdb.DuckDBPyConnection)
+    )
 
 
 def _connection_key(obj):
@@ -98,11 +102,9 @@ def _is_native(obj) -> bool:
     return type(obj).__name__ in ("nb_func", "nb_method")
 
 
-def _make_locked(func, process_lock, callback_lock, current_thread, foreign):
+def _make_locked(func, lock):
     def locked(*args, **kwargs):
-        # DuckDB's worker threads have no threading.Thread; they run Python
-        # while the thread that started their query holds the process lock.
-        with callback_lock if isinstance(current_thread(), foreign) else process_lock:
+        with lock:
             return func(*args, **kwargs)
 
     return locked
@@ -119,9 +121,7 @@ _make_locked = types.FunctionType(
 
 
 def _locked(func):
-    locked = _make_locked(
-        func, _process_lock, _callback_lock, threading.current_thread, threading._DummyThread
-    )
+    locked = _make_locked(func, _process_lock)
     for attr in ("__name__", "__qualname__", "__doc__"):
         value = getattr(func, attr, None)
         if isinstance(value, str):
@@ -181,7 +181,7 @@ def install() -> int:
                 f"duckdb {duckdb.__version__} is not safe to use with the GIL off, and FlowDash "
                 "cannot guard it; install duckdb 2 or run with the GIL on.",
                 RuntimeWarning,
-                stacklevel=2,
+                skip_file_prefixes=(os.path.dirname(__file__),),
             )
             return 0
         native = [

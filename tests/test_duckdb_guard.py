@@ -164,6 +164,71 @@ def test_install_locks_every_call_into_the_binding():
     assert out.strip() == "ok"
 
 
+@pytest.mark.parametrize("start", ["threading", "native"])
+def test_a_call_waits_while_another_thread_holds_the_lock(start):
+    """Threads not started through threading (Polars' own, say) wait for the lock too."""
+    _needs_duckdb_2()
+    out = _run(
+        f"""
+        import _thread, threading, duckdb
+        from panel_flowdash import duckdb_guard
+
+        duckdb_guard.install()
+        con = duckdb.connect()
+        done = threading.Event()
+
+        def query():
+            con.sql("SELECT 1").fetchall()
+            done.set()
+
+        with duckdb_guard._process_lock:
+            if {start!r} == "threading":
+                threading.Thread(target=query).start()
+            else:
+                _thread.start_new_thread(query, ())
+            assert not done.wait(0.2), "the call ran while another thread held the lock"
+        assert done.wait(30), "the call never ran after the lock was released"
+        print("ok")
+        """,
+        timeout=60,
+    )
+    assert out.strip() == "ok"
+
+
+def test_scans_and_udfs_on_duckdb_threads_do_not_deadlock():
+    """DuckDB's worker threads read Python data and run UDFs while the caller holds the lock."""
+    _needs_duckdb_2()
+    out = _run(
+        """
+        import threading, duckdb, pandas as pd, pyarrow as pa
+        from panel_flowdash import duckdb_guard
+
+        duckdb_guard.install()
+        frame = pd.DataFrame({"x": range(200_000)})
+        table = pa.table({"x": range(200_000)})
+
+        def work():
+            con = duckdb.connect(config={"threads": 4})
+            con.create_function("plus1", lambda v: v + 1, ["BIGINT"], "BIGINT")
+            con.register("p", frame)
+            con.register("a", table)
+            for name in ("p", "a", "frame"):
+                assert con.sql(f"SELECT sum(x) FROM {name}").fetchall() == [(19999900000,)]
+            assert con.sql("SELECT sum(plus1(x)) FROM range(10000) t(x)").fetchall() == [(50005000,)]
+
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        assert not any(thread.is_alive() for thread in threads), "deadlocked"
+        print("ok")
+        """,
+        timeout=120,
+    )
+    assert out.strip() == "ok"
+
+
 def test_a_query_holding_the_lock_can_be_interrupted():
     _needs_duckdb_2()
     out = _run(

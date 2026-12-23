@@ -498,12 +498,18 @@ their Python code in parallel. Some compiled dependencies don't declare that
 they can run without the GIL, and importing them turns it back on for the whole
 process; `PYTHON_GIL=0` keeps it off.
 
-DuckDB is supported that way. duckdb 2 needs the GIL, so when it is imported
-into a process whose GIL is off, FlowDash puts one lock around every call into
-its compiled binding, whoever makes the call: FlowDash's views, Narwhals, or a
-component's own source code. DuckDB calls then run one at a time, as they would
-with the GIL, while everything else runs in parallel, and each query still uses
-DuckDB's own worker threads. duckdb 1 isn't covered and needs the GIL on.
+DuckDB is supported that way, with its queries serialized. duckdb 2 needs the
+GIL, so when it is imported into a process whose GIL is off, FlowDash puts one
+lock around every call into its compiled binding, whoever makes the call and
+from whichever thread: FlowDash's views, Narwhals, or a component's own source
+code. DuckDB calls then run one at a time while everything else runs in
+parallel, and each query still uses DuckDB's own worker threads. With the GIL,
+duckdb lets other threads use it while a query runs; with the lock, a running
+query blocks every other DuckDB call in the process until it finishes, on any
+connection. One session's slow query therefore delays the charts and previews
+of every other session that reads DuckDB data. If that matters more than
+running the rest of your Python in parallel, leave `PYTHON_GIL` unset so that
+importing DuckDB turns the GIL on. duckdb 1 isn't covered and needs the GIL on.
 
 Open your own connections with `duckdb.connect()` rather than calling
 `duckdb.sql()` or `duckdb.read_parquet()`, which share one connection between all

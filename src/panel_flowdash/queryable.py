@@ -95,7 +95,7 @@ _OP_SYMBOLS = {
 def _duckdb_lock(q):
     if not isinstance(q, NarwhalsQueryable) or not q.frame.implementation.is_duckdb():
         return nullcontext()
-    return duckdb_guard.connection_lock(q.to_native())
+    return duckdb_guard.guard(q.to_native())
 
 
 def _serialized(method):
