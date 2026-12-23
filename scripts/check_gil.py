@@ -77,6 +77,7 @@ for name in sys.argv[1].split(","):
 """
 
 _FAILED = re.compile(r"^failed ([^:]+): (.*)$", re.MULTILINE)
+_HALTED = re.compile(r"import of (\S+) halted; None in sys.modules")
 
 
 class ProbeError(RuntimeError):
@@ -132,6 +133,17 @@ def culprits(roots: list[str]) -> tuple[list[str], dict[str, str]]:
         found.append(match.group(1))
 
 
+def describe_failure(label: str, root: str, error: str, found: list[str]) -> str:
+    """Say why *root* failed to import, telling the probe's own blocks from real failures."""
+    halted = _HALTED.search(error)
+    if halted and halted.group(1) in found:
+        return (
+            f"{label}: {root} stops at {halted.group(1)}, which the probe blocks to look "
+            "past it; what it imports after that is not checked"
+        )
+    return f"{label}: could not import {root} ({error})"
+
+
 def main() -> int:
     """Print what enables the GIL; return 1 if anything not in ``KNOWN`` does."""
     if not sysconfig.get_config_var("Py_GIL_DISABLED"):
@@ -147,7 +159,7 @@ def main() -> int:
             print(f"{label}: {exc}")  # noqa: T201
             return 1
         for root, error in failed.items():
-            print(f"{label}: could not import {root} ({error})")  # noqa: T201
+            print(describe_failure(label, root, error, names))  # noqa: T201
         for name in names:
             seen.add(name)
             reason = KNOWN.get(name)

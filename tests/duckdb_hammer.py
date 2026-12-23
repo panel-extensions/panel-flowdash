@@ -198,6 +198,7 @@ def main():
         help="Dump the stacks and exit after this many seconds",
     )
     args = parser.parse_args()
+    faulthandler.enable()
     faulthandler.dump_traceback_later(args.deadline, exit=True)
     import panel_flowdash  # noqa: F401
 

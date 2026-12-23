@@ -195,6 +195,64 @@ def test_a_call_waits_while_another_thread_holds_the_lock(start):
     assert out.strip() == "ok"
 
 
+def test_freeing_a_binding_object_waits_while_another_thread_holds_the_lock():
+    """Freeing updates nanobind's map of live objects, which calls into the binding update too."""
+    _needs_duckdb_2()
+    out = _run(
+        """
+        import threading, duckdb
+        from panel_flowdash import duckdb_guard
+
+        duckdb_guard.install()
+        assert duckdb_guard._patched, "no deallocator was wrapped"
+        con = duckdb.connect()
+        ready, go, done = threading.Event(), threading.Event(), threading.Event()
+
+        def drop():
+            # Created here: free-threaded Python frees an object on the thread that made it.
+            held = con.sql("SELECT 1 AS a").dtypes[0]
+            ready.set()
+            go.wait()
+            del held
+            done.set()
+
+        threading.Thread(target=drop).start()
+        assert ready.wait(30)
+        with duckdb_guard._process_lock:
+            go.set()
+            assert not done.wait(0.2), "the object was freed while another thread held the lock"
+        assert done.wait(30), "the object was never freed after the lock was released"
+
+        def unwind():
+            rel = con.sql("SELECT 2 AS b")
+            types = rel.dtypes
+            raise ValueError("in flight")
+
+        try:
+            unwind()
+        except ValueError as exc:
+            assert str(exc) == "in flight"
+        else:
+            raise AssertionError("the exception was lost while its frame freed binding objects")
+        print("ok")
+        """,
+        timeout=60,
+    )
+    assert out.strip() == "ok"
+
+
+def test_deallocators_are_left_alone_unless_the_layout_matches():
+    from panel_flowdash import duckdb_guard
+
+    class Plain:
+        pass
+
+    assert duckdb_guard._dealloc_slot(Plain) is None
+    assert duckdb_guard._dealloc_slot(int) is None
+    assert duckdb_guard._lock_deallocation([Plain]) == 0
+    assert duckdb_guard._lock_deallocation([]) == 0
+
+
 def test_scans_and_udfs_on_duckdb_threads_do_not_deadlock():
     """DuckDB's worker threads read Python data and run UDFs while the caller holds the lock."""
     _needs_duckdb_2()
@@ -237,17 +295,31 @@ _CALLBACKS = {
         b.register("lazy", lazy)
         assert b.sql("SELECT count(*) FROM lazy WHERE x > 5").fetchall() == [(99994,)]
     """,
+    # DuckDB runs a UDF on one of its workers or on the calling thread, as it
+    # pleases, so the UDF also hands the nested call to a thread threading didn't
+    # start, as a library's own thread pool would, and waits for it.
     "udf": """
+        import _thread
         a, b = duckdb.connect(config={"threads": 4}), duckdb.connect()
         threads = set()
 
-        def lookup(x):
+        def select(x, out, done):
             threads.add(type(threading.current_thread()).__name__)
-            return b.sql(f"SELECT {x}").fetchall()[0][0] if x % 50000 == 0 else x
+            out.append(b.sql(f"SELECT {x}").fetchall()[0][0])
+            done.set()
+
+        def lookup(x):
+            if x % 50000:
+                return x
+            direct, native, done = [], [], threading.Event()
+            select(x, direct, threading.Event())
+            _thread.start_new_thread(select, (x, native, done))
+            assert done.wait(30), "the callback's own thread never got into DuckDB"
+            return direct[0] if direct == native else -1
 
         a.create_function("lookup", lookup, ["BIGINT"], "BIGINT")
         assert a.sql("SELECT sum(lookup(x)) FROM range(300000) t(x)").fetchall() == [(44999850000,)]
-        assert threads == {"_DummyThread"}, threads
+        assert "_DummyThread" in threads, threads
     """,
 }
 
