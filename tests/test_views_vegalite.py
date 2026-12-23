@@ -1004,6 +1004,7 @@ class TestVegaLiteView:
         assert view._pane is pane
 
     def test_vegalite_export_and_narwhals_inline_frames(self):
+        pytest.importorskip("vl_convert")
         pl_df = pl.DataFrame({"state": ["TX", "CA"], "capacity": [100.0, 80.0]})
         spec = {
             "mark": "bar",

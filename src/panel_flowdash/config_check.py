@@ -31,6 +31,7 @@ import weakref
 from collections.abc import Callable, Iterable, Mapping
 from types import MappingProxyType, SimpleNamespace
 
+from panel_flowdash._threads import SharedThreadPool
 from panel_flowdash.input_literals import port_literal
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text
@@ -163,7 +164,7 @@ def _executor() -> concurrent.futures.ThreadPoolExecutor:
     global _POOL
     with _POOL_LOCK:
         if _POOL is None:
-            _POOL = concurrent.futures.ThreadPoolExecutor(
+            _POOL = SharedThreadPool(
                 max_workers=CHECK_WORKERS, thread_name_prefix="flowdash-config-check"
             )
         return _POOL

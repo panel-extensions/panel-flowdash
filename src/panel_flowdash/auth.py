@@ -46,6 +46,7 @@ from panel.auth import decode_token
 from tornado.web import decode_signed_value
 
 from panel_flowdash._request import parse_ip, real_request, request_header, socket_peer
+from panel_flowdash._threads import SharedThreadPool
 from panel_flowdash.secret_store import SecretError, is_secret, resolve_secret
 from panel_flowdash.value_text import redact_secrets
 
@@ -124,13 +125,20 @@ _WARNED_LOCK = threading.Lock()
 _WARNED_KEYS: dict[Any, None] = {}
 
 
-@functools.cache
+_GRAPH_EXECUTOR: concurrent.futures.ThreadPoolExecutor | None = None
+_GRAPH_EXECUTOR_LOCK = threading.Lock()
+
+
 def _entra_graph_executor() -> concurrent.futures.ThreadPoolExecutor:
     """Return the dedicated bounded thread pool for Microsoft Graph lookups."""
-    return concurrent.futures.ThreadPoolExecutor(
-        max_workers=_GRAPH_EXECUTOR_WORKERS,
-        thread_name_prefix="flowdash-entra-graph",
-    )
+    global _GRAPH_EXECUTOR
+    with _GRAPH_EXECUTOR_LOCK:
+        if _GRAPH_EXECUTOR is None:
+            _GRAPH_EXECUTOR = SharedThreadPool(
+                max_workers=_GRAPH_EXECUTOR_WORKERS,
+                thread_name_prefix="flowdash-entra-graph",
+            )
+        return _GRAPH_EXECUTOR
 
 
 def _warn_once(key: Any, msg: str, *args: Any) -> None:

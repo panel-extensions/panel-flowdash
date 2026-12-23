@@ -6,6 +6,8 @@ timing. They pass with the GIL too, and catch the races on free-threaded
 Python, where the 3.14t CI job runs them with the GIL off.
 """
 
+import contextvars
+import importlib
 import sys
 import threading
 import types
@@ -71,16 +73,19 @@ def test_clearing_mcp_checks_while_others_are_stored(monkeypatch):
     hammer(work, rounds=50)
 
 
-@pytest.mark.parametrize(
+SHARED_POOLS = pytest.mark.parametrize(
     ("module", "pool", "factory"),
     [
+        ("panel_flowdash.auth", "_GRAPH_EXECUTOR", "_entra_graph_executor"),
         ("panel_flowdash.config_check", "_POOL", "_executor"),
         ("panel_flowdash.ui.home", "_suggest_pool", "_suggest_executor"),
+        ("panel_flowdash.ui.node_preview", "_POOL", "_executor"),
     ],
 )
-def test_one_executor_for_concurrent_first_callers(monkeypatch, module, pool, factory):
-    import importlib
 
+
+@SHARED_POOLS
+def test_one_executor_for_concurrent_first_callers(monkeypatch, module, pool, factory):
     mod = importlib.import_module(module)
     monkeypatch.setattr(mod, pool, None)
     created = []
@@ -162,3 +167,25 @@ def test_text_model_loaded_once(monkeypatch):
         hammer(lambda _: projection._text_model(), before=before, after=check)
     finally:
         cached.cache_clear()
+
+
+SESSION = contextvars.ContextVar("session", default=None)
+
+
+@SHARED_POOLS
+def test_shared_pool_threads_start_without_the_submitters_context(
+    monkeypatch, module, pool, factory
+):
+    mod = importlib.import_module(module)
+    monkeypatch.setattr(mod, pool, None)
+    executor = getattr(mod, factory)()
+    try:
+        # Each session's task may be the one that starts a thread of the pool.
+        for session in range(8):
+            token = SESSION.set(session)
+            try:
+                assert executor.submit(SESSION.get).result() is None
+            finally:
+                SESSION.reset(token)
+    finally:
+        executor.shutdown(wait=False)

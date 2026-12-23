@@ -29,6 +29,7 @@ import param
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
+from panel_flowdash._threads import SharedThreadPool
 from panel_flowdash.admin.sections import AI_SECTION
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
@@ -139,7 +140,7 @@ def _suggest_executor() -> ThreadPoolExecutor:
     global _suggest_pool
     with _suggest_lock:
         if _suggest_pool is None:
-            _suggest_pool = ThreadPoolExecutor(
+            _suggest_pool = SharedThreadPool(
                 max_workers=SUGGEST_THREADS, thread_name_prefix="flowdash-suggest"
             )
         return _suggest_pool

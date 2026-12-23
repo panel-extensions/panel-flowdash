@@ -1,6 +1,7 @@
 """Report exports: the document built from a report, and the HTML, Markdown, Word, notebook and PDF writers."""
 
 import ast
+import importlib.util
 import io
 import json
 import re
@@ -39,6 +40,12 @@ from panel_flowdash.ui.report_view import BLOCK_HEIGHT
 from panel_flowdash.ui.tile_layout import update_tile
 
 SECRET = "sk-live-0123456789abcdef"
+
+# vl-convert-python draws the charts; it has no free-threaded (3.14t) build.
+needs_vl_convert = pytest.mark.skipif(
+    importlib.util.find_spec("vl_convert") is None,
+    reason="Drawing charts needs vl-convert-python.",
+)
 
 
 class Credentials:
@@ -293,6 +300,7 @@ class TestDocument:
         assert kpi == KPI(label="Revenue", value="$1,234.60", node="kpi")
         assert note == Text("Total is **1,235**", node="note")
 
+    @needs_vl_convert
     def test_nodes_export_through_hooks_views_and_tables(self, editor):
         blocks = _sections(build_document(editor))["Detail"].blocks
         title, chart, table, vault, *rest = blocks
@@ -306,6 +314,7 @@ class TestDocument:
         assert vault.node == "vault" and not isinstance(vault, Placeholder)
         assert Heading("Own heading", 2) in rest and Text("Rows up to 50", node="own") in rest
 
+    @needs_vl_convert
     def test_charts_are_drawn_only_as_the_format_needs(self, editor):
         chart = next(b for b in build_document(editor, "html").walk() if isinstance(b, Chart))
         assert chart.svg and chart.png is None
@@ -407,6 +416,7 @@ def capped(editor, monkeypatch):
 class TestWarningProvenance:
     NOTE = "Warning: First 100,000 rows. The analysis ran on only the first 100,000 rows"
 
+    @needs_vl_convert
     def test_a_warning_joins_the_caption_and_other_provenance_does_not(self, capped):
         document = build_document(capped)
         chart = next(b for b in document.walk() if isinstance(b, Chart))
@@ -636,6 +646,7 @@ class TestHelpers:
 
 
 class TestWriters:
+    @needs_vl_convert
     def test_html(self, editor):
         page = export_report(editor, "html").data.decode()
         assert page.startswith("<!doctype html>")
@@ -732,6 +743,7 @@ layout:
         editor.settings.compact_rows = False
         assert 'class="fd-compact"' not in export_report(editor, "html").data.decode()
 
+    @needs_vl_convert
     def test_markdown(self, editor):
         text = export_report(editor, "md", include_pending=True).data.decode()
         assert text.startswith("# Sales review\n")
@@ -741,6 +753,7 @@ layout:
         assert "![Chart](data:image/png;base64," in text
         assert "> **Which region grew fastest**: *Not answered yet.*" in text
 
+    @needs_vl_convert
     def test_docx(self, editor):
         docx = pytest.importorskip("docx")
         file = export_report(editor, "docx")
@@ -757,6 +770,7 @@ layout:
         assert any("First 50 of 60 rows." in p.text for p in doc.paragraphs)
         assert doc.core_properties.title == "Sales review"
 
+    @needs_vl_convert
     def test_notebook(self, editor):
         nbformat = pytest.importorskip("nbformat")
         notebook = nbformat.reads(export_report(editor, "ipynb").data.decode(), as_version=4)
@@ -971,6 +985,7 @@ class TestSafety:
         assert url not in write_html(document) and url not in write_markdown(document)
         assert "https://example.com/a.png" in write_html(document)
 
+    @needs_vl_convert
     def test_weasyprint_keeps_charts_and_images(self, editor):
         pytest.importorskip("weasyprint")
         from panel_flowdash.export import Image
@@ -985,6 +1000,7 @@ class TestSafety:
         assert len(re.findall(rb"/Subtype\s*/Form", pdf)) >= 1
         assert len(re.findall(rb"/Subtype\s*/Image", pdf)) >= 1
 
+    @needs_vl_convert
     def test_weasyprint_reads_no_files(self, tmp_path):
         pytest.importorskip("weasyprint")
         from panel_flowdash.export.pdf import _weasyprint
@@ -1014,6 +1030,7 @@ class TestAgent:
         policy = approval_policy()
         assert policy.requires_approval("export_report", {"format": "md"})
 
+    @needs_vl_convert
     async def test_the_tool_exports_and_reports_what_it_left_out(self, restricted):
         pytest.importorskip("pydantic_ai")
         from panel_flowdash.agent import DashboardOps
