@@ -622,6 +622,8 @@ class Serve(_PanelServe):
 
         args.files = []
         args.args = None
+        # Panel reads the excluded --server, e.g. to check --num-loops.
+        args.server = "tornado"
         super().invoke(args)
 
     def customize_applications(self, args, applications):
