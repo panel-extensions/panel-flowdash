@@ -27,7 +27,10 @@ KNOWN = {
         "ruamel.yaml.clib, which conda-forge's ruamel.yaml requires; FlowDash only uses "
         "ruamel's pure-Python loaders, and ruamel.yaml 0.19 from PyPI no longer installs it"
     ),
-    "_duckdb": "duckdb 2.0.1 (DuckDB-backed Queryables and SQL sources)",
+    "_duckdb": (
+        "duckdb 2.0.1 (DuckDB-backed Queryables and SQL sources); with PYTHON_GIL=0 "
+        "panel_flowdash.duckdb_guard serializes every call into it"
+    ),
     "lxml.etree": (
         "lxml, which FlowDash's web tables import, and python-docx, openpyxl and "
         "WeasyPrint (report exports) too"

@@ -1,0 +1,226 @@
+"""DuckDB used from several threads at once.
+
+FlowDash never uses duckdb's default connection, takes one lock per connection
+around reads of a relation, and on free-threaded Python with the GIL off
+serializes every call into the duckdb binding (panel_flowdash.duckdb_guard).
+The hammer tests run tests/duckdb_hammer.py in its own interpreter, so a
+corrupted binding aborting it fails one test. In the 3.14t CI job they run
+with the GIL off, where the binding aborts without the guard.
+"""
+
+import ast
+import os
+import pathlib
+import subprocess
+import sys
+import sysconfig
+import textwrap
+import threading
+
+import pytest
+
+ROOT = pathlib.Path(__file__).parents[1]
+HAMMER = pathlib.Path(__file__).with_name("duckdb_hammer.py")
+FREE_THREADED = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+
+
+def _run(code, *, gil=None, timeout=240):
+    env = dict(os.environ)
+    if gil is not None:
+        env["PYTHON_GIL"] = gil
+    result = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        cwd=ROOT,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def _default_connection_calls(path):
+    """Yield ``(line, call)`` for each call that runs on duckdb's default connection."""
+    tree = ast.parse(path.read_text(), filename=str(path))
+    aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            aliases.update(a.asname or a.name for a in node.names if a.name == "duckdb")
+        elif isinstance(node, ast.ImportFrom) and node.module == "duckdb":
+            for alias in node.names:
+                # Classes and expression constructors are capitalized; functions in
+                # lowercase other than connect run on the default connection.
+                if alias.name[:1].islower() and alias.name != "connect":
+                    yield node.lineno, f"from duckdb import {alias.name}"
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in aliases
+            and node.func.attr[:1].islower()
+            and node.func.attr != "connect"
+        ):
+            yield node.lineno, f"{node.func.value.id}.{node.func.attr}()"
+
+
+def test_nothing_uses_the_default_connection():
+    """duckdb.sql(), duckdb.read_parquet() and the like share one connection between all threads."""
+    paths = [*(ROOT / "src" / "panel_flowdash").rglob("*.py"), *(ROOT / "examples").rglob("*.py")]
+    found = [
+        f"{path.relative_to(ROOT)}:{line} {call}"
+        for path in paths
+        for line, call in _default_connection_calls(path)
+    ]
+    assert not found, "Open a connection with duckdb.connect() instead:\n" + "\n".join(found)
+
+
+def test_the_default_connection_check_finds_calls(tmp_path):
+    source = tmp_path / "source.py"
+    source.write_text(
+        "import duckdb as dd\nfrom duckdb import sql, ColumnExpression, connect\n"
+        "con = dd.connect()\nrel = dd.read_parquet('x.parquet')\ncol = ColumnExpression('a')\n"
+    )
+    assert sorted(_default_connection_calls(source)) == [
+        (2, "from duckdb import sql"),
+        (4, "dd.read_parquet()"),
+    ]
+
+
+def test_relations_of_one_connection_share_its_lock():
+    duckdb = pytest.importorskip("duckdb")
+    from contextlib import nullcontext
+
+    from panel_flowdash.duckdb_guard import guard
+
+    con, other = duckdb.connect(), duckdb.connect()
+    rel = con.sql("SELECT 1 AS a")
+    lock = guard(rel)
+    assert guard(rel.project("a")) is lock
+    assert guard(con) is lock
+    if hasattr(rel, "_con"):
+        assert guard(other.sql("SELECT 1")) is not lock
+    else:
+        # duckdb 1 relations don't say which connection made them.
+        assert guard(other) is lock
+    assert isinstance(guard(None), nullcontext)
+    assert isinstance(guard([1, 2]), nullcontext)
+    with lock, lock:
+        assert rel.fetchall() == [(1,)]
+
+
+def test_one_lock_per_connection_across_threads():
+    duckdb = pytest.importorskip("duckdb")
+    from panel_flowdash.duckdb_guard import guard
+
+    con = duckdb.connect()
+    relations = [con.sql(f"SELECT {i}") for i in range(8)]
+    barrier = threading.Barrier(8)
+    locks = []
+
+    def work(rel):
+        barrier.wait()
+        locks.append(guard(rel))
+
+    threads = [threading.Thread(target=work, args=(rel,)) for rel in relations]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len({id(lock) for lock in locks}) == 1
+
+
+def _needs_duckdb_2():
+    duckdb = pytest.importorskip("duckdb")
+    from panel_flowdash.duckdb_guard import supported
+
+    if not supported(duckdb):
+        pytest.skip("the process-wide lock wraps duckdb 2's binding")
+
+
+def test_install_locks_every_call_into_the_binding():
+    _needs_duckdb_2()
+    out = _run(
+        """
+        import duckdb, pandas as pd
+        from panel_flowdash import duckdb_guard
+
+        duckdb_guard.install()
+        assert duckdb_guard.installed() and duckdb_guard.install() == 0
+        assert duckdb.connect.__wrapped__
+        assert duckdb.DuckDBPyConnection.cursor.__wrapped__
+        assert not hasattr(duckdb.DuckDBPyConnection.interrupt, "__wrapped__")
+        con = duckdb.connect()
+        rel = con.sql("SELECT 41 AS a").project("a + 1 AS a")
+        assert rel.fetchall() == [(42,)] and rel.df().a[0] == 42 and rel.columns == ["a"]
+        # DuckDB finds a DataFrame in the caller's locals past the wrapper.
+        frame = pd.DataFrame({"x": [1, 2, 3]})
+        assert con.sql("SELECT sum(x) FROM frame").fetchall() == [(6,)]
+        print("ok")
+        """
+    )
+    assert out.strip() == "ok"
+
+
+def test_a_query_holding_the_lock_can_be_interrupted():
+    _needs_duckdb_2()
+    out = _run(
+        """
+        import threading, duckdb
+        from panel_flowdash import duckdb_guard
+
+        duckdb_guard.install()
+        con = duckdb.connect()
+        errors = []
+
+        def run():
+            try:
+                con.sql("SELECT count(*) FROM range(1000000000000) a, range(10) b").fetchall()
+            except duckdb.InterruptException as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        while thread.is_alive():
+            con.interrupt()
+            thread.join(0.05)
+        assert errors, "the query finished instead"
+        print("ok")
+        """,
+        timeout=60,
+    )
+    assert out.strip() == "ok"
+
+
+@pytest.mark.skipif(not FREE_THREADED, reason="needs free-threaded Python")
+@pytest.mark.parametrize(("gil", "installed"), [("0", True), ("1", False)])
+def test_flowdash_installs_the_lock_when_the_gil_is_off(gil, installed):
+    _needs_duckdb_2()
+    out = _run(
+        """
+        import panel_flowdash, duckdb
+        from panel_flowdash import duckdb_guard
+        print(duckdb_guard.installed())
+        """,
+        gil=gil,
+    )
+    assert out.strip() == str(installed)
+
+
+@pytest.mark.parametrize(
+    "scenario", ["first_use", "own_connections", "shared_relation", "cursors"]
+)
+def test_threads_use_duckdb_at_once(scenario):
+    pytest.importorskip("duckdb")
+    result = subprocess.run(
+        [sys.executable, str(HAMMER), scenario, "--rounds", "50", "--deadline", "200"],
+        capture_output=True,
+        text=True,
+        timeout=240,
+        cwd=ROOT,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr[-4000:]
+    assert "errors=0" in result.stdout

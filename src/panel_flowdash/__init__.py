@@ -15,6 +15,10 @@ if pn.state.curdoc is not None and pn.config.design is None:
 if _global_design is None or _global_design is pn.ui.MaterialDesign:
     param.Parameterized.__setattr__(pn.config, "design", pn.ui.MaterialDesign)
 
+from panel_flowdash import duckdb_guard
+
+duckdb_guard.enable()
+
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.asset_store import (
     AssetConflictError,

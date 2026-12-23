@@ -491,6 +491,26 @@ path (`/a/oauth/start`), keeping each app's tokens in its own project. Two
 apps with different projects on the same path refuse everyone there, as no one
 can tell which project's invitations apply.
 
+## Free-threaded Python
+
+FlowDash runs on free-threaded Python 3.14 (`python3.14t`), where sessions run
+their Python code in parallel. Some compiled dependencies don't declare that
+they can run without the GIL, and importing them turns it back on for the whole
+process; `PYTHON_GIL=0` keeps it off.
+
+DuckDB is supported that way. duckdb 2 needs the GIL, so when it is imported
+into a process whose GIL is off, FlowDash puts one lock around every call into
+its compiled binding, whoever makes the call: FlowDash's views, Narwhals, or a
+component's own source code. DuckDB calls then run one at a time, as they would
+with the GIL, while everything else runs in parallel, and each query still uses
+DuckDB's own worker threads. duckdb 1 isn't covered and needs the GIL on.
+
+Open your own connections with `duckdb.connect()` rather than calling
+`duckdb.sql()` or `duckdb.read_parquet()`, which share one connection between all
+sessions. A connection runs one query at a time, so when sessions share one,
+hold `panel_flowdash.duckdb_guard.guard(relation)` around each read of it, as
+FlowDash's views do.
+
 ---
 
 ## The admin view
