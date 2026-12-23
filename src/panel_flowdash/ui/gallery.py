@@ -15,6 +15,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
+from panel_flowdash.namespaces import CORE
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.routing import navigate
 from panel_flowdash.ui.chips import chip_sx as role_chip_sx
@@ -94,6 +95,10 @@ class GalleryEntry:
     builtin: bool = False
     page_path: str | None = None
     used_in: tuple[DashboardRef, ...] = ()
+    namespace: str | None = None
+    """The namespace shown as a chip beside the title, if any."""
+    namespaces: tuple[str, ...] = ()
+    """The namespace the component lives in, matched by the search."""
 
     @property
     def role_name(self) -> str:
@@ -115,9 +120,11 @@ class GalleryEntry:
         return {normalize_port_type(p.type) for p in self.inputs if p.type} - {None}
 
     def search_text(self) -> str:
-        """Return the lowercased title, description, tags and ports a search looks up words in."""
+        """Return the lowercased title, description, namespace, tags and ports a search looks up."""
         ports = (f"{p.name} {p.label or ''} {p.type or ''}" for p in (*self.inputs, *self.outputs))
-        return " ".join([self.title, self.description or "", *self.tags, *ports]).lower()
+        return " ".join(
+            [self.title, self.description or "", *self.namespaces, *self.tags, *ports]
+        ).lower()
 
     def matches(self, query: str) -> bool:
         """Whether every word of *query* occurs in :meth:`search_text`, as the gallery page checks."""
@@ -176,17 +183,22 @@ def gallery_entry(
     page_path: str | None = None,
     used_in: Iterable[DashboardRef] = (),
     component_id: str | None = None,
+    chip: bool = False,
 ) -> GalleryEntry:
     """Describe *entry* for the gallery, offered under *component_id* (by default its own id).
 
     Until the component is imported (*spec* is None) the ports come from the
-    ``provides``/``requires`` declared on ``@register``.
+    ``provides``/``requires`` declared on ``@register``. As in the palette, a
+    component offered under a qualified id, because another namespace shadows
+    it, shows its namespace as a chip, which *chip* shows on any card.
     """
+    component_id = component_id or entry.app_id
+    qualified = ":" in component_id and component_id != entry.app_id
     meta = entry.metadata
     ports_known = spec is not None or bool(meta.provides or meta.requires)
     inputs, outputs = _ports(spec, entry)
     return GalleryEntry(
-        component_id=component_id or entry.app_id,
+        component_id=component_id,
         title=entry.title,
         role=component_role(entry, inputs, outputs, ports_known=ports_known),
         icon=meta.icon,
@@ -199,6 +211,8 @@ def gallery_entry(
         builtin=is_builtin(entry),
         page_path=page_path,
         used_in=tuple(used_in),
+        namespace=entry.namespace if (qualified or chip) else None,
+        namespaces=(entry.namespace,) if entry.namespace else (),
     )
 
 
@@ -238,6 +252,7 @@ def entry_payload(entry: GalleryEntry) -> dict:
         "icon": entry.display_icon,
         "description": entry.description,
         "module": entry.module,
+        "namespace": entry.namespace,
         "usage": entry.usage,
         "inputs": [_port_payload(p) for p in entry.inputs],
         "outputs": [_port_payload(p) for p in entry.outputs],
@@ -413,6 +428,8 @@ class ComponentGallery(Viewer):
         self._editable = [d for d in dashboards if app._can_edit_dashboard(d)]
         usage = usage_index(dashboards, usable)
         specs = app._editor._component_specs
+        # Every card names its namespace once several besides the built-ins are listed.
+        chips = len({entry.namespace for entry in usable.values()} - {CORE}) > 1
         entries = [
             gallery_entry(
                 entry,
@@ -420,6 +437,7 @@ class ComponentGallery(Viewer):
                 page_path=self._page_path(cid),
                 used_in=usage.get(cid, ()),
                 component_id=cid,
+                chip=chips and entry.namespace != CORE,
             )
             for cid, entry in usable.items()
         ]

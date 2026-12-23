@@ -7,6 +7,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+import panel as pn
 import pytest
 import yaml
 
@@ -568,6 +569,51 @@ def test_editor_palette_chips(ab):
     single = _editor([a])
     labels = [item["label"] for group in single._palette_items() for item in group["items"]]
     assert not any(":material/" in label for label in labels)
+
+
+def _gallery_cards(components):
+    from panel_flowdash.app import COMPONENTS_ROUTE, FlowDashApp
+    from panel_flowdash.ui.gallery import ComponentGallery, entry_payload
+    from tests._helpers.fakes import FakeLocation
+
+    previous = pn.state._location
+    pn.state._location = FakeLocation(pathname=COMPONENTS_ROUTE)
+    try:
+        app = FlowDashApp(
+            registry=normalize_components(components),
+            store=MemoryAssetStore(),
+            notifications=False,
+        )
+        gallery = ComponentGallery(app)
+    finally:
+        pn.state._location = previous
+    return {entry.component_id: entry_payload(entry) for entry in gallery.entries}
+
+
+def test_gallery_cards_name_their_namespace(ab):
+    a, b = ab
+    cards = _gallery_cards([a, b])
+    assert [cards[cid]["title"] for cid in ("Views/map", "b:Views/map")] == ["Map A", "Map B"]
+    # Two namespaces besides the built-ins: every card of theirs names its namespace.
+    assert cards["Views/map"]["namespace"] == "a"
+    assert cards["b:Views/map"]["namespace"] == "b"
+    assert cards["Views/only_b"]["namespace"] == "b"
+    assert cards["Widgets/Select"]["namespace"] is None
+    # Search matches the namespace's name.
+    assert all(word in cards["b:Views/map"]["search"] for word in ("map", "b"))
+    assert " b " not in f" {cards['Views/map']['search']} "
+
+    single = _gallery_cards([a])
+    assert all(card["namespace"] is None for card in single.values())
+
+
+def test_gallery_chips_a_shadowed_component_with_one_namespace(directories):
+    project = directories("proj")
+    _component(project, "Widgets/Select.py", "My select")
+    cards = _gallery_cards([project])
+    assert cards["Widgets/Select"]["namespace"] is None
+    assert cards["core:Widgets/Select"]["namespace"] == "core"
+    assert cards["Widgets/MultiChoice"]["namespace"] is None
 
 
 def test_agent_catalogue_and_add_node_take_either_form(ab):

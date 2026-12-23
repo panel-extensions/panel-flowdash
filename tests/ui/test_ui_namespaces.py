@@ -7,6 +7,8 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.component_library import normalize_components
 from panel_flowdash.namespaces import forget_directory
 from tests._helpers.ui.palette import _search
 
@@ -65,3 +67,23 @@ def test_picker_offers_both_maps_with_their_namespace(page, maps):
         page=page,
         timeout=8000,
     )
+
+
+def test_gallery_shows_both_maps_with_their_namespace(page, maps):
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(maps), store=MemoryAssetStore(), notifications=False
+        )
+
+    serve_component(page, {"/": factory, "/components": factory}, suffix="/components")
+    page.get_by_text("Building blocks for dashboards").wait_for()
+    search = page.get_by_placeholder("Search by name, description, tag or port")
+    search.fill("map")
+    title = page.locator(".title", has_text=re.compile(r"^Map$"))
+    cards = page.locator(".flowdash-gallery-card", has=title)
+    expect(cards).to_have_count(2)
+    expect(cards.locator(".namespace .name")).to_have_text(["a", "b"])
+
+    search.fill("map b")
+    expect(cards).to_have_count(1)
+    expect(cards.locator(".namespace .name")).to_have_text(["b"])
