@@ -14,12 +14,17 @@ import importlib
 import logging
 import pathlib
 import sys
+import threading
 from collections.abc import Iterable, Mapping
 from typing import Any
 
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry, build_registry
 
 logger = logging.getLogger("panel_flowdash")
+
+# Sessions building their apps at once would otherwise both find a directory
+# missing from sys.path and add it twice.
+_SYS_PATH_LOCK = threading.Lock()
 
 
 def _is_directory(obj: Any) -> bool:
@@ -35,8 +40,9 @@ def _scan_directory(path: pathlib.Path) -> dict[str, RegistryEntry]:
     caller should not have to.
     """
     resolved = path.resolve()
-    if str(resolved) not in sys.path:
-        sys.path.insert(0, str(resolved))
+    with _SYS_PATH_LOCK:
+        if str(resolved) not in sys.path:
+            sys.path.insert(0, str(resolved))
     return build_registry(resolved)
 
 

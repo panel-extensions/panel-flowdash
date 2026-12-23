@@ -156,15 +156,17 @@ def _instantiating():
 CHECK_WORKERS = 8
 
 _POOL: concurrent.futures.ThreadPoolExecutor | None = None
+_POOL_LOCK = threading.Lock()
 
 
 def _executor() -> concurrent.futures.ThreadPoolExecutor:
     global _POOL
-    if _POOL is None:
-        _POOL = concurrent.futures.ThreadPoolExecutor(
-            max_workers=CHECK_WORKERS, thread_name_prefix="flowdash-config-check"
-        )
-    return _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            _POOL = concurrent.futures.ThreadPoolExecutor(
+                max_workers=CHECK_WORKERS, thread_name_prefix="flowdash-config-check"
+            )
+        return _POOL
 
 
 class CheckWarning(str):

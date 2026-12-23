@@ -3,6 +3,8 @@
 import json
 import os
 import statistics
+import sys
+import sysconfig
 import uuid
 from functools import partial
 from pathlib import Path
@@ -81,6 +83,22 @@ FLAKY_UI_TESTS = {
     "tests/ui/test_ui_settings_dialog.py::test_refresh_presets_set_the_period_and_save_it",
     "tests/ui/test_ui_states.py::test_empty_canvas_adds_the_first_data_source",
 }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _gil_stays_off():
+    """On free-threaded Python, fail the run if an import turned the GIL back on.
+
+    The tests would then pass without having run free-threaded. With
+    ``PYTHON_GIL=0`` the GIL stays off; ``python scripts/check_gil.py`` lists
+    the imports that turn it on without it.
+    """
+    yield
+    if sysconfig.get_config_var("Py_GIL_DISABLED") and sys._is_gil_enabled():
+        pytest.fail(
+            "The GIL was enabled during this free-threaded run. Run the tests with "
+            "PYTHON_GIL=0, and `python scripts/check_gil.py` to see which imports enable it."
+        )
 
 
 def pytest_sessionstart(session):

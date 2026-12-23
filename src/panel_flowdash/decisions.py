@@ -27,6 +27,7 @@ import hashlib
 import inspect
 import json
 import math
+import threading
 import typing as t
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -574,6 +575,9 @@ def answer_key(
 
 
 _ROW_CACHE: OrderedDict[tuple[str, str], Answer] = OrderedDict()
+# Sessions read and fill the cache from several threads; an eviction between a
+# lookup and its move_to_end would otherwise raise KeyError.
+_ROW_CACHE_LOCK = threading.Lock()
 
 
 def cached_answer(key: str, scope: str | None = "") -> Answer | None:
@@ -585,9 +589,10 @@ def cached_answer(key: str, scope: str | None = "") -> Answer | None:
     """
     if scope is None:
         return None
-    answer = _ROW_CACHE.get((scope, key))
-    if answer is not None:
-        _ROW_CACHE.move_to_end((scope, key))
+    with _ROW_CACHE_LOCK:
+        answer = _ROW_CACHE.get((scope, key))
+        if answer is not None:
+            _ROW_CACHE.move_to_end((scope, key))
     return answer
 
 
@@ -595,10 +600,11 @@ def remember_answer(key: str, answer: Answer, scope: str | None = "") -> None:
     """Cache *answer* under *key* for the nodes of this process asking for *scope*; None keeps nothing."""
     if scope is None:
         return
-    _ROW_CACHE[(scope, key)] = answer
-    _ROW_CACHE.move_to_end((scope, key))
-    while len(_ROW_CACHE) > _ROW_CACHE_SIZE:
-        _ROW_CACHE.popitem(last=False)
+    with _ROW_CACHE_LOCK:
+        _ROW_CACHE[(scope, key)] = answer
+        _ROW_CACHE.move_to_end((scope, key))
+        while len(_ROW_CACHE) > _ROW_CACHE_SIZE:
+            _ROW_CACHE.popitem(last=False)
 
 
 # --------------------------------------------------------------------------

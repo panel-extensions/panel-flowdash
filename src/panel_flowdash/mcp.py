@@ -790,7 +790,7 @@ def clear_mcp_check(
     if user is not None:
         MCP_CHECKS.pop(key, None)
     else:
-        for cached in [k for k in MCP_CHECKS if k[:2] == key]:
+        for cached in [k for k in list(MCP_CHECKS) if k[:2] == key]:
             MCP_CHECKS.pop(cached, None)
     try:
         from panel_flowdash.tool_node import clear_mcp_tools

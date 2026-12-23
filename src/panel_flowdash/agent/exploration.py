@@ -150,8 +150,8 @@ _EDITOR_CLASSES: dict[type, type] = {}
 def _editor_class(base: type) -> type:
     cls = _EDITOR_CLASSES.get(base)
     if cls is None:
-        cls = _EDITOR_CLASSES[base] = type(
-            f"Exploration{base.__name__}", (_ExplorationEditor, base), {}
+        cls = _EDITOR_CLASSES.setdefault(
+            base, type(f"Exploration{base.__name__}", (_ExplorationEditor, base), {})
         )
     return cls
 
