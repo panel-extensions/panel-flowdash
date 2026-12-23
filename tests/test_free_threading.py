@@ -152,8 +152,7 @@ def test_text_model_loaded_once(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "model2vec", types.SimpleNamespace(StaticModel=StaticModel))
 
-    # The cached loader behind _text_model, or _text_model itself where it is the cache.
-    cached = getattr(projection, "_load_text_model", projection._text_model)
+    cached = projection._load_text_model
 
     def before():
         cached.cache_clear()

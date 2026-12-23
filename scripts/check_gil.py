@@ -28,7 +28,10 @@ KNOWN = {
         "ruamel's pure-Python loaders, and ruamel.yaml 0.19 from PyPI no longer installs it"
     ),
     "_duckdb": "duckdb 2.0.1 (DuckDB-backed Queryables and SQL sources)",
-    "lxml.etree": "lxml, via python-docx, openpyxl and WeasyPrint (report exports)",
+    "lxml.etree": (
+        "lxml, which FlowDash's web tables import, and python-docx, openpyxl and "
+        "WeasyPrint (report exports) too"
+    ),
     "grpc._cython.cygrpc": "grpcio, via gcsfs (Google Cloud Storage object stores)",
 }
 
@@ -68,9 +71,15 @@ for name in sys.argv[2:]:
 for name in sys.argv[1].split(","):
     try:
         importlib.import_module(name)
-    except Exception:
-        pass
+    except BaseException as exc:
+        print(f"failed {name}: {type(exc).__name__}: {exc}".splitlines()[0])
 """
+
+_FAILED = re.compile(r"^failed ([^:]+): (.*)$", re.MULTILINE)
+
+
+class ProbeError(RuntimeError):
+    """The probe interpreter stopped before importing every root."""
 
 
 def flowdash_modules() -> list[str]:
@@ -80,12 +89,20 @@ def flowdash_modules() -> list[str]:
     names = []
     for path in sorted(root.rglob("*.py")):
         parts = path.relative_to(root.parent).with_suffix("").parts
+        if parts[-1] == "__main__":
+            # Importing it runs the CLI on the probe's own arguments.
+            continue
         names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
     return names
 
 
-def culprits(roots: list[str]) -> list[str]:
-    """Return the extensions that enable the GIL while *roots* are imported, in order."""
+def culprits(roots: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Return the extensions that enable the GIL while *roots* are imported, in order.
+
+    Also returns the roots that failed to import in the last run, with the
+    error, since what they import goes unchecked. Raises ``ProbeError`` when
+    the probe interpreter exits with an error.
+    """
     env = {k: v for k, v in os.environ.items() if k != "PYTHON_GIL"}
     found: list[str] = []
     while True:
@@ -104,9 +121,13 @@ def culprits(roots: list[str]) -> list[str]:
             text=True,
             check=False,
         )
+        if result.returncode != 0:
+            raise ProbeError(
+                f"The probe exited with {result.returncode}:\n{result.stdout}{result.stderr}"
+            )
         match = _ENABLED.search(result.stderr)
         if match is None or match.group(1) in found:
-            return found
+            return found, dict(_FAILED.findall(result.stdout))
         found.append(match.group(1))
 
 
@@ -119,7 +140,14 @@ def main() -> int:
     unknown = set()
     seen = set()
     for label, roots in groups.items():
-        for name in culprits(roots):
+        try:
+            names, failed = culprits(roots)
+        except ProbeError as exc:
+            print(f"{label}: {exc}")  # noqa: T201
+            return 1
+        for root, error in failed.items():
+            print(f"{label}: could not import {root} ({error})")  # noqa: T201
+        for name in names:
             seen.add(name)
             reason = KNOWN.get(name)
             if reason is None:

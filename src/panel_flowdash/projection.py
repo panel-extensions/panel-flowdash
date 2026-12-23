@@ -45,6 +45,8 @@ def _load_text_model():
 
 
 def _text_model():
+    if _load_text_model.cache_info().currsize:
+        return _load_text_model()
     with _TEXT_MODEL_LOCK:
         return _load_text_model()
 
