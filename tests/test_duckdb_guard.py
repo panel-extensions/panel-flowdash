@@ -229,6 +229,47 @@ def test_scans_and_udfs_on_duckdb_threads_do_not_deadlock():
     assert out.strip() == "ok"
 
 
+_CALLBACKS = {
+    "polars": """
+        import polars
+        a, b = duckdb.connect(), duckdb.connect()
+        lazy = a.sql("SELECT range AS x FROM range(100000)").pl(lazy=True)
+        b.register("lazy", lazy)
+        assert b.sql("SELECT count(*) FROM lazy WHERE x > 5").fetchall() == [(99994,)]
+    """,
+    "udf": """
+        a, b = duckdb.connect(config={"threads": 4}), duckdb.connect()
+        threads = set()
+
+        def lookup(x):
+            threads.add(type(threading.current_thread()).__name__)
+            return b.sql(f"SELECT {x}").fetchall()[0][0] if x % 50000 == 0 else x
+
+        a.create_function("lookup", lookup, ["BIGINT"], "BIGINT")
+        assert a.sql("SELECT sum(lookup(x)) FROM range(300000) t(x)").fetchall() == [(44999850000,)]
+        assert threads == {"_DummyThread"}, threads
+    """,
+}
+
+
+@pytest.mark.parametrize("case", list(_CALLBACKS))
+def test_callbacks_on_duckdb_threads_can_call_duckdb(case):
+    """Python DuckDB runs on its own threads during a call may call DuckDB again."""
+    _needs_duckdb_2()
+    if case == "polars":
+        pytest.importorskip("polars")
+    setup = """
+        import faulthandler, threading, duckdb
+        from panel_flowdash import duckdb_guard
+
+        faulthandler.dump_traceback_later(60, exit=True)
+        duckdb_guard.install()
+    """
+    code = textwrap.dedent(setup) + textwrap.dedent(_CALLBACKS[case]) + 'print("ok")\n'
+    out = _run(code, timeout=120)
+    assert out.strip() == "ok"
+
+
 def test_a_query_holding_the_lock_can_be_interrupted():
     _needs_duckdb_2()
     out = _run(

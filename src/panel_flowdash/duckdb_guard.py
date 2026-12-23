@@ -26,6 +26,15 @@ itself still runs on DuckDB's own worker threads. The lock is only ever taken
 around a single call into the binding, never around other code, so it cannot
 be taken out of order with another lock. ``interrupt`` stays unlocked so a
 running query can still be cancelled.
+
+DuckDB, and Polars when DuckDB reads a lazy frame, run Python on threads of
+their own while a call is in progress: scans of pandas, Arrow or Polars data,
+UDFs, and a Polars frame that DuckDB itself produces. That Python can call
+back into the binding while the thread that started the call still holds the
+lock. So a thread ``threading`` did not start that calls in while some thread
+is inside a binding call takes a second lock instead, which lets such
+callbacks run alongside the call they serve. The same applies to any such
+thread that calls in at that moment, which is the one overlap the lock allows.
 """
 
 from __future__ import annotations
@@ -44,6 +53,9 @@ from contextlib import nullcontext
 UNLOCKED = frozenset({"interrupt"})
 
 _process_lock = threading.RLock()
+_callback_lock = threading.RLock()
+# How many wrapped calls the holder of _process_lock is inside; only it writes.
+_calls = [0]
 _connection_locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
 _install_lock = threading.Lock()
@@ -102,10 +114,20 @@ def _is_native(obj) -> bool:
     return type(obj).__name__ in ("nb_func", "nb_method")
 
 
-def _make_locked(func, lock):
+def _make_locked(func, process_lock, callback_lock, calls, current_thread, foreign):
     def locked(*args, **kwargs):
-        with lock:
-            return func(*args, **kwargs)
+        # A thread threading didn't start (DuckDB's or Polars' workers) calling in
+        # while another thread is inside a call runs Python for that call, whose
+        # caller holds the process lock until it returns.
+        if calls[0] and isinstance(current_thread(), foreign) and not process_lock._is_owned():
+            with callback_lock:
+                return func(*args, **kwargs)
+        with process_lock:
+            calls[0] += 1
+            try:
+                return func(*args, **kwargs)
+            finally:
+                calls[0] -= 1
 
     return locked
 
@@ -121,7 +143,14 @@ _make_locked = types.FunctionType(
 
 
 def _locked(func):
-    locked = _make_locked(func, _process_lock)
+    locked = _make_locked(
+        func,
+        _process_lock,
+        _callback_lock,
+        _calls,
+        threading.current_thread,
+        threading._DummyThread,
+    )
     for attr in ("__name__", "__qualname__", "__doc__"):
         value = getattr(func, attr, None)
         if isinstance(value, str):

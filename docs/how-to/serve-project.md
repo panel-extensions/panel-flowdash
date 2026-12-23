@@ -506,7 +506,8 @@ code. DuckDB calls then run one at a time while everything else runs in
 parallel, and each query still uses DuckDB's own worker threads. With the GIL,
 duckdb lets other threads use it while a query runs; with the lock, a running
 query blocks every other DuckDB call in the process until it finishes, on any
-connection. One session's slow query therefore delays the charts and previews
+connection. Python that DuckDB runs during a query, such as a UDF or a Polars
+LazyFrame built from another DuckDB query, can still call DuckDB. One session's slow query therefore delays the charts and previews
 of every other session that reads DuckDB data. If that matters more than
 running the rest of your Python in parallel, leave `PYTHON_GIL` unset so that
 importing DuckDB turns the GIL on. duckdb 1 isn't covered and needs the GIL on.
