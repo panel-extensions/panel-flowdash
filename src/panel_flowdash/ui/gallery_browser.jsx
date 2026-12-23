@@ -65,7 +65,7 @@ function rootSx(theme) {
     // The palette's namespace chip: an icon and the namespace's name.
     "& .namespace": {
       flex: "none", display: "inline-flex", alignItems: "center", gap: "2px", height: 20, padding: "0 8px",
-      borderRadius: 9999, fontSize: "0.6875rem", background: p.action.selected, color: p.text.secondary,
+      borderRadius: "var(--fd-radius-full, 999px)", fontSize: "0.6875rem", background: p.action.selected, color: p.text.secondary,
     },
     "& .namespace .mi": {fontSize: "0.875rem", color: "inherit"},
     "& .role": {flex: "none", fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary},

@@ -12,7 +12,6 @@ import pytest
 import yaml
 
 from panel_flowdash import FlowDash, MemoryAssetStore
-from panel_flowdash.agent.tools import _sensitive_matcher
 from panel_flowdash.agent.yaml_format import (
     FORMAT_VERSION,
     dashboard_from_yaml,
@@ -437,6 +436,9 @@ def _shadowed(kind, directories):
 
 @pytest.mark.parametrize("kind", ["builtin", "library-by-project", "library-by-library"])
 def test_sensitive_patterns_cover_shadowed_components(kind, directories, libraries):
+    pytest.importorskip("pydantic_ai")
+    from panel_flowdash.agent.tools import _sensitive_matcher
+
     view, qualified = _shadowed(kind, directories)
     assert view.is_shadowed(qualified)
     namespace, local = split_id(qualified)
@@ -471,6 +473,9 @@ def _ops(view):
 
 
 def test_namespaced_pattern_covers_an_unshadowed_component_by_its_plain_id():
+    pytest.importorskip("pydantic_ai")
+    from panel_flowdash.agent.tools import _sensitive_matcher
+
     view = component_registry({}, builtins=True)
     matches = _sensitive_matcher(["core:Widgets/*"], _ops(view))
     assert matches("Widgets/Select")
@@ -617,6 +622,7 @@ def test_gallery_chips_a_shadowed_component_with_one_namespace(directories):
 
 
 def test_agent_catalogue_and_add_node_take_either_form(ab):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.assistant import catalogue
     from panel_flowdash.agent.ops import DashboardOps
 
