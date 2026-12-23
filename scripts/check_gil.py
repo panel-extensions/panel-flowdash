@@ -29,7 +29,7 @@ KNOWN = {
     ),
     "_duckdb": (
         "duckdb 2.0.1 (DuckDB-backed Queryables and SQL sources); with PYTHON_GIL=0 "
-        "panel_flowdash.duckdb_guard serializes every call into it"
+        "panel_flowdash.duckdb_guard serializes every call into it, see #658"
     ),
     "lxml.etree": (
         "lxml, which FlowDash's web tables import, and python-docx, openpyxl and "
