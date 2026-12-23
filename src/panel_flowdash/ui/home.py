@@ -18,6 +18,7 @@ import asyncio
 import contextvars
 import inspect
 import logging
+import threading
 import typing as t
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -28,6 +29,7 @@ import param
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
+from panel_flowdash._threads import SharedThreadPool
 from panel_flowdash.admin.sections import AI_SECTION
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
@@ -131,15 +133,17 @@ def home_view_search(search: str | None, view: str) -> str:
 SUGGEST_THREADS = 4
 
 _suggest_pool: ThreadPoolExecutor | None = None
+_suggest_lock = threading.Lock()
 
 
 def _suggest_executor() -> ThreadPoolExecutor:
     global _suggest_pool
-    if _suggest_pool is None:
-        _suggest_pool = ThreadPoolExecutor(
-            max_workers=SUGGEST_THREADS, thread_name_prefix="flowdash-suggest"
-        )
-    return _suggest_pool
+    with _suggest_lock:
+        if _suggest_pool is None:
+            _suggest_pool = SharedThreadPool(
+                max_workers=SUGGEST_THREADS, thread_name_prefix="flowdash-suggest"
+            )
+        return _suggest_pool
 
 
 # Suggestions as outlined cards, two to a row from tablet width, the columns below each in mono.

@@ -866,7 +866,9 @@ def placement_context() -> PlacementReason | None:
       it was.
 
     Outside the creation of a FlowDash node it returns ``None``, as it does
-    from a thread the component starts, so read it before handing work off.
+    from a thread the component starts (except on free-threaded Python, where
+    a new thread copies its starter's context), so read it before handing
+    work off.
     """
     return _PLACEMENT.get()
 

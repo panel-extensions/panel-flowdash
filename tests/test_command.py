@@ -257,6 +257,36 @@ class TestBuildRegistryPackage:
         assert route_kwargs["store"] is init_mod.store
         assert route_kwargs["configure_layout"] is init_mod.configure_layout
 
+    def test_serve_on_several_loops(self, package_project, monkeypatch):
+        from panel.io.loops import validate_options
+
+        package, project_dir = package_project
+        served = []
+
+        def invoke(self, args):
+            validate_options(
+                args.num_loops,
+                server=args.server,
+                num_procs=args.num_procs,
+                ssl_certfile=args.ssl_certfile,
+                unix_socket=args.unix_socket,
+                reuse_sessions=args.reuse_sessions,
+                autoreload=args.autoreload or args.dev,
+            )
+            served.append(args)
+
+        monkeypatch.setattr(PanelServe, "invoke", invoke)
+        monkeypatch.setattr(pn.config, "authorize_callback", None)
+        monkeypatch.chdir(project_dir.parent)
+
+        parser = argparse.ArgumentParser()
+        serve = Serve(parser)
+        serve.invoke(
+            parser.parse_args([str(project_dir), "--package", package, "--num-loops", "2"])
+        )
+
+        assert served[0].server == "tornado"
+
 
 class TestFlowDashApp:
     async def test_creates_viewer_instance(self, tmp_path):

@@ -657,10 +657,12 @@ while it is created is `"new"` again, and placements in other sessions and
 threads have their own. It is a context variable, so code running elsewhere
 sees `None`: a thread the component starts, and work handed to
 `loop.run_in_executor` or a `ThreadPoolExecutor`, which do not copy the
-context. `asyncio.to_thread` copies it, so a function it runs sees the reason.
-When in doubt, read it once in `__init__` and pass the value on. An async
-function body sees it while it runs, but a callback or an output that runs
-later does not.
+context. On free-threaded Python a new thread starts with a copy of its
+starter's context, so there a thread the component starts, or a pool thread
+its work starts, sees the reason too. `asyncio.to_thread` copies it, so a
+function it runs sees the reason. When in doubt, read it once in `__init__`
+and pass the value on. An async function body sees it while it runs, but a
+callback or an output that runs later does not.
 
 ---
 

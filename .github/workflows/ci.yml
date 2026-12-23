@@ -196,6 +196,30 @@ jobs:
           PYTEST_ADDOPTS: ${{ github.event_name == 'schedule' && '--benchmarks' || '' }}
         run: pixi run -e "${ENV}" test-coverage --color=yes
 
+  # Free-threaded CPython on Linux: the unit suite with the GIL off, after listing the
+  # imports that would turn it back on (check-gil fails on one it doesn't know).
+  pytest_314t:
+    name: pytest:test-314t:ubuntu-latest
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    needs: [pre_commit, setup, pixi_lock]
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up pixi
+        uses: ./.github/actions/setup-pixi
+        with:
+          environments: test-314t
+      - name: List the imports that enable the GIL
+        run: pixi run -e test-314t check-gil
+      - name: Run pytest with the GIL off
+        env:
+          PYTHON_GIL: "0"
+        run: pixi run -e test-314t test -n logical --timeout 600 --color=yes
+
   pytest_ui:
     name: ui:${{ matrix.environment }}:${{ matrix.os }}:${{ matrix.shard }}
     needs: [pre_commit, setup, pixi_lock]
