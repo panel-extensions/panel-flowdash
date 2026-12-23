@@ -308,15 +308,19 @@ class CommandPaletteController:
                 description = "Add to this dashboard"
             else:
                 description = meta.description or "Open in the component library"
+            # A component another namespace shadows is told apart by its namespace.
+            shadowed = component_id != entry.app_id
             items.append(
                 {
                     "id": f"component:{component_id}",
                     "group": "Components",
-                    "label": entry.title,
+                    "label": f"{entry.title} ({entry.namespace})" if shadowed else entry.title,
                     "description": description,
                     "icon": meta.icon or "widgets",
                     "hint": "Add" if adding else "View",
-                    "keywords": " ".join([entry.section, *meta.tags, meta.description or ""]),
+                    "keywords": " ".join(
+                        [entry.section, entry.namespace or "", *meta.tags, meta.description or ""]
+                    ),
                 }
             )
             if not adding or component_id in placed:

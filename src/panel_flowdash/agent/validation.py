@@ -15,6 +15,7 @@ from panel_flowdash.component_aliases import component_aliases
 from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
 from panel_flowdash.input_literals import check_literal
+from panel_flowdash.namespaces import split_id
 from panel_flowdash.port_types import conversion
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.transforms import parse_transform
@@ -57,8 +58,17 @@ class Issue:
         return f"{self.path}: {self.message}"
 
 
+def _in_other_namespaces(name: str, options: t.Iterable[str]) -> str:
+    """Suggest the same component id in other namespaces, e.g. 'b:Views/map' for 'c:Views/map'."""
+    local = split_id(name)[1]
+    same = sorted({o for o in options if o != name and split_id(o)[1] == local})
+    return f" Did you mean {' or '.join(repr(c) for c in same)}?" if same else ""
+
+
 def _suggest(name: str, options: t.Iterable[str]) -> str:
     options = sorted(set(options))
+    if same := _in_other_namespaces(name, options):
+        return same
     close = difflib.get_close_matches(name, options, n=3, cutoff=0.5)
     if close:
         return f" Did you mean {' or '.join(repr(c) for c in close)}?"

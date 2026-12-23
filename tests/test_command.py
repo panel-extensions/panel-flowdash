@@ -16,6 +16,7 @@ from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
 from panel_flowdash.command.serve import Serve, _load_project_init, _resolve_store
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.namespaces import forget_directory, register_directory
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 from tests._helpers.projects import _create_project
@@ -159,10 +160,13 @@ def package_project(tmp_path, monkeypatch):
 
 
 class TestBuildRegistryPackage:
-    async def test_default_names_modules_relative_to_project_dir(self, tmp_path):
+    async def test_default_names_modules_under_the_namespace_package(self, tmp_path):
         _create_restricted_project(tmp_path)
         registry = build_registry(tmp_path)
-        assert registry["Analytics/chart"].module_name == "Analytics.chart"
+        package = register_directory(tmp_path)
+        assert package == f"flowdash_ns.{registry['Analytics/chart'].namespace}"
+        assert registry["Analytics/chart"].module_name == f"{package}.Analytics.chart"
+        forget_directory(tmp_path)
 
     async def test_names_modules_under_package(self, package_project):
         package, project_dir = package_project

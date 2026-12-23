@@ -4,6 +4,7 @@ import json
 import os
 import statistics
 import uuid
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -309,6 +310,18 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(skip)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def example_stores(tmp_path_factory):
+    """Keep the stores the examples' ``__init__.py`` open out of the repository.
+
+    Loading an example's component imports its directory as a package, which
+    runs its ``__init__.py``; a test that names its own store still does.
+    """
+    directory = tmp_path_factory.mktemp("example-stores")
+    for name in ("ENERGY_DB", "WIND_ENERGY_DB", "CLIMATE_DB", "SHIP_TRAFFIC_DB"):
+        os.environ.setdefault(name, str(directory / f"{name.lower()}.db"))
+
+
 @pytest.fixture(autouse=True)
 def no_model(monkeypatch):
     """Only use models configured by the test, not the developer's environment."""
@@ -388,6 +401,35 @@ def served_stylesheets(monkeypatch):
 def allow_local_endpoints(monkeypatch):
     """Let FlowDash connect to the test servers these tests run on this machine."""
     monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 ::1 localhost")
+
+
+@contextmanager
+def _forgetting_new_directories():
+    from panel_flowdash import namespaces
+
+    before = set(namespaces._DIRECTORIES)
+    try:
+        yield
+    finally:
+        for directory in set(namespaces._DIRECTORIES) - before:
+            namespaces.forget_directory(directory)
+
+
+# A project directory registered with the import finders (by `flowdash serve`,
+# build_registry or import_directory) stays registered for the process, so a
+# test that loads an example would make a later test's plain imports of the
+# same name ambiguous. The module-scoped fixture also covers directories that
+# module-scoped fixtures register, which the per-test one sees as already there.
+@pytest.fixture(scope="module", autouse=True)
+def namespace_directories_forgotten_per_module():
+    with _forgetting_new_directories():
+        yield
+
+
+@pytest.fixture(autouse=True)
+def namespace_directories_forgotten():
+    with _forgetting_new_directories():
+        yield
 
 
 @pytest.fixture(autouse=True)

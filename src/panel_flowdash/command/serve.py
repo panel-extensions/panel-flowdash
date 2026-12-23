@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import importlib.util
 import logging
 import os
 import sys
@@ -35,6 +34,7 @@ from panel_flowdash.database import (
     project_sqlite_url,
     stores,
 )
+from panel_flowdash.namespaces import NamespaceError, import_directory
 from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
 from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
@@ -233,20 +233,16 @@ def _resolve_store(
 
 
 def _load_project_init(project_dir: Path, package: str | None):
-    """Execute the project's ``__init__.py`` and return it as a module, if any.
+    """Import the project's ``__init__.py`` and return it as a module, if any.
 
-    With *package* the file is the package's own ``__init__``, so it is imported
-    under that name instead of being executed a second time as a separate module.
+    The file is the init of the package the project's modules are imported
+    under: *package*, else the directory's namespace package
+    (``flowdash_ns.<namespace>``), so it runs once however the project's
+    modules are imported.
     """
     if package is not None:
         return importlib.import_module(package)
-    init_file = project_dir / "__init__.py"
-    if not init_file.exists():
-        return None
-    spec = importlib.util.spec_from_file_location("__init__", init_file)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return import_directory(project_dir)
 
 
 def _project_options(init_mod, project_dir: Path) -> dict:
@@ -337,8 +333,8 @@ class Serve(_PanelServe):
                 default=None,
                 help=(
                     "Import the project as this installed or importable package, naming "
-                    "modules <package>.<Section>.<name>, instead of adding DIRECTORY to "
-                    "sys.path. The package must resolve to DIRECTORY."
+                    "modules <package>.<Section>.<name>, instead of under its namespace "
+                    "(flowdash_ns.<namespace>). The package must resolve to DIRECTORY."
                 ),
             ),
         ),
@@ -363,8 +359,9 @@ class Serve(_PanelServe):
                 default=None,
                 help=(
                     "Offer the components of an installed library, e.g. my_library, "
-                    "or module:attribute for a mapping of component id to component. "
-                    "Repeat it for several libraries; they are added to "
+                    "or module:attribute for a mapping of component id to component, "
+                    "optionally with the namespace its components are in, e.g. "
+                    "mine=my_library. Repeat it for several libraries; they are added to "
                     "`component_libraries` in __init__.py."
                 ),
             ),
@@ -450,14 +447,12 @@ class Serve(_PanelServe):
             project_file = find_project(cwd=project_dir)
 
         package = args.package
-        if package is None:
-            sys.path.insert(0, str(project_dir))
         # Project code may rely on this working directory, but FlowDash must not.
         os.chdir(str(project_dir))
 
         try:
             registry = build_registry(project_dir, package=package)
-        except PackageResolutionError as exc:
+        except (PackageResolutionError, NamespaceError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
             raise SystemExit(1) from None
 

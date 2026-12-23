@@ -62,6 +62,12 @@ function rootSx(theme) {
     "& .head": {display: "flex", alignItems: "center", gap: "8px", minWidth: 0},
     "& .head .mi": {color: p.primary.main},
     "& .title": {flex: 1, minWidth: 0, fontSize: "var(--fd-title-sm, 1rem)", fontWeight: 500, lineHeight: "22px", ...ellipsis},
+    // The palette's namespace chip: an icon and the namespace's name.
+    "& .namespace": {
+      flex: "none", display: "inline-flex", alignItems: "center", gap: "2px", height: 20, padding: "0 8px",
+      borderRadius: "var(--fd-radius-full, 999px)", fontSize: "0.6875rem", background: p.action.selected, color: p.text.secondary,
+    },
+    "& .namespace .mi": {fontSize: "0.875rem", color: "inherit"},
     "& .role": {flex: "none", fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary},
     "& .description": {margin: "4px 0 8px", fontSize: "var(--fd-text-md, 0.8125rem)", lineHeight: "20px", color: p.text.secondary, ...ellipsis},
     "& .badges": {display: "flex", flexWrap: "wrap", gap: "4px"},
@@ -123,6 +129,9 @@ function Card({entry}) {
         <div className="head">
           <Glyph>{entry.icon}</Glyph>
           <span className="title">{entry.title}</span>
+          {entry.namespace ? (
+            <span className="namespace" title={entry.id}><Glyph>inventory_2</Glyph><span className="name">{entry.namespace}</span></span>
+          ) : null}
           <span className="role">{entry.role_name}</span>
         </div>
         <div className="description" title={entry.description || ""}>{entry.description || " "}</div>

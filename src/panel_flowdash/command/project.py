@@ -62,7 +62,6 @@ def _open(directory: str, project_file: str | None, db_path: str | None, create:
         database = database_config(None, project)
     except (ProjectError, ValueError) as exc:
         _fail(str(exc))
-    sys.path.insert(0, str(project_dir))
     init_mod = _load_project_init(project_dir, None)
     registry = getattr(init_mod, "source_registry", None)
     try:

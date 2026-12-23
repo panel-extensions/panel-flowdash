@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-import fnmatch
 import typing as t
 
 import panel as pn
@@ -31,6 +30,7 @@ from panel_flowdash.admin.kit import (
     toolbar,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.namespaces import matches_pattern
 from panel_flowdash.permissions import (
     SCHEMA as PERMISSIONS_SCHEMA,
     describe_rule,
@@ -41,6 +41,9 @@ from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.registry import RegistryEntry
 
 POLICY_GROUPS = (
     Group(
@@ -531,14 +534,13 @@ class PermissionsForm(SettingsForm):
         self._render_sensitive()
         self._render_rules()
 
-    def _components(self) -> dict[str, str]:
+    def _components(self) -> dict[str, RegistryEntry]:
         if self._app is None:
             return {}
         try:
-            entries = self._app._component_entries
+            return dict(self._app._component_entries.items())
         except Exception:
             return {}
-        return {cid: (entry.metadata.title or cid) for cid, entry in entries.items()}
 
     def _render_sensitive(self):
         components = self._components()
@@ -549,7 +551,9 @@ class PermissionsForm(SettingsForm):
         rows = []
         for pattern in [*code, *(p for p in self._extra["sensitive_components"] if p not in code)]:
             matches = [
-                title for cid, title in components.items() if fnmatch.fnmatchcase(cid, pattern)
+                entry.metadata.title or cid
+                for cid, entry in components.items()
+                if matches_pattern((cid,), (pattern,), entry=entry)
             ]
             if len(matches) == 1:
                 matched = {"text": matches[0]}

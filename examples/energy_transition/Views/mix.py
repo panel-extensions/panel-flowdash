@@ -3,9 +3,10 @@
 import pandas as pd
 import panel as pn
 import param
-from _energy import MIX, export_spec, has_rows, heading, is_empty, message, vega
 
 from panel_flowdash import register
+
+from .._energy import MIX, export_spec, has_rows, heading, is_empty, message, vega
 
 
 def mix_rows(df: pd.DataFrame, share: bool) -> pd.DataFrame:

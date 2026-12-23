@@ -894,7 +894,8 @@ def build_component_specs(
     Parameters
     ----------
     registry
-        Registry entries keyed by component id.
+        Registry entries keyed by component id; each spec's ``component_id``
+        is its key.
     component_ids
         Restrict spec building to these ids. Entries outside the set are skipped
         without being introspected, so an unloaded component costs nothing.
@@ -906,5 +907,7 @@ def build_component_specs(
             continue
         if wanted is not None and app_id not in wanted:
             continue
-        specs[app_id] = build_component_spec(entry)
+        spec = build_component_spec(entry)
+        # A component another namespace shadows is offered under its qualified id.
+        specs[app_id] = spec if spec.component_id == app_id else replace(spec, component_id=app_id)
     return specs

@@ -21,6 +21,7 @@ from panel_flowdash.auth import (
     make_authorize_callback,
     resolve_identity,
 )
+from panel_flowdash.namespaces import forget_directory, register_directory
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry, build_registry
 
 
@@ -493,14 +494,19 @@ class TestInAppPendingPermissions:
         assert f"{section}/secret" not in app._accessible_page_entries()
 
     @pytest.fixture
-    def gated_project(self, tmp_path, monkeypatch):
+    def gated_project(self, tmp_path):
         section = f"Gate{uuid.uuid4().hex[:8]}"
         (tmp_path / section).mkdir()
         (tmp_path / section / "__init__.py").write_text("")
         (tmp_path / section / "secret.py").write_text(_SECRET)
         (tmp_path / section / "broken.py").write_text(_BROKEN)
-        monkeypatch.syspath_prepend(str(tmp_path))
-        return tmp_path, section
+        yield tmp_path, section
+        forget_directory(tmp_path)
+
+    @staticmethod
+    def _modules(tmp_path, section):
+        """The prefix of the section's module names, under the project's namespace package."""
+        return f"{register_directory(tmp_path)}.{section}"
 
     async def test_listings_never_import_and_show_pages_once_resolved(self, gated_project):
         from panel_flowdash.app import FlowDashApp
@@ -513,13 +519,14 @@ class TestInAppPendingPermissions:
         ):
             app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
             assert app._accessible_page_entries() == {}
-            assert not any(call.args[0].startswith(section) for call in spy.call_args_list)
+            modules = self._modules(tmp_path, section)
+            assert not any(call.args[0].startswith(modules) for call in spy.call_args_list)
 
             await app._resolve_pending_entries()
             await app._resolve_pending_entries()
 
-        imports = [c.args[0] for c in spy.call_args_list if c.args[0].startswith(section)]
-        assert sorted(imports) == [f"{section}.broken", f"{section}.secret"]
+        imports = [c.args[0] for c in spy.call_args_list if c.args[0].startswith(modules)]
+        assert sorted(imports) == [f"{modules}.broken", f"{modules}.secret"]
         assert list(app._accessible_page_entries()) == [f"{section}/secret"]
         paths = [
             item.get("path") for group in app._menu_list.items for item in group.get("items", [])
@@ -538,7 +545,8 @@ class TestInAppPendingPermissions:
             for _ in range(2):
                 view = await app._render_page((section, "broken"))
                 assert view.title.startswith("You don't have access")
-        assert [c.args[0] for c in spy.call_args_list] == [f"{section}.broken"]
+        modules = self._modules(tmp_path, section)
+        assert [c.args[0] for c in spy.call_args_list] == [f"{modules}.broken"]
 
 
 def test_regroup_builds_the_groups_again_from_another_config():
