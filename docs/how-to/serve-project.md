@@ -511,6 +511,10 @@ LazyFrame built from another DuckDB query, can still call DuckDB. One session's 
 of every other session that reads DuckDB data. If that matters more than
 running the rest of your Python in parallel, leave `PYTHON_GIL` unset so that
 importing DuckDB turns the GIL on. duckdb 1 isn't covered and needs the GIL on.
+The lock covers calls into DuckDB but not the moment a DuckDB object (a
+relation, a connection) is freed, which can coincide with another thread's
+call. That overlap is narrow and hasn't shown up under stress, but it isn't
+ruled out the way it is with the GIL on.
 
 Open your own connections with `duckdb.connect()` rather than calling
 `duckdb.sql()` or `duckdb.read_parquet()`, which share one connection between all

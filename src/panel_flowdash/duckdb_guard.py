@@ -27,12 +27,6 @@ around a single call into the binding, never around other code, so it cannot
 be taken out of order with another lock. ``interrupt`` stays unlocked so a
 running query can still be cancelled.
 
-Freeing an object of the binding updates nanobind's map of live objects too,
-and happens wherever its last reference goes, outside any call. So the lock
-also wraps the deallocator of the binding's types, through a ctypes callback
-in their ``tp_dealloc`` slot. That is only done when the type objects have the
-layout it expects; otherwise objects are freed unlocked, as before.
-
 DuckDB, and Polars when DuckDB reads a lazy frame, run Python on threads of
 their own while a call is in progress: scans of pandas, Arrow or Polars data,
 UDFs, and a Polars frame that DuckDB itself produces. That Python can call
@@ -41,13 +35,19 @@ lock. So a thread ``threading`` did not start that calls in while some thread
 is inside a binding call takes a second lock instead, which lets such
 callbacks run alongside the call they serve. The same applies to any such
 thread that calls in at that moment, which is the one overlap the lock allows.
+
+Known limitation: freeing an object of the binding (a relation, a connection,
+a ``DuckDBPyType``) also updates nanobind's map of live objects, and happens
+wherever its last reference goes, outside any call and so without the lock.
+A free on one thread at the moment another thread is inside a call can still
+corrupt that map. The window is a few instructions wide and stress runs have
+not hit it, but the lock does not close it; nanobind's free-threaded build of
+duckdb would.
 """
 
 from __future__ import annotations
 
-import atexit
 import builtins
-import ctypes
 import importlib.abc
 import os
 import sys
@@ -186,70 +186,6 @@ def _wrap_class(cls) -> int:
     return count
 
 
-_POINTER = ctypes.sizeof(ctypes.c_void_p)
-# PyTypeObject starts with a PyVarObject (a PyObject and ob_size), then tp_name,
-# tp_basicsize, tp_itemsize and tp_dealloc.
-_TP_NAME = object.__basicsize__ + _POINTER
-_TP_DEALLOC = object.__basicsize__ + 4 * _POINTER
-_DEALLOC = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
-# Calls the original without releasing the GIL or detaching the thread state.
-_NATIVE_DEALLOC = ctypes.PYFUNCTYPE(None, ctypes.c_void_p)
-# Original deallocator address -> (original, its locked wrapper, the wrapper's
-# address). The callbacks must outlive every object of the types they free.
-_deallocators: dict[int, tuple] = {}
-# (slot, original address) of every slot pointed at a wrapper, to undo at exit.
-_patched: list = []
-
-
-def _dealloc_slot(cls):
-    """Return the ``tp_dealloc`` slot of nanobind type *cls*, or None if its layout is unexpected."""
-    if type(cls).__name__ != "nb_type" or not cls.__flags__ & (1 << 9):  # Py_TPFLAGS_HEAPTYPE
-        return None
-    name = ctypes.c_char_p.from_address(id(cls) + _TP_NAME).value
-    if name is None or name.decode(errors="replace").rpartition(".")[2] != cls.__name__:
-        return None
-    slot = ctypes.c_void_p.from_address(id(cls) + _TP_DEALLOC)
-    return slot if slot.value else None
-
-
-def _lock_deallocation(classes) -> int:
-    """Point the ``tp_dealloc`` of *classes* at wrappers that hold the lock while they free.
-
-    Changes nothing unless every class has the expected layout. Returns the
-    number of slots changed.
-    """
-    slots = [(cls, _dealloc_slot(cls)) for cls in classes]
-    if not slots or any(slot is None for _, slot in slots):
-        return 0
-    wrappers = {entry[2] for entry in _deallocators.values()}
-    count = 0
-    for _, slot in slots:
-        address = slot.value
-        if address in wrappers:
-            continue
-        if address not in _deallocators:
-            original = _NATIVE_DEALLOC(address)
-            wrapper = _DEALLOC(_locked(original))
-            _deallocators[address] = (
-                original,
-                wrapper,
-                ctypes.cast(wrapper, ctypes.c_void_p).value,
-            )
-        slot.value = _deallocators[address][2]
-        _patched.append((slot, address))
-        count += 1
-    return count
-
-
-@atexit.register
-def _restore_deallocation():
-    # Objects still alive when the interpreter tears down are freed after the
-    # threading machinery the wrappers use has gone.
-    while _patched:
-        slot, address = _patched.pop()
-        slot.value = address
-
-
 def supported(duckdb) -> bool:
     """Whether :func:`install` can wrap this duckdb's binding.
 
@@ -265,10 +201,10 @@ def supported(duckdb) -> bool:
 def install() -> int:
     """Serialize every call into the duckdb binding with one process-wide lock.
 
-    Wraps the functions and the methods, properties, constructors and
-    deallocators of the classes of the ``_duckdb`` extension module, and
-    points every reference to a wrapped module function, in any loaded module,
-    at its wrapper. Returns the number of wrapped callables; calling it again, or with a
+    Wraps the functions and the methods, properties and constructors of the
+    classes of the ``_duckdb`` extension module, and points every reference
+    to a wrapped module function, in any loaded module, at its wrapper.
+    Returns the number of wrapped callables; calling it again, or with a
     duckdb it does not support, does nothing.
     """
     global _installed
@@ -291,7 +227,6 @@ def install() -> int:
             if module is not None and (name == "_duckdb" or name.startswith("_duckdb."))
         ]
         functions = {}
-        classes = []
         count = 0
         for module in native:
             for name, value in list(vars(module).items()):
@@ -300,10 +235,8 @@ def install() -> int:
                         value, BaseException
                     ):
                         count += _wrap_class(value)
-                        classes.append(value)
                 elif _is_native(value) and name not in UNLOCKED:
                     functions[id(value)] = (value, _locked(value))
-        count += _lock_deallocation([cls for cls in classes if type(cls).__name__ == "nb_type"])
         for module in list(sys.modules.values()):
             namespace = getattr(module, "__dict__", None)
             if namespace is None:
