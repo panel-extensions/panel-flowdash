@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 
 import narwhals as nw
 
+from panel_flowdash import duckdb_guard
 from panel_flowdash.geometry import (
     Box,
     Circle,
@@ -91,17 +92,10 @@ _OP_SYMBOLS = {
 
 # A DuckDB relation and all its projections share one connection, even across
 # sessions. The worker and synchronous callers must take the same lock.
-_connection_locks = weakref.WeakValueDictionary()
-_registry_lock = threading.Lock()
-
-
 def _duckdb_lock(q):
     if not isinstance(q, NarwhalsQueryable) or not q.frame.implementation.is_duckdb():
         return nullcontext()
-    # Older DuckDB versions don't expose the connection. Serialize those together.
-    key = id(getattr(q.to_native(), "_con", None))
-    with _registry_lock:
-        return _connection_locks.setdefault(key, threading.RLock())
+    return duckdb_guard.guard(q.to_native())
 
 
 def _serialized(method):

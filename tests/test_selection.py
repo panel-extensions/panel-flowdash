@@ -661,6 +661,7 @@ async def test_cancelling_a_queued_read_does_not_interrupt_another_session(query
     connection = Mock()
     source = Mock(spec=NarwhalsQueryable)
     source.frame.implementation.is_duckdb.return_value = True
+    source.to_native.return_value = Mock(spec=duckdb.DuckDBPyRelation)
     source.to_native.return_value._con = connection
 
     def slow():

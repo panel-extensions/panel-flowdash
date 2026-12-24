@@ -45,3 +45,18 @@ def test_probe_that_dies_fails_the_check(check_gil, tmp_path, monkeypatch):
 
     with pytest.raises(check_gil.ProbeError, match="exited with 3"):
         check_gil.culprits(["probe_dies"])
+
+
+def test_failures_from_the_probes_own_blocks_are_told_apart(check_gil):
+    halted = "ModuleNotFoundError: import of _duckdb halted; None in sys.modules"
+    assert check_gil.describe_failure("duckdb", "duckdb", halted, ["_duckdb"]) == (
+        "duckdb: duckdb stops at _duckdb, which the probe blocks to look past it; "
+        "what it imports after that is not checked"
+    )
+    assert check_gil.describe_failure("duckdb", "duckdb", halted, []) == (
+        f"duckdb: could not import duckdb ({halted})"
+    )
+    missing = "ModuleNotFoundError: No module named 'duckdb'"
+    assert check_gil.describe_failure("duckdb", "duckdb", missing, ["_duckdb"]) == (
+        f"duckdb: could not import duckdb ({missing})"
+    )
