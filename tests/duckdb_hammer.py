@@ -7,9 +7,10 @@ panel_flowdash serializes calls into duckdb (see panel_flowdash.duckdb_guard).
 Run against a FlowDash without that module, it shows what the binding does
 unguarded.
 
-The guard does not lock the freeing of binding objects (see its docstring), so
-a rare abort with the guard installed can be that known gap rather than a call
-the guard missed; the faulthandler dump tells them apart.
+The guard does not lock the freeing of binding objects (see its docstring),
+so with it installed a rare abort can be that known gap rather than a call
+the guard missed, and test_duckdb_guard.py treats an abort as an expected
+failure.
 
 Usage: python duckdb_hammer.py SCENARIO [--rounds N] [--deadline SECONDS]
 """

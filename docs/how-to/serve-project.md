@@ -513,8 +513,9 @@ running the rest of your Python in parallel, leave `PYTHON_GIL` unset so that
 importing DuckDB turns the GIL on. duckdb 1 isn't covered and needs the GIL on.
 The lock covers calls into DuckDB but not the moment a DuckDB object (a
 relation, a connection) is freed, which can coincide with another thread's
-call. That overlap is narrow and hasn't shown up under stress, but it isn't
-ruled out the way it is with the GIL on.
+call and crash the process. That window is narrow (a stress test of 8 threads
+doing nothing but DuckDB queries crashes about once in 30 runs), but it is
+there, which it isn't with the GIL on.
 
 Open your own connections with `duckdb.connect()` rather than calling
 `duckdb.sql()` or `duckdb.read_parquet()`, which share one connection between all

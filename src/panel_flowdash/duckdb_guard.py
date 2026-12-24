@@ -40,9 +40,11 @@ Known limitation: freeing an object of the binding (a relation, a connection,
 a ``DuckDBPyType``) also updates nanobind's map of live objects, and happens
 wherever its last reference goes, outside any call and so without the lock.
 A free on one thread at the moment another thread is inside a call can still
-corrupt that map. The window is a few instructions wide and stress runs have
-not hit it, but the lock does not close it; nanobind's free-threaded build of
-duckdb would.
+corrupt that map and abort the interpreter. The window is narrow: 8 threads
+querying their own connections as fast as they can abort about one run in 30.
+Locking the deallocators would close it, but has to be done in native code
+that keeps an exception in flight intact, which this module can't do;
+duckdb built with nanobind's free-threaded mode would close it too.
 """
 
 from __future__ import annotations
