@@ -7,14 +7,13 @@ import inspect
 import logging
 import typing as t
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
 import panel as pn
 import param
 from panel.viewable import Viewable
-from panel_agents.components.step_list import StepItem
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
@@ -24,7 +23,12 @@ from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import DataChip, chat_scope, resolve
 from panel_flowdash.turns import PROTECTED_NAMESPACE_PATTERN, AssetTurn
 from panel_flowdash.ui.chat_page import READING_WIDTH
-from panel_flowdash.ui.chat_turn import render_turn, turn_column_styles
+from panel_flowdash.ui.chat_turn import (
+    coerce_steps,
+    is_valid_turn_timestamp,
+    render_turn,
+    turn_column_styles,
+)
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import m
 
@@ -60,9 +64,11 @@ def _sync_result(result):
 
 
 def _valid_steps(steps: t.Any) -> bool:
-    if isinstance(steps, (str, bytes)) or not isinstance(steps, Sequence):
+    try:
+        coerce_steps(steps)
+    except (TypeError, ValueError):
         return False
-    return all(isinstance(item, (str, StepItem, Mapping)) for item in steps)
+    return True
 
 
 @dataclass(frozen=True)
@@ -474,6 +480,7 @@ class ChatTurns:
             and (result.answer.view is None or isinstance(result.answer.view, Viewable))
             and (result.answer.summary is None or isinstance(result.answer.summary, str))
             and _valid_steps(result.answer.steps)
+            and is_valid_turn_timestamp(result.at)
         ):
             return result
         return None
@@ -552,8 +559,8 @@ class ChatTurns:
                     if result is None:
                         views.append(feed.unavailable_turn(follow_up=index > 0))
                         continue
-                    views.append(
-                        render_turn(
+                    try:
+                        turn_view = render_turn(
                             question=result.question,
                             answer=result.answer.text,
                             view=result.answer.view,
@@ -563,7 +570,11 @@ class ChatTurns:
                             follow_up=index > 0,
                             column_width=column_width,
                         )
-                    )
+                    except Exception:
+                        # Fail closed for a malformed restored turn without aborting valid turns.
+                        views.append(feed.unavailable_turn(follow_up=index > 0))
+                    else:
+                        views.append(turn_view)
                 if current():
                     feed._protected.objects = views
                     feed._refresh_chat_bar()
@@ -798,9 +809,6 @@ class ChatTurns:
                 raise ValueError
             if answer.view is not None and not isinstance(answer.view, Viewable):
                 raise TypeError
-            saved = self._save(app, run, answer, still_allowed)
-            if saved:
-                self._saved_in_slot = True
             turn_view = render_turn(
                 question=run.question,
                 answer=answer.text,
@@ -811,6 +819,9 @@ class ChatTurns:
                 follow_up=follow_up,
                 column_width=column_width,
             )
+            saved = self._save(app, run, answer, still_allowed)
+            if saved:
+                self._saved_in_slot = True
             objects = (
                 [turn_view]
                 if in_chat

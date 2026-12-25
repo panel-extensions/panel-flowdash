@@ -40,6 +40,7 @@ from panel_flowdash.agent.steps import RETRIED
 from panel_flowdash.ui.chat_turn import (
     CHAT_GUTTER_CSS,
     COMPACT_GUTTER_CSS,
+    apply_turn_message_defaults,
     style_answer_message,
     style_question_message,
     turn_column_styles,
@@ -657,17 +658,7 @@ class AnswerChat(AgentChat):
 
     def _message_params(self, user: str, created_at: float | None, compact: bool = False, **own):
         params = super()._message_params(user, created_at, compact=compact, **own)
-        params["margin"] = m(2, 0)
-        classes = list(params.get("css_classes") or [])
-        if self.column_width and "fd-turn-centered" not in classes:
-            classes.append("fd-turn-centered")
-        params["css_classes"] = classes
-        sheets = list(params.get("stylesheets") or [])
-        turn_sheet = stylesheet("chat-turn")
-        if turn_sheet not in sheets:
-            sheets.insert(0, turn_sheet)
-        params["stylesheets"] = sheets
-        return params
+        return apply_turn_message_defaults(params, column_width=self.column_width)
 
     def _update_cells(self, *_):
         super()._update_cells(*_)

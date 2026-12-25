@@ -8,6 +8,7 @@ accordions and notices share one left edge, one right edge and one component tre
 
 from __future__ import annotations
 
+import math
 import typing as t
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -36,18 +37,41 @@ CHAT_GUTTER_CSS = "var(--fd-gutter, 16px)"
 COMPACT_GUTTER_CSS = "var(--fd-space-4, 12px)"
 
 
+def is_valid_turn_timestamp(value: t.Any) -> bool:
+    """Return whether *value* is an accepted timestamp type and value for a resolved turn."""
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (datetime, str)):
+        return True
+    if isinstance(value, (int, float)):
+        return math.isfinite(value)
+    return False
+
+
 def parse_turn_timestamp(value: datetime | float | int | str | None) -> datetime | None:
     """Coerce a stored ISO string, epoch float or datetime into a local ``datetime``."""
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, datetime):
-        return value.astimezone() if value.tzinfo is not None else value
+        if value.tzinfo is None:
+            return value
+        try:
+            return value.astimezone()
+        except (OverflowError, OSError, ValueError):
+            return None
     if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value).astimezone() if value > 0 else None
+        if not math.isfinite(value) or value <= 0:
+            return None
+        try:
+            return datetime.fromtimestamp(value).astimezone()
+        except (OverflowError, OSError, ValueError):
+            return None
     if isinstance(value, str) and value.strip():
         try:
             return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).astimezone()
-        except ValueError:
+        except (OverflowError, OSError, ValueError):
             return None
     return None
 
@@ -62,6 +86,23 @@ def turn_column_styles(column_width: int | None = None) -> dict[str, str]:
     }
 
 
+def apply_turn_message_defaults(
+    params: dict[str, t.Any], *, column_width: int | None = None
+) -> dict[str, t.Any]:
+    """Apply FlowDash's shared turn margin, centered class and stylesheet to ``ChatMessage`` params."""
+    params["margin"] = m(2, 0)
+    classes = list(params.get("css_classes") or [])
+    if column_width and "fd-turn-centered" not in classes:
+        classes.append("fd-turn-centered")
+    params["css_classes"] = classes
+    sheets = list(params.get("stylesheets") or [])
+    turn_sheet = stylesheet("chat-turn")
+    if turn_sheet not in sheets:
+        sheets.insert(0, turn_sheet)
+    params["stylesheets"] = sheets
+    return params
+
+
 def turn_message_params(
     *,
     user: str,
@@ -74,10 +115,6 @@ def turn_message_params(
     **extra: t.Any,
 ) -> dict[str, t.Any]:
     """Return ``pn.ui.ChatMessage`` parameters matching FlowDash's one-column turn layout."""
-    classes = list(css_classes)
-    if column_width and "fd-turn-centered" not in classes:
-        classes.append("fd-turn-centered")
-    sheets = [stylesheet("chat-turn"), *stylesheets]
     params: dict[str, t.Any] = {
         "user": user,
         "placement": placement,
@@ -88,10 +125,10 @@ def turn_message_params(
         "show_edit_icon": False,
         "show_timestamp": not compact,
         "sizing_mode": "stretch_width",
-        "margin": m(2, 0),
-        "css_classes": classes,
-        "stylesheets": sheets,
+        "css_classes": list(css_classes),
+        "stylesheets": list(stylesheets),
     }
+    apply_turn_message_defaults(params, column_width=column_width)
     if column_width:
         params["max_width"] = column_width
         params["align"] = "center"
@@ -169,23 +206,62 @@ def question_message(
     return style_question_message(message, follow_up=follow_up)
 
 
-def _normalize_steps(
-    steps: Sequence[t.Any] | None,
-) -> list[dict[str, t.Any]]:
+def _valid_step_metric(value: t.Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def coerce_steps(steps: t.Any) -> list[dict[str, t.Any]]:
+    """Validate and normalize turn steps with :meth:`StepItem.coerce`.
+
+    Raises ``TypeError`` or ``ValueError`` for non-sequences, unsupported
+    entries, invalid statuses, or non-finite/boolean timing fields.
+    """
+    if isinstance(steps, (str, bytes)) or not isinstance(steps, Sequence):
+        raise TypeError("Steps must be a sequence of step labels, StepItems or mappings.")
     normalized: list[dict[str, t.Any]] = []
-    for index, item in enumerate(steps or ()):
+    for index, item in enumerate(steps):
         if isinstance(item, str):
             label = item.strip()
             if label:
                 normalized.append({"id": f"step-{index}", "status": "success", "label": label})
-        elif isinstance(item, StepItem):
-            normalized.append(item.to_dict())
+            continue
+        if isinstance(item, StepItem):
+            if not (_valid_step_metric(item.duration) and _valid_step_metric(item.started)):
+                raise ValueError("Step timing fields must be finite numbers.")
+            coerced_item = item
         elif isinstance(item, Mapping):
-            coerced = StepItem.coerce(item).to_dict()
-            if not coerced.get("id"):
-                coerced["id"] = f"step-{index}"
-            normalized.append(coerced)
+            if isinstance(item.get("duration"), bool) or isinstance(item.get("started"), bool):
+                raise TypeError("Step timing fields cannot be booleans.")
+            coerced_item = StepItem.coerce(item)
+            if not (
+                _valid_step_metric(coerced_item.duration)
+                and _valid_step_metric(coerced_item.started)
+            ):
+                raise ValueError("Step timing fields must be finite numbers.")
+        else:
+            raise TypeError(f"Unsupported step entry type: {type(item).__name__}.")
+        coerced = coerced_item.to_dict()
+        if not any(
+            str(coerced.get(field) or "").strip()
+            for field in ("label", "detail", "error", "approval", "code", "action_label")
+        ):
+            continue
+        if not coerced.get("id"):
+            coerced["id"] = f"step-{index}"
+        normalized.append(coerced)
     return normalized
+
+
+def _normalize_steps(
+    steps: Sequence[t.Any] | None,
+) -> list[dict[str, t.Any]]:
+    if steps is None:
+        return []
+    return coerce_steps(steps)
 
 
 def steps_message(
@@ -263,6 +339,8 @@ def _strip_default_horizontal_margin(obj: Viewable) -> None:
     if isinstance(obj, _VERTICAL_COLUMNS):
         if getattr(obj, "margin", None) == _DEFAULT_MARGIN:
             obj.margin = m(2, 0)
+        if obj.sizing_mode is None and obj.width is None:
+            obj.sizing_mode = "stretch_width"
         if "min_width" in obj.param and obj.min_width is None:
             obj.min_width = 0
         for child in obj.objects:
@@ -397,11 +475,13 @@ def render_turn(
             )
         )
     else:
-        if summary or steps:
+        step_dicts = _normalize_steps(steps)
+        clean_summary = (summary or "").strip()
+        if clean_summary or step_dicts:
             parts.append(
                 steps_message(
-                    summary=summary,
-                    steps=steps,
+                    summary=clean_summary,
+                    steps=step_dicts,
                     open=False,
                     column_width=column_width,
                 )
@@ -434,6 +514,9 @@ __all__ = [
     "CHAT_GUTTER_CSS",
     "COMPACT_GUTTER_CSS",
     "answer_message",
+    "apply_turn_message_defaults",
+    "coerce_steps",
+    "is_valid_turn_timestamp",
     "parse_turn_timestamp",
     "question_message",
     "render_turn",

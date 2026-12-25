@@ -291,7 +291,6 @@ def test_restored_private_turn_matches_live_alignment_in_explore_split_and_phone
                 sizing_mode="stretch_width",
             ),
             pn.ui.Typography("Index search · 3 of 3 PDFs indexed", variant="caption"),
-            sizing_mode="stretch_width",
         )
 
     base_policy = host.policy
@@ -364,9 +363,48 @@ def test_restored_private_turn_matches_live_alignment_in_explore_split_and_phone
     expect(composer_input).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     composer_input.fill("What was U.S. domestic production in 2024?")
     composer_input.press("Enter")
-    expect(page.locator(".fd-private-answer").filter(visible=True)).to_contain_text(
-        "Summary answer.", timeout=AGENT_RUN_TIMEOUT
-    )
+
+    def check_alignment(container, *, split: bool, width: int):
+        composer = explore.locator(
+            ".chat-interface-input-container .MuiOutlinedInput-root"
+        ).first.bounding_box()
+        bubble = container.locator(".fd-question .MuiPaper-root").first.bounding_box()
+        steps = container.locator(".pa-step-list").first.bounding_box()
+        answer = container.locator(".fd-turn-answer .fd-turn-markdown").first.bounding_box()
+        paragraph = container.get_by_text(
+            "Based only on the passages I could check:"
+        ).bounding_box()
+        quote = container.get_by_text(
+            "“45,000 tons of REO in mineral concentrates were produced.”"
+        ).bounding_box()
+        accordion = container.locator(".MuiAccordion-root").first.bounding_box()
+        sources_title = container.locator(".MuiAccordionSummary-content").first.bounding_box()
+        caption = container.get_by_text("Index search · 3 of 3 PDFs indexed").bounding_box()
+
+        c_left, c_right = composer["x"], composer["x"] + composer["width"]
+        assert abs((bubble["x"] + bubble["width"]) - c_right) <= 1.0
+        assert abs(steps["x"] - c_left) <= 1.0
+        assert abs((steps["x"] + steps["width"]) - c_right) <= 1.0
+        assert abs(answer["x"] - c_left) <= 1.0
+        assert abs((answer["x"] + answer["width"]) - c_right) <= 1.0
+        assert abs(paragraph["x"] - c_left) <= 1.0
+        assert abs(quote["x"] - c_left) <= 1.0
+        assert abs(accordion["x"] - c_left) <= 1.0
+        assert abs((accordion["x"] + accordion["width"]) - c_right) <= 1.0
+        assert abs(sources_title["x"] - c_left) <= 1.0
+        assert abs(caption["x"] - c_left) <= 1.0
+        if split:
+            explore_box = explore.bounding_box()
+            separator = explore.get_by_role("separator", name="Resize chat").bounding_box()
+            assert c_left >= explore_box["x"] + 12
+            assert c_right <= separator["x"] - 12
+        else:
+            assert c_left >= 12 and c_right <= width - 12
+
+    # Check live private turn alignment (with outer Column omitting sizing_mode).
+    live_slot = page.locator(".fd-private-answer").filter(visible=True)
+    expect(live_slot).to_contain_text("Summary answer.", timeout=AGENT_RUN_TIMEOUT)
+    check_alignment(live_slot, split=False, width=1280)
 
     page.reload()
     restored = page.locator(".fd-protected-turns")
@@ -383,58 +421,28 @@ def test_restored_private_turn_matches_live_alignment_in_explore_split_and_phone
     expect(step_btn).to_contain_text("Read a passage")
     expect(step_btn).to_have_attribute("aria-expanded", "false")
 
-    def check_alignment(split: bool, width: int):
-        composer = explore.locator(
-            ".chat-interface-input-container .MuiOutlinedInput-root"
-        ).first.bounding_box()
-        bubble = restored.locator(".fd-question .MuiPaper-root").first.bounding_box()
-        steps = restored.locator(".pa-step-list").first.bounding_box()
-        answer = restored.locator(".fd-turn-answer .fd-turn-markdown").first.bounding_box()
-        paragraph = restored.get_by_text(
-            "Based only on the passages I could check:"
-        ).bounding_box()
-        quote = restored.get_by_text(
-            "“45,000 tons of REO in mineral concentrates were produced.”"
-        ).bounding_box()
-        sources_title = restored.locator(".MuiAccordionSummary-content").first.bounding_box()
-        caption = restored.get_by_text("Index search · 3 of 3 PDFs indexed").bounding_box()
-
-        c_left, c_right = composer["x"], composer["x"] + composer["width"]
-        assert abs((bubble["x"] + bubble["width"]) - c_right) <= 1.0
-        assert abs(steps["x"] - c_left) <= 1.0
-        assert abs((steps["x"] + steps["width"]) - c_right) <= 1.0
-        assert abs(answer["x"] - c_left) <= 1.0
-        assert abs((answer["x"] + answer["width"]) - c_right) <= 1.0
-        assert abs(paragraph["x"] - c_left) <= 1.0
-        assert abs(quote["x"] - c_left) <= 1.0
-        assert abs(sources_title["x"] - c_left) <= 1.0
-        assert abs(caption["x"] - c_left) <= 1.0
-        if split:
-            explore_box = explore.bounding_box()
-            separator = explore.get_by_role("separator", name="Resize chat").bounding_box()
-            assert c_left >= explore_box["x"] + 12
-            assert c_right <= separator["x"] - 12
-        else:
-            assert c_left >= 12 and c_right <= width - 12
-
-    check_alignment(split=False, width=1280)
+    check_alignment(restored, split=False, width=1280)
 
     # Split view (inspector open beside the restored chat) keeps padding and alignment.
     explore.get_by_role("button", name="Inspect source").click()
     expect(page.get_by_role("dialog", name="Source 1 of 1")).to_be_visible()
-    check_alignment(split=True, width=1280)
+    check_alignment(restored, split=True, width=1280)
     page.keyboard.press("Escape")
     expect(page.get_by_role("dialog", name="Source 1 of 1")).to_be_hidden()
 
-    # Phone width (390 px).
+    # Phone width (390 px): wait until the sidebar collapses and the composer spans the phone column.
     page.set_viewport_size({"width": 390, "height": 800})
     wait_until(
         lambda: (
-            explore.locator(
-                ".chat-interface-input-container .MuiOutlinedInput-root"
-            ).first.bounding_box()["width"]
-            < 380
+            (
+                box := explore.locator(
+                    ".chat-interface-input-container .MuiOutlinedInput-root"
+                ).first.bounding_box()
+            )
+            is not None
+            and box["x"] <= 20
+            and 340 <= box["width"] < 380
         ),
         page,
     )
-    check_alignment(split=False, width=390)
+    check_alignment(restored, split=False, width=390)

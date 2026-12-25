@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from panel_agents import StepList
+from panel_agents.components.step_list import StepItem
 from panel_agents.security import untrusted_markdown
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
@@ -30,6 +31,7 @@ from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import AssetTurn, strip_questions
 from panel_flowdash.ui.chat_page import READING_WIDTH
+from panel_flowdash.ui.chat_turn import parse_turn_timestamp, render_turn, view_message
 from panel_flowdash.ui.launcher import chat_answers, chat_question, chat_thumbnail, copy_dashboard
 from tests._helpers.agent import _app
 from tests._helpers.chat_policy import CANARY, Host, Vault
@@ -1048,12 +1050,151 @@ async def test_restored_and_live_turns_produce_the_same_component_structure(monk
     assert "fd-turn-markdown" in pub_a.object.css_classes
 
 
-@pytest.mark.parametrize("bad", ["not-a-sequence", 123, ["ok", object()]])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-sequence",
+        123,
+        ["ok", object()],
+        [{"status": "bogus"}],
+        [{"duration": "bad"}],
+        [{"duration": True}],
+        [{"started": False}],
+        [{"duration": float("inf")}],
+        [{"started": float("nan")}],
+        [StepItem(id="1", label="Check", duration=float("inf"))],
+    ],
+)
 async def test_malformed_private_steps_fail_closed(monkeypatch, bad):
     store, host = MemoryAssetStore(), Vault()
-    host.final = lambda *_: PrivateAnswer("Text", steps=bad)
+    host.final = lambda *_: PrivateAnswer("Text", save=True, steps=bad)
     chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
     app = _open(monkeypatch, store, host, chat.asset_id)
     await app._agent_session.explore_runner.run("Check")
     assert not app._chat_turns.slots["explore"].visible
     assert not app._chat_turns.slots["explore"].objects
+    assert app._chat_turns._saved_in_slot is False
+    assert not host.records
+    assert not store._load_any(chat.asset_id).turns
+
+
+async def test_private_render_failure_does_not_persist_orphan_record(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    host.final = lambda *_: PrivateAnswer("Text", save=True)
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+
+    def broken_render(**kwargs):
+        if kwargs.get("answer") is not None:
+            raise RuntimeError("boom")
+        return render_turn(**kwargs)
+
+    monkeypatch.setattr("panel_flowdash.agent.chat_policy.render_turn", broken_render)
+    await app._agent_session.explore_runner.run("Check")
+    assert not app._chat_turns.slots["explore"].visible
+    assert app._chat_turns._saved_in_slot is False
+    assert not host.records
+    assert not store._load_any(chat.asset_id).turns
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda result: replace(result, answer=PrivateAnswer(CANARY, steps=[{"status": "bogus"}])),
+        lambda result: replace(result, answer=PrivateAnswer(CANARY, steps=[{"duration": "bad"}])),
+        lambda result: replace(
+            result, answer=PrivateAnswer(CANARY, steps=[{"duration": float("nan")}])
+        ),
+        lambda result: replace(result, at=True),
+        lambda result: replace(result, at=float("inf")),
+        lambda result: replace(result, at=float("nan")),
+    ],
+)
+async def test_restore_rejects_malformed_turn_without_aborting_valid_turns(monkeypatch, mutate):
+    store, host = MemoryAssetStore(), Vault()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    await feed.runner.run("Valid turn")
+    await feed.runner.run("Broken turn")
+    turns = app._chat_turns
+    storage = turns.policy.protected
+
+    def lookup(ref, followup):
+        result = storage.resolve(ref, followup)
+        if result is not None and result.question == "Broken turn":
+            return mutate(result)
+        return result
+
+    turns.policy = replace(turns.policy, protected=replace(storage, resolve=lookup))
+    with monkeypatch.context() as patch:
+        tasks = _schedule_restores(patch)
+        feed.shown = False
+        feed.shown = True
+        await asyncio.gather(*tasks)
+    first, second = feed._protected.objects
+    assert _question_text(first) == "Valid turn"
+    assert _unavailable_text(second) == "Private answer unavailable"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [None, True, False, 0, -5, float("inf"), float("-inf"), float("nan"), 1e20, "", "not-a-date"],
+)
+def test_parse_turn_timestamp_rejects_invalid_and_out_of_range_values(raw):
+    assert parse_turn_timestamp(raw) is None
+
+
+async def test_restore_handles_out_of_range_finite_timestamp(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    await feed.runner.run("Valid turn")
+    await feed.runner.run("Huge timestamp")
+    turns = app._chat_turns
+    storage = turns.policy.protected
+
+    def lookup(ref, followup):
+        result = storage.resolve(ref, followup)
+        if result is not None and result.question == "Huge timestamp":
+            return replace(result, at=1e20)
+        return result
+
+    turns.policy = replace(turns.policy, protected=replace(storage, resolve=lookup))
+    with monkeypatch.context() as patch:
+        tasks = _schedule_restores(patch)
+        feed.shown = False
+        feed.shown = True
+        await asyncio.gather(*tasks)
+    first, second = feed._protected.objects
+    assert _question_text(first) == "Valid turn"
+    assert _question_text(second) == "Huge timestamp"
+
+
+def test_view_message_stretches_default_host_column_without_overriding_fixed_width():
+    default_col = pn.ui.Column(pn.ui.Typography("Note", variant="caption"))
+    assert default_col.sizing_mode is None and default_col.width is None
+    view_message(default_col, column_width=READING_WIDTH)
+    assert default_col.sizing_mode == "stretch_width"
+    assert default_col.min_width == 0
+
+    fixed_col = pn.ui.Column(pn.ui.Typography("Fixed", variant="caption"), width=320)
+    view_message(fixed_col, column_width=READING_WIDTH)
+    assert fixed_col.sizing_mode is None and fixed_col.width == 320
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"summary": "   "},
+        {"steps": ("   ", "")},
+        {"steps": ({"label": "   "},)},
+        {"summary": "   ", "steps": ("   ",)},
+    ],
+)
+def test_render_turn_omits_empty_step_list_for_blank_summary_or_steps(kwargs):
+    turn = render_turn(question="Q", answer="A", **kwargs)
+    assert not any(isinstance(o, StepList) for o in turn.select())

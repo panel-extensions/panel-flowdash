@@ -6,7 +6,8 @@
 :host(.fd-turn-answer) .MuiPaper-root,
 :host(.fd-turn-view) .MuiPaper-root,
 :host(.fd-turn-progress) .MuiPaper-root,
-:host(.fd-unavailable-turn) .MuiPaper-root {
+:host(.fd-unavailable-turn) .MuiPaper-root,
+:host(.fd-run-failed) .MuiPaper-root {
   width: 100%;
 }
 :host(.fd-turn-answer) .chat-message-meta {
