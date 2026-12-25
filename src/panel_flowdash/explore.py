@@ -56,9 +56,11 @@ from panel_agents import (
     events as ev,
 )
 
+from panel_flowdash.agent.step_text import STORED_STEP_TOOL
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.feedback import feedback_of, rate
 from panel_flowdash.port_types import convert_value, port_types_compatible, table_conversion
+from panel_flowdash.turns import _summary_labels
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.answer_card import (
     MENTION_PATTERN,
@@ -83,6 +85,7 @@ from panel_flowdash.ui.chat_page import (
     answers_meta,
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
+from panel_flowdash.ui.chat_turn import turn_column_styles, unavailable_turn_view
 from panel_flowdash.ui.compiled import (
     AssetSheet,
     CompiledJSComponent,
@@ -144,8 +147,13 @@ RESTRICTED_TITLE = "Restricted output"
 FEED_LOAD_BUFFER = 100_000
 
 # The chat's feed is the page itself, not a raised card around the answers: at
-# elevation 0 MUI paints no lighter overlay on it in dark mode.
-_FEED_PARAMS = {"card_params": {"elevation": 0}, "sx": {"bgcolor": "transparent"}}
+# elevation 0 MUI paints no lighter overlay on it in dark mode. min_height=0
+# keeps the composer inside the viewport when protected turns sit above the feed.
+_FEED_PARAMS = {
+    "min_height": 0,
+    "card_params": {"elevation": 0},
+    "sx": {"bgcolor": "transparent"},
+}
 
 
 #: The composer is a card on the page too, not a hole cut into it.
@@ -347,9 +355,9 @@ class ExploreFeed(Viewer):
         self._protected = pn.ui.Column(
             sizing_mode="stretch_width",
             min_width=0,
-            max_width=READING_WIDTH,
-            styles={"margin-inline": "auto"},
-            sx={"maxHeight": "40vh", "overflowY": "auto", "overflowWrap": "anywhere"},
+            margin=0,
+            styles=turn_column_styles(READING_WIDTH),
+            sx={"maxHeight": "55vh", "overflowY": "auto", "overflowWrap": "anywhere"},
             css_classes=["fd-protected-turns"],
         )
         self.actions = ActionRegistry()
@@ -518,14 +526,16 @@ class ExploreFeed(Viewer):
                 return
             count = len(stored.protected_turns())
         if count:
-            self._protected.objects = [self.unavailable_turn() for _ in range(count)]
+            self._protected.objects = [
+                self.unavailable_turn(follow_up=index > 0) for index in range(count)
+            ]
             if self.chat_turns and self.runner is not None:
                 self.chat_turns.restore(self.runner._session)
 
-    @staticmethod
-    def unavailable_turn():
-        return pn.ui.Typography(
-            "Private answer unavailable", variant="body2", sx={"color": "text.secondary"}
+    def unavailable_turn(self, *, follow_up: bool = False):
+        return unavailable_turn_view(
+            column_width=READING_WIDTH if self._in_chat() else None,
+            follow_up=follow_up,
         )
 
     def show_earlier(self):
@@ -1179,6 +1189,36 @@ class ExploreFeed(Viewer):
             events: list[ev.Event] = [ev.RunStarted(run_id=run_id, agent_name="Ask", timestamp=at)]
             if turn.question:
                 events += _message(run_id, "q", "user", turn.question, at)
+            if turn.summary and not self.editor.run_redacted(turn.run):
+                for index, label in enumerate(_summary_labels(turn.summary)):
+                    call_id = f"{run_id}-step-{index}"
+                    events.extend(
+                        [
+                            ev.ToolCallStart(
+                                tool_call_id=call_id,
+                                tool_name=STORED_STEP_TOOL,
+                                run_id=run_id,
+                                timestamp=at,
+                            ),
+                            ev.ToolCallArgs(
+                                tool_call_id=call_id,
+                                delta=json.dumps({"label": label}),
+                                run_id=run_id,
+                                timestamp=at,
+                            ),
+                            ev.ToolCallEnd(
+                                tool_call_id=call_id,
+                                run_id=run_id,
+                                timestamp=at,
+                            ),
+                            ev.ToolCallResult(
+                                tool_call_id=call_id,
+                                content="",
+                                run_id=run_id,
+                                timestamp=at,
+                            ),
+                        ]
+                    )
             events.append(ev.RunFinished(run_id=run_id, timestamp=at))
             runs[run_id] = events
         return runs
@@ -1297,7 +1337,9 @@ class ExploreFeed(Viewer):
             else [self._empty]
         )
         if self.chat_turns is not None:
-            content.insert(0, self.chat_turns.slots["explore"])
+            slot = self.chat_turns.slots["explore"]
+            slot.styles = turn_column_styles(READING_WIDTH if self._in_chat() else None)
+            content.insert(0, slot)
         if self._in_chat():
             if not self._protected_loaded:
                 self._load_protected(exploration)
@@ -2378,10 +2420,16 @@ class ExploreFeed(Viewer):
         stamp = datetime.fromtimestamp(last).astimezone() if last else None
         if stamp is None and dashboard is not None:
             stamp = getattr(dashboard, "updated_at", None)
+        privacy = ""
+        if self.chat_turns is not None and self.chat_turns.slots["explore"].visible:
+            privacy = "Private" if self.chat_turns._saved_in_slot else "Private · Not saved"
+        elif self._protected.objects:
+            privacy = "Private"
         bar = self._chat_bar
         bar.param.update(
             title=dashboard.title if dashboard is not None else "",
             meta=answers_meta(len(answers), stamp, bool(self.state.running)),
+            privacy=privacy,
             editable=not self.editor.read_only and "rename" in self.page_actions,
         )
         items: list = []

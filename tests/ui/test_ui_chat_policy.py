@@ -251,3 +251,190 @@ def test_private_reload_never_sends_unavailable_content(page, monkeypatch, chang
     expect(restored).to_contain_text("Private answer unavailable")
     assert host.requests and CANARY not in repr(host.requests)
     assert frames and CANARY not in repr(frames) and ref.key not in repr(frames)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_restored_private_turn_matches_live_alignment_in_explore_split_and_phone(
+    page, monkeypatch, scheme
+):
+    from panel_agents.security import untrusted_markdown
+
+    host = Vault()
+    store = MemoryAssetStore()
+    chat = store.create_asset("alice", "USGS Mineral Summaries", kind=CHAT_KIND)
+
+    def citation_view():
+        sources = pn.ui.Column(
+            pn.ui.Button(
+                label="[1] usgs-mcs2025-rare-earths.pdf, page 1", variant="text", margin=0
+            ),
+            sizing_mode="stretch_width",
+        )
+        return pn.ui.Column(
+            pn.ui.Column(
+                untrusted_markdown(
+                    "Based only on the passages I could check:", sizing_mode="stretch_width"
+                ),
+                pn.ui.FlexBox(
+                    untrusted_markdown(
+                        "“45,000 tons of REO in mineral concentrates were produced.”", margin=0
+                    ),
+                    pn.ui.Button(label="1", size="small", margin=0),
+                    sizing_mode="stretch_width",
+                ),
+                pn.ui.Accordion(
+                    ("Sources", sources),
+                    active=[],
+                    elevation=0,
+                    sizing_mode="stretch_width",
+                ),
+                sizing_mode="stretch_width",
+            ),
+            pn.ui.Typography("Index search · 3 of 3 PDFs indexed", variant="caption"),
+            sizing_mode="stretch_width",
+        )
+
+    base_policy = host.policy
+
+    def with_citation(identity):
+        original = base_policy(identity)
+
+        def final(run, text):
+            return PrivateAnswer(
+                "Summary answer.",
+                view=citation_view(),
+                save=True,
+                steps=("Read a passage", "Checked a quote"),
+            )
+
+        def lookup(ref, followup):
+            result = original.protected.resolve(ref, followup)
+            if result is None or followup:
+                return result
+            return replace(
+                result,
+                answer=PrivateAnswer(
+                    "Summary answer.",
+                    view=citation_view(),
+                    steps=("Read a passage", "Checked a quote"),
+                ),
+            )
+
+        return replace(
+            original,
+            final=final,
+            protected=replace(original.protected, resolve=lookup),
+        )
+
+    host.policy = with_citation
+
+    def configure(app, content, route):
+        feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
+        inspect_btn = pn.ui.IconButton(icon="description", aria_label="Inspect source", margin=0)
+        inspect_btn.on_click(
+            lambda _: feed.open_inspector(
+                pn.ui.Typography("Source passage preview", variant="body2"), title="Source 1 of 1"
+            )
+        )
+        feed.configure_chat(inspector=True, composer_action=inspect_btn)
+
+    monkeypatch.setattr(
+        "panel_flowdash.app.resolve_identity", lambda config: Identity(user="alice")
+    )
+    monkeypatch.setattr(
+        "tests._helpers.ui.shell.FlowDashApp",
+        lambda **params: ChatPolicyApp(chat_policy=host.policy, **params),
+    )
+    agent = Agent(FunctionModel(stream_function=host.stream))
+    page.set_viewport_size({"width": 1280, "height": 800})
+    _serve_app(
+        page,
+        store,
+        f"/asset/{chat.asset_id}",
+        agent=agent,
+        explore_agent=agent,
+        chats=True,
+        configure_layout=configure,
+        page_options={"dark_theme": scheme == "dark"},
+    )
+    explore = page.locator(".flowdash-explore")
+    composer_input = explore.locator("textarea").first
+    expect(composer_input).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    composer_input.fill("What was U.S. domestic production in 2024?")
+    composer_input.press("Enter")
+    expect(page.locator(".fd-private-answer").filter(visible=True)).to_contain_text(
+        "Summary answer.", timeout=AGENT_RUN_TIMEOUT
+    )
+
+    page.reload()
+    restored = page.locator(".fd-protected-turns")
+    expect(restored.locator(".fd-question")).to_contain_text(
+        "What was U.S. domestic production in 2024?", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    # Question renders as a bubble with a visible timestamp; privacy sits once in the header.
+    expect(restored.locator(".fd-question .chat-message-meta")).to_have_css("opacity", "1")
+    expect(page.locator(".fd-chat-bar .fd-chat-privacy .MuiChip-label")).to_have_text("Private")
+    expect(restored.get_by_text("Private", exact=True)).to_have_count(0)
+
+    # Stored steps summary renders collapsed through the same StepList component.
+    step_btn = restored.locator(".pa-step-list-summary button")
+    expect(step_btn).to_contain_text("Read a passage")
+    expect(step_btn).to_have_attribute("aria-expanded", "false")
+
+    def check_alignment(split: bool, width: int):
+        composer = explore.locator(
+            ".chat-interface-input-container .MuiOutlinedInput-root"
+        ).first.bounding_box()
+        bubble = restored.locator(".fd-question .MuiPaper-root").first.bounding_box()
+        steps = restored.locator(".pa-step-list").first.bounding_box()
+        answer = restored.locator(".fd-turn-answer .fd-turn-markdown").first.bounding_box()
+        paragraph = restored.get_by_text(
+            "Based only on the passages I could check:"
+        ).bounding_box()
+        quote = restored.get_by_text(
+            "“45,000 tons of REO in mineral concentrates were produced.”"
+        ).bounding_box()
+        sources_title = restored.locator(".MuiAccordionSummary-content").first.bounding_box()
+        caption = restored.get_by_text("Index search · 3 of 3 PDFs indexed").bounding_box()
+
+        c_left, c_right = composer["x"], composer["x"] + composer["width"]
+        assert abs((bubble["x"] + bubble["width"]) - c_right) <= 1.0
+        assert abs(steps["x"] - c_left) <= 1.0
+        assert abs((steps["x"] + steps["width"]) - c_right) <= 1.0
+        assert abs(answer["x"] - c_left) <= 1.0
+        assert abs((answer["x"] + answer["width"]) - c_right) <= 1.0
+        assert abs(paragraph["x"] - c_left) <= 1.0
+        assert abs(quote["x"] - c_left) <= 1.0
+        assert abs(sources_title["x"] - c_left) <= 1.0
+        assert abs(caption["x"] - c_left) <= 1.0
+        if split:
+            explore_box = explore.bounding_box()
+            separator = explore.get_by_role("separator", name="Resize chat").bounding_box()
+            assert c_left >= explore_box["x"] + 12
+            assert c_right <= separator["x"] - 12
+        else:
+            assert c_left >= 12 and c_right <= width - 12
+
+    check_alignment(split=False, width=1280)
+
+    # Split view (inspector open beside the restored chat) keeps padding and alignment.
+    explore.get_by_role("button", name="Inspect source").click()
+    expect(page.get_by_role("dialog", name="Source 1 of 1")).to_be_visible()
+    check_alignment(split=True, width=1280)
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog", name="Source 1 of 1")).to_be_hidden()
+
+    # Phone width (390 px).
+    page.set_viewport_size({"width": 390, "height": 800})
+    wait_until(
+        lambda: (
+            explore.locator(
+                ".chat-interface-input-container .MuiOutlinedInput-root"
+            ).first.bounding_box()["width"]
+            < 380
+        ),
+        page,
+    )
+    check_alignment(split=False, width=390)

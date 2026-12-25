@@ -541,3 +541,72 @@ def test_on_a_phone_the_chat_bar_has_back_title_and_menu(page):
     check.click()
     expect(bar.locator(".fd-chat-title")).to_have_text("Fleet notes")
     expect(field).to_be_hidden()
+
+
+def _composer_box(explore):
+    return explore.locator(
+        ".chat-interface-input-container .MuiOutlinedInput-root"
+    ).first.bounding_box()
+
+
+def _assert_edges_match(label, box, target, *, check_left=True, check_right=True):
+    assert box is not None and target is not None, f"Missing bounding box for {label}"
+    if check_left:
+        assert abs(box["x"] - target["x"]) <= 1.0, (
+            f"{label} left {box['x']} != composer left {target['x']}"
+        )
+    if check_right:
+        box_right = box["x"] + box["width"]
+        target_right = target["x"] + target["width"]
+        assert abs(box_right - target_right) <= 1.0, (
+            f"{label} right {box_right} != composer right {target_right}"
+        )
+
+
+@pytest.mark.parametrize(
+    "width,scheme,split",
+    [
+        (1280, "light", False),
+        (1280, "dark", False),
+        (1280, "light", True),
+        (1280, "dark", True),
+        (390, "light", False),
+        (390, "dark", False),
+    ],
+)
+def test_turn_items_and_composer_share_one_column(page, width, scheme, split):
+    explore, apps = _serve_chat(
+        page,
+        _per_question_agent(),
+        width=width,
+        configure_layout=_attachments if split else None,
+        page_options={"dark_theme": scheme == "dark"},
+    )
+    _ask(page, explore, apps, "Write me a note about this dataset")
+    if split:
+        explore.get_by_role("button", name="Attach file").click()
+        expect(page.get_by_role("dialog", name="Attachment")).to_be_visible()
+
+    bubble = explore.locator(".fd-question .MuiPaper-root").first
+    steps = explore.locator(".pa-step-list").first
+    answer = explore.locator(".fd-turn-answer .fd-turn-markdown").first
+    card = explore.locator(".artifact-cell").first
+    expect(bubble).to_be_visible()
+    expect(steps).to_be_visible()
+    expect(answer).to_be_visible()
+    expect(card).to_be_visible()
+
+    composer = _composer_box(explore)
+    _assert_edges_match("question bubble", bubble.bounding_box(), composer, check_left=False)
+    _assert_edges_match("steps card", steps.bounding_box(), composer)
+    _assert_edges_match("answer text", answer.bounding_box(), composer)
+    _assert_edges_match("answer card", card.bounding_box(), composer)
+
+    if split:
+        explore_box = explore.bounding_box()
+        separator = explore.get_by_role("separator", name="Resize chat").bounding_box()
+        assert composer["x"] >= explore_box["x"] + 12
+        assert composer["x"] + composer["width"] <= separator["x"] - 12
+    else:
+        assert composer["x"] >= 12
+        assert composer["x"] + composer["width"] <= width - 12

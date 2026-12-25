@@ -28,6 +28,7 @@ from panel_agents.components.model_picker import ModelChoice
 from panel_agents.state import MessageState, ModelCallState, ToolCallState
 
 from panel_flowdash.agent.step_text import (
+    STORED_STEP_TOOL,
     ChatNotice,
     NoticeAction,
     describe,
@@ -36,8 +37,16 @@ from panel_flowdash.agent.step_text import (
     summary_parts,
 )
 from panel_flowdash.agent.steps import RETRIED
+from panel_flowdash.ui.chat_turn import (
+    CHAT_GUTTER_CSS,
+    COMPACT_GUTTER_CSS,
+    style_answer_message,
+    style_question_message,
+    turn_column_styles,
+)
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.tokens import m
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
 
@@ -100,10 +109,11 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         step["error"] = call.error
     if (decision := approval_text(call)) is not None:
         step["approval"] = decision
-    if call.started_at is not None and call.ended_at is not None:
-        step["duration"] = call.ended_at - call.started_at
-    elif running and call.started_at is not None:
-        step["started"] = call.started_at
+    if call.tool_name != STORED_STEP_TOOL:
+        if call.started_at is not None and call.ended_at is not None:
+            step["duration"] = call.ended_at - call.started_at
+        elif running and call.started_at is not None:
+            step["started"] = call.started_at
     if running and text.sql:
         step["code"] = text.sql
         step["code_label"] = "Copy the SQL"
@@ -311,7 +321,13 @@ class WhatIDid:
         starts = [c.started_at for c in self.calls if c.started_at is not None]
         return min(starts) if starts else None
 
+    def _stored_only(self) -> bool:
+        tools = self.tool_calls
+        return bool(tools) and all(c.tool_name == STORED_STEP_TOOL for c in tools)
+
     def _seconds(self, now: float) -> float | None:
+        if self._stored_only():
+            return None
         run = self._run()
         if run is not None and run.started_at is not None:
             end = run.ended_at if run.ended_at is not None and not self._running() else now
@@ -388,7 +404,7 @@ class WhatIDid:
             ],
             model_label=" · ".join([*names[:2], calls]) if models else "",
             model_calls=[_model_line(c) for c in models],
-            show_trace=self.chat.can_trace(self.run_id),
+            show_trace=self.chat.can_trace(self.run_id) and not self._stored_only(),
             notices=[
                 notice_data(view.notice, key)
                 for view, (key, _) in zip(self.notice_views, self._notice_keys, strict=True)
@@ -495,15 +511,30 @@ class AnswerChat(AgentChat):
         params.setdefault("show_model_calls", False)
         params.setdefault("step_group", WhatIDid)
         super().__init__(state, **params)
-        if self.column_width and not self.readonly:
+        gutter = CHAT_GUTTER_CSS if self.column_width else COMPACT_GUTTER_CSS
+        self._feed._chat_log.sx = {
+            **(self._feed._chat_log.sx or {}),
+            "px": gutter,
+            "boxSizing": "border-box",
+        }
+        if not self.readonly:
+            self._feed._input_container.styles = {
+                **self._feed._input_container.styles,
+                **turn_column_styles(self.column_width),
+            }
+            input_layout = getattr(self._feed, "_input_layout", None)
+            if input_layout is not None:
+                input_layout.max_width = None
             widget = self._feed._widget
-            widget.param.update(
-                max_width=self.column_width,
-                stylesheets=[
-                    *widget.stylesheets,
-                    stylesheet("queued-question"),
-                ],
-            )
+            widget.margin = m(3, 0)
+            if self.column_width:
+                widget.param.update(
+                    max_width=self.column_width,
+                    stylesheets=[
+                        *widget.stylesheets,
+                        stylesheet("queued-question"),
+                    ],
+                )
         self._idle_placeholder = self.placeholder
         self.queue_note = pn.ui.Typography(
             "",
@@ -624,6 +655,26 @@ class AnswerChat(AgentChat):
                     self._feed._chat_log.scroll_to(index)
                     break
 
+    def _message_params(self, user: str, created_at: float | None, compact: bool = False, **own):
+        params = super()._message_params(user, created_at, compact=compact, **own)
+        params["margin"] = m(2, 0)
+        classes = list(params.get("css_classes") or [])
+        if self.column_width and "fd-turn-centered" not in classes:
+            classes.append("fd-turn-centered")
+        params["css_classes"] = classes
+        sheets = list(params.get("stylesheets") or [])
+        turn_sheet = stylesheet("chat-turn")
+        if turn_sheet not in sheets:
+            sheets.insert(0, turn_sheet)
+        params["stylesheets"] = sheets
+        return params
+
+    def _update_cells(self, *_):
+        super()._update_cells(*_)
+        for row in self._cell_rows.values():
+            if row.flex.margin != 0:
+                row.flex.margin = 0
+
     # ------------------------------------------------------------------
     # A failed run
     # ------------------------------------------------------------------
@@ -636,14 +687,7 @@ class AnswerChat(AgentChat):
                     isinstance(other, MessageState) and other.role == "user"
                     for other in self._rendered[: self._index.get(id(item), 0)]
                 )
-                message.param.update(
-                    css_classes=[
-                        *message.css_classes,
-                        "fd-question",
-                        *(["fd-follow-up"] if earlier else []),
-                    ],
-                    stylesheets=[*message.stylesheets, stylesheet("follow-up")],
-                )
+                style_question_message(message, follow_up=earlier)
             return message
         if isinstance(item, MessageState) and item.kind == "error":
             notice = Notice(
@@ -660,7 +704,15 @@ class AnswerChat(AgentChat):
                     css_classes=["fd-run-failed"],
                 ),
             )
-        return super()._build(item)
+        message = super()._build(item)
+        if (
+            message is not None
+            and isinstance(item, MessageState)
+            and item.role != "user"
+            and item.kind == "text"
+        ):
+            style_answer_message(message)
+        return message
 
     def _failed_notice(self, item: MessageState) -> ChatNotice:
         error = item.content or ""
