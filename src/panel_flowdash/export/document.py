@@ -179,6 +179,49 @@ class ExportDocument:
             data["compact_groups"] = {k: asdict(v) for k, v in self.compact_groups.items()}
         return data
 
+    @classmethod
+    def from_dict(cls, data: dict[str, t.Any]) -> ExportDocument:
+        """Rebuild an :class:`ExportDocument` from the mapping :meth:`to_dict` produced."""
+        prov = data["provenance"]
+        provenance = Provenance(
+            dashboard=prov["dashboard"],
+            generated_at=dt.datetime.fromisoformat(prov["generated_at"]),
+            generator=prov.get("generator", ""),
+            parameters=[tuple(pair) for pair in prov.get("parameters", ())],
+            filters=[tuple(pair) for pair in prov.get("filters", ())],
+        )
+        blocks = [_block_from_dict(block) for block in data.get("blocks", ())]
+        compact_groups = {k: CompactGroup(**v) for k, v in data.get("compact_groups", {}).items()}
+        return cls(
+            title=data["title"],
+            provenance=provenance,
+            blocks=blocks,
+            compact_groups=compact_groups,
+        )
+
+
+_BLOCK_BY_NAME: dict[str, type] = {cls.__name__: cls for cls in BLOCK_TYPES}
+
+
+def _block_from_dict(data: dict[str, t.Any]) -> Block:
+    kind = data.get("type")
+    cls = _BLOCK_BY_NAME.get(kind)
+    if cls is None:
+        raise ValueError(f"Unknown export block type: {kind!r}")
+    kwargs: dict[str, t.Any] = {}
+    for f in fields(cls):
+        if f.name not in data:
+            continue
+        value = data[f.name]
+        if f.name == "blocks":
+            value = [_block_from_dict(child) for child in value]
+        elif (
+            (cls is Chart and f.name == "png") or (cls is Image and f.name == "data")
+        ) and isinstance(value, str):
+            value = base64.b64decode(value)
+        kwargs[f.name] = value
+    return cls(**kwargs)
+
 
 def _block_dict(block: Block) -> dict[str, t.Any]:
     data: dict[str, t.Any] = {"type": type(block).__name__}

@@ -39,6 +39,11 @@ def test_probe_imports_every_root_past_system_exit(check_gil, tmp_path, monkeypa
     }
 
 
+def test_ruamel_and_lxml_are_not_in_known(check_gil):
+    assert "_ruamel_yaml" not in check_gil.KNOWN
+    assert "lxml.etree" not in check_gil.KNOWN
+
+
 def test_probe_that_dies_fails_the_check(check_gil, tmp_path, monkeypatch):
     (tmp_path / "probe_dies.py").write_text("import os\nos._exit(3)\n")
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))

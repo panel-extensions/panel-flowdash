@@ -259,7 +259,9 @@ def test_refresh_html_checks_locator_and_reports_column_changes(monkeypatch):
 
 
 def test_ragged_workbook(monkeypatch):
-    from openpyxl import Workbook
+    from panel_flowdash._threads import import_without_extensions
+
+    Workbook = import_without_extensions("openpyxl", ("lxml",)).Workbook
 
     book = Workbook()
     book.active.append(["Name", None])
@@ -300,6 +302,9 @@ def test_other_downloads(monkeypatch, kind):
     original = pd.DataFrame({"day": [1, 2], "rain": [22, 38]})
     data = BytesIO()
     if kind == "xlsx":
+        from panel_flowdash._threads import import_without_extensions
+
+        import_without_extensions("openpyxl", ("lxml",))
         original.to_excel(data, index=False)
     elif kind == "parquet":
         original.to_parquet(data, index=False)
@@ -550,3 +555,225 @@ async def test_tools_store_only_the_selected_snapshot(monkeypatch):
 def test_live_public_table():
     web = WebTables(lambda: {"provider": "url"}, UsageLedger())
     assert web.search(os.environ["FLOWDASH_LIVE_WEB_TABLE"])
+
+
+HTML_CORPUS = {
+    "web_tables_fixture": (DATA / "web-tables.html").read_bytes(),
+    "unclosed_tags_and_sections": b"""<!doctype html><title>Unclosed</title>
+        <meta name="license" content="CC-BY-4.0">
+        <h3>Quarterly</h3>
+        <table><caption>Sales
+        <thead><tr><th>Q<th>Rev<th>Units
+        <tbody>
+        <tr><td>Q1<td>1,200 USD<td>10
+        <tr><td>Q2<td>2,400 USD<td>20
+        <tfoot><tr><td>Total<td>3,600 USD<td>30
+        </table>
+        <a href="report.csv">Download</a>""",
+    "script_sortkey_hidden_br": b"""<html><head><title>Page</title>
+        <script>var s = "<table><tr><th>Fake</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>";</script>
+        <style>.x { color: red; }</style></head><body>
+        <h1>Metrics</h1>
+        <table style="display: none"><tr><th>H</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>
+        <table>
+          <tr><th>Name</th><th>Value<sup class="reference">[1]</sup></th></tr>
+          <tr><td><span class="sortkey">01</span>Alpha<br>line2</td><td>100<span style="display:none">hidden</span></td></tr>
+          <tr><td><span class="sortkey">02</span>Beta &amp; Co</td><td>200</td></tr>
+        </table></body></html>""",
+    "nested_tables": b"""<h2>Outer</h2><table>
+        <tr><th>Wrap</th></tr>
+        <tr><td><h3>Inner</h3>
+          <table><caption>Nested data</caption>
+          <tr><th>K</th><th>V</th></tr>
+          <tr><td>a</td><td>1</td></tr>
+          <tr><td>b</td><td>2</td></tr>
+          </table>
+        </td></tr><tr><td>footer</td></tr></table>""",
+    "wikitable_footnotes": b"""<table class="wikitable">
+        <tr><th>Country</th><th>Capital</th><th>Population</th></tr>
+        <tr><td><a>France</a>[1]</td><td><a>Paris</a></td><td>67,000[1] [2]</td></tr>
+        <tr><td><a>Italy</a>[a][b]</td><td><a>Rome</a></td><td>59,000</td></tr>
+        </table>""",
+    "empty_and_malformed": b"""<html><body>
+        <table><tr><th>Only</th></tr></table>
+        <table><tr><th rowspan="abc">Bad</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>
+        <table><tr><th rowspan="0">Zero</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>
+        </body></html>""",
+}
+
+
+def test_html_corpus_edge_cases():
+    from panel_flowdash.web_tables.extract import extract
+
+    class _Fetcher:
+        def __init__(self, body):
+            self.body = body
+
+        def fetch(self, target):
+            return target, "html", self.body
+
+    links = []
+    unclosed = list(
+        extract(_Fetcher(HTML_CORPUS["unclosed_tags_and_sections"]), PAGE, "sales", links=links)
+    )
+    assert len(unclosed) == 1
+    snap = unclosed[0][1].snapshot
+    assert snap["title"] == "Unclosed" and snap["licence"] == "CC-BY-4.0"
+    assert snap["caption"] == "Sales"
+    assert list(frame(snap)) == ["Q", "Rev (USD)", "Units"]
+    assert frame(snap)["Rev (USD)"].tolist() == [1200, 2400, 3600]
+    assert len(links) == 1 and links[0][0].endswith("/report.csv")
+
+    metrics = list(extract(_Fetcher(HTML_CORPUS["script_sortkey_hidden_br"]), PAGE, "metrics"))
+    assert len(metrics) == 1
+    tbl = frame(metrics[0][1].snapshot)
+    assert tbl["Name"].tolist() == ["Alpha line2", "Beta & Co"]
+    assert tbl["Value"].tolist() == [100, 200]
+
+    nested = list(extract(_Fetcher(HTML_CORPUS["nested_tables"]), PAGE, "nested"))
+    assert len(nested) == 1
+    assert nested[0][1].snapshot["index"] == 1
+    assert nested[0][1].snapshot["caption"] == "Nested data"
+
+    unclosed_ref_html = b"""<table>
+        <tr><th>Item</th><th>Count</th></tr>
+        <tr><td>A<sup class="reference">[1]<td>10</td></tr>
+        <tr><td>B<td>20</td></tr>
+        </table>"""
+    unclosed_ref = list(extract(_Fetcher(unclosed_ref_html), PAGE, "item"))
+    assert len(unclosed_ref) == 1
+    assert frame(unclosed_ref[0][1].snapshot)["Item"].tolist() == ["A", "B"]
+    assert frame(unclosed_ref[0][1].snapshot)["Count"].tolist() == [10, 20]
+
+    assert list(extract(_Fetcher(HTML_CORPUS["empty_and_malformed"]), PAGE, "any")) == []
+    assert list(extract(_Fetcher(b""), PAGE, "any")) == []
+
+    deep = b"<div>" * 2000 + unclosed_ref_html + b"</div>" * 2000
+    assert len(list(extract(_Fetcher(deep), PAGE, "item"))) == 1
+
+
+def test_corrupt_xml_in_xlsx_is_refused(monkeypatch):
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<broken><xml")
+        archive.writestr("xl/workbook.xml", "<broken")
+    monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "xlsx", data.getvalue()))
+    web = WebTables(lambda: {"provider": "url"}, UsageLedger())
+    assert web.search(PAGE) == []
+
+
+@pytest.mark.parametrize("name", sorted(HTML_CORPUS))
+def test_stdlib_html_parser_matches_lxml_reference(name):
+    import sysconfig
+
+    if sysconfig.get_config_var("Py_GIL_DISABLED"):
+        pytest.skip("Do not import lxml into a free-threaded process.")
+    lxml_etree = pytest.importorskip("lxml.etree")
+    lxml_html = pytest.importorskip("lxml.html")
+    from io import StringIO
+    from posixpath import basename
+    from urllib.parse import urljoin, urlsplit
+
+    from panel_flowdash.web_tables.extract import MAX_CELLS, _candidate, extract
+    from panel_flowdash.web_tables.fetch import file_kind
+
+    body = HTML_CORPUS[name]
+
+    class _Fetcher:
+        def fetch(self, target):
+            return target, "html", body
+
+    def lxml_reference(links):
+        source = dict(url=PAGE, page=PAGE, title="", caption="", licence="", index=None)
+        root = lxml_html.fromstring(body.decode("utf-8", "replace"))
+        for node in root.xpath(
+            '//script|//style|//sup[@class="reference"]|//span[@class="sortkey"]'
+        ):
+            node.drop_tree()
+        licence = root.xpath('//*[@rel="license"]/@href|//meta[@name="license"]/@content')
+        title_nodes = root.xpath("//title")
+        source.update(
+            title=" ".join(title_nodes[0].text_content().split())[:200] if title_nodes else "",
+            licence=licence[0][:300] if licence else "",
+        )
+        for i, table in enumerate(root.xpath("//table")[:40]):
+            heading_nodes = table.xpath(
+                "preceding::*[self::h1 or self::h2 or self::h3 or self::h4][1]"
+            )
+            heading = (
+                " ".join(heading_nodes[0].text_content().split())[:200] if heading_nodes else ""
+            )
+            cap_nodes = table.xpath("caption")
+            caption = " ".join(cap_nodes[0].text_content().split())[:200] if cap_nodes else ""
+            info = dict(source, index=i, caption=caption)
+            try:
+                rows = table.xpath(".//tr")
+                if (
+                    len(rows) < 3
+                    or not table.xpath(".//th")
+                    or table.xpath(".//table")
+                    or table.get("role") in ("presentation", "navigation")
+                    or len(table.xpath(".//td[.//a]")) > len(table.xpath(".//td")) * 0.8
+                ):
+                    frame_df = None
+                else:
+                    widths = [0] * len(rows)
+                    expanded = 0
+                    valid = True
+                    for r_idx, row in enumerate(rows):
+                        for cell in row.xpath("./th|./td"):
+                            h, w = int(cell.get("rowspan", 1)), int(cell.get("colspan", 1))
+                            if not 1 <= h <= len(rows) - r_idx or not 1 <= w <= 256:
+                                valid = False
+                                break
+                            expanded += h * w * max(1, len(cell.text_content()))
+                            if expanded > MAX_BYTES:
+                                valid = False
+                                break
+                            for n in range(r_idx, r_idx + h):
+                                widths[n] += w
+                                if widths[n] > 256 or widths[n] * len(rows) > MAX_CELLS:
+                                    valid = False
+                                    break
+                        if not valid:
+                            break
+                    frame_df = (
+                        pd.read_html(
+                            StringIO(lxml_html.tostring(table, encoding="unicode")), flavor="lxml"
+                        )[0]
+                        if valid
+                        else None
+                    )
+                cand = _candidate(frame_df, info, "basin sales", heading)
+            except (ValueError, IndexError, lxml_etree.ParserError):
+                continue
+            if cand:
+                yield cand
+        seen = set()
+        for anchor in root.xpath("//a[@href]"):
+            if len(links) >= 10:
+                break
+            href = anchor.get("href")
+            path = urlsplit(href).path
+            if href not in seen and file_kind(path):
+                seen.add(href)
+                description = " ".join(anchor.text_content().split())[:200] or basename(path)[:200]
+                links.append((urljoin(PAGE, href), dict(source, description=description)))
+
+    def normalize(items):
+        return [
+            (
+                round(score, 10),
+                {k: v for k, v in res.snapshot.items() if k != "retrieved"},
+                res.types,
+                res.preview,
+                res.omissions,
+            )
+            for score, res in items
+        ]
+
+    links_new, links_old = [], []
+    new_items = normalize(list(extract(_Fetcher(), PAGE, "basin sales", links=links_new)))
+    old_items = normalize(list(lxml_reference(links_old)))
+    assert new_items == old_items
+    assert links_new == links_old

@@ -90,15 +90,16 @@ FLAKY_UI_TESTS = {
 def _gil_stays_off():
     """On free-threaded Python, fail the run if an import turned the GIL back on.
 
-    The tests would then pass without having run free-threaded. With
-    ``PYTHON_GIL=0`` the GIL stays off; ``python scripts/check_gil.py`` lists
-    the imports that turn it on without it.
+    The tests would then pass without having run free-threaded. FlowDash itself
+    keeps the GIL off without ``PYTHON_GIL=0``; the full unit suite still sets
+    ``PYTHON_GIL=0`` for DuckDB, and ``python scripts/check_gil.py`` lists any
+    import that would enable it.
     """
     yield
     if sysconfig.get_config_var("Py_GIL_DISABLED") and sys._is_gil_enabled():
         pytest.fail(
-            "The GIL was enabled during this free-threaded run. Run the tests with "
-            "PYTHON_GIL=0, and `python scripts/check_gil.py` to see which imports enable it."
+            "The GIL was enabled during this free-threaded run. Run `python scripts/check_gil.py` "
+            "to see which import enabled it (DuckDB tests still need PYTHON_GIL=0)."
         )
 
 

@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import dataclasses
 import html
+import importlib.util
 import io
+import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
+from panel_flowdash._threads import gil_disabled
 from panel_flowdash.export.build import PAGES, ExportUnavailable
 from panel_flowdash.export.document import (
     KPI,
@@ -31,14 +39,25 @@ _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>~<$=])")
 _INLINE = re.compile(r"\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+)`|\[([^\]]+)\]\([^)]*\)")
 
 
+_DOCX_MISSING = "Word export needs python-docx: pip install 'panel-flowdash[export]'."
+_SUBPROCESS_TIMEOUT = 60
+
+
 def _docx():
     try:
         import docx
     except ImportError:
-        raise ExportUnavailable(
-            "Word export needs python-docx: pip install 'panel-flowdash[export]'."
-        ) from None
+        raise ExportUnavailable(_DOCX_MISSING) from None
     return docx
+
+
+def _docx_available() -> bool:
+    if "docx" in sys.modules:
+        return sys.modules["docx"] is not None
+    try:
+        return importlib.util.find_spec("docx") is not None
+    except (ValueError, ModuleNotFoundError):
+        return False
 
 
 def _plain(text: str) -> str:
@@ -200,8 +219,7 @@ def _clean(value):
     return value
 
 
-def write_docx(document: ExportDocument, max_rows: int = MAX_ROWS) -> bytes:
-    """Return *document* as a Word file."""
+def _write_docx_in_process(document: ExportDocument, max_rows: int = MAX_ROWS) -> bytes:
     docx = _docx()
     document = _clean(document)
     doc = docx.Document()
@@ -221,3 +239,59 @@ def write_docx(document: ExportDocument, max_rows: int = MAX_ROWS) -> bytes:
     buffer = io.BytesIO()
     doc.save(buffer)
     return buffer.getvalue()
+
+
+def _write_docx_subprocess(document: ExportDocument, max_rows: int = MAX_ROWS) -> bytes:
+    """Run ``python-docx`` in a short-lived subprocess so ``lxml`` stays out of a GIL-off process."""
+    if not _docx_available():
+        raise ExportUnavailable(_DOCX_MISSING)
+    payload = json.dumps({"document": document.to_dict(), "max_rows": max_rows}).encode("utf-8")
+    env = dict(os.environ)
+    # Run python-docx (and lxml) with the GIL enabled in the child process.
+    env["PYTHON_GIL"] = "1"
+    with tempfile.TemporaryDirectory(prefix="flowdash-docx-") as tmpdir:
+        out_path = Path(tmpdir) / "report.docx"
+        try:
+            result = subprocess.run(
+                [sys.executable, "-m", "panel_flowdash.export.docx", str(out_path)],
+                input=payload,
+                capture_output=True,
+                env=env,
+                timeout=_SUBPROCESS_TIMEOUT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise ExportUnavailable("Word export timed out.") from None
+        if result.returncode != 0:
+            message = result.stderr.decode("utf-8", "replace").strip()
+            if result.returncode == 2:
+                raise ExportUnavailable(message or _DOCX_MISSING)
+            raise RuntimeError(f"Word export subprocess failed: {message}")
+        return out_path.read_bytes()
+
+
+def write_docx(document: ExportDocument, max_rows: int = MAX_ROWS) -> bytes:
+    """Return *document* as a Word file."""
+    if gil_disabled():
+        return _write_docx_subprocess(document, max_rows=max_rows)
+    return _write_docx_in_process(document, max_rows=max_rows)
+
+
+def _main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        sys.stderr.write("Usage: python -m panel_flowdash.export.docx OUT_PATH\n")
+        return 1
+    payload = json.loads(sys.stdin.buffer.read())
+    document = ExportDocument.from_dict(payload["document"])
+    max_rows = int(payload.get("max_rows", MAX_ROWS))
+    try:
+        data = _write_docx_in_process(document, max_rows=max_rows)
+    except ExportUnavailable as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 2
+    Path(argv[1]).write_bytes(data)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main(sys.argv))

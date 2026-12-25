@@ -104,8 +104,9 @@ class WebTables:
 
     def search(self, query, max_results=5, *, refresh=None):
         """Return ranked TableResults, or reload a specific table for review."""
+        from xml.etree.ElementTree import ParseError
+
         import httpx
-        from lxml.etree import ParserError, XMLSyntaxError
 
         from .extract import extract
         from .fetch import Fetcher, provider_urls
@@ -162,8 +163,7 @@ class WebTables:
                     KeyError,
                     zlib.error,
                     csv.Error,
-                    ParserError,
-                    XMLSyntaxError,
+                    ParseError,
                 ) as exc:
                     logging.getLogger(__name__).debug(
                         "Skipped a web table document: %s", type(exc).__name__

@@ -37,7 +37,6 @@ numpy = "*"
 pandas = ">=1.5"
 param = ">=2.6.0"
 pyyaml = "*"
-"ruamel.yaml" = ">=0.18"
 
 [dependencies]
 panel_flowdash = { path = "." }
@@ -66,10 +65,12 @@ panel_tiles = ">=0.8.0"
 # an answer's first 10 rows with a Show more toggle.
 panel-agents = ">=0.2.0rc1"
 panel-mde = ">=0.1.0"
+# Taken from PyPI because conda-forge's ruamel.yaml 0.19.1 still pulls ruamel.yaml.clib,
+# which enables the GIL on free-threaded Python; PyPI 0.19+ is pure Python.
+"ruamel.yaml" = ">=0.19"
 
 [feature.test.dependencies]
 httpx = ">=0.27,<1"
-lxml = ">=5"
 openpyxl = ">=3.1.5"
 defusedxml = "*"
 pytest = ">=6"
@@ -163,7 +164,8 @@ python = "3.12.*"
 python = "3.13.*"
 [feature.py314.dependencies]
 python = "3.14.*"
-# Free-threaded CPython 3.14t; the job sets PYTHON_GIL=0 and fails if an import turns the GIL back on.
+# Free-threaded CPython 3.14t; FlowDash stays GIL-off without PYTHON_GIL=0, and the test job
+# sets PYTHON_GIL=0 only for the DuckDB tests.
 # No Windows: MCP needs pywin32 there, which has no cp314t wheels.
 [feature.py314t]
 platforms = ["linux-64", "osx-arm64"]

@@ -4,13 +4,16 @@ import csv
 import datetime as dt
 import json
 import re
+from html.parser import HTMLParser
 from io import BytesIO, StringIO
 from posixpath import basename
 from urllib.parse import urljoin, urlsplit
+from xml.etree.ElementTree import ParseError
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 import pandas as pd
-from lxml import etree, html
+
+from panel_flowdash._threads import import_without_extensions
 
 from . import TableResult, preview_json
 from .fetch import MAX_BYTES, file_kind
@@ -20,9 +23,306 @@ MAX_CELLS = 250_000
 # costs nothing until each cell is copied, so the text they decode to is bounded on its own.
 MAX_DECODED_BYTES = 4 * MAX_BYTES
 
+_VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "command",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "keygen",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4"})
+_ALL_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+_TABLE_SECTION_TAGS = frozenset({"thead", "tbody", "tfoot"})
+_CELL_TAGS = frozenset({"td", "th"})
+_WHITESPACE = re.compile(r"\s+")
 
-def _text(nodes):
-    return " ".join(nodes[0].text_content().split())[:200] if nodes else ""
+
+def _norm_text(parts):
+    return " ".join("".join(parts).split())[:200]
+
+
+def _is_hidden(attrs):
+    style = attrs.get("style")
+    return bool(style and "display:none" in style.replace(" ", "").lower())
+
+
+class _HtmlCell:
+    __slots__ = ("colspan", "has_link", "parts", "rowspan", "tag")
+
+    def __init__(self, tag, rowspan, colspan):
+        self.tag = tag
+        self.parts = []
+        self.rowspan = rowspan
+        self.colspan = colspan
+        self.has_link = False
+
+
+class _HtmlRow:
+    __slots__ = ("cells", "hidden", "section")
+
+    def __init__(self, section, hidden=False):
+        self.section = section
+        self.cells = []
+        self.hidden = hidden
+
+
+class _HtmlTable:
+    __slots__ = (
+        "caption_parts",
+        "cell",
+        "has_caption",
+        "has_nested_table",
+        "has_th",
+        "heading",
+        "hidden",
+        "in_caption",
+        "index",
+        "role",
+        "row",
+        "rows",
+        "section",
+        "td_count",
+        "td_with_link_count",
+    )
+
+    def __init__(self, index, role, hidden, heading):
+        self.index = index
+        self.role = role
+        self.hidden = hidden
+        self.heading = heading
+        self.caption_parts = []
+        self.has_caption = False
+        self.has_nested_table = False
+        self.has_th = False
+        self.td_count = 0
+        self.td_with_link_count = 0
+        self.rows = []
+        self.section = "table"
+        self.row = None
+        self.cell = None
+        self.in_caption = False
+
+
+class _PageParser(HTMLParser):
+    """Single-pass stdlib HTML parser extracting title, licence, tables and data links."""
+
+    def __init__(self, *, collect_links=False):
+        super().__init__(convert_charrefs=True)
+        self._collect_links = collect_links
+        self._stack = []
+        self._skip_count = 0
+        self.title = None
+        self._in_title = False
+        self._title_parts = []
+        self.licence = None
+        self._heading_tag = None
+        self._heading_parts = []
+        self._last_heading = ""
+        self._table_stack = []
+        self._table_count = 0
+        self.tables = []
+        self._anchor_href = None
+        self._anchor_parts = []
+        self.anchors = []
+
+    def _pop_one(self):
+        tag, skipped = self._stack.pop()
+        if skipped:
+            self._skip_count -= 1
+        if tag == "title" and self._in_title:
+            self._in_title = False
+            if self.title is None:
+                self.title = _norm_text(self._title_parts)
+            self._title_parts.clear()
+        elif self._heading_tag == tag:
+            self._last_heading = _norm_text(self._heading_parts)
+            self._heading_tag = None
+            self._heading_parts.clear()
+        elif tag == "a" and self._anchor_href is not None:
+            self.anchors.append((self._anchor_href, _norm_text(self._anchor_parts)))
+            self._anchor_href = None
+            self._anchor_parts.clear()
+        elif self._table_stack:
+            tbl = self._table_stack[-1]
+            if tag == "table":
+                self._table_stack.pop()
+            elif tag == "caption" and tbl.in_caption:
+                tbl.in_caption = False
+            elif tag in _TABLE_SECTION_TAGS and tbl.section == tag:
+                tbl.section = "table"
+                tbl.row = None
+                tbl.cell = None
+            elif tag == "tr":
+                tbl.row = None
+                tbl.cell = None
+            elif tag in _CELL_TAGS:
+                tbl.cell = None
+
+    def _close_until(self, stop_tags, *, barrier=frozenset()):
+        for idx in range(len(self._stack) - 1, -1, -1):
+            t = self._stack[idx][0]
+            if t in stop_tags:
+                while len(self._stack) > idx:
+                    self._pop_one()
+                return True
+            if t in barrier:
+                return False
+        return False
+
+    def handle_starttag(self, tag, attrs_list):
+        attrs = dict(attrs_list)
+        void = tag in _VOID_TAGS
+
+        # Auto-close elements whose HTML end tags are optional, even if an inline
+        # skipped tag (such as <sup class="reference"> or <span class="sortkey">)
+        # was left unclosed inside the previous cell or row.
+        if tag in _CELL_TAGS:
+            self._close_until(_CELL_TAGS, barrier=frozenset({"tr", "table"}))
+        elif tag == "tr":
+            self._close_until(frozenset({"tr", "caption"}), barrier=frozenset({"table"}))
+        elif tag in _TABLE_SECTION_TAGS or tag == "caption":
+            self._close_until(
+                _TABLE_SECTION_TAGS | {"tr", "caption"}, barrier=frozenset({"table"})
+            )
+        elif self._skip_count == 0:
+            if tag in _ALL_HEADINGS and self._heading_tag is not None:
+                self._close_until(_ALL_HEADINGS, barrier=frozenset({"table"}))
+            elif tag == "a" and self._anchor_href is not None:
+                self._close_until(frozenset({"a"}), barrier=frozenset({"table"}))
+
+        skip_here = (
+            tag in ("script", "style")
+            or (tag == "sup" and attrs.get("class") == "reference")
+            or (tag == "span" and attrs.get("class") == "sortkey")
+            or (bool(self._table_stack) and tag != "table" and _is_hidden(attrs))
+        )
+
+        if self._skip_count == 0 and not skip_here:
+            if self.licence is None:
+                if attrs.get("rel") == "license" and attrs.get("href") is not None:
+                    self.licence = attrs["href"][:300]
+                elif (
+                    tag == "meta"
+                    and attrs.get("name") == "license"
+                    and attrs.get("content") is not None
+                ):
+                    self.licence = attrs["content"][:300]
+
+            if tag == "title" and self.title is None and not self._in_title:
+                self._in_title = True
+                self._title_parts.clear()
+            elif tag in _HEADING_TAGS:
+                self._heading_tag = tag
+                self._heading_parts.clear()
+            elif tag == "table":
+                for outer in self._table_stack:
+                    outer.has_nested_table = True
+                idx = self._table_count
+                self._table_count += 1
+                tbl = _HtmlTable(
+                    index=idx,
+                    role=attrs.get("role") or "",
+                    hidden=_is_hidden(attrs),
+                    heading=self._last_heading,
+                )
+                self._table_stack.append(tbl)
+                if idx < 40:
+                    self.tables.append(tbl)
+            elif tag == "a":
+                if self._table_stack:
+                    cell = self._table_stack[-1].cell
+                    if cell is not None and cell.tag == "td" and not cell.has_link:
+                        cell.has_link = True
+                        self._table_stack[-1].td_with_link_count += 1
+                if self._collect_links and attrs.get("href") is not None:
+                    self._anchor_href = attrs["href"]
+                    self._anchor_parts.clear()
+            elif tag == "br":
+                if self._table_stack and self._table_stack[-1].cell is not None:
+                    self._table_stack[-1].cell.parts.append("\n")
+            elif self._table_stack:
+                tbl = self._table_stack[-1]
+                if tag == "caption" and tbl.row is None and not tbl.has_caption:
+                    tbl.has_caption = True
+                    tbl.in_caption = True
+                elif tag in _TABLE_SECTION_TAGS:
+                    tbl.section = tag
+                    tbl.row = None
+                    tbl.cell = None
+                elif tag == "tr":
+                    tbl.row = _HtmlRow(tbl.section)
+                    tbl.rows.append(tbl.row)
+                    tbl.cell = None
+                elif tag in _CELL_TAGS:
+                    if tbl.row is None:
+                        tbl.row = _HtmlRow(tbl.section)
+                        tbl.rows.append(tbl.row)
+                    cell = _HtmlCell(tag, attrs.get("rowspan"), attrs.get("colspan"))
+                    tbl.row.cells.append(cell)
+                    tbl.cell = cell
+                    if tag == "th":
+                        tbl.has_th = True
+                    else:
+                        tbl.td_count += 1
+        elif self._skip_count == 0 and skip_here and self._table_stack:
+            tbl = self._table_stack[-1]
+            if tag == "tr" and _is_hidden(attrs):
+                row = _HtmlRow(tbl.section, hidden=True)
+                tbl.rows.append(row)
+                tbl.row = row
+                tbl.cell = None
+
+        if not void:
+            self._stack.append((tag, skip_here))
+            if skip_here:
+                self._skip_count += 1
+
+    def handle_startendtag(self, tag, attrs_list):
+        self.handle_starttag(tag, attrs_list)
+        if tag not in _VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag in _VOID_TAGS:
+            return
+        if tag == "table":
+            self._close_until(frozenset({"table"}))
+        else:
+            self._close_until(frozenset({tag}), barrier=frozenset({"table"}))
+
+    def handle_data(self, data):
+        if self._skip_count > 0:
+            return
+        if self._in_title:
+            self._title_parts.append(data)
+        if self._heading_tag is not None:
+            self._heading_parts.append(data)
+        if self._anchor_href is not None:
+            self._anchor_parts.append(data)
+        if self._table_stack:
+            tbl = self._table_stack[-1]
+            if tbl.in_caption:
+                tbl.caption_parts.append(data)
+            elif tbl.cell is not None:
+                tbl.cell.parts.append(data)
+
+    def close(self):
+        super().close()
+        while self._stack:
+            self._pop_one()
 
 
 def _clean(frame):
@@ -107,13 +407,19 @@ def _download(kind, body):
             raise ValueError("Invalid workbook")
         if sum(item.file_size for item in members) > 4 * MAX_BYTES:
             raise ValueError("Workbook too large")
-        from openpyxl import load_workbook
+        openpyxl = import_without_extensions("openpyxl", ("lxml",))
         from openpyxl.utils.exceptions import InvalidFileException
 
         try:
-            book = load_workbook(BytesIO(body), read_only=True, data_only=True, keep_links=False)
-        except InvalidFileException as exc:
+            book = openpyxl.load_workbook(
+                BytesIO(body), read_only=True, data_only=True, keep_links=False
+            )
+        except (InvalidFileException, ParseError) as exc:
             raise ValueError("Invalid workbook") from exc
+        except SyntaxError as exc:
+            if type(exc).__module__.startswith("lxml."):
+                raise ValueError("Invalid workbook") from exc
+            raise
         try:
             if not book.worksheets:
                 raise ValueError("No worksheets")
@@ -122,14 +428,21 @@ def _download(kind, body):
             rows = []
             width = 0
             decoded = 0
-            for row in sheet.values:
-                width = max(width, len(row))
-                if width > 256 or width * len(rows) > MAX_CELLS:
-                    raise ValueError("Workbook too large")
-                decoded += sum(len(cell) for cell in row if isinstance(cell, str))
-                if decoded > MAX_DECODED_BYTES:
-                    raise ValueError("Workbook too large")
-                rows.append(row)
+            try:
+                for row in sheet.values:
+                    width = max(width, len(row))
+                    if width > 256 or width * len(rows) > MAX_CELLS:
+                        raise ValueError("Workbook too large")
+                    decoded += sum(len(cell) for cell in row if isinstance(cell, str))
+                    if decoded > MAX_DECODED_BYTES:
+                        raise ValueError("Workbook too large")
+                    rows.append(row)
+            except ParseError as exc:
+                raise ValueError("Invalid workbook") from exc
+            except SyntaxError as exc:
+                if type(exc).__module__.startswith("lxml."):
+                    raise ValueError("Invalid workbook") from exc
+                raise
             if not rows:
                 raise ValueError("Empty workbook")
             rows = [row + (None,) * (width - len(row)) for row in rows]
@@ -209,32 +522,109 @@ def _decoded_size(chunk):
     return (pc.sum(lengths).as_py() or 0) + chunk.indices.nbytes + 8 * len(chunk)
 
 
+def _expand_rows(rows, remainder=None, overflow=True):
+    all_texts = []
+    remainder = list(remainder) if remainder else []
+    for row in rows:
+        texts = []
+        next_remainder = []
+        index = 0
+        for cell in row.cells:
+            while remainder and remainder[0][0] <= index:
+                prev_i, prev_text, prev_rowspan = remainder.pop(0)
+                texts.append(prev_text)
+                if prev_rowspan > 1:
+                    next_remainder.append((prev_i, prev_text, prev_rowspan - 1))
+                index += 1
+            text = _WHITESPACE.sub(" ", "".join(cell.parts).strip())
+            rowspan = int(cell.rowspan) if cell.rowspan is not None else 1
+            colspan = int(cell.colspan) if cell.colspan is not None else 1
+            for _ in range(colspan):
+                texts.append(text)
+                if rowspan > 1:
+                    next_remainder.append((index, text, rowspan - 1))
+                index += 1
+        for prev_i, prev_text, prev_rowspan in remainder:
+            texts.append(prev_text)
+            if prev_rowspan > 1:
+                next_remainder.append((prev_i, prev_text, prev_rowspan - 1))
+        all_texts.append(texts)
+        remainder = next_remainder
+    if not overflow:
+        while remainder:
+            next_remainder = []
+            texts = []
+            for prev_i, prev_text, prev_rowspan in remainder:
+                texts.append(prev_text)
+                if prev_rowspan > 1:
+                    next_remainder.append((prev_i, prev_text, prev_rowspan - 1))
+            all_texts.append(texts)
+            remainder = next_remainder
+    return all_texts, remainder
+
+
 def _table(table):
-    rows = table.xpath(".//tr")
+    rows = table.rows
     if (
-        len(rows) < 3
-        or not table.xpath(".//th")
-        or table.xpath(".//table")
-        or table.get("role") in ("presentation", "navigation")
-        or len(table.xpath(".//td[.//a]")) > len(table.xpath(".//td")) * 0.8
+        table.hidden
+        or len(rows) < 3
+        or not table.has_th
+        or table.has_nested_table
+        or table.role in ("presentation", "navigation")
+        or table.td_with_link_count > table.td_count * 0.8
     ):
         return None
-    # Bound expansion before read_html allocates the rectangular result.
+    # Bound expansion before allocating the rectangular result.
     widths = [0] * len(rows)
     expanded = 0
     for i, row in enumerate(rows):
-        for cell in row.xpath("./th|./td"):
-            height, width = int(cell.get("rowspan", 1)), int(cell.get("colspan", 1))
+        for cell in row.cells:
+            height = int(cell.rowspan) if cell.rowspan is not None else 1
+            width = int(cell.colspan) if cell.colspan is not None else 1
             if not 1 <= height <= len(rows) - i or not 1 <= width <= 256:
                 return None
-            expanded += height * width * max(1, len(cell.text_content()))
+            text_len = sum(len(part) for part in cell.parts)
+            expanded += height * width * max(1, text_len)
             if expanded > MAX_BYTES:
                 return None
             for n in range(i, i + height):
                 widths[n] += width
                 if widths[n] > 256 or widths[n] * len(rows) > MAX_CELLS:
                     return None
-    return pd.read_html(StringIO(html.tostring(table, encoding="unicode")), flavor="lxml")[0]
+    visible = [r for r in rows if not r.hidden]
+    header_rows = [r for r in visible if r.section == "thead"]
+    body_rows = [r for r in visible if r.section == "tbody"] + [
+        r for r in visible if r.section == "table"
+    ]
+    footer_rows = [r for r in visible if r.section == "tfoot"]
+    if not header_rows:
+        while body_rows and all(c.tag == "th" for c in body_rows[0].cells):
+            header_rows.append(body_rows.pop(0))
+    header, rem = _expand_rows(header_rows)
+    body, rem = _expand_rows(body_rows, remainder=rem, overflow=bool(footer_rows))
+    footer, _ = _expand_rows(footer_rows, remainder=rem, overflow=False)
+    col_header = None
+    if header:
+        body = header + body
+        if len(header) == 1:
+            col_header = 0
+        else:
+            col_header = [i for i, r in enumerate(header) if any(text for text in r)] or None
+    if footer:
+        body = body + footer
+    if not body:
+        return None
+    width = max((len(r) for r in body), default=0)
+    if width == 0:
+        return None
+    padded = [r + [""] * (width - len(r)) for r in body]
+    buf = StringIO()
+    csv.writer(buf).writerows(padded)
+    buf.seek(0)
+    try:
+        return pd.read_csv(buf, header=col_header, thousands=",")
+    except pd.errors.EmptyDataError:
+        return None
 
 
 def _preview(frame, snapshot):
@@ -311,30 +701,25 @@ def extract(fetcher, target, query, *, links=None, parent=None):
         return
     if parent:
         return
-    root = html.fromstring(body.decode("utf-8", "replace"))
-    for node in root.xpath('//script|//style|//sup[@class="reference"]|//span[@class="sortkey"]'):
-        node.drop_tree()
-    licence = root.xpath('//*[@rel="license"]/@href|//meta[@name="license"]/@content')
-    source.update(title=_text(root.xpath("//title")), licence=licence[0][:300] if licence else "")
-    for i, table in enumerate(root.xpath("//table")[:40]):
-        heading = _text(
-            table.xpath("preceding::*[self::h1 or self::h2 or self::h3 or self::h4][1]")
-        )
-        info = dict(source, index=i, caption=_text(table.xpath("caption")))
+    parser = _PageParser(collect_links=links is not None)
+    parser.feed(body.decode("utf-8", "replace"))
+    parser.close()
+    source.update(title=parser.title or "", licence=parser.licence or "")
+    for table in parser.tables:
+        info = dict(source, index=table.index, caption=_norm_text(table.caption_parts))
         try:
-            candidate = _candidate(_table(table), info, query, heading)
-        except (ValueError, IndexError, etree.ParserError):
+            candidate = _candidate(_table(table), info, query, table.heading)
+        except (ValueError, IndexError):
             continue
         if candidate:
             yield candidate
     if links is not None:
         seen = set()
-        for anchor in root.xpath("//a[@href]"):
+        for href, text in parser.anchors:
             if len(links) >= 10:
                 break
-            href = anchor.get("href")
             path = urlsplit(href).path
             if href not in seen and file_kind(path):
                 seen.add(href)
-                description = _text([anchor]) or basename(path)[:200]
+                description = text or basename(path)[:200]
                 links.append((urljoin(url, href), dict(source, description=description)))
