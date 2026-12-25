@@ -154,6 +154,25 @@ Behind any proxy:
 
 ---
 
+## Free-threaded Python
+
+On free-threaded Python (CPython 3.14t), `flowdash serve` can run with the GIL
+disabled without setting `PYTHON_GIL=0`, so multiple event loops
+(`--num-loops`) can share one process across cores. To keep the GIL off:
+
+- Install `ruamel.yaml >= 0.19` without `ruamel.yaml.clib`. The PyPI package is
+  pure Python; conda-forge's package may still pull `ruamel.yaml.clib`, which
+  re-enables the GIL if loaded.
+- Install `lxml >= 7` (currently a beta on PyPI, for example
+  `pip install --pre 'lxml>=7.0.0b1'`) when using web tables, Word exports
+  (`python-docx`), Excel workbooks (`openpyxl`) or WeasyPrint PDF exports.
+  Earlier `lxml` releases re-enable the GIL on import.
+
+Projects that use DuckDB-backed sources still need `PYTHON_GIL=0` to keep the
+GIL disabled, because DuckDB does not yet declare free-threading support.
+
+---
+
 ## What the processes share
 
 Everything FlowDash persists lives in the project directory or a store, so

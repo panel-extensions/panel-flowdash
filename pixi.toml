@@ -87,7 +87,6 @@ mypy = "*"
 cryptography = "*"
 # Report exports (the export extra).
 nbformat = "*"
-python-docx = "*"
 weasyprint = "*"
 # Gridded HoloViews views (Image, QuadMesh) in tiles, previews and reports.
 holoviews = "*"
@@ -119,10 +118,14 @@ geopandas = "*"
 panel-deckgl = ">=0.1.0"
 pytest-asyncio = ">=0.23"
 
-# Test dependencies without free-threaded (cp314t) builds, left out of test-314t. vl-convert-python
-# renders charts for report exports and favicons; datashader-rs aggregates shared point maps; gcsfs
-# needs grpcio, which has no cp314t wheels on PyPI or conda-forge.
+# Test dependencies without free-threaded (cp314t) builds, or whose conda-forge builds
+# still pull lxml < 7, left out of test-314t. vl-convert-python renders charts for report
+# exports and favicons; datashader-rs aggregates shared point maps; gcsfs needs grpcio,
+# which has no cp314t wheels on PyPI or conda-forge; lxml and python-docx come from PyPI
+# in py314t so test-314t gets lxml >= 7.0.0b1.
 [feature.test-gil.dependencies]
+lxml = ">=5"
+python-docx = "*"
 vl-convert-python = "*"
 
 [feature.test-gil.pypi-dependencies]
@@ -173,6 +176,13 @@ platforms = ["linux-64", "osx-arm64"]
 [feature.py314t.dependencies]
 python = "3.14.*"
 python-freethreading = "*"
+
+# lxml 7 declares free-threading support (experimental in 7.0.0b1; allowing prereleases
+# picks up 7.0.0b2 and final once released). python-docx comes from PyPI here too so
+# conda-forge's python-docx does not pull conda-forge's lxml 6.x.
+[feature.py314t.pypi-dependencies]
+lxml = ">=7.0.0b1"
+python-docx = "*"
 
 # caio (fastmcp's file store) has cp314t wheels only for glibc 2.34+; without this the
 # resolver falls back to building its sdist.

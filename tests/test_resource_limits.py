@@ -109,9 +109,7 @@ def _parquet(table, **options) -> bytes:
 
 def _repeating_workbook(text: str, rows: int) -> bytes:
     """An XLSX whose cells all refer to one shared string, as a crafted file can."""
-    from panel_flowdash._threads import import_without_extensions
-
-    Workbook = import_without_extensions("openpyxl", ("lxml",)).Workbook
+    from openpyxl import Workbook
 
     book = Workbook()
     book.active.append(["name"])

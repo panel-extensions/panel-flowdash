@@ -67,12 +67,10 @@ def _blocker() -> _ExtensionBlocker:
 def import_without_extensions(name: str, blocked: tuple[str, ...]):
     """Import *name*, hiding optional C extensions in *blocked* while the GIL is off.
 
-    Several packages (``ruamel.yaml``, ``openpyxl``, ``fontTools`` via
-    ``weasyprint``) opportunistically import ``_ruamel_yaml`` or ``lxml.etree``
-    at module import time whenever they are installed, which re-enables the GIL
-    on free-threaded builds even when pure-Python paths are used (and
-    ``openpyxl`` evaluates ``lxml_available()`` before checking
-    ``OPENPYXL_LXML``). On GIL builds this is a plain ``importlib.import_module``.
+    ``ruamel.yaml`` opportunistically imports ``_ruamel_yaml`` at module import
+    time whenever ``ruamel.yaml.clib`` is installed, which re-enables the GIL on
+    free-threaded builds even though FlowDash only uses the pure-Python
+    round-trip loader. On GIL builds this is a plain ``importlib.import_module``.
     """
     if not gil_disabled():
         return importlib.import_module(name)

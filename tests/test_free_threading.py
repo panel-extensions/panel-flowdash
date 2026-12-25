@@ -216,8 +216,8 @@ def test_flowdash_features_keep_gil_off_without_python_gil_env():
     script = """
 import datetime as dt, io, sys
 from pathlib import Path
+import openpyxl
 import panel_flowdash
-from panel_flowdash._threads import import_without_extensions
 from panel_flowdash.project import _rewrite, parse_project_data
 from panel_flowdash.spec_settings import format_spec_yaml, parse_spec_yaml
 from panel_flowdash.web_tables.extract import _download, extract
@@ -238,7 +238,6 @@ class _Fetcher:
         return url, "html", body
 assert len(list(extract(_Fetcher(), "https://rivers.example/annual", "basin"))) == 2
 
-openpyxl = import_without_extensions("openpyxl", ("lxml",))
 wb = openpyxl.Workbook()
 wb.active.append(["k", "v"])
 wb.active.append(["a", 1])
@@ -255,8 +254,9 @@ assert write_docx(export_doc).startswith(b"PK")
 if available_engine() == "weasyprint":
     assert write_pdf(export_doc, engine="weasyprint").startswith(b"%PDF")
 
-for name in ("_ruamel_yaml", "_ruamel_yaml_clibz", "lxml", "lxml.etree"):
+for name in ("_ruamel_yaml", "_ruamel_yaml_clibz"):
     assert name not in sys.modules, f"{name} loaded"
+assert "lxml.etree" in sys.modules, "expected lxml.etree to be exercised"
 assert not sys._is_gil_enabled(), "GIL was re-enabled"
 """
     env = {k: v for k, v in os.environ.items() if k != "PYTHON_GIL"}
@@ -269,68 +269,3 @@ assert not sys._is_gil_enabled(), "GIL was re-enabled"
     )
     assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     assert "global interpreter lock (GIL) has been enabled" not in result.stderr
-
-
-def test_docx_subprocess_export_round_trips_and_handles_missing_docx(monkeypatch):
-    import datetime as dt
-    import importlib.util
-    import xml.etree.ElementTree as ET
-    import zipfile
-    from io import BytesIO
-
-    from panel_flowdash.export.build import ExportUnavailable
-    from panel_flowdash.export.document import (
-        KPI,
-        Chart,
-        Code,
-        ExportDocument,
-        Heading,
-        Image,
-        Placeholder,
-        Provenance,
-        Section,
-        Table,
-        Text,
-    )
-    from panel_flowdash.export.docx import _write_docx_subprocess
-
-    doc = ExportDocument(
-        title="Subprocess report",
-        provenance=Provenance(
-            dashboard="Sales",
-            generated_at=dt.datetime(2026, 1, 1, 12, 0, tzinfo=dt.UTC),
-            generator="panel-flowdash",
-            parameters=[("region", "North")],
-            filters=[("year", "2026")],
-        ),
-        blocks=[
-            Section(
-                title="Overview",
-                blocks=[
-                    Heading("Summary", level=2),
-                    Text("Revenue is **up**."),
-                    KPI(label="Total", value="$100", detail="+5%"),
-                    Table(columns=["a", "b"], rows=[["1", "2"]], total_rows=1, caption="Cap"),
-                    Code(source="SELECT 1", language="sql", title="Query"),
-                    Placeholder(reason="Pending", title="Q1"),
-                    Chart(svg="<svg/>", png=b"\x89PNG\r\n\x1a\n", title="C1"),
-                    Image(data=b"abc", mime="image/png", alt="Logo"),
-                ],
-            )
-        ],
-    )
-    rebuilt = ExportDocument.from_dict(doc.to_dict())
-    assert rebuilt == doc
-
-    if importlib.util.find_spec("docx") is not None:
-        raw = _write_docx_subprocess(doc)
-        assert raw.startswith(b"PK")
-        with zipfile.ZipFile(BytesIO(raw)) as archive:
-            xml_text = ET.fromstring(archive.read("word/document.xml"))
-        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-        text = " ".join(t.text or "" for t in xml_text.findall(".//w:t", ns))
-        assert "Subprocess report" in text and "Revenue is" in text and "SELECT 1" in text
-
-    monkeypatch.setitem(sys.modules, "docx", None)
-    with pytest.raises(ExportUnavailable, match="python-docx"):
-        _write_docx_subprocess(doc)

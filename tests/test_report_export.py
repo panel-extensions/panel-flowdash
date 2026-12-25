@@ -818,11 +818,7 @@ layout:
 
     @pytest.mark.parametrize("format", ["html", "md", "docx", "ipynb"])
     def test_no_secret_or_object_repr_in_any_format(self, editor, format):
-        if format == "docx":
-            if importlib.util.find_spec("docx") is None:
-                pytest.skip("python-docx is not installed")
-        else:
-            pytest.importorskip({"ipynb": "nbformat"}.get(format, "json"))
+        pytest.importorskip({"docx": "docx", "ipynb": "nbformat"}.get(format, "json"))
         editor.add_component("E/broken", instance_id="broken")
         report = editor.report
         editor.set_report({**report, "blocks": [*report["blocks"], {"node": "broken"}]})
@@ -887,21 +883,11 @@ class TestSafety:
         assert not re.search(r"(?<!\\)\]\(javascript", text)
 
     def test_control_characters_do_not_break_word(self, editor):
-        if importlib.util.find_spec("docx") is None:
-            pytest.skip("python-docx is not installed")
+        docx = pytest.importorskip("docx")
         assert cell_text("a\x00b\x0bc") == "abc"
         editor.set_report({"title": "T\x0b", "blocks": [{"heading": "H\x01"}, {"text": "x\x00y"}]})
-        data = export_report(editor, "docx").data
-        import xml.etree.ElementTree as ET
-
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            root = ET.fromstring(archive.read("word/document.xml"))
-        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-        paragraphs = [
-            "".join(t.text or "" for t in p.findall(".//w:t", ns))
-            for p in root.findall(".//w:p", ns)
-        ]
-        assert paragraphs[:1] == ["T"]
+        doc = docx.Document(io.BytesIO(export_report(editor, "docx").data))
+        assert [p.text for p in doc.paragraphs][:1] == ["T"]
 
     def test_dashboard_text_ending_in_a_quote_is_valid_python(self):
         from panel_flowdash.export.notebook import preamble
@@ -1110,11 +1096,7 @@ class TestTablePlaceholders:
 
     @pytest.mark.parametrize("format", ["html", "md", "docx", "ipynb"])
     def test_exports_render_the_filled_text(self, tabled, format):
-        if format == "docx":
-            if importlib.util.find_spec("docx") is None:
-                pytest.skip("python-docx is not installed")
-        else:
-            pytest.importorskip({"ipynb": "nbformat"}.get(format, "json"))
+        pytest.importorskip({"docx": "docx", "ipynb": "nbformat"}.get(format, "json"))
         text = _texts(export_report(tabled, format).data, format)
         if format == "ipynb":
             cells = json.loads(text)["cells"]

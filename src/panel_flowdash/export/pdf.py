@@ -6,7 +6,6 @@ import asyncio
 import concurrent.futures
 import threading
 
-from panel_flowdash._threads import import_without_extensions
 from panel_flowdash.export.build import ExportUnavailable
 from panel_flowdash.export.document import ExportDocument
 from panel_flowdash.export.html import write_html
@@ -32,7 +31,7 @@ _SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT)
 
 
 def _weasyprint(page: str) -> bytes:
-    weasyprint = import_without_extensions("weasyprint", ("lxml",))
+    import weasyprint
 
     # The page embeds its images as data URLs; anything else, a file or a site, is not read.
     if hasattr(weasyprint, "URLFetcher"):
@@ -76,7 +75,7 @@ def _chromium(page: str) -> bytes:
 def available_engine() -> str | None:
     """Return the PDF engine that can run here, WeasyPrint first, or None."""
     try:
-        import_without_extensions("weasyprint", ("lxml",))
+        import weasyprint  # noqa: F401
 
         return "weasyprint"
     except Exception:
