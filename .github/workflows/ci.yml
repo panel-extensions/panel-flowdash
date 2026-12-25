@@ -196,8 +196,8 @@ jobs:
           PYTEST_ADDOPTS: ${{ github.event_name == 'schedule' && '--benchmarks' || '' }}
         run: pixi run -e "${ENV}" test-coverage --color=yes
 
-  # Free-threaded CPython on Linux: the unit suite with the GIL off, after listing the
-  # imports that would turn it back on (check-gil fails on one it doesn't know).
+  # Free-threaded CPython on Linux: check-gil verifies FlowDash stays GIL-off without
+  # PYTHON_GIL=0, then the unit suite runs with PYTHON_GIL=0 (still needed for DuckDB).
   pytest_314t:
     name: pytest:test-314t:ubuntu-latest
     timeout-minutes: 40

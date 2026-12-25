@@ -171,3 +171,101 @@ def test_shared_pool_threads_start_without_the_submitters_context(
                 SESSION.reset(token)
     finally:
         executor.shutdown(wait=False)
+
+
+def test_import_without_extensions_blocks_only_current_thread(tmp_path, monkeypatch):
+    from panel_flowdash import _threads
+
+    (tmp_path / "_ft_blocked_ext.py").write_text("VALUE = 'loaded'\n")
+    (tmp_path / "_ft_consumer.py").write_text(
+        "try:\n    import _ft_blocked_ext\n    LOADED = True\n"
+        "except ImportError:\n    LOADED = False\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(_threads, "gil_disabled", lambda: True)
+
+    def before():
+        sys.modules.pop("_ft_consumer", None)
+        sys.modules.pop("_ft_blocked_ext", None)
+
+    def work(index):
+        mod = _threads.import_without_extensions("_ft_consumer", ("_ft_blocked_ext",))
+        return mod.LOADED
+
+    def check(results):
+        assert results == [False] * len(results)
+        assert "_ft_blocked_ext" not in sys.modules
+
+    try:
+        hammer(work, rounds=40, before=before, after=check)
+        # Other threads / unguarded imports still see the module normally.
+        assert importlib.import_module("_ft_blocked_ext").VALUE == "loaded"
+    finally:
+        sys.modules.pop("_ft_consumer", None)
+        sys.modules.pop("_ft_blocked_ext", None)
+
+
+def test_flowdash_features_keep_gil_off_without_python_gil_env():
+    import os
+    import subprocess
+    import sysconfig
+
+    if not sysconfig.get_config_var("Py_GIL_DISABLED"):
+        pytest.skip("Free-threaded Python only")
+
+    script = """
+import datetime as dt, io, sys
+from pathlib import Path
+import openpyxl
+import panel_flowdash
+from panel_flowdash.project import _rewrite, parse_project_data
+from panel_flowdash.spec_settings import format_spec_yaml, parse_spec_yaml
+from panel_flowdash.web_tables.extract import _download, extract
+from panel_flowdash.export.document import ExportDocument, Heading, Provenance, Table, Text
+from panel_flowdash.export.docx import write_docx
+from panel_flowdash.export.pdf import available_engine, write_pdf
+
+src = "general:\\n  title: Demo\\nother:\\n  x: 1 # keep\\n"
+data, _ = parse_project_data(src)
+rewritten = _rewrite(src, data, "general", {"title": "New"}, None)
+assert "# keep" in rewritten
+spec, doc = parse_spec_yaml("mark: bar # keep\\non: true\\n")
+assert "on" in spec and "# keep" in format_spec_yaml(spec, doc)[0]
+
+body = Path("tests/data/web-tables.html").read_bytes()
+class _Fetcher:
+    def fetch(self, url):
+        return url, "html", body
+assert len(list(extract(_Fetcher(), "https://rivers.example/annual", "basin"))) == 2
+
+wb = openpyxl.Workbook()
+wb.active.append(["k", "v"])
+wb.active.append(["a", 1])
+buf = io.BytesIO()
+wb.save(buf)
+assert _download("xlsx", buf.getvalue()).shape == (1, 2)
+
+export_doc = ExportDocument(
+    title="Report",
+    provenance=Provenance(dashboard="Report", generated_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC)),
+    blocks=[Heading("Intro"), Text("Hello **world**"), Table(["k", "v"], [["a", "1"]], 1)],
+)
+assert write_docx(export_doc).startswith(b"PK")
+if available_engine() == "weasyprint":
+    assert write_pdf(export_doc, engine="weasyprint").startswith(b"%PDF")
+
+for name in ("_ruamel_yaml", "_ruamel_yaml_clibz"):
+    assert name not in sys.modules, f"{name} loaded"
+assert "lxml.etree" in sys.modules, "expected lxml.etree to be exercised"
+assert not sys._is_gil_enabled(), "GIL was re-enabled"
+"""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHON_GIL"}
+    result = subprocess.run(
+        [sys.executable, "-W", "always::RuntimeWarning", "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    assert "global interpreter lock (GIL) has been enabled" not in result.stderr

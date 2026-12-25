@@ -33,6 +33,10 @@ import json
 import typing as t
 from dataclasses import dataclass, field
 
+from panel_flowdash._threads import import_without_extensions
+
+import_without_extensions("ruamel.yaml", ("_ruamel_yaml", "_ruamel_yaml_clibz"))
+
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
 from ruamel.yaml.constructor import RoundTripConstructor

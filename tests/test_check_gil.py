@@ -4,6 +4,7 @@ import importlib.util
 import pathlib
 
 import pytest
+from packaging.version import Version
 
 SCRIPT = pathlib.Path(__file__).parents[1] / "scripts" / "check_gil.py"
 
@@ -37,6 +38,31 @@ def test_probe_imports_every_root_past_system_exit(check_gil, tmp_path, monkeypa
         "probe_fails": "ImportError: missing",
         "probe_last": "ValueError: reached",
     }
+
+
+def test_ruamel_is_not_in_known(check_gil):
+    assert "_ruamel_yaml" not in check_gil.KNOWN
+    assert "_ruamel_yaml" not in check_gil.known_extensions("6.2.1")
+
+
+@pytest.mark.parametrize("version", ["5.4.0", "6.2.1", "6.99.0"])
+def test_older_lxml_is_in_known(check_gil, version):
+    known = check_gil.known_extensions(version)
+    assert "lxml.etree" in known
+    assert "lxml 7" in known["lxml.etree"]
+
+
+@pytest.mark.parametrize("version", ["7.0.0b1", "7.0.0b2", "7.0.0", "7.1.0", None])
+def test_lxml_7_or_missing_is_not_in_known(check_gil, version):
+    assert "lxml.etree" not in check_gil.known_extensions(version)
+
+
+def test_known_matches_installed_lxml_version(check_gil):
+    version = check_gil._installed_version("lxml")
+    if version is None or Version(version).major >= 7:
+        assert "lxml.etree" not in check_gil.KNOWN
+    else:
+        assert "lxml.etree" in check_gil.KNOWN
 
 
 def test_probe_that_dies_fails_the_check(check_gil, tmp_path, monkeypatch):

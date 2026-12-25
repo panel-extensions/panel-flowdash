@@ -93,8 +93,9 @@ dependencies = [
     # and is what Panel 1.12 requires.
     "param >=2.6.0",
     "pyyaml",
-    # Spec text is YAML 1.2, so keys like `on` stay strings, edited with its comments kept.
-    "ruamel.yaml >=0.18",
+    # Spec text is YAML 1.2, so keys like `on` stay strings, edited with its comments kept;
+    # 0.19 makes the C extension optional, keeping free-threaded Python GIL-off.
+    "ruamel.yaml >=0.19",
 ]
 
 [project.scripts]
