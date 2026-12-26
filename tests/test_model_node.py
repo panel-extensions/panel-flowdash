@@ -443,7 +443,7 @@ async def test_a_run_under_way_finishes_and_counts_when_the_inputs_change(monkey
     assert "KRAS" not in blocked.messages[-1]
     blocked.release.set()
     await async_wait_until(lambda: model.text == "Answer 2.", interval=10)
-    assert model.text == "Answer 2." and not model.stale
+    assert not model.stale
     assert ledger.month("fn:luna") == (2 * COST, 2)
 
 

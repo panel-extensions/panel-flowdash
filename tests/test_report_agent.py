@@ -655,7 +655,6 @@ async def _wait_for(predicate, limit=200):
 
 
 async def test_inline_ask_report_inserts_prose_and_nodes_at_index_without_prompt(monkeypatch):
-
     agent = _streamed_agent(
         ("add_node", {"component": "P/sink", "name": "summary_view"}),
         ("connect", {"source": "rows.text", "target": "summary_view.table"}),
@@ -702,7 +701,6 @@ async def test_inline_ask_report_inserts_prose_and_nodes_at_index_without_prompt
 
 
 async def test_inline_ask_report_explicit_edit_report_does_not_duplicate(monkeypatch):
-
     store = MemoryAssetStore()
     asset = store.create_asset("alice", "Plant")
     agent = Agent(
@@ -747,7 +745,6 @@ async def test_inline_ask_report_explicit_edit_report_does_not_duplicate(monkeyp
 
 
 async def test_inline_ask_report_groups_nodes_into_group_block(monkeypatch):
-
     store = MemoryAssetStore()
     asset = store.create_asset("alice", "Plant")
     agent = Agent(
@@ -774,7 +771,6 @@ async def test_inline_ask_report_groups_nodes_into_group_block(monkeypatch):
 
 
 async def test_inline_ask_report_failure_and_cancel_roll_back_edits(monkeypatch):
-
     gate = asyncio.Event()
     mode = {"fail": True}
 
@@ -813,7 +809,6 @@ async def test_inline_ask_report_failure_and_cancel_roll_back_edits(monkeypatch)
 
 
 async def test_inline_ask_report_refuses_read_only_and_busy_runner(monkeypatch):
-
     gate = asyncio.Event()
 
     agent = _streamed_agent(reply="Finished.", gate=gate)
@@ -844,7 +839,6 @@ async def test_inline_ask_report_refuses_read_only_and_busy_runner(monkeypatch):
 
 
 async def test_inline_ask_report_dashboard_switch_does_not_overwrite_target(monkeypatch):
-
     gate = asyncio.Event()
 
     agent = _streamed_agent(
@@ -913,7 +907,6 @@ async def test_inline_ask_report_dashboard_switch_does_not_overwrite_target(monk
 
 
 async def test_inline_ask_report_cancel_preserves_concurrent_user_edit(monkeypatch):
-
     gate = asyncio.Event()
 
     agent = _streamed_agent(
@@ -972,7 +965,6 @@ async def test_inline_ask_report_cancel_preserves_concurrent_user_edit(monkeypat
 
 
 async def test_inline_ask_report_cancel_reverts_unpublished_tail_after_user_edit(monkeypatch):
-
     before_tool = asyncio.Event()
     after_tool = asyncio.Event()
 
@@ -1068,7 +1060,6 @@ async def test_inline_ask_report_shifts_slot_on_insert_remove_and_move_above(
 
 
 async def test_inline_ask_report_abandoned_pin_same_artifact_rolls_back(monkeypatch):
-
     gate = asyncio.Event()
 
     agent = _streamed_agent(
@@ -1113,7 +1104,6 @@ async def test_inline_ask_report_abandoned_pin_same_artifact_rolls_back(monkeypa
 
 
 async def test_inline_ask_report_stale_cancel_does_not_cancel_later_chat_run(monkeypatch):
-
     gate = asyncio.Event()
     calls = {"n": 0}
 
@@ -1167,7 +1157,6 @@ def test_report_insert_instructions_state_final_reply_becomes_prose(ops):
 
 async def test_inline_ask_report_drops_bare_done_reply_when_nothing_added(monkeypatch):
     """A bare 'Done.' reply from a run that added nothing leaves the report unchanged."""
-
     agent = _streamed_agent(reply="Done.")
 
     store = MemoryAssetStore()
@@ -1190,7 +1179,6 @@ async def test_inline_ask_report_drops_bare_done_reply_when_nothing_added(monkey
 
 async def test_inline_ask_report_drops_bare_done_reply_when_views_added(monkeypatch):
     """A bare 'Done.' reply after adding a view is not inserted as report prose."""
-
     agent = _streamed_agent(
         ("add_node", {"component": "P/sink", "name": "view_only"}), reply="Done."
     )

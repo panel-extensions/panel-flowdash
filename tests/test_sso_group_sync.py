@@ -20,6 +20,7 @@ import pytest
 from bokeh.util.token import generate_jwt_token
 from panel.command.serve import Serve as PanelServe
 from panel.io.state import set_curdoc
+from panel.tests.util import async_wait_until
 
 from panel_flowdash import (
     AuthConfig,
@@ -1198,11 +1199,7 @@ class TestEntraGraphOffIOLoop:
                 )
 
                 # Wait until Alice's Graph lookup is actively in flight on the thread pool.
-                for _ in range(100):
-                    if graph.entered.is_set():
-                        break
-                    await asyncio.sleep(0.02)
-                assert graph.entered.is_set(), "Expected Alice's request to enter Microsoft Graph"
+                await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
                 assert not slow_req.done()
 
                 # While Alice's lookup is blocked on Graph, Bob's request must complete promptly.
@@ -1288,11 +1285,7 @@ class TestEntraGraphOffIOLoop:
                         raise_error=False,
                     )
                 )
-                for _ in range(100):
-                    if graph.entered.is_set():
-                        break
-                    await asyncio.sleep(0.02)
-                assert graph.entered.is_set()
+                await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
 
                 bob_resp = await asyncio.wait_for(
                     client.fetch(
@@ -1372,11 +1365,7 @@ class TestEntraGraphOffIOLoop:
                     websocket_connect(ws_req, subprotocols=["bokeh", token])
                 )
 
-                for _ in range(100):
-                    if graph.entered.is_set():
-                        break
-                    await asyncio.sleep(0.02)
-                assert graph.entered.is_set()
+                await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
 
                 client = AsyncHTTPClient()
                 bob_resp = await asyncio.wait_for(
@@ -1491,11 +1480,7 @@ class TestEntraGraphOffIOLoop:
             tasks = [
                 asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg)) for _ in range(5)
             ]
-            for _ in range(100):
-                if graph.entered.is_set():
-                    break
-                await asyncio.sleep(0.01)
-            assert graph.entered.is_set()
+            await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
 
             # Let followers register on the in-flight entry, and add a sync thread follower too.
             await asyncio.sleep(0.05)
@@ -1532,11 +1517,7 @@ class TestEntraGraphOffIOLoop:
         with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph):
             t = threading.Thread(target=sync_leader)
             t.start()
-            for _ in range(100):
-                if graph.entered.is_set():
-                    break
-                await asyncio.sleep(0.01)
-            assert graph.entered.is_set()
+            await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
 
             async_task = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
             await asyncio.sleep(0.02)
@@ -1570,11 +1551,7 @@ class TestEntraGraphOffIOLoop:
             patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=stalled_graph),
         ):
             leader = asyncio.create_task(_fetch_entra_groups_async(stalled_claims, short_cfg))
-            for _ in range(100):
-                if entered_stall.is_set():
-                    break
-                await asyncio.sleep(0.01)
-            assert entered_stall.is_set()
+            await async_wait_until(entered_stall.is_set, timeout=2000, interval=10)
             follower_res = await _fetch_entra_groups_async(stalled_claims, short_cfg)
             release_stall.set()
             await asyncio.wait_for(leader, timeout=5.0)
@@ -1602,11 +1579,7 @@ class TestEntraGraphOffIOLoop:
 
         with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph):
             leader = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
-            for _ in range(100):
-                if entered_graph.is_set():
-                    break
-                await asyncio.sleep(0.01)
-            assert entered_graph.is_set()
+            await async_wait_until(entered_graph.is_set, timeout=2000, interval=10)
 
             follower = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
             await asyncio.sleep(0.02)

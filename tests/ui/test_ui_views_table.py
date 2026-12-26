@@ -8,7 +8,7 @@ import pytest
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.views.table import TABLE_ID
-from tests._helpers.ui.sources import data_source
+from tests._helpers.view_sources import source_of
 
 from .util import serve_component
 
@@ -28,7 +28,7 @@ def test_table_view_renders_typed_formatters_titles_and_filters_lazyframe(page):
         }
     ).lazy()
 
-    FleetSource = data_source("Fleet Lazy Source", lazy_data, "fleet")
+    FleetSource = source_of(lazy_data, "Fleet Lazy Source", label="fleet")
 
     editor = FlowDash({"Test/Fleet": FleetSource}, notifications=False)
     ops = DashboardOps(editor)

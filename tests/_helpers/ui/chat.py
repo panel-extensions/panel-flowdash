@@ -50,14 +50,15 @@ def _serve_chat(page, agent, width=1280, store=None, chat=None, **params):
 
 def _ask(page, explore, apps, question):
     """Ask *question* in the chat and wait for its run to end."""
+    feed = apps[0]._editor.explore_feed
+    before = len(feed.runner.state.runs) if feed.runner is not None else 0
     composer = explore.locator("textarea").first
     composer.fill(question)
     composer.press("Enter")
-    feed = apps[0]._editor.explore_feed
     wait_until(
         lambda: (
             feed.runner is not None
-            and bool(feed.runner.state.runs)
+            and len(feed.runner.state.runs) > before
             and not feed.runner.state.running
         ),
         page,

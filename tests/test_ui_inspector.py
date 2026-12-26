@@ -306,7 +306,7 @@ class TestInspector:
     async def test_duplicate_from_menu(self, editor):
         table = editor.add_component(TABLE, config={"title": "Original"})
         select_on_canvas(editor._flow, node_id=table)
-        menu = _menu(pn.Column(*editor._inspector._body))
+        menu = _menu(pn.ui.Column(*editor._inspector._body))
         dup_item = next(item for item in menu.items if item["action"] == "duplicate")
         editor._inspector._on_node_menu(table, dup_item)
         assert len(editor._tile_items) == 2
@@ -483,7 +483,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id="gone")
         texts = _texts(editor._inspector._body)
         assert "Gone/widget" in texts
-        menu = _menu(pn.Column(*editor._inspector._body))
+        menu = _menu(pn.ui.Column(*editor._inspector._body))
         assert [item["label"] for item in menu.items if item] == ["Remove from dashboard"]
 
     @pytest.mark.parametrize("component_id", ["Gone/widget", SELECTOR])

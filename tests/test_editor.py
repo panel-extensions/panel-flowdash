@@ -1817,8 +1817,7 @@ class TestAsyncComponents:
             lambda: getattr(_tile_content(view), "object", None) == "async selector"
         )
 
-        assert isinstance(_tile_content(view), pn.pane.Markdown)
-        assert _tile_content(view).object == "async selector"
+        assert isinstance(_tile_content(view), pn.ui.Markdown)
         assert not [w for w in recwarn if "never awaited" in str(w.message)]
 
     async def test_async_generator_component_is_iterated(self, async_editor):
@@ -1826,21 +1825,15 @@ class TestAsyncComponents:
         view = async_editor._tile_objects[0]
         await async_wait_until(lambda: getattr(_tile_content(view), "object", None) == "second")
 
-        assert _tile_content(view).object == "second"
-
     async def test_async_viewer_panel_is_awaited(self, async_editor):
         async_editor.add_component(ASYNC_SHOUTER)
         view = async_editor._tile_objects[0]
-        await async_wait_until(lambda: isinstance(_tile_content(view), pn.pane.Markdown))
-
-        assert isinstance(_tile_content(view), pn.pane.Markdown)
+        await async_wait_until(lambda: isinstance(_tile_content(view), pn.ui.Markdown))
 
     async def test_async_output_publishes_a_value_not_a_coroutine(self, async_editor):
         instance_id = async_editor.add_component(ASYNC_SHOUTER)
         async_editor.graph.get_state(instance_id).ticker = "msft"
         await async_wait_until(lambda: async_editor.graph.get_state(instance_id).shouted == "MSFT")
-
-        assert async_editor.graph.get_state(instance_id).shouted == "MSFT"
 
     async def test_async_output_propagates_downstream(self, async_editor):
         src = async_editor.add_component(ASYNC_SHOUTER)
@@ -1849,8 +1842,6 @@ class TestAsyncComponents:
 
         async_editor.graph.get_state(src).ticker = "aapl"
         await async_wait_until(lambda: async_editor.graph.get_state(dst).ticker == "AAPL")
-
-        assert async_editor.graph.get_state(dst).ticker == "AAPL"
 
     async def test_async_generator_output_publishes_every_value(self, async_editor):
         instance_id = async_editor.add_component(GEN_SHOUTER)

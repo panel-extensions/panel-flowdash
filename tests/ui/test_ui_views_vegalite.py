@@ -8,7 +8,7 @@ import pytest
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.views.vegalite import VEGALITE_ID
-from tests._helpers.ui.sources import data_source
+from tests._helpers.view_sources import source_of
 
 from .util import serve_component
 
@@ -26,7 +26,7 @@ def test_vegalite_kpi_markdown_shared_lazyframe_and_global_filter_opt_out(page):
         }
     ).lazy()
 
-    FleetSource = data_source("Fleet Lazy Source", lazy_data, "fleet")
+    FleetSource = source_of(lazy_data, "Fleet Lazy Source", label="fleet")
 
     editor = FlowDash({"Test/Fleet": FleetSource}, notifications=False)
     ops = DashboardOps(editor)
@@ -76,7 +76,7 @@ def test_vegalite_kpi_markdown_shared_lazyframe_and_global_filter_opt_out(page):
 def test_vegalite_tile_warns_when_the_row_limit_truncates_the_data(page):
     data = pl.DataFrame({"k": [f"k{i}" for i in range(50)], "v": list(range(50))})
 
-    BigSource = data_source("Big Source", data, "big")
+    BigSource = source_of(data, "Big Source", label="big")
 
     editor = FlowDash({"Test/Big": BigSource}, notifications=False)
     ops = DashboardOps(editor)

@@ -366,6 +366,8 @@ def visual_nth(locator, index):
 
 def pick_menu_item(page, menu, label):
     """Open *menu* and pick *label* from it, once the menu lists it."""
+    from playwright.sync_api import Error as PlaywrightError
+
     item = page.get_by_role("menuitem", name=label)
 
     def picked():
@@ -374,7 +376,7 @@ def pick_menu_item(page, menu, label):
         menu.click()
         try:
             item.click(timeout=1500)
-        except Exception:
+        except PlaywrightError:
             page.keyboard.press("Escape")
             return False
         return True

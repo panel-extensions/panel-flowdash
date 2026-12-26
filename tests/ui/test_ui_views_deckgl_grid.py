@@ -19,7 +19,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL, WebGLGuard
 from panel_flowdash.views.grid import GRID_ID
-from tests._helpers.ui.sources import data_source
+from tests._helpers.view_sources import source_of
 
 from .util import serve_component, stable_box, wait_until
 
@@ -611,9 +611,9 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
         coords={"y": np.linspace(0.0, 3.0, 4), "x": np.linspace(0.0, 4.0, 5)},
     )
 
-    PointsSource = data_source("Points Source", lazy_pts, "pts")
+    PointsSource = source_of(lazy_pts, "Points Source", label="pts")
 
-    GridSource = data_source("Grid Source", ds, "grid", type="Dataset")
+    GridSource = source_of(ds, "Grid Source", label="grid", type="Dataset")
 
     editor = FlowDash(
         {"Test/Points": PointsSource, "Test/Grid": GridSource},

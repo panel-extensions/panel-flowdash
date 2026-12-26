@@ -79,19 +79,14 @@ class TestPageRendering:
         await async_wait_until(lambda: getattr(_content(view), "object", None) == "async page")
 
         assert isinstance(_content(view), pn.pane.Markdown)
-        assert _content(view).object == "async page"
         assert not [w for w in recwarn if "never awaited" in str(w.message)]
 
     async def test_async_generator_page_is_iterated(self, app):
         view = await app._render_page(("Async", "gen_page"))
         await async_wait_until(lambda: getattr(_content(view), "object", None) == "second")
 
-        assert _content(view).object == "second"
-
     async def test_async_viewer_page_is_awaited(self, app):
         view = await app._render_page(("Async", "viewer_page"))
         await async_wait_until(
             lambda: getattr(_content(view), "object", None) == "async viewer page"
         )
-
-        assert _content(view).object == "async viewer page"

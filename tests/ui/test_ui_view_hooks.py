@@ -11,7 +11,7 @@ import pytest
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.views.table import TABLE_ID
-from tests._helpers.ui.sources import data_source
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import ROWS, Aggregated
 
 from .util import serve_component
@@ -25,7 +25,7 @@ HOURS = pd.DataFrame({"site": ["A", "B", "C"], "hours": [math.nan, 1234.56, 0.0]
 
 
 def _serve(page, frame, spec, **params):
-    HookSource = data_source("Hook Source", frame, "source")
+    HookSource = source_of(frame, "Hook Source", label="source")
 
     editor = FlowDash({"Test/HookSource": HookSource}, notifications=False, **params)
     ops = DashboardOps(editor)

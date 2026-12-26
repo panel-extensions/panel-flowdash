@@ -7,8 +7,11 @@ from panel.viewable import Viewer
 from panel_flowdash.registry import register
 
 
-def source_of(data, title, type="Queryable"):
-    """A component class titled *title* whose ``data`` output of *type* is *data*."""
+def source_of(data, title, *, label=None, type="Queryable"):
+    """A component class titled *title* whose ``data`` output of *type* is *data*.
+
+    It renders *label*, or *title* when no label is given.
+    """
 
     @register(page=False, component=True, title=title, provides=[{"key": "data", "type": type}])
     class Source(Viewer):
@@ -17,6 +20,6 @@ def source_of(data, title, type="Queryable"):
             return data
 
         def __panel__(self):
-            return pn.ui.Str(title)
+            return pn.ui.Str(title if label is None else label)
 
     return Source
