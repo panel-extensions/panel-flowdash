@@ -393,9 +393,16 @@ def test_a_library_without_agent_tools_offers_none(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(root))
     try:
         assert library_agent_tools("fd_plain_library") == ()
+        assert library_agent_tools("plain=fd_plain_library") == ()
     finally:
         library_agent_tools.cache_clear()
         sys.modules.pop("fd_plain_library", None)
+
+
+def test_a_namespaced_component_library_offers_its_tools(cells_library):
+    (tools,) = library_agent_tools(f"mine={cells_library}")
+    assert tools.places == {"describe_cells": "Cells/node"}
+    assert "Use describe_cells first." in tools.instructions
 
 
 def test_a_tool_may_not_bring_in_a_sensitive_component_by_replacing_the_yaml():

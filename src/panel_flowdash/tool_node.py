@@ -1341,6 +1341,15 @@ class Tool(_AutoRefresh, Viewer):
         stored = ToolResult.from_data(self.output)
         if stored is None or stored == self._result:
             return
+        # ToolResult uses identity equality, so the JSON copy echoed by _use
+        # would otherwise replace the live value (and drop large ones or dtypes).
+        if (
+            self._result is not None
+            and stored.tool == self._result.tool
+            and stored.key == self._result.key
+            and stored.at == self._result.at
+        ):
+            return
         if self._result is not None and stored.key != self._key:
             return
         self._result = stored

@@ -497,6 +497,8 @@ def _pydantic_to_properties(cls: type) -> dict[str, Any]:
     as an Enum's resolved, and the defaults from its fields, as JSON data. A
     model whose JSON schema cannot be generated gives untyped properties.
     """
+    from pydantic_core import PydanticUndefined
+
     try:
         schema = cls.model_json_schema()
     except Exception:
@@ -505,8 +507,14 @@ def _pydantic_to_properties(cls: type) -> dict[str, Any]:
     defs = schema.get("$defs", {}) if isinstance(schema, dict) else {}
     properties = {}
     for name, fieldinfo in cls.model_fields.items():
-        default = getattr(fieldinfo, "default", None)
-        if default is ... or repr(default) == "PydanticUndefined":
+        if getattr(fieldinfo, "default_factory_takes_data", False):
+            default = None
+        else:
+            try:
+                default = fieldinfo.get_default(call_default_factory=True)
+            except Exception:
+                default = None
+        if default is ... or default is PydanticUndefined:
             default = None
         prop = _resolve_refs(
             dict(described.get(fieldinfo.alias or name) or described.get(name) or {}), defs
