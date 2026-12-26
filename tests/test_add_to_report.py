@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
+from panel_flowdash.agent import OperationError
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetItem, Permission
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING
 from panel_flowdash.ui.chat_dashboards import NEW_DASHBOARD, NEW_REPORT
@@ -186,10 +187,7 @@ async def test_explore_on_an_open_report_adds_the_answer_as_a_block(store, monke
     result = await feed.actions.invoke("add_to_dashboard", feed._placement(card))
     assert result == "Added twice to the report."
     editor = app._editor
-    assert [b.get("node") or b.get("heading") for b in editor.report["blocks"]] == [
-        "Wind",
-        "twice",
-    ]
+    assert _shown(editor) == ["Wind", "twice"]
     answer_card.refresh()
     assert answer_card.status_label == "In this report"
     assert not feed.add_target.dialog.open
@@ -227,7 +225,7 @@ async def test_the_palette_shows_a_component_added_to_a_report_as_a_block(store,
     board = store.create_asset("alice", "Board")
     app._load_dashboard_sync(board.asset_id, edit=True)
     added = app._editor._add_from_ui("T/number")
-    assert app._editor.report is None or {"node": added} not in app._editor.report["blocks"]
+    assert app._editor.report is None
     assert any(i["instance_id"] == added for i in app._editor._tile_items)
 
 
@@ -236,5 +234,5 @@ async def test_chat_kind_is_never_a_target(store, monkeypatch):
     app, run = await _chat(store, monkeypatch)
     ops = app._agent_session.explorations
     assert ops.add_targets() == []
-    with pytest.raises(Exception, match="cannot be added to a new chat"):
+    with pytest.raises(OperationError, match="cannot be added to a new chat"):
         await ops.add_to_other(run, "twice", kind=CHAT_KIND)

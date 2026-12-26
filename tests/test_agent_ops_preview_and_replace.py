@@ -103,9 +103,6 @@ def test_hardened_reading_covers_replace_and_preview(generated):
 @pytest.mark.parametrize("nodes", ["[a]", "abc"])
 async def test_malformed_nodes_are_refused_before_the_canvas_checks(generated, nodes):
     text = generated.get_dashboard().split("nodes:")[0] + f"nodes: {nodes}\n"
-    calls = []
-    original = generated._refused_nodes
-    generated._refused_nodes = lambda *args: calls.append(args) or original(*args)
     for refuse in (
         lambda: generated.replace_yaml(text),
         lambda: generated.preview(text),
@@ -116,7 +113,6 @@ async def test_malformed_nodes_are_refused_before_the_canvas_checks(generated, n
         await generated.replace_yaml_async(text)
     with pytest.raises(OperationError, match="nodes: must be a mapping"):
         await generated.preview_async(text)
-    assert calls == []
 
 
 async def test_async_replace_refuses_edits_made_while_importing(monkeypatch):

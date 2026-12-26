@@ -1,5 +1,6 @@
 """Tests for who gets admin rights from where, and for admin saves checked on the server."""
 
+import asyncio
 import getpass
 import logging
 import socket
@@ -11,6 +12,7 @@ from bokeh.document import Document
 from bokeh.server.contexts import _RequestProxy
 from bokeh.util.token import generate_jwt_token
 from panel.io.state import set_curdoc, state
+from panel.tests.util import async_wait_until
 
 from panel_flowdash.admin import ADMIN_ROUTE, AdminPage, access
 from panel_flowdash.admin.access import (
@@ -346,8 +348,6 @@ class TestSavesAreChecked:
             raise AssertionError("A provider was asked.")
 
         monkeypatch.setattr("panel_flowdash.admin.ai.check_key", never)
-        import asyncio
-
         assert not asyncio.run(ai.test("openai")).ok
         assert "ai" not in load_project(tmp_path / PROJECT_FILE).data
 
@@ -495,25 +495,15 @@ class TestRealServer:
         conn.close()
 
     async def test_a_websocket_with_a_forged_token_behind_a_proxy_is_not_local(self, served):
-        import asyncio
-
         port, seen = served
         await self._open_ws(port, {}, {"X-Forwarded-For": REMOTE})
-        for _ in range(50):
-            if seen:
-                break
-            await asyncio.sleep(0.1)
+        await async_wait_until(lambda: seen)
         assert seen == [False]
 
     async def test_a_direct_local_websocket_is_local(self, served):
-        import asyncio
-
         port, seen = served
         await self._open_ws(port, {"X-Forwarded-For": REMOTE}, {})
-        for _ in range(50):
-            if seen:
-                break
-            await asyncio.sleep(0.1)
+        await async_wait_until(lambda: seen)
         assert seen == [True]
 
 

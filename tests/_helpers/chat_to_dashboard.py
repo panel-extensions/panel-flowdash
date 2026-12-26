@@ -2,16 +2,9 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai import Agent
-
-from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND
-from tests._helpers.agent import _app, scripted
-
-
-def _agent(*calls):
-    return Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-
+from tests._helpers.agent import _app
+from tests._helpers.exploration import _agent
 
 # One request answering with two different outputs built on one number.
 _TWO_ANSWERS = _agent(

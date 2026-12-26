@@ -90,6 +90,17 @@ def _editor(store=None, *, finance=False, access=None, **params):
     )
 
 
+def _opened(store, **params):
+    """Open the store's only dashboard in an editor for alice; return its DashboardOps and id."""
+    from panel_flowdash.agent import DashboardOps
+
+    editor = _editor(store, **params)
+    (model,) = store._all_assets()
+    ops = DashboardOps(editor)
+    ops.open_dashboard(model.asset_id)
+    return ops, model.asset_id
+
+
 @pytest.fixture
 def ops(store):
     from panel_flowdash.agent import DashboardOps

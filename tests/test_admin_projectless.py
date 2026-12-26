@@ -99,25 +99,25 @@ def test_an_in_memory_project_keeps_settings_out_of_any_file(settings_outside_th
     assert list(settings_outside_the_repo.iterdir()) == []
 
 
+def _saved_in_notes(page):
+    return [
+        obj.object
+        for obj in page._nav.select()
+        if "flowdash-admin-saved-in" in getattr(obj, "css_classes", ())
+    ]
+
+
 def test_the_admin_view_says_where_settings_are_saved(settings_outside_the_repo):
     page = _app()._admin_view(ADMIN_ROUTE)
     # Escaped as the note shows it as literal text: a Windows path's \ and : are Markdown.
     where = escape_markdown(str(settings_outside_the_repo.resolve() / PROJECT_FILE))
 
-    notes = [
-        obj.object
-        for obj in page._nav.select()
-        if "flowdash-admin-saved-in" in getattr(obj, "css_classes", ())
-    ]
+    notes = _saved_in_notes(page)
     assert notes and f"Saved in {where}." in notes[0]
 
 
 def test_the_admin_view_says_an_in_memory_project_is_not_saved():
     page = _app(project=Project())._admin_view(ADMIN_ROUTE)
 
-    notes = [
-        obj.object
-        for obj in page._nav.select()
-        if "flowdash-admin-saved-in" in getattr(obj, "css_classes", ())
-    ]
+    notes = _saved_in_notes(page)
     assert notes and "Not saved to a file." in notes[0]
