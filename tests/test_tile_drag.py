@@ -18,10 +18,8 @@ from panel_flowdash.agent.yaml_format import (
 from panel_flowdash.asset_store import (
     AssetItem,
     AssetModel,
-    AssetStore,
     MemoryAssetStore,
 )
-from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.tile_layout import (
     GRID,
@@ -35,6 +33,7 @@ from panel_flowdash.ui.tile_layout import (
     move_to_area,
     off_grid,
 )
+from tests._helpers.stores import all_stores
 
 
 @register(page=False, component=True, sidebar=True, title="Region")
@@ -208,17 +207,8 @@ class TestHistory:
         assert area_of(editor, _item(editor, "kpi")) == SIDEBAR
 
 
-@pytest.mark.parametrize(
-    "store_factory",
-    [
-        lambda tmp_path: MemoryAssetStore(),
-        lambda tmp_path: AssetStore(tmp_path / "d.db"),
-        lambda tmp_path: JSONFolderAssetStore(tmp_path / "dashboards"),
-    ],
-    ids=["memory", "sqlite", "json"],
-)
-def test_stores_round_trip_the_areas(tmp_path, store_factory):
-    store = store_factory(tmp_path)
+@all_stores
+def test_stores_round_trip_the_areas(store, make_store):
     editor = _editor(store=store, user="alice")
     model = editor.new_dashboard("Areas")
     for cid, iid in [("T/region", "region"), ("Widgets/KPI", "kpi"), ("Text/Heading", "heading")]:
@@ -231,7 +221,7 @@ def test_stores_round_trip_the_areas(tmp_path, store_factory):
     editor.save()
 
     other = _editor(store=store, user="alice")
-    other.load_model(store.load_asset("alice", model.asset_id))
+    other.load_model(make_store().load_asset("alice", model.asset_id))
     other.mode = "dashboard"
     assert _areas(other) == {GRID: ["region", "chart"], TOP: [], SIDEBAR: ["kpi", "heading"]}
     assert other._grid_ids == ["region", "chart"]

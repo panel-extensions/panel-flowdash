@@ -115,10 +115,6 @@ class TestMargin:
         assert m(5, x=3, l=0) == (16, 8, 16, 0)
         assert m(5, b=0) == (16, 16, 0, 16)
 
-    def test_the_result_is_a_panel_margin(self):
-        assert isinstance(m(3), tuple)
-        assert len(m(3)) == 4
-
     @pytest.mark.parametrize("bad", [9, -1, 1.5, "8px", True, None])
     def test_values_off_the_scale_are_refused(self, bad):
         with pytest.raises(SpacingError):
