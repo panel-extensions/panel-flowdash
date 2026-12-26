@@ -13,6 +13,7 @@ requiring Lumen or eagerly loading lazy/dask-backed data variables.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import math
 import operator
 import sys
@@ -244,6 +245,31 @@ def _to_np_datetime(value: t.Any) -> t.Any:
     return np.datetime64(converted)
 
 
+def _cftime_coercer(sample_obj: t.Any) -> t.Callable[[t.Any], t.Any]:
+    """Return a coercer that converts scalars into *sample_obj*'s cftime calendar class."""
+    cls = type(sample_obj)
+
+    def _coerce(v: t.Any) -> t.Any:
+        if _is_na(v):
+            return None
+        if _is_cftime(v):
+            return v
+        py_dt = _to_datetime(v, None)
+        if py_dt is None:
+            return None
+        return cls(
+            py_dt.year,
+            py_dt.month,
+            py_dt.day,
+            py_dt.hour,
+            py_dt.minute,
+            py_dt.second,
+            py_dt.microsecond,
+        )
+
+    return _coerce
+
+
 def _coerce_for_xarray(
     p: Predicate,
     kind: ColumnKind,
@@ -274,28 +300,9 @@ def _coerce_for_xarray(
     coerce_datetime: t.Callable[[t.Any], t.Any] | None = None
     if kind == "datetime":
         if sample_obj is not None and _is_cftime(sample_obj):
-
-            def coerce_datetime(v: t.Any) -> t.Any:
-                if _is_na(v):
-                    return None
-                if _is_cftime(v):
-                    return v
-                py_dt = _to_datetime(v, None)
-                if py_dt is None:
-                    return None
-                return type(sample_obj)(
-                    py_dt.year,
-                    py_dt.month,
-                    py_dt.day,
-                    py_dt.hour,
-                    py_dt.minute,
-                    py_dt.second,
-                    py_dt.microsecond,
-                )
-
+            coerce_datetime = _cftime_coercer(sample_obj)
         elif (tz := getattr(dtype, "tz", None)) is not None:
-            tz_str = _tz_name(tz)
-            coerce_datetime = lambda v: _to_datetime(v, tz_str)
+            coerce_datetime = functools.partial(_to_datetime, time_zone=_tz_name(tz))
         else:
             coerce_datetime = _to_np_datetime
 

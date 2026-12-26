@@ -355,6 +355,9 @@ def test_color_change_keeps_previous_limit_when_limit_cleared():
     number.value = None
     select.value = "primary"
     assert widget.value == [[50, "primary"], [100, "success"]]
+    assert number.value == 50
 
+    number.value = None
     picker.value = "#123456"
     assert widget.value == [[50, "#123456"], [100, "success"]]
+    assert number.value == 50
