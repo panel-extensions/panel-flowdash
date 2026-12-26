@@ -84,6 +84,11 @@ class ChatBar(Viewer):
 
     meta = param.String(default="", doc="How many answers it has and when it was last asked.")
 
+    privacy = param.String(
+        default="",
+        doc="Privacy indicator shown once in the chat header when private turns are present.",
+    )
+
     editable = param.Boolean(default=True, doc="Whether the title may be changed.")
 
     def __init__(
@@ -165,6 +170,23 @@ class ChatBar(Viewer):
             stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-meta"],
         )
+        self.privacy_badge = pn.ui.Chip(
+            label="",
+            icon="lock",
+            size="small",
+            variant="outlined",
+            visible=False,
+            margin=(0, 8, 0, 8),
+            align="center",
+            sx={
+                "height": "22px",
+                "fontSize": "var(--fd-text-sm, 0.75rem)",
+                "color": "text.secondary",
+                "borderColor": "divider",
+                "& .MuiChip-icon": {"fontSize": "0.875rem", "color": "text.secondary"},
+            },
+            css_classes=["fd-chat-privacy"],
+        )
         self.menu = pn.ui.MenuButton(
             label="",
             icon="more_vert",
@@ -180,14 +202,15 @@ class ChatBar(Viewer):
         if on_menu is not None:
             self.menu.on_click(on_menu)
         make.stylesheets = [*make.stylesheets, stylesheet("off-phone")]
-        self._layout = pn.Row(
+        self._layout = pn.ui.Row(
             self.back,
             self.heading,
             self.field,
             self.save_title,
             self.rename,
             self.note,
-            pn.layout.HSpacer(),
+            self.privacy_badge,
+            pn.ui.HSpacer(),
             self.make,
             self.menu,
             margin=0,
@@ -200,10 +223,14 @@ class ChatBar(Viewer):
         )
         self._sync()
 
-    @param.depends("title", "meta", "editable", watch=True)
+    @param.depends("title", "meta", "privacy", "editable", watch=True)
     def _sync(self):
         self.heading.object = escape_markdown(self.title)
         self.note.object = escape_markdown(self.meta)
+        self.privacy_badge.param.update(
+            label=self.privacy,
+            visible=bool(self.privacy),
+        )
         self.rename.visible = (
             self.editable and self._on_rename is not None and not self.field.visible
         )

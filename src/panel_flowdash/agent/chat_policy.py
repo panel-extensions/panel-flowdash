@@ -7,12 +7,13 @@ import inspect
 import logging
 import typing as t
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import panel as pn
 import param
 from panel.viewable import Viewable
-from panel_agents.security import untrusted_markdown
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
@@ -22,6 +23,14 @@ from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import DataChip, chat_scope, resolve
 from panel_flowdash.turns import PROTECTED_NAMESPACE_PATTERN, AssetTurn
 from panel_flowdash.ui.chat_page import READING_WIDTH
+from panel_flowdash.ui.chat_turn import (
+    coerce_steps,
+    is_valid_turn_timestamp,
+    render_turn,
+    turn_column_styles,
+)
+from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
@@ -54,12 +63,12 @@ def _sync_result(result):
     return result
 
 
-def _question(text: str):
-    return untrusted_markdown(
-        text,
-        sizing_mode="stretch_width",
-        styles={"text-align": "right", "overflow-wrap": "anywhere"},
-    )
+def _valid_steps(steps: t.Any) -> bool:
+    try:
+        coerce_steps(steps)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,8 @@ class PrivateAnswer:
     text: str = field(repr=False)
     view: Viewable | None = field(default=None, repr=False)
     save: bool = False
+    steps: Sequence[t.Any] = field(default=(), repr=False)
+    summary: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -109,6 +120,7 @@ class ResolvedTurn:
     reference: ProtectedRef
     question: str = field(repr=False)
     answer: PrivateAnswer = field(repr=False)
+    at: datetime | float | int | str | None = None
 
 
 @dataclass(frozen=True)
@@ -338,8 +350,8 @@ class ChatTurns:
                 visible=False,
                 sizing_mode="stretch_width",
                 min_width=0,
-                max_width=READING_WIDTH,
-                styles={"margin-inline": "auto"},
+                margin=0,
+                styles=turn_column_styles(READING_WIDTH if surface == "explore" else None),
                 sx={"maxHeight": "55vh", "overflowY": "auto", "overflowWrap": "anywhere"},
                 css_classes=["fd-private-answer"],
             )
@@ -351,8 +363,10 @@ class ChatTurns:
         self._generation = 0
         self._restoring: asyncio.Task | None = None
 
-    def references(self, app, chat_id: str) -> tuple[ProtectedRef | None, ...]:
-        """Keep a placeholder even for another host's records. Never route by stored namespace."""
+    def _protected_entries(
+        self, app, chat_id: str
+    ) -> tuple[tuple[ProtectedRef | None, str | None], ...]:
+        """Keep a placeholder and timestamp even for another host's records. Never route by stored namespace."""
         host = self.policy.protected
         if host is None or app._access_ended or app._identity != self.identity:
             return ()
@@ -371,11 +385,18 @@ class ChatTurns:
             # A store error must not grant access or reveal record details.
             return ()
         return tuple(
-            ProtectedRef(chat_id, turn.id, turn.protected)
-            if turn.valid_reference(host.namespace)
-            else None
+            (
+                ProtectedRef(chat_id, turn.id, turn.protected)
+                if turn.valid_reference(host.namespace)
+                else None,
+                turn.at,
+            )
             for turn in chat.protected_turns()
         )
+
+    def references(self, app, chat_id: str) -> tuple[ProtectedRef | None, ...]:
+        """Keep a placeholder even for another host's records. Never route by stored namespace."""
+        return tuple(ref for ref, _ in self._protected_entries(app, chat_id))
 
     def delete(self, ref: ProtectedRef):
         host = self.policy.protected
@@ -457,11 +478,16 @@ class ChatTurns:
             and isinstance(result.answer, PrivateAnswer)
             and isinstance(result.answer.text, str)
             and (result.answer.view is None or isinstance(result.answer.view, Viewable))
+            and (result.answer.summary is None or isinstance(result.answer.summary, str))
+            and _valid_steps(result.answer.steps)
+            and is_valid_turn_timestamp(result.at)
         ):
             return result
         return None
 
-    async def _authorized(self, session, followup, current):
+    async def _authorized_entries(
+        self, session, followup, current
+    ) -> list[tuple[ResolvedTurn | None, str | None]]:
         app = session.app
         chat_id = app._open_chat_id()
         if (
@@ -471,14 +497,15 @@ class ChatTurns:
             or not app._assistant_still_allowed()
         ):
             return []
-        refs = self.references(app, chat_id)
-        if not refs:
+        entries = self._protected_entries(app, chat_id)
+        if not entries:
             return []
-        results = []
-        for ref in refs:
+        refs = tuple(ref for ref, _ in entries)
+        results: list[tuple[ResolvedTurn | None, str | None]] = []
+        for ref, at in entries:
             if not current():
                 return []
-            results.append(await self._resolve(ref, followup))
+            results.append((await self._resolve(ref, followup), at))
         # Never publish partial results while another lookup is pending.
         if (
             not current()
@@ -488,6 +515,9 @@ class ChatTurns:
         ):
             return []
         return results
+
+    async def _authorized(self, session, followup, current):
+        return [result for result, _ in await self._authorized_entries(session, followup, current)]
 
     def restore(self, session):
         self.hide_restored()
@@ -520,26 +550,34 @@ class ChatTurns:
                 return
             self._restoring = asyncio.current_task()
             try:
-                results = await self._authorized(session, None, current)
-                if not results:
+                entries = await self._authorized_entries(session, None, current)
+                if not entries:
                     return
+                column_width = READING_WIDTH if feed._in_chat() else None
                 views = []
-                for result in results:
+                for index, (result, stored_at) in enumerate(entries):
                     if result is None:
-                        views.append(feed.unavailable_turn())
+                        views.append(feed.unavailable_turn(follow_up=index > 0))
                         continue
-                    objects = [
-                        _question(result.question),
-                        pn.ui.Typography(
-                            "Private", variant="caption", sx={"color": "text.secondary"}
-                        ),
-                        untrusted_markdown(result.answer.text, sizing_mode="stretch_width"),
-                    ]
-                    if result.answer.view is not None:
-                        objects.append(result.answer.view)
-                    views.append(pn.ui.Column(*objects, sizing_mode="stretch_width", min_width=0))
+                    try:
+                        turn_view = render_turn(
+                            question=result.question,
+                            answer=result.answer.text,
+                            view=result.answer.view,
+                            steps=result.answer.steps,
+                            summary=result.answer.summary,
+                            timestamp=result.at if result.at is not None else stored_at,
+                            follow_up=index > 0,
+                            column_width=column_width,
+                        )
+                    except Exception:
+                        # Fail closed for a malformed restored turn without aborting valid turns.
+                        views.append(feed.unavailable_turn(follow_up=index > 0))
+                    else:
+                        views.append(turn_view)
                 if current():
                     feed._protected.objects = views
+                    feed._refresh_chat_bar()
             finally:
                 if self._restoring is asyncio.current_task():
                     self._restoring = None
@@ -566,20 +604,29 @@ class ChatTurns:
             self._restoring = None
         if self._feed is not None:
             feed, self._feed = self._feed, None
-            feed._protected.objects = [feed.unavailable_turn() for _ in feed._protected.objects]
+            feed._protected.objects = [
+                feed.unavailable_turn(follow_up=index > 0)
+                for index in range(len(feed._protected.objects))
+            ]
+            feed._refresh_chat_bar()
 
     def clear(self, *_):
         """Invalidate first: an agent or finalizer might finish despite cancellation."""
+        feed = self._feed
         self.hide_restored()
         for surface in self.slots:
             self.cancel(surface)
             self.slots[surface].param.update(objects=[], visible=False)
+        if feed is not None:
+            feed._refresh_chat_bar()
 
     def cancel(self, surface: str):
         task = self._active.pop(surface, None)
         if task is not None:
             self.slots[surface].param.update(objects=[], visible=False)
             task.cancel()
+            if surface == "explore" and self._feed is not None:
+                self._feed._refresh_chat_bar()
 
     async def dispatch(self, runner, prompt, answering, kwargs):
         session = runner._session
@@ -623,6 +670,8 @@ class ChatTurns:
             private = isinstance(decision, PrivateRun) and slot is not None and answering is None
             if slot is not None and decision is PUBLIC:
                 slot.param.update(objects=[], visible=False)
+                if surface == "explore":
+                    app._editor.explore_feed._refresh_chat_bar()
             if decision is PUBLIC:
                 runner.deps.public_scope = run.scope
                 kwargs["run_id"] = run.run_id
@@ -643,6 +692,8 @@ class ChatTurns:
                 raise
             if slot is not None and self._active.get(surface) is None:
                 slot.param.update(objects=[], visible=False)
+                if surface == "explore":
+                    app._editor.explore_feed._refresh_chat_bar()
             # Never include an exception or traceback: both can contain the evidence.
             runner._last_refusal = "This private answer could not be shown."
             app._notify("error", runner._last_refusal)
@@ -658,7 +709,14 @@ class ChatTurns:
     async def _private(self, runner, run, decision, model, options, slot):
         session = runner._session
         app = session.app
+        feed = app._editor.explore_feed
+        in_chat = run.surface == "explore" and feed._in_chat()
+        column_width = READING_WIDTH if in_chat else None
+        follow_up = run.surface == "explore" and bool(feed._protected.objects)
+        started_at = datetime.now().astimezone()
         task = asyncio.current_task()
+        if run.surface == "explore":
+            self._feed = feed
 
         def still_allowed():
             return (
@@ -671,25 +729,39 @@ class ChatTurns:
                 and app._assistant_still_allowed()
             )
 
-        question = _question(run.question)
-        label = pn.ui.Typography(
-            "Private · Not saved", variant="caption", sx={"color": "text.secondary"}
-        )
-        cancel = pn.ui.Button(label="Cancel", variant="text", size="small")
-        cancel.on_click(
-            lambda _: self.cancel(run.surface) if self._active.get(run.surface) is task else None
-        )
+        def _privacy_header(text: str):
+            return text_typography(
+                text,
+                variant="caption",
+                margin=m(2, 0),
+                sx={"color": "text.secondary"},
+                css_classes=["fd-private-status"],
+            )
+
         published = False
         self._active[run.surface] = task
         try:
+            progress_turn = render_turn(
+                question=run.question,
+                timestamp=started_at,
+                follow_up=follow_up,
+                column_width=column_width,
+                progress=decision.progress,
+                on_cancel=lambda _: (
+                    self.cancel(run.surface) if self._active.get(run.surface) is task else None
+                ),
+            )
+            slot.styles = turn_column_styles(column_width)
             slot.param.update(
-                objects=[
-                    question,
-                    label,
-                    pn.ui.Row(untrusted_markdown(decision.progress), cancel),
-                ],
+                objects=(
+                    [progress_turn]
+                    if in_chat
+                    else [_privacy_header("Private · Not saved"), progress_turn]
+                ),
                 visible=True,
             )
+            if in_chat:
+                feed._refresh_chat_bar()
             caps = session._extra_capabilities()
             caps.append(_PrivateTools(session.approval_policy(runner.deps.ops)))
             if budget := session.budget(run.model_id):
@@ -728,23 +800,40 @@ class ChatTurns:
             answer = await resolve(self.policy.final(run, output))
             if not still_allowed():
                 return
-            if not isinstance(answer, PrivateAnswer) or not isinstance(answer.text, str):
+            if (
+                not isinstance(answer, PrivateAnswer)
+                or not isinstance(answer.text, str)
+                or (answer.summary is not None and not isinstance(answer.summary, str))
+                or not _valid_steps(answer.steps)
+            ):
                 raise ValueError
-            objects = [
-                question,
-                label,
-                untrusted_markdown(answer.text, sizing_mode="stretch_width"),
-            ]
-            if answer.view is not None:
-                if not isinstance(answer.view, Viewable):
-                    raise TypeError
-                objects.append(answer.view)
-            if self._save(app, run, answer, still_allowed):
+            if answer.view is not None and not isinstance(answer.view, Viewable):
+                raise TypeError
+            turn_view = render_turn(
+                question=run.question,
+                answer=answer.text,
+                view=answer.view,
+                steps=answer.steps,
+                summary=answer.summary,
+                timestamp=started_at,
+                follow_up=follow_up,
+                column_width=column_width,
+            )
+            saved = self._save(app, run, answer, still_allowed)
+            if saved:
                 self._saved_in_slot = True
-                label.object = "Private"
+            objects = (
+                [turn_view]
+                if in_chat
+                else [_privacy_header("Private" if saved else "Private · Not saved"), turn_view]
+            )
             if still_allowed():
                 slot.objects = objects
                 published = True
+                if in_chat:
+                    feed._refresh_chat_bar()
         finally:
             if self._active.pop(run.surface, None) is task and not published:
                 slot.param.update(objects=[], visible=False)
+                if in_chat:
+                    feed._refresh_chat_bar()

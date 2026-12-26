@@ -10,6 +10,9 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
+from panel_agents import StepList
+from panel_agents.components.step_list import StepItem
+from panel_agents.security import untrusted_markdown
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
@@ -27,12 +30,51 @@ from panel_flowdash.explore import ExploreFeed
 from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import AssetTurn, strip_questions
+from panel_flowdash.ui.chat_page import READING_WIDTH
+from panel_flowdash.ui.chat_turn import parse_turn_timestamp, render_turn, view_message
 from panel_flowdash.ui.launcher import chat_answers, chat_question, chat_thumbnail, copy_dashboard
 from tests._helpers.agent import _app
 from tests._helpers.chat_policy import CANARY, Host, Vault
 from tests._helpers.chat_to_dashboard import _agent
 
 CHIP = DataChip("selected", f"Scope {CANARY}")
+
+
+def _turn_of(container):
+    return next(o for o in container.objects if "fd-chat-turn" in o.css_classes)
+
+
+def _message_by_class(turn, css_class):
+    return next(
+        o for o in turn.objects if isinstance(o, pn.ui.ChatMessage) and css_class in o.css_classes
+    )
+
+
+def _question_text(turn):
+    return _message_by_class(turn, "fd-question").object.object
+
+
+def _answer_text(turn):
+    return _message_by_class(turn, "fd-turn-answer").object.object
+
+
+def _view_of(turn):
+    return _message_by_class(turn, "fd-turn-view").object
+
+
+def _progress_text(turn):
+    return _message_by_class(turn, "fd-turn-progress").object[0].object
+
+
+def _unavailable_text(turn):
+    return _message_by_class(turn, "fd-unavailable-turn").object.object
+
+
+def _privacy_label(app, surface):
+    if surface == "explore" and app._editor.explore_feed._in_chat():
+        return app._editor.explore_feed._chat_bar.privacy
+    slot = app._chat_turns.slots[surface]
+    return next(o.object for o in slot.objects if "fd-private-status" in o.css_classes)
 
 
 def _open(monkeypatch, store, host, asset_id=None, **params):
@@ -88,9 +130,11 @@ async def test_private_turn_is_not_recorded_or_replayed(surface, tmp_path, monke
     assert host.finished == [(run, f"Draft {CANARY} and final {CANARY}")]
     assert host.cleaned == [run]
     slot = session.chat_turns.slots[surface]
-    question, label, answer, footer = slot.objects
-    assert label.object == "Private · Not saved"
-    assert question.object == run.question and answer.object == f"Verified {CANARY}"
+    turn = _turn_of(slot)
+    assert _privacy_label(app, surface) == "Private · Not saved"
+    assert _question_text(turn) == run.question
+    assert _answer_text(turn) == f"Verified {CANARY}"
+    footer = _view_of(turn)
     assert footer.label == "Checked"
     assert not runner.state.runs
     _assert_clean(app, runner)
@@ -104,9 +148,11 @@ async def test_private_turn_is_not_recorded_or_replayed(surface, tmp_path, monke
     assert other._chat_turns.scope(other._current_dashboard) == ()
     assert slot.visible
     await runner.run("replace")
-    assert footer not in slot.objects and host.started[-1].run_id != run.run_id
+    assert footer not in slot.select() and host.started[-1].run_id != run.run_id
     app.clear_private_chat()
     assert not slot.visible and not slot.objects
+    if surface == "explore":
+        assert app._editor.explore_feed._chat_bar.privacy == ""
     await runner.run("public question")
     assert len(host.public) == 1 and CANARY not in repr(host.public)
     assert "public question" in repr(runner.messages)
@@ -133,7 +179,7 @@ async def test_a_private_answer_replaces_the_shown_one_without_hiding_it(
     slot.param.watch(lambda event: shown.append(event.new), "visible")
     await runner.run("Again")
     assert shown == [] and slot.visible
-    assert slot.objects[0].object == "Again"
+    assert _question_text(_turn_of(slot)) == "Again"
 
     await runner.run("public question")
     assert shown == [False] and not slot.objects
@@ -278,7 +324,7 @@ async def test_late_verification_cannot_restore_an_invalidated_turn(monkeypatch,
     task = asyncio.create_task(runner.run(CANARY))
     await asyncio.wait_for(started.wait(), 10)
     slot = app._chat_turns.slots["explore"]
-    assert slot.objects[-1][0].object == "Checking the sources"
+    assert _progress_text(_turn_of(slot)) == "Checking the sources"
     _assert_clean(app, runner)
     if stop == "cancel":
         runner.cancel()
@@ -540,7 +586,7 @@ async def _save_protected(store, monkeypatch, host):
     feed = app._editor.explore_feed
     feed._set_scope([CHIP])
     await feed.runner.run(f"Question and title {CANARY}")
-    assert app._chat_turns.slots["explore"][1].object == "Private"
+    assert feed._chat_bar.privacy == "Private"
     _assert_clean(app, feed.runner)
     return chat.asset_id
 
@@ -582,7 +628,7 @@ async def test_protected_chat_saves_only_a_reference_and_rechecks_context(
     app = _open(monkeypatch, store, host, chat_id)
     feed = app._editor.explore_feed
     feed.shown = True
-    assert feed._protected[0].object == "Private answer unavailable"
+    assert _unavailable_text(feed._protected[0]) == "Private answer unavailable"
     assert not host.lookups
     await feed.runner.run("public question")
     assert not host.lookups and CANARY not in repr(host.public)
@@ -649,7 +695,10 @@ async def test_without_an_agent_the_feed_shows_only_an_inert_marker(monkeypatch)
     app._load_dashboard_sync(chat_id)
     feed = app._editor.explore_feed
     feed.shown = True
-    assert feed.runner is None and feed._protected[0].object == "Private answer unavailable"
+    assert (
+        feed.runner is None
+        and _unavailable_text(feed._protected[0]) == "Private answer unavailable"
+    )
     assert CANARY not in repr(feed.state.events) and not host.lookups
 
 
@@ -727,7 +776,7 @@ async def test_private_answer_stays_ephemeral_without_a_successful_save(monkeypa
     runner = session.runner if case == "assistant" else session.explore_runner
     await runner.run(CANARY)
     assert len(calls) == (1 if case in ("declined", "error") else 0)
-    assert turns.slots[runner.deps.surface][1].object == "Private · Not saved"
+    assert _privacy_label(app, runner.deps.surface) == "Private · Not saved"
     assert not store._load_any(chat.asset_id).turns and CANARY not in caplog.text
 
 
@@ -795,16 +844,19 @@ async def test_reopening_explore_restores_new_turns_in_order_and_rechecks_histor
         feed.shown = True
         await asyncio.gather(*tasks)
     first, denied, invalid, last = feed._protected.objects
-    assert first[0].object == "First" and last[0].object == "Last"
-    assert denied.object == invalid.object == "Private answer unavailable"
+    assert _question_text(first) == "First" and _question_text(last) == "Last"
+    assert _unavailable_text(denied) == _unavailable_text(invalid) == "Private answer unavailable"
     assert not turns.slots["explore"].visible
+    assert feed._chat_bar.privacy == "Private"
     host.reuse = True
     host.requests.clear()
     await feed.runner.run("Follow up")
     messages = host.requests[0]
     assert [m.parts[0].content for m in messages[::2]] == ["First", "Last", "Follow up"]
     app._editor._reload_from_store()
-    assert [view.object for view in feed._protected] == ["Private answer unavailable"] * 4
+    assert [_unavailable_text(view) for view in feed._protected] == [
+        "Private answer unavailable"
+    ] * 4
 
 
 async def test_a_new_restore_supersedes_running_and_queued_lookups(monkeypatch):
@@ -839,7 +891,7 @@ async def test_a_new_restore_supersedes_running_and_queued_lookups(monkeypatch):
     try:
         assert tasks[0].done() and cancelled.is_set()
         assert len(calls) == 2
-        assert feed._protected[0].object == "Private answer unavailable"
+        assert _unavailable_text(feed._protected[0]) == "Private answer unavailable"
     finally:
         tasks[0].cancel()
         await tasks[0]
@@ -856,5 +908,293 @@ async def test_asset_write_failure_releases_the_private_record(monkeypatch, capl
     monkeypatch.setattr(store, "save_asset", fail)
     await app._agent_session.explore_runner.run(CANARY)
     assert len(host.deleted) == 1 and not host.records and CANARY not in caplog.text
-    assert app._chat_turns.slots["explore"][1].object == "Private · Not saved"
+    assert app._editor.explore_feed._chat_bar.privacy == "Private · Not saved"
     assert not store._load_any(chat.asset_id).turns
+
+
+async def test_restored_and_live_turns_produce_the_same_component_structure(monkeypatch):
+    """Restored private, live private, saved public and live public turns share one turn tree."""
+    store = MemoryAssetStore()
+    host = Vault()
+
+    def build_citation_view():
+        sources = pn.ui.Column(
+            pn.ui.Button(label="[1] report.pdf, page 1", variant="text", margin=0),
+            sizing_mode="stretch_width",
+        )
+        return pn.ui.Column(
+            pn.ui.Column(
+                untrusted_markdown(
+                    "Based on the passages I could check:", sizing_mode="stretch_width"
+                ),
+                pn.ui.FlexBox(
+                    untrusted_markdown("“45,000 tons of REO.”", margin=0),
+                    pn.ui.Button(label="1", size="small", margin=0),
+                    sizing_mode="stretch_width",
+                ),
+                pn.ui.Accordion(
+                    ("Sources", sources),
+                    active=[],
+                    elevation=0,
+                    sizing_mode="stretch_width",
+                ),
+                sizing_mode="stretch_width",
+            ),
+            pn.ui.Typography("Index search · 3 of 3 PDFs indexed", variant="caption"),
+            sizing_mode="stretch_width",
+        )
+
+    base_policy = host.policy
+
+    def resolve_with_steps(identity):
+        original = base_policy(identity)
+
+        def final(run, text):
+            return PrivateAnswer(
+                "Summary paragraph.",
+                view=build_citation_view(),
+                save=True,
+                steps=("Read a passage", "Checked a quote"),
+            )
+
+        def lookup(ref, followup):
+            result = original.protected.resolve(ref, followup)
+            if result is None:
+                return None
+            return replace(
+                result,
+                answer=PrivateAnswer(
+                    "Summary paragraph.",
+                    view=build_citation_view(),
+                    steps=("Read a passage", "Checked a quote"),
+                ),
+            )
+
+        return replace(
+            original,
+            final=final,
+            protected=replace(original.protected, resolve=lookup),
+        )
+
+    host.policy = resolve_with_steps
+    chat = store.create_asset("alice", "USGS", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    await feed.runner.run("What was U.S. domestic production in 2024?")
+
+    # Live private turn structure
+    live_turn = _turn_of(app._chat_turns.slots["explore"])
+    live_q = _message_by_class(live_turn, "fd-question")
+    live_steps = _message_by_class(live_turn, "fd-what-i-did-message")
+    live_answer = _message_by_class(live_turn, "fd-turn-answer")
+    live_view = _message_by_class(live_turn, "fd-turn-view")
+    assert live_q.placement == "right" and live_q.show_timestamp is True
+    assert live_q.max_width == READING_WIDTH and live_q.margin == (4, 0, 4, 0)
+    assert isinstance(live_steps.object, StepList) and live_steps.object.open is False
+    assert live_answer.margin == (4, 0, 4, 0) and live_answer.object.margin == (4, 0, 4, 0)
+    assert "fd-turn-markdown" in live_answer.object.css_classes
+    assert live_view.margin == (4, 0, 4, 0) and live_view.max_width == READING_WIDTH
+    assert feed._chat_bar.privacy == "Private"
+    assert not any(
+        isinstance(o, pn.ui.Typography) and o.object == "Private" for o in live_turn.select()
+    )
+
+    # Restore the saved private turn and verify identical structure + stored timestamp + aligned view
+    with monkeypatch.context() as patch:
+        tasks = _schedule_restores(patch)
+        feed.shown = False
+        feed.shown = True
+        await asyncio.gather(*tasks)
+
+    (restored_turn,) = feed._protected.objects
+    restored_q = _message_by_class(restored_turn, "fd-question")
+    restored_steps = _message_by_class(restored_turn, "fd-what-i-did-message")
+    restored_answer = _message_by_class(restored_turn, "fd-turn-answer")
+    restored_view = _message_by_class(restored_turn, "fd-turn-view")
+    assert [type(o) for o in restored_turn.objects] == [type(o) for o in live_turn.objects]
+    assert [o.css_classes for o in restored_turn.objects] == [
+        o.css_classes for o in live_turn.objects
+    ]
+    assert restored_q.placement == "right" and restored_q.show_timestamp is True
+    assert restored_q.timestamp is not None
+    assert isinstance(restored_steps.object, StepList) and restored_steps.object.open is False
+    assert restored_steps.object.summary == "Read a passage · Checked a quote"
+    assert restored_answer.object.margin == (4, 0, 4, 0)
+    # Direct vertical children of host-provided views lose Panel's default 10px horizontal margin.
+    inner_col, caption = restored_view.object.objects
+    assert inner_col.objects[0].margin == (4, 0, 4, 0)
+    assert caption.margin == (4, 0, 4, 0)
+    assert feed._chat_bar.privacy == "Private"
+    assert not any(
+        isinstance(o, pn.ui.Typography) and o.object == "Private" for o in restored_turn.select()
+    )
+
+    # Live public turn in AnswerChat shares the exact same ChatMessage classes and margins.
+    await feed.runner.run("public question")
+    chat_messages = [o for o in feed.chat.feed.objects if isinstance(o, pn.ui.ChatMessage)]
+    pub_q = next(m for m in chat_messages if "fd-question" in m.css_classes)
+    pub_a = next(m for m in chat_messages if "fd-turn-answer" in m.css_classes)
+    assert (pub_q.placement, pub_q.show_timestamp, pub_q.max_width, pub_q.margin) == (
+        restored_q.placement,
+        restored_q.show_timestamp,
+        restored_q.max_width,
+        restored_q.margin,
+    )
+    assert (pub_a.placement, pub_a.max_width, pub_a.margin, pub_a.object.margin) == (
+        restored_answer.placement,
+        restored_answer.max_width,
+        restored_answer.margin,
+        restored_answer.object.margin,
+    )
+    assert "fd-turn-markdown" in pub_a.object.css_classes
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-sequence",
+        123,
+        ["ok", object()],
+        [{"status": "bogus"}],
+        [{"duration": "bad"}],
+        [{"duration": True}],
+        [{"started": False}],
+        [{"duration": float("inf")}],
+        [{"started": float("nan")}],
+        [StepItem(id="1", label="Check", duration=float("inf"))],
+    ],
+)
+async def test_malformed_private_steps_fail_closed(monkeypatch, bad):
+    store, host = MemoryAssetStore(), Vault()
+    host.final = lambda *_: PrivateAnswer("Text", save=True, steps=bad)
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    await app._agent_session.explore_runner.run("Check")
+    assert not app._chat_turns.slots["explore"].visible
+    assert not app._chat_turns.slots["explore"].objects
+    assert app._chat_turns._saved_in_slot is False
+    assert not host.records
+    assert not store._load_any(chat.asset_id).turns
+
+
+async def test_private_render_failure_does_not_persist_orphan_record(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    host.final = lambda *_: PrivateAnswer("Text", save=True)
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+
+    def broken_render(**kwargs):
+        if kwargs.get("answer") is not None:
+            raise RuntimeError("boom")
+        return render_turn(**kwargs)
+
+    monkeypatch.setattr("panel_flowdash.agent.chat_policy.render_turn", broken_render)
+    await app._agent_session.explore_runner.run("Check")
+    assert not app._chat_turns.slots["explore"].visible
+    assert app._chat_turns._saved_in_slot is False
+    assert not host.records
+    assert not store._load_any(chat.asset_id).turns
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda result: replace(result, answer=PrivateAnswer(CANARY, steps=[{"status": "bogus"}])),
+        lambda result: replace(result, answer=PrivateAnswer(CANARY, steps=[{"duration": "bad"}])),
+        lambda result: replace(
+            result, answer=PrivateAnswer(CANARY, steps=[{"duration": float("nan")}])
+        ),
+        lambda result: replace(result, at=True),
+        lambda result: replace(result, at=float("inf")),
+        lambda result: replace(result, at=float("nan")),
+    ],
+)
+async def test_restore_rejects_malformed_turn_without_aborting_valid_turns(monkeypatch, mutate):
+    store, host = MemoryAssetStore(), Vault()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    await feed.runner.run("Valid turn")
+    await feed.runner.run("Broken turn")
+    turns = app._chat_turns
+    storage = turns.policy.protected
+
+    def lookup(ref, followup):
+        result = storage.resolve(ref, followup)
+        if result is not None and result.question == "Broken turn":
+            return mutate(result)
+        return result
+
+    turns.policy = replace(turns.policy, protected=replace(storage, resolve=lookup))
+    with monkeypatch.context() as patch:
+        tasks = _schedule_restores(patch)
+        feed.shown = False
+        feed.shown = True
+        await asyncio.gather(*tasks)
+    first, second = feed._protected.objects
+    assert _question_text(first) == "Valid turn"
+    assert _unavailable_text(second) == "Private answer unavailable"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [None, True, False, 0, -5, float("inf"), float("-inf"), float("nan"), 1e20, "", "not-a-date"],
+)
+def test_parse_turn_timestamp_rejects_invalid_and_out_of_range_values(raw):
+    assert parse_turn_timestamp(raw) is None
+
+
+async def test_restore_handles_out_of_range_finite_timestamp(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    await feed.runner.run("Valid turn")
+    await feed.runner.run("Huge timestamp")
+    turns = app._chat_turns
+    storage = turns.policy.protected
+
+    def lookup(ref, followup):
+        result = storage.resolve(ref, followup)
+        if result is not None and result.question == "Huge timestamp":
+            return replace(result, at=1e20)
+        return result
+
+    turns.policy = replace(turns.policy, protected=replace(storage, resolve=lookup))
+    with monkeypatch.context() as patch:
+        tasks = _schedule_restores(patch)
+        feed.shown = False
+        feed.shown = True
+        await asyncio.gather(*tasks)
+    first, second = feed._protected.objects
+    assert _question_text(first) == "Valid turn"
+    assert _question_text(second) == "Huge timestamp"
+
+
+def test_view_message_stretches_default_host_column_without_overriding_fixed_width():
+    default_col = pn.ui.Column(pn.ui.Typography("Note", variant="caption"))
+    assert default_col.sizing_mode is None and default_col.width is None
+    view_message(default_col, column_width=READING_WIDTH)
+    assert default_col.sizing_mode == "stretch_width"
+    assert default_col.min_width == 0
+
+    fixed_col = pn.ui.Column(pn.ui.Typography("Fixed", variant="caption"), width=320)
+    view_message(fixed_col, column_width=READING_WIDTH)
+    assert fixed_col.sizing_mode is None and fixed_col.width == 320
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"summary": "   "},
+        {"steps": ("   ", "")},
+        {"steps": ({"label": "   "},)},
+        {"summary": "   ", "steps": ("   ",)},
+    ],
+)
+def test_render_turn_omits_empty_step_list_for_blank_summary_or_steps(kwargs):
+    turn = render_turn(question="Q", answer="A", **kwargs)
+    assert not any(isinstance(o, StepList) for o in turn.select())
