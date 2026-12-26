@@ -233,6 +233,28 @@ def wait_for_page(page):
     wait_for_stylesheets(page)
 
 
+def goto_path(page, path):
+    """Go to *path* (with any query) on the server the page is on and wait for it."""
+    route, _, query = path.partition("?")
+    page.goto(urlsplit(page.url)._replace(path=route or "/", query=query).geturl())
+    wait_for_page(page)
+
+
+def rail_button(page, label):
+    """The navigation rail's button or link *label*.
+
+    Within the rail: the admin section list repeats some labels, e.g. Components.
+    """
+    rail = page.get_by_role("navigation").filter(
+        has=page.get_by_role("button", name="Home", exact=True)
+    )
+    return (
+        rail.get_by_role("button", name=label, exact=True)
+        .or_(rail.get_by_role("link", name=label, exact=True))
+        .first
+    )
+
+
 def wait_for_stylesheets(page):
     """Wait until every stylesheet linked into a shadow root has loaded.
 

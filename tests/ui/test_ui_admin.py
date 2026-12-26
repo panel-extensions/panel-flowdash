@@ -21,7 +21,7 @@ from tests._helpers.ui.admin import _serve
 from tests._helpers.ui.phone import PHONE
 
 from ..fake_sources import FakeRegistry
-from .util import brightness, past_right_edge, serve_component
+from .util import brightness, past_right_edge, rail_button, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -32,18 +32,6 @@ pytestmark = [
     pytest.mark.xdist_group(__name__),
     pytest.mark.usefixtures("shared_server"),
 ]
-
-
-def _rail(page, label):
-    # Within the rail: the admin section list repeats some labels, e.g. Components.
-    rail = page.get_by_role("navigation").filter(
-        has=page.get_by_role("button", name="Home", exact=True)
-    )
-    return (
-        rail.get_by_role("button", name=label, exact=True)
-        .or_(rail.get_by_role("link", name=label, exact=True))
-        .first
-    )
 
 
 def test_admin_cells_load_one_external_sheet_after_navigation(page):
@@ -78,9 +66,9 @@ def test_the_admin_link_claims_the_admin_view(page, tmp_path, monkeypatch):
     page.on("request", lambda request: requests.append(request.url))
     _serve(page, tmp_path, suffix=f"/#token={token}", admin=False)
 
-    admin = _rail(page, "Admin")
+    admin = rail_button(page, "Admin")
     expect(admin).to_be_visible()
-    assert admin.bounding_box()["y"] < _rail(page, "Help").bounding_box()["y"]
+    assert admin.bounding_box()["y"] < rail_button(page, "Help").bounding_box()["y"]
     # The fragment is gone from the address bar and was never sent to the server.
     wait_until(lambda: "token" not in page.url, page)
     assert not [url for url in requests if token in url]
@@ -103,8 +91,8 @@ def test_the_admin_link_claims_the_admin_view(page, tmp_path, monkeypatch):
 def test_a_wrong_token_is_refused(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin#token=wrong", admin=False)
     expect(page.get_by_text("You don't have access to Admin")).to_be_visible()
-    expect(_rail(page, "Help")).to_be_visible()
-    expect(_rail(page, "Admin")).to_have_count(0)
+    expect(rail_button(page, "Help")).to_be_visible()
+    expect(rail_button(page, "Admin")).to_have_count(0)
     assert not (tmp_path / PROJECT_FILE).exists()
 
 
@@ -162,7 +150,7 @@ def test_leaving_with_unsaved_settings_asks_first(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/general")
     page.locator(".flowdash-setting-tile_titles .MuiSwitch-root").click()
     expect(page.get_by_text("Unsaved changes")).to_be_visible()
-    _rail(page, "Components").click()
+    rail_button(page, "Components").click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("General settings")
     dialog.get_by_role("button", name="Save and leave").click()
@@ -303,7 +291,7 @@ def test_turning_a_component_off_hides_it_from_the_component_list(page, tmp_path
     wait_until(lambda: _components(tmp_path) == {"Views/image": {"enabled": False}}, page)
     expect(page.locator(".filter-off")).to_contain_text("Off 1")
 
-    _rail(page, "Components").click()
+    rail_button(page, "Components").click()
     wait_until(lambda: urlparse(page.url).path == "/components", page)
     cards = page.locator(".flowdash-gallery-card")
     expect(cards.filter(has_text="Turbine Map")).to_have_count(1)
@@ -540,7 +528,7 @@ def test_without_sign_in_admin_is_refused_to_a_proxied_visitor(page, tmp_path):
     page.set_extra_http_headers({"X-Forwarded-For": "203.0.113.5"})
     _serve(page, tmp_path, suffix="/admin/general")
     expect(page.get_by_text("Admin opens only on the server's machine")).to_be_visible()
-    expect(_rail(page, "Admin")).to_have_count(0)
+    expect(rail_button(page, "Admin")).to_have_count(0)
     expect(page.locator(".flowdash-admin")).to_have_count(0)
 
 
@@ -730,7 +718,7 @@ def test_an_admin_s_first_visit_to_a_new_project_opens_the_setup_wizard(page, tm
     wait_until(lambda: urlparse(page.url).path == "/admin/setup", page)
     expect(page.locator(".flowdash-wizard-content")).to_be_visible()
     page.goto(page.url.split("/admin")[0] + "/")
-    expect(_rail(page, "Admin")).to_be_visible()
+    expect(rail_button(page, "Admin")).to_be_visible()
     expect(page.get_by_text("No assets yet")).to_be_visible()
     assert urlparse(page.url).path == "/"
 
