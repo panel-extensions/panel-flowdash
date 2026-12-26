@@ -194,8 +194,9 @@ def _highlight_line(line: str, language: str) -> str:
             out.append(f'<span class="fd-hn">{escaped}</span>')
         elif kind == "key":
             out.append(f'<span class="fd-hk">{escaped}</span>')
-        elif (lang == "sql" and token.upper() in _SQL_KEYWORDS) or (
-            lang in ("python", "py") and token in _PY_KEYWORDS
+        elif kind == "word" and (
+            (lang == "sql" and token.upper() in _SQL_KEYWORDS)
+            or (lang in ("python", "py") and token in _PY_KEYWORDS)
         ):
             out.append(f'<span class="fd-hk">{escaped}</span>')
         else:

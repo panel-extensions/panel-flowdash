@@ -948,10 +948,13 @@ class TestSpecTab:
         select_on_canvas(editor._flow, node_id=source)
         assert "Spec" not in editor._inspector._tab_labels
 
-    def test_no_spec_tab_for_viewers(self):
-        editor, query = make_editor(editable=False)
+    @pytest.mark.parametrize("preview", [False, True])
+    def test_no_spec_tab_for_viewers(self, preview):
+        editor, query = make_editor(editable=False, preview=preview)
         select_on_canvas(editor._flow, node_id=query)
-        assert "Spec" not in editor._inspector._tab_labels
+        # Without preview the inspector is hidden and only builds its tabs on refresh.
+        editor._inspector.refresh()
+        assert editor._inspector._tab_labels == ["Settings", "Data", "Tile"]
 
 
 def _texts(panel):
