@@ -155,6 +155,36 @@ def _claim(tmp: str, target: Path) -> None:
             os.unlink(tmp)
 
 
+def _write_atomic(
+    target: Path,
+    write,
+    *,
+    fsync: bool = False,
+    exclusive: bool = False,
+) -> None:
+    """Write *target* via a temp file in its folder, removing the temp file on any error."""
+    handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        try:
+            file = os.fdopen(handle, "w", encoding="utf-8", newline="\n")
+        except BaseException:
+            os.close(handle)
+            raise
+        with file as f:
+            write(f)
+            if fsync:
+                f.flush()
+                os.fsync(f.fileno())
+        if exclusive:
+            _claim(tmp, target)
+        else:
+            _replace(tmp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 class JSONFolderAssetStore(BaseAssetStore):
     """Stores each dashboard as ``<folder>/<asset_id>.json``.
 
@@ -426,17 +456,10 @@ class JSONFolderAssetStore(BaseAssetStore):
             document = change(self.load_comments(asset_id))
             target = self._comments_path(asset_id)
             target.parent.mkdir(exist_ok=True)
-            handle, tmp = tempfile.mkstemp(
-                dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
+            _write_atomic(
+                target,
+                lambda f: json.dump(document, f, ensure_ascii=False, sort_keys=True, indent=1),
             )
-            with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
-                json.dump(document, f, ensure_ascii=False, sort_keys=True, indent=1)
-            try:
-                _replace(tmp, target)
-            except OSError:
-                with contextlib.suppress(OSError):
-                    os.unlink(tmp)
-                raise
         return document
 
     def delete_comments(self, asset_id: str) -> None:
@@ -496,16 +519,10 @@ class JSONFolderAssetStore(BaseAssetStore):
             return
         target = self._history_path(asset_id)
         target.parent.mkdir(exist_ok=True)
-        handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
-            for record in records:
-                f.write(_history_line(record))
-        try:
-            _replace(tmp, target)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
+        _write_atomic(
+            target,
+            lambda f: f.writelines(_history_line(record) for record in records),
+        )
 
     def delete_history(self, asset_id: str) -> None:
         if not self._keeps_history(asset_id):
@@ -704,17 +721,27 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     @staticmethod
     def _fields_on_disk(path: Path) -> dict:
-        """Return the JSON object stored in *path*, or {} if it is missing or unreadable.
+        """Return the JSON object stored in *path*, or {} if it does not exist.
 
-        Deliberately lenient: on a case-insensitive file system ``Foo.json``
-        opens ``foo.json``, whose id does not match the name, and its owner
-        must still be found.
+        Raises :class:`AssetStoreError` if *path* cannot be read or is not a
+        JSON object, so a damaged or unreadable file is never overwritten
+        without checking who owns it. Does not require the stored id to match
+        the name: on a case-insensitive file system ``Foo.json`` opens
+        ``foo.json`` and its owner must still be found.
         """
         try:
             data = json.loads(path.read_bytes().decode("utf-8"))
-        except (OSError, *MALFORMED_ERRORS):
+        except FileNotFoundError:
             return {}
-        return data if isinstance(data, dict) else {}
+        except (OSError, *MALFORMED_ERRORS) as exc:
+            raise AssetStoreError(
+                f"Cannot read dashboard file {path} to check who owns it ({exc})."
+            ) from exc
+        if not isinstance(data, dict):
+            raise AssetStoreError(
+                f"Cannot read dashboard file {path} to check who owns it (expected a JSON object)."
+            )
+        return data
 
     def _warn_once(
         self,
@@ -737,17 +764,9 @@ class JSONFolderAssetStore(BaseAssetStore):
     def _write(self, model: AssetModel, *, exclusive: bool = False) -> None:
         """Atomically write *model*; with *exclusive*, raise FileExistsError if it exists."""
         target = self.path / f"{model.asset_id}.json"
-        handle, tmp = tempfile.mkstemp(dir=self.path, prefix=f".{target.name}.", suffix=".tmp")
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
-            f.write(_model_json(model))
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            if exclusive:
-                _claim(tmp, target)
-            else:
-                _replace(tmp, target)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
+        _write_atomic(
+            target,
+            lambda f: f.write(_model_json(model)),
+            fsync=True,
+            exclusive=exclusive,
+        )

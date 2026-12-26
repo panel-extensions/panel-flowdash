@@ -55,7 +55,7 @@ from panel_flowdash.delivery import (
     is_personal,
     send,
 )
-from panel_flowdash.project import file_lock
+from panel_flowdash.project import _retry_sharing, file_lock
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel, BaseAssetStore
@@ -346,7 +346,9 @@ class ScheduleStore:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=1, sort_keys=True)
-            os.replace(temporary, self.path)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _retry_sharing(lambda: os.replace(temporary, self.path))
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise

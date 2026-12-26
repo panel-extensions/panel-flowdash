@@ -115,6 +115,42 @@ class TestFiles:
         assert len(calls) == 3
         assert store.load_asset("u", "d1").title == "T"
 
+    def test_failed_comment_write_leaves_no_temp_file(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(AssetModel(asset_id="d1", user_id="u", title="Before"))
+        store.update_comments("d1", lambda _: {"ok": True})
+
+        with pytest.raises(TypeError):
+            store.update_comments("d1", lambda _: {"bad": object()})
+
+        assert store.load_comments("d1") == {"ok": True}
+        assert list((tmp_path / ".comments").glob("*.tmp")) == []
+
+    def test_failed_history_write_leaves_no_temp_file(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(AssetModel(asset_id="d1", user_id="u", title="Before"))
+        store.replace_history("d1", [{"ok": 1}])
+
+        with pytest.raises(TypeError):
+            store.replace_history("d1", [{"bad": object()}])
+
+        assert store.load_history("d1") == [{"ok": 1}]
+        assert list((tmp_path / ".history").glob("*.tmp")) == []
+
+    def test_failed_model_write_during_fsync_leaves_no_temp_file(self, tmp_path, monkeypatch):
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(AssetModel(asset_id="d1", user_id="u", title="Before"))
+
+        def fail_fsync(fd):
+            raise OSError("io error")
+
+        monkeypatch.setattr("panel_flowdash.json_store.os.fsync", fail_fsync)
+        with pytest.raises(OSError, match="io error"):
+            store.rename_asset("u", "d1", "After")
+
+        assert store.load_asset("u", "d1").title == "Before"
+        assert _dashboard_files(tmp_path) == ["d1.json"]
+
 
 class TestSettings:
     def test_file_without_the_key_loads_empty_settings(self, tmp_path):
@@ -252,6 +288,55 @@ class TestIds:
         with pytest.raises(AssetStoreError):
             store.save_asset(AssetModel(asset_id="FOO", user_id="bob", title="Taken"))
         assert store.load_asset("alice", "foo").title == "Mine"
+
+    @pytest.mark.parametrize(
+        "content",
+        [b"{broken", b"", b"\xff\xfe", b"[]", b"null"],
+        ids=["truncated", "empty", "bad-utf8", "array", "null"],
+    )
+    def test_save_refuses_to_overwrite_a_malformed_file(self, tmp_path, content):
+        store = JSONFolderAssetStore(tmp_path)
+        path = tmp_path / "d1.json"
+        path.write_bytes(content)
+
+        with pytest.raises(AssetStoreError):
+            store.save_asset(AssetModel(asset_id="d1", user_id="bob", title="Taken"))
+
+        assert path.read_bytes() == content
+
+    def test_save_refuses_to_overwrite_when_read_fails(self, tmp_path, monkeypatch):
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(AssetModel(asset_id="d1", user_id="alice", title="Mine"))
+        path = tmp_path / "d1.json"
+        real_read_bytes = type(path).read_bytes
+
+        def deny(self):
+            if self == path:
+                raise PermissionError("access denied")
+            return real_read_bytes(self)
+
+        monkeypatch.setattr(type(path), "read_bytes", deny)
+        with pytest.raises(AssetStoreError):
+            store.save_asset(AssetModel(asset_id="d1", user_id="bob", title="Taken"))
+
+        monkeypatch.undo()
+        assert store.load_asset("alice", "d1").title == "Mine"
+
+    @pytest.mark.skipif(
+        os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="needs POSIX permissions that the user cannot bypass",
+    )
+    def test_save_refuses_to_overwrite_an_unreadable_file(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(AssetModel(asset_id="d1", user_id="alice", title="Mine"))
+        path = tmp_path / "d1.json"
+        path.chmod(0)
+        try:
+            with pytest.raises(AssetStoreError):
+                store.save_asset(AssetModel(asset_id="d1", user_id="bob", title="Taken"))
+        finally:
+            path.chmod(0o644)
+        assert store.load_asset("alice", "d1").title == "Mine"
 
     def test_find_by_title_falls_back_when_the_title_is_not_a_valid_id(self, tmp_path):
         store = JSONFolderAssetStore(tmp_path)
