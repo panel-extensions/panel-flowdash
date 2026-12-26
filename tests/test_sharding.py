@@ -1,7 +1,9 @@
 """Tests for duration-weighted UI sharding and module-scoped server fixtures."""
 
+import ast
 import inspect
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,6 +12,7 @@ from panel.io.state import state
 
 from tests.conftest import (
     _PERSISTENT_SERVERS,
+    FLAKY_UI_TESTS,
     _DurationRecorder,
     _load_durations,
     _partition_shards,
@@ -268,3 +271,24 @@ def test_server_cleanup_preserves_persistent_servers_and_stops_transient_ones():
         state._threads.pop(keep_id, None)
         state._servers.pop(drop_id, None)
         state._threads.pop(drop_id, None)
+
+
+def test_flaky_ui_tests_all_exist():
+    """Every entry in FLAKY_UI_TESTS resolves to a test function in its file."""
+    root = Path(__file__).resolve().parent.parent
+    missing = []
+    for nodeid in sorted(FLAKY_UI_TESTS):
+        rel_path, test_name = nodeid.split("::", 1)
+        path = root / rel_path
+        if not path.is_file():
+            missing.append(nodeid)
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        defs = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        if test_name not in defs:
+            missing.append(nodeid)
+    assert not missing, f"Stale FLAKY_UI_TESTS entries: {missing}"

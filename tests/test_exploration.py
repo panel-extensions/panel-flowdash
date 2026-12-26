@@ -427,9 +427,7 @@ async def test_an_explore_run_leaves_the_dashboard_and_its_history_alone(store, 
     await session.explore_runner.run("Double it")
     assert busy == [False, False]
     assert _nodes(editor) == ["base"] and editor.turns == [] and not editor.dirty
-    assert session.runner.state.artifacts == [] or all(
-        v.actor != "agent" for a in session.runner.state.artifacts for v in a.versions
-    )
+    assert not session.runner.state.artifacts
     # Its turn is the exploration's: what was asked and the nodes it made.
     exploration = session.explorations.exploration()
     (turn,) = exploration.editor.turns

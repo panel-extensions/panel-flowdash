@@ -465,7 +465,9 @@ class TestCLI:
             text=True,
         )
         assert result.returncode == 0
-        assert "unknown" not in result.stdout or result.stdout.strip()
+        version = result.stdout.strip()
+        assert version != "unknown"
+        assert version == importlib.import_module("panel_flowdash").__version__
 
     def test_help(self):
         result = subprocess.run(

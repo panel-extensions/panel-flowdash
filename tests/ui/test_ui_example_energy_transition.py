@@ -424,6 +424,7 @@ _GRID_TILES = """() => {
   }
   const grid = roots.flatMap((r) => [...r.querySelectorAll(".muuri-grid")])
     .find((g) => g.getBoundingClientRect().width > 0)
+  if (!grid) return null
   const box = (el) => {
     const b = el.getBoundingClientRect()
     return {x: b.x, y: b.y, right: b.right, bottom: b.bottom}
@@ -455,8 +456,11 @@ def _gutters(layout):
 
 def test_overview_tiles_keep_one_gutter_at_every_width(page, serve_example):
     def one_gutter():
-        between, edges = _gutters(page.evaluate(_GRID_TILES))
-        return between and all(abs(gap - TILE_GUTTER) <= 1 for gap in between + edges)
+        layout = page.evaluate(_GRID_TILES)
+        if not layout or not layout["tiles"]:
+            return False
+        between, edges = _gutters(layout)
+        return bool(between) and all(abs(gap - TILE_GUTTER) <= 1 for gap in between + edges)
 
     def check_width(width: int):
         wait_until(lambda: past_right_edge(page, ["tabulator"]) == [], page)
