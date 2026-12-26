@@ -23,7 +23,7 @@ async def test_the_targets_are_own_then_shared_dashboards_with_the_last_pick_fir
     shared.permission = Permission(allow_edit_users=frozenset({"alice"}))
     store.save_asset(shared)
     store.create_asset("bob", "Bob's only")
-    newer = store.create_asset("alice", "Newer")
+    store.create_asset("alice", "Newer")
     store.create_asset("alice", "Other chat", kind=CHAT_KIND)
     app, run = await _chat(store, monkeypatch)
     ops = app._agent_session.explorations
@@ -39,7 +39,6 @@ async def test_the_targets_are_own_then_shared_dashboards_with_the_last_pick_fir
     # The pick is stored on the chat, so a new session offers it first too.
     chat = store._load_any(app._editor.dashboard.asset_id)
     assert chat.settings[ADD_TARGET_SETTING] == older.asset_id
-    assert newer.asset_id != older.asset_id
 
 
 async def test_an_answer_is_copied_onto_a_new_dashboard_named_from_its_question(
@@ -329,9 +328,10 @@ async def test_a_double_click_on_add_makes_one_dashboard(store, monkeypatch):
     dialog = feed.add_target
     dialog.title.value = "Gusts"
     await asyncio.gather(dialog.submit(), dialog.submit())
-    assert [m.title for m in store.all_assets() if m.title.startswith("Gusts")] == ["Gusts"]
+    (gusts,) = [m for m in store.all_assets() if m.title.startswith("Gusts")]
+    assert gusts.title == "Gusts"
     chat = store._load_any(feed.editor.dashboard.asset_id)
-    assert chat.settings[ADD_TARGET_SETTING] is not None
+    assert chat.settings[ADD_TARGET_SETTING] == gusts.asset_id
 
 
 async def test_a_read_only_session_copies_no_answer_from_a_dashboard_hiding_outputs(

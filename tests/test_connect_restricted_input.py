@@ -51,7 +51,5 @@ def test_a_list_input_still_takes_more_edges(editor):
 
 
 def test_the_canvas_refuses_the_edge_before_it_is_drawn(editor):
-    payload = {"source": "src", "sourceHandle": "value", "target": "sink", "targetHandle": "value"}
-    assert "already fed by a component you do not have access to" in editor._validate_connection(
-        payload["source"], payload["sourceHandle"], payload["target"], payload["targetHandle"]
-    )
+    refusal = editor._validate_connection("src", "value", "sink", "value")
+    assert "already fed by a component you do not have access to" in refusal

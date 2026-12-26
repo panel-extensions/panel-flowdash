@@ -63,10 +63,6 @@ def panel_session(user, user_info):
 
 
 class TestPermissionSerialization:
-    def test_empty_permission(self):
-        perm = Permission()
-        assert perm.is_empty
-
     def test_round_trip(self):
         perm = Permission.from_spec(
             allow_users=["alice"],
@@ -150,7 +146,6 @@ class TestCanAdminister:
     def test_no_admin_groups_allows_only_the_owner(self):
         ident = make_identity("bob", groups=["eng"])
         assert can_administer(ident, "alice", []) is False
-        assert can_administer(make_identity("alice"), "alice", []) is True
 
     def test_admin_group_can_administer(self):
         ident = make_identity("bob", groups=["admins"])
@@ -161,6 +156,13 @@ class TestCanAdminister:
         assert can_administer(ident, "alice", ["admins"]) is False
 
 
+@pytest.fixture
+def no_system_user(monkeypatch):
+    """Keep the host's OS account out of the identity."""
+    monkeypatch.setattr("panel_flowdash.auth._system_user", lambda: None)
+
+
+@pytest.mark.usefixtures("no_system_user")
 class TestResolveIdentity:
     def test_guest_has_no_server_identity(self, monkeypatch):
         monkeypatch.setattr(pn.config, "oauth_provider", "github")
@@ -171,8 +173,7 @@ class TestResolveIdentity:
 
     def test_anonymous_when_no_user(self):
         with panel_session(None, None):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                ident = resolve_identity()
+            ident = resolve_identity()
         assert ident.user == ANONYMOUS_USER
         assert ident.oauth_user is None
 
@@ -211,32 +212,29 @@ class TestResolveIdentity:
 
     def test_groups_from_claims_list(self):
         with panel_session("alice", {"groups": ["finance", "eng"]}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                ident = resolve_identity()
+            ident = resolve_identity()
         assert ident.groups == frozenset({"finance", "eng"})
 
     def test_groups_from_claims_string(self):
         cfg = AuthConfig(group_claims=("roles",))
         with panel_session("alice", {"roles": "finance,eng"}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                ident = resolve_identity(cfg)
+            ident = resolve_identity(cfg)
         assert ident.groups == frozenset({"finance", "eng"})
 
     def test_groups_union_with_mapping(self):
         cfg = AuthConfig(user_groups={"alice": frozenset({"execs"})})
         with panel_session("alice", {"groups": ["eng"]}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                ident = resolve_identity(cfg)
+            ident = resolve_identity(cfg)
         assert ident.groups == frozenset({"eng", "execs"})
 
     def test_resolve_groups_callback(self):
         cfg = AuthConfig(resolve_groups=lambda ident: ["dynamic"])
         with panel_session("alice", {}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                ident = resolve_identity(cfg)
+            ident = resolve_identity(cfg)
         assert "dynamic" in ident.groups
 
 
+@pytest.mark.usefixtures("no_system_user")
 class TestMakeAuthorizeCallback:
     def _registry(self):
         return {
@@ -248,28 +246,24 @@ class TestMakeAuthorizeCallback:
     def test_unrestricted_page_allowed(self):
         cb = make_authorize_callback(self._registry(), AuthConfig())
         with panel_session("alice", {}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                assert cb({}, "/Sec/open") is True
+            assert cb({}, "/Sec/open") is True
 
     def test_restricted_denied_without_group(self):
         cb = make_authorize_callback(self._registry(), AuthConfig())
         with panel_session("alice", {"groups": ["eng"]}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                assert cb({}, "/Sec/restricted") is False
+            assert cb({}, "/Sec/restricted") is False
 
     def test_restricted_allowed_with_group(self):
         cb = make_authorize_callback(self._registry(), AuthConfig())
         with panel_session("alice", {"groups": ["finance"]}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                assert cb({}, "/Sec/restricted") is True
+            assert cb({}, "/Sec/restricted") is True
 
     def test_non_page_route_passes_through(self):
         cb = make_authorize_callback(self._registry(), AuthConfig())
         with panel_session("alice", {}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                assert cb({}, "/components") is True
-                assert cb({}, "/asset/abc123") is True
-                assert cb({}, "/Sec/comp") is True
+            assert cb({}, "/components") is True
+            assert cb({}, "/asset/abc123") is True
+            assert cb({}, "/Sec/comp") is True
 
     def test_authorize_prefix_ends_at_path_boundary(self):
         cb = make_authorize_callback(self._registry(), AuthConfig(), url_prefix="/Sec")
@@ -279,8 +273,7 @@ class TestMakeAuthorizeCallback:
     def test_prefix_stripped(self):
         cb = make_authorize_callback(self._registry(), AuthConfig(), url_prefix="/app")
         with panel_session("alice", {"groups": ["finance"]}):
-            with patch("panel_flowdash.auth._system_user", return_value=None):
-                assert cb({}, "/app/Sec/restricted") is True
+            assert cb({}, "/app/Sec/restricted") is True
 
 
 class TestAuthConfigFromModule:

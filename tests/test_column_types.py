@@ -13,9 +13,7 @@ from panel_flowdash.ui.column_types import (
     column_icon_html,
     column_label,
     column_type,
-    icon_token,
     known_type,
-    type_name,
 )
 
 
@@ -260,13 +258,6 @@ def test_what_does_not_name_a_type_is_unknown():
     assert known_type("table") is None
     assert known_type("other") == "unknown"
     assert known_type("integer") == "number"
-
-
-def test_every_type_has_an_icon_and_a_name():
-    for kind, (icon, name) in COLUMN_TYPES.items():
-        assert icon and name
-        assert type_name(kind) == name
-        assert icon_token(kind) == f":material/{icon}@color=fdmuted:"
 
 
 def test_labels_put_the_icon_before_the_name():

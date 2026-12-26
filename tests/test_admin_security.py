@@ -497,13 +497,13 @@ class TestRealServer:
     async def test_a_websocket_with_a_forged_token_behind_a_proxy_is_not_local(self, served):
         port, seen = served
         await self._open_ws(port, {}, {"X-Forwarded-For": REMOTE})
-        await async_wait_until(lambda: seen)
+        await async_wait_until(lambda: bool(seen))
         assert seen == [False]
 
     async def test_a_direct_local_websocket_is_local(self, served):
         port, seen = served
         await self._open_ws(port, {"X-Forwarded-For": REMOTE}, {})
-        await async_wait_until(lambda: seen)
+        await async_wait_until(lambda: bool(seen))
         assert seen == [True]
 
 
