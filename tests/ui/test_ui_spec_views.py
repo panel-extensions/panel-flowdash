@@ -71,7 +71,7 @@ def test_views_edit_one_spec_and_yaml_keeps_on_keys_and_comments(page):
     )
     spec = editor._component_instances[chart].spec
     assert spec["params"][0]["select"] == {"type": "point", "on": "click"}
-    assert _ace(page)["text"] == yaml.rstrip("\n") or _ace(page)["text"] == yaml
+    assert _ace(page)["text"].rstrip("\n") == yaml.rstrip("\n")
     _view(page, "JSON")
     wait_until(lambda: '"on": "click"' in _ace(page).get("text", ""), page, timeout=TIMEOUT)
     _view(page, "Form")

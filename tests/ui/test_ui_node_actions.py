@@ -58,7 +58,7 @@ def _app(admin: bool, built: dict):
 def _open_menu(page, instance_id):
     page.locator(f".react-flow__node[data-id='{instance_id}']").click()
     expect(page.locator(".fd-inspector-provenance")).to_contain_text("Metric: capacity")
-    page.locator(".fd-inspector-menu button, button.fd-inspector-menu").first.click()
+    page.locator(".fd-inspector-menu button").first.click()
 
 
 def test_an_admin_runs_a_node_action_from_the_sidecar_menu(page, ran):

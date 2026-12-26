@@ -773,7 +773,6 @@
   "tests/ui/test_ui_launcher.py::test_list_view[chromium]": 6.65,
   "tests/ui/test_ui_launcher.py::test_long_title_does_not_reach_the_menu[chromium]": 4.71,
   "tests/ui/test_ui_launcher.py::test_on_a_phone_the_cards_stack_and_the_list_drops_its_columns[chromium]": 6.18,
-  "tests/ui/test_ui_launcher.py::test_rename_opens_rename_dialog[chromium]": 6.75,
   "tests/ui/test_ui_launcher.py::test_search_sort_and_toggle_add_no_models[chromium]": 12.1,
   "tests/ui/test_ui_launcher_dialogs.py::test_create_validates_after_typing_and_submits_on_enter[chromium]": 11.33,
   "tests/ui/test_ui_launcher_dialogs.py::test_delete_requires_typing_the_name[chromium]": 8.42,
