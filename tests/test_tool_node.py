@@ -1276,3 +1276,51 @@ def test_an_in_memory_table_of_any_backend_is_sent_shown_and_stored_as_rows(back
     assert isinstance(tool.table, pd.DataFrame)
     assert tool.table["n"].tolist() == [1, 2]
     assert tool._body_objects()
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    ["big", "dated", "long_text"],
+)
+async def test_a_fresh_run_keeps_its_value_and_dtypes_past_the_output_echo(tool_name):
+    big = pd.DataFrame({"n": range(tool_node._MAX_STORED_ROWS + 500)})
+    dated = pd.DataFrame(
+        {"when": pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-03"]), "n": [1, 2, 3]}
+    )
+    long_text = "x" * (tool_node._MAX_STORED_TEXT + 10)
+    service = _service(
+        {
+            "big": NodeTool("big", lambda: big, "Big"),
+            "dated": NodeTool("dated", lambda: dated, "Dated"),
+            "long_text": NodeTool("long_text", lambda: long_text, "Long text"),
+        }
+    )
+
+    editor, _, node = _editor(service, tool=tool_name, arguments={})
+    tool = _tool(editor, node)
+    result = await tool.run()
+    assert tool._result.value is result.value
+    if tool_name == "big":
+        assert tool.table is big
+        assert tool.result is big
+        assert len(tool.table) == len(big)
+    elif tool_name == "dated":
+        assert tool.table is dated
+        assert pd.api.types.is_datetime64_any_dtype(tool.table["when"])
+    else:
+        assert tool._result.value == long_text
+        assert tool.result == result.value
+
+
+async def test_a_cache_hit_keeps_its_value_past_the_output_echo():
+    big = pd.DataFrame({"n": range(tool_node._MAX_STORED_ROWS + 500)})
+    service = _service({"big": NodeTool("big", lambda: big, "Big")})
+    editor, _, node = _editor(service, tool="big", arguments={})
+    tool = _tool(editor, node)
+    result = await tool.run()
+
+    editor2, _, node2 = _editor(service, tool="big", arguments={})
+    tool2 = _tool(editor2, node2)
+    tool2._use(result)
+    assert tool2._result.value is big
+    assert tool2.table is big

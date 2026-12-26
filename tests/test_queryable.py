@@ -712,7 +712,7 @@ class TestNarwhalsQueryableConformance:
         _, unapplied = q.apply_filters([Predicate("x", "eq", 1)])
         assert len(unapplied) == 1
         assert "internal secret detail" not in unapplied[0].reason
-        assert unapplied[0].reason == "holds values the filter's cannot be compared with"
+        assert unapplied[0].reason == "holds values the filter cannot be compared with"
 
 
 # Port delivery and compatibility
@@ -1296,7 +1296,7 @@ class TestFlowDashQueryableIntegration:
         filtered_q, unapplied = q.apply_filters(preds)
         assert filtered_q.to_frame()["a"].to_list() == [1, 2]
         assert unapplied == [
-            UnappliedFilter("m", "holds values the filter's cannot be compared with")
+            UnappliedFilter("m", "holds values the filter cannot be compared with")
         ]
 
         # Result matches applying each predicate one by one.

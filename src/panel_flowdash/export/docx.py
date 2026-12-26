@@ -20,10 +20,9 @@ from panel_flowdash.export.document import (
     Section,
     Table,
     Text,
+    table_rows_note,
 )
 
-#: Rows of a table a Word document holds at most, as Lumen's report export does.
-MAX_ROWS = 50
 #: The width of charts and images, in inches: the page less its margins.
 CHART_WIDTH = PAGES["docx"].width
 
@@ -102,8 +101,8 @@ def add_markdown(doc, text: str, level: int = 1):
     flush()
 
 
-def add_table(doc, block: Table, max_rows: int = MAX_ROWS):
-    """Add a :class:`Table` as a native Word table, its header and at most *max_rows* rows."""
+def add_table(doc, block: Table):
+    """Add a :class:`Table` as a native Word table, with its header and rows."""
     if not block.columns:
         return
     table = doc.add_table(rows=1, cols=len(block.columns))
@@ -112,13 +111,12 @@ def add_table(doc, block: Table, max_rows: int = MAX_ROWS):
         cell.text = column
         for run in cell.paragraphs[0].runs:
             run.bold = True
-    for row in block.rows[:max_rows]:
+    for row in block.rows:
         for cell, value in zip(table.add_row().cells, row, strict=False):
             cell.text = value
-    shown = min(len(block.rows), max_rows)
     notes = [block.caption] if block.caption else []
-    if block.total_rows > shown:
-        notes.append(f"First {shown:,} of {block.total_rows:,} rows.")
+    if row_note := table_rows_note(block):
+        notes.append(row_note)
     if notes:
         _caption(doc, " ".join(notes))
 
@@ -142,7 +140,7 @@ def add_picture(doc, data: bytes, caption: str = "") -> bool:
     return True
 
 
-def _add(doc, block: Block, level: int, max_rows: int):
+def _add(doc, block: Block, level: int):
     if isinstance(block, Heading):
         doc.add_heading(block.text, level=min(block.level + 1, 9))
     elif isinstance(block, Text):
@@ -164,7 +162,7 @@ def _add(doc, block: Block, level: int, max_rows: int):
                 return
         _caption(doc, f"Image: {block.alt or block.url or 'not included'}")
     elif isinstance(block, Table):
-        add_table(doc, block, max_rows)
+        add_table(doc, block)
     elif isinstance(block, Code):
         if block.title:
             doc.add_heading(block.title, level=min(level + 1, 9))
@@ -181,7 +179,7 @@ def _add(doc, block: Block, level: int, max_rows: int):
         if block.title:
             doc.add_heading(block.title, level=min(level, 9))
         for child in block.blocks:
-            _add(doc, child, level + 1, max_rows)
+            _add(doc, child, level + 1)
 
 
 def _clean(value):
@@ -200,7 +198,7 @@ def _clean(value):
     return value
 
 
-def write_docx(document: ExportDocument, max_rows: int = MAX_ROWS) -> bytes:
+def write_docx(document: ExportDocument) -> bytes:
     """Return *document* as a Word file."""
     docx = _docx()
     document = _clean(document)
@@ -217,7 +215,7 @@ def write_docx(document: ExportDocument, max_rows: int = MAX_ROWS) -> bytes:
         paragraph.add_run(f"{label}: ").bold = True
         paragraph.add_run(value)
     for block in document.blocks:
-        _add(doc, block, 1, max_rows)
+        _add(doc, block, 1)
     buffer = io.BytesIO()
     doc.save(buffer)
     return buffer.getvalue()

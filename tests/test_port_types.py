@@ -1,5 +1,6 @@
 """Tests for port type normalization, subtype rules and component/port aliases."""
 
+import threading
 from unittest.mock import Mock
 
 import param
@@ -189,6 +190,58 @@ class TestRegisterPortType:
     async def test_alias_of_another_type_is_refused(self, restore_type_registry):
         with pytest.raises(ValueError, match="already names"):
             register_port_type("Label", aliases=["String"])
+
+    async def test_failed_registration_leaves_no_partial_aliases(self, restore_type_registry):
+        from panel_flowdash.port_types import is_registered_port_type
+
+        with pytest.raises(ValueError, match="already names"):
+            register_port_type("Foo", aliases=["str"])
+        assert not is_registered_port_type("Foo")
+
+        with pytest.raises(ValueError, match="already names"):
+            register_port_type("Label", aliases=(a for a in ("labels", "String")))
+        assert not is_registered_port_type("Label")
+        assert not is_registered_port_type("labels")
+
+    def test_port_types_compatible_safe_with_concurrent_registration(self, restore_type_registry):
+        from panel_flowdash import port_types
+
+        register_port_type("DetA", subtype_of=["DetBase"])
+        main_thread = threading.current_thread()
+        triggered = False
+        writer_started = threading.Event()
+        writer_done = threading.Event()
+        writer_thread: list[threading.Thread] = []
+        finished_during_iter = False
+
+        def register_extra():
+            writer_started.set()
+            register_port_type("DetA", subtype_of=["DetExtra"])
+            writer_done.set()
+
+        class TriggeringSet(set):
+            def __iter__(self):
+                nonlocal triggered, finished_during_iter
+                it = super().__iter__()
+                for item in it:
+                    yield item
+                    if not triggered and threading.current_thread() is main_thread:
+                        triggered = True
+                        t = threading.Thread(target=register_extra)
+                        writer_thread.append(t)
+                        t.start()
+                        assert writer_started.wait(timeout=2)
+                        finished_during_iter = writer_done.wait(timeout=0.05)
+
+        port_types._SUPERTYPES["deta"] = TriggeringSet(port_types._SUPERTYPES["deta"])
+        try:
+            assert not port_types_compatible("DetA", "zzz")
+        finally:
+            for t in writer_thread:
+                t.join(timeout=2)
+        assert triggered
+        assert not finished_during_iter
+        assert writer_done.is_set()
 
     async def test_any_cannot_be_a_subtype(self, restore_type_registry):
         with pytest.raises(ValueError, match="any"):

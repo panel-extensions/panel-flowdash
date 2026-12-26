@@ -1088,11 +1088,15 @@ class _AskRow(pn.Row):
 
 def _plain_integer_formatters(df) -> dict[str, dict[str, str]]:
     """Show integer columns below 10,000 without thousands separators, as cards do (years, ids)."""
+    import pandas as pd
+
     formatters = {}
-    for column in df.columns:
-        values = df[column]
-        if getattr(values.dtype, "kind", None) in "iu" and len(values):
-            if values.abs().max() < 10_000:
+    for i, column in enumerate(df.columns):
+        values = df.iloc[:, i] if hasattr(df, "iloc") else df[column]
+        kind = getattr(getattr(values, "dtype", None), "kind", None)
+        if isinstance(kind, str) and kind in "iu" and len(values):
+            top = values.abs().max()
+            if pd.notna(top) and top < 10_000:
                 formatters[str(column)] = {"type": "plaintext"}
     return formatters
 
@@ -4335,15 +4339,9 @@ class FlowDash(Viewer):
             popup.css_classes = [*popup.css_classes, "fd-popup-leftward"]
         flow.show_popup(popup, position)
 
-    def _on_handle_clicked(self, payload, flow):
-        node_id = payload.get("node_id", "") if isinstance(payload, dict) else ""
-        handle_id = payload.get("handle_id") if isinstance(payload, dict) else None
-        direction = payload.get("direction", "") if isinstance(payload, dict) else ""
-        position = payload.get("position") if isinstance(payload, dict) else None
-        if not node_id or not handle_id or position is None:
-            return
+    def _resolve_handle(self, node_id: str, handle_id: t.Any) -> tuple[str, t.Any] | None:
         if group_id := group_id_of(node_id):
-            # A collapsed group's port shows the value of the first inner port it stands for.
+            # A collapsed group's port resolves to the first inner port it stands for.
             group = self._groups.get(group_id)
             ends = (
                 []
@@ -4354,9 +4352,20 @@ class FlowDash(Viewer):
                     if port.handle == handle_id
                 ]
             )
-            if not ends:
-                return
-            node_id, handle_id = ends[0]
+            return ends[0] if ends else None
+        return (node_id, handle_id)
+
+    def _on_handle_clicked(self, payload, flow):
+        node_id = payload.get("node_id", "") if isinstance(payload, dict) else ""
+        handle_id = payload.get("handle_id") if isinstance(payload, dict) else None
+        direction = payload.get("direction", "") if isinstance(payload, dict) else ""
+        position = payload.get("position") if isinstance(payload, dict) else None
+        if not node_id or not handle_id or position is None:
+            return
+        target = self._resolve_handle(node_id, handle_id)
+        if target is None:
+            return
+        node_id, handle_id = target
         port = self._port_spec(node_id, handle_id, output=direction == "output")
         label = (port.label if port else None) or handle_id
         subtitle = f"{direction} · {port.type}" if port and port.type else direction
@@ -4411,7 +4420,10 @@ class FlowDash(Viewer):
         if not isinstance(payload, dict):
             return
         if "node_id" in payload:
-            key = ("handle", payload.get("node_id", "") + ":" + str(payload.get("handle_id")))
+            target = self._resolve_handle(payload.get("node_id", ""), payload.get("handle_id"))
+            if target is None:
+                return
+            key = ("handle", target[0] + ":" + str(target[1]))
         else:
             key = ("edge", payload.get("edge_id", ""))
         if key != self._inspection_key:

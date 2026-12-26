@@ -967,6 +967,19 @@ class TestInspectSheet:
 
         pd.testing.assert_frame_equal(namespace["df"], frame, check_dtype=False)
 
+    def test_duplicate_columns_preview_and_copy_as_python(self):
+        frame = pd.DataFrame([[1, 2], [3, 4]], columns=["a", "a"])
+        preview = dataframe_preview(frame, "dup")
+        assert preview is not None
+        namespace = {}
+        exec(python_literal(frame), namespace)
+        pd.testing.assert_frame_equal(namespace["df"], frame, check_dtype=False)
+
+        empty = pd.DataFrame(columns=["a", "a"])
+        namespace_empty = {}
+        exec(python_literal(empty), namespace_empty)
+        assert list(namespace_empty["df"].columns) == ["a", "a"]
+
     def test_copy_of_a_long_frame_is_truncated_and_says_so(self):
         source = python_literal(pd.DataFrame({"x": range(500)}))
 

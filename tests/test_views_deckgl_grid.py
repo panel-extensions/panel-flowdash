@@ -925,6 +925,8 @@ class TestGridView:
             check_grid({"variable": "missing"}, ["temp"])
         with pytest.raises(ValueError, match="clim"):
             check_grid({"clim": [10, 5]}, ["temp"])
+        with pytest.raises(ValueError, match=r"clim.*finite"):
+            check_grid({"clim": [0, 10**400]}, ["temp"])
 
     def test_grid_renders_2d_image_quadmesh_1d_curve_and_exports(self):
         hv = pytest.importorskip("holoviews")
@@ -975,6 +977,21 @@ class TestGridView:
         assert view.__export__(ctx) is not None
         view.data = _sample_dataset().isel(x=slice(0, 0))
         assert view.__export__(ctx) is None
+
+    def test_grid_export_uses_format_dpi(self, monkeypatch):
+        plt = pytest.importorskip("matplotlib.pyplot")
+        pytest.importorskip("holoviews")
+        seen: list[int | None] = []
+        orig_savefig = plt.Figure.savefig
+
+        def spy(self, *args, **kwargs):
+            seen.append(kwargs.get("dpi"))
+            return orig_savefig(self, *args, **kwargs)
+
+        monkeypatch.setattr(plt.Figure, "savefig", spy)
+        view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
+        block = view.__export__(ExportContext(format="pdf", node="grid"))
+        assert block is not None and seen == [200]
 
     def test_check_grid_rejects_bad_slice_values(self):
         with pytest.raises(ValueError, match="slices"):

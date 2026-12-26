@@ -172,6 +172,19 @@ class TestFormat:
         assert [t.id for t in templates] == ["project:good"]
         assert "bad.yaml" in caplog.text and "dashboard.yml" in caplog.text
 
+    @pytest.mark.parametrize("node_value", ["5", "[1]", "null"])
+    def test_non_mapping_node_raises_template_error_and_is_skipped(
+        self, tmp_path, caplog, node_value
+    ):
+        text = f"flowdash: 1\nx-template:\n  name: T\nnodes:\n  a: {node_value}\n"
+        with pytest.raises(TemplateError) as info:
+            parse_template(text, template_id="project:bad")
+        assert info.value.path == "nodes.a"
+        assert "must be a mapping" in info.value.reason
+        (tmp_path / "bad.yaml").write_text(text)
+        assert load_template_dir(tmp_path) == []
+        assert "bad.yaml" in caplog.text
+
     def test_find_templates_adds_the_project_folder(self, tmp_path):
         (tmp_path / "templates").mkdir()
         (tmp_path / "templates" / "sales.yaml").write_text(TEMPLATE)

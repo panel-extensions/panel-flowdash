@@ -70,6 +70,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     valid_endpoint,
 )
+from panel_flowdash.value_text import is_finite_number
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
@@ -234,10 +235,6 @@ def provider_name(model_id: str) -> str | None:
     return prefix if sep else None
 
 
-def _number(value: t.Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 def check_model_settings(settings: t.Any) -> list[tuple[tuple, str]]:
     """Return the problems of a model's ``settings``, each with its path inside them."""
     if settings is None:
@@ -251,7 +248,7 @@ def check_model_settings(settings: t.Any) -> list[tuple[tuple, str]]:
             problems.append(((key,), f"Unknown model setting {key!r}; known: {known}."))
             continue
         _label, low, high, integer = MODEL_SETTINGS[key]
-        if not _number(value) or (integer and not float(value).is_integer()):
+        if not is_finite_number(value) or (integer and not float(value).is_integer()):
             kind = "a whole number" if integer else "a number"
             problems.append(((key,), f"`{key}` is {kind}."))
         elif value < low or (high is not None and value > high):
@@ -506,7 +503,7 @@ def _model_problems(section: Section, i: int, model: t.Any, seen: set[str]) -> l
         problems.append(section.problem((*path, "settings", *sub), message))
     for key in ("monthly_limit", "person_limit"):
         limit = model.get(key)
-        if limit is not None and (not _number(limit) or limit < 0):
+        if limit is not None and (not is_finite_number(limit) or limit < 0):
             problems.append(section.problem((*path, key), f"`{key}` is an amount in US dollars."))
     fallback = model.get("fallback")
     if fallback is not None and (not isinstance(fallback, str) or fallback == model_id):

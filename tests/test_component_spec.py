@@ -629,20 +629,50 @@ class TestMetadataLookup:
     async def test_reused_id_does_not_inherit_metadata(self, monkeypatch):
         from panel_flowdash import registry
 
+        class Slotted:
+            __slots__ = ("__weakref__",)
+
+            def __call__(self):
+                return "test"
+
+        registered = register(component=True, provides=["picks"])(Slotted())
+        bare = Slotted()
+
+        # Simulate CPython handing a collected app's id to a new object.
+        monkeypatch.setitem(
+            registry._APP_METADATA_BY_ID, id(bare), registry._APP_METADATA_BY_ID[id(registered)]
+        )
+        assert PanelAppMetadata.from_app(bare) == PanelAppMetadata()
+
+    async def test_attribute_capable_app_skips_id_table(self):
+        from panel_flowdash import registry
+
         @register(component=True, provides=["picks"])
         class Registered(Viewer):
             def __panel__(self):
                 return "test"
 
-        class Bare(Viewer):
-            def __panel__(self):
+        assert id(Registered) not in registry._APP_METADATA_BY_ID
+        assert PanelAppMetadata.from_app(Registered).provides == ["picks"]
+
+    async def test_fallback_entry_is_pruned_when_collected(self):
+        import gc
+
+        from panel_flowdash import registry
+
+        class Slotted:
+            __slots__ = ("__weakref__",)
+
+            def __call__(self):
                 return "test"
 
-        # Simulate CPython handing a collected class's id to a new class.
-        monkeypatch.setitem(
-            registry._APP_METADATA_BY_ID, id(Bare), registry._APP_METADATA_BY_ID[id(Registered)]
-        )
-        assert PanelAppMetadata.from_app(Bare) == PanelAppMetadata()
+        obj = register(component=True, provides=["picks"])(Slotted())
+        obj_id = id(obj)
+        assert obj_id in registry._APP_METADATA_BY_ID
+        assert PanelAppMetadata.from_app(obj).provides == ["picks"]
+        del obj
+        gc.collect()
+        assert obj_id not in registry._APP_METADATA_BY_ID
 
 
 class TestRequiredInputMetadata:
@@ -822,3 +852,61 @@ class TestHandlesFailures:
 
         with pytest.raises(ValueError, match="'limit' of 'test/comp' declares handles_failures"):
             build_component_spec(make_entry(Table))
+
+
+class TestPydanticConfigDefaults:
+    def test_default_factory_and_undefined_defaults(self):
+        pydantic = pytest.importorskip("pydantic")
+
+        def boom() -> str:
+            raise RuntimeError("boom")
+
+        class Config(pydantic.BaseModel):
+            required: str
+            count: int = 3
+            tags: list[str] = pydantic.Field(default_factory=list)
+            meta: dict[str, int] = pydantic.Field(default_factory=lambda: {"a": 1})
+            broken: str = pydantic.Field(default_factory=boom)
+
+        @register(component=True, config_schema=Config)
+        def app(config):
+            pass
+
+        spec = build_component_spec(make_entry(app))
+        defaults = {f.name: f.default for f in spec.config}
+        assert defaults == {
+            "required": None,
+            "count": 3,
+            "tags": [],
+            "meta": {"a": 1},
+            "broken": None,
+        }
+        state = spec.config_state_class()
+        assert state.required is None
+        assert state.count == 3
+        assert state.tags == []
+        assert state.meta == {"a": 1}
+        assert state.broken is None
+        other = spec.config_state_class()
+        state.tags.append("x")
+        assert other.tags == []
+
+    def test_default_factory_taking_data_defaults_to_none(self):
+        pydantic = pytest.importorskip("pydantic")
+        try:
+
+            class Config(pydantic.BaseModel):
+                base: str = "a"
+                derived: str = pydantic.Field(default_factory=lambda data: data["base"] + "b")
+
+        except TypeError:
+            pytest.skip("Pydantic version does not support default_factory with validated data")
+
+        @register(component=True, config_schema=Config)
+        def app(config):
+            pass
+
+        spec = build_component_spec(make_entry(app))
+        defaults = {f.name: f.default for f in spec.config}
+        assert defaults == {"base": "a", "derived": None}
+        assert spec.config_state_class().derived is None

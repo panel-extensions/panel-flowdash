@@ -32,6 +32,7 @@ from panel_flowdash.admin.kit import (
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
+    _text,
     caption,
     cell,
     chip,
@@ -163,12 +164,6 @@ def offered_summary(entry: ModelEntry) -> str:
         return "No one"
     text = ", ".join(SURFACES[s] for s in entry.offered_to)
     return f"{text} · {', '.join(entry.groups)}" if entry.groups else text
-
-
-def _text(widget) -> str:
-    """Return what a text field holds, including typing the browser has not committed."""
-    value = widget.value_input if widget.value_input is not None else widget.value
-    return (value or "").strip()
 
 
 def _number(text: str, label: str, integer: bool) -> tuple[float | int | None, str | None]:
@@ -978,24 +973,16 @@ class AISettings(Viewer):
 
     def _drawer_entry(self) -> tuple[dict[str, t.Any] | None, list[str]]:
         problems = []
-        model_id = (
-            self._editing or self._model_id.value_input or self._model_id.value or ""
-        ).strip()
+        model_id = (self._editing or _text(self._model_id)).strip()
         if ":" not in model_id:
             problems.append("The model id names the provider and the model, e.g. openai:gpt-5.")
         data: dict[str, t.Any] = {"id": model_id}
-        label = (
-            self._label.value_input if self._label.value_input is not None else self._label.value
-        ) or ""
-        description = (
-            self._description.value_input
-            if self._description.value_input is not None
-            else self._description.value
-        ) or ""
-        if label.strip():
-            data["label"] = label.strip()
-        if description.strip():
-            data["description"] = description.strip()
+        label = _text(self._label)
+        description = _text(self._description)
+        if label:
+            data["label"] = label
+        if description:
+            data["description"] = description
         offered = [s for s in SURFACES if s in self._offered.value]
         if offered != list(SURFACES):
             data["offered_to"] = offered
@@ -1168,7 +1155,7 @@ class AISettings(Viewer):
         self._sync_key_dialog()
 
     def _typed_key(self) -> str:
-        return (self._key.value_input or self._key.value or "").strip()
+        return _text(self._key)
 
     def open_key_dialog(self, name: str):
         """Open the key dialog of provider *name*."""
@@ -1215,9 +1202,7 @@ class AISettings(Viewer):
         self._env_name.visible = not local and use_env
         self._key.visible = not local and not use_env
         self._base_url.visible = local
-        variable = (
-            self._env_name.value_input or self._env_name.value or provider.env or ""
-        ).strip()
+        variable = _text(self._env_name) or provider.env or ""
         if local:
             info = "FlowDash connects to the server at this address for the models it runs."
         elif use_env:
@@ -1259,7 +1244,7 @@ class AISettings(Viewer):
         if provider.local:
             return None, None
         if self._use_env.value or self._storage_blocked():
-            variable = (self._env_name.value_input or self._env_name.value or "").strip()
+            variable = _text(self._env_name)
             reference = ai_reference(variable)
             try:
                 return reference, resolve_provider_key(reference)
@@ -1282,7 +1267,7 @@ class AISettings(Viewer):
         except SecretError as exc:
             result = KeyCheck(False, str(exc))
         else:
-            base_url = (self._base_url.value_input or self._base_url.value or "").strip() or None
+            base_url = _text(self._base_url) or None
             result = await check_key(name, key, base_url)
         self._show_key_check(result)
         return result
@@ -1307,11 +1292,11 @@ class AISettings(Viewer):
         provider = PROVIDERS[name]
         try:
             if provider.local:
-                url = (self._base_url.value_input or self._base_url.value or "").strip()
+                url = _text(self._base_url)
                 value = {"base_url": url}
                 what = "server URL"
             elif self._use_env.value or self._storage_blocked():
-                variable = (self._env_name.value_input or self._env_name.value or "").strip()
+                variable = _text(self._env_name)
                 value = {"api_key": ai_reference(variable)}
                 what = f"key reference to {variable}"
             else:

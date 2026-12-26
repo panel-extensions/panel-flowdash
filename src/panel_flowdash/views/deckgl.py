@@ -32,6 +32,7 @@ from panel_flowdash.ui.compiled import (
     CompiledJSComponent,
     stylesheet,
 )
+from panel_flowdash.value_text import is_finite_number
 from panel_flowdash.views._geo import (
     LATITUDE_NAMES,
     LONGITUDE_NAMES,
@@ -763,13 +764,7 @@ def _coordinates(
             continue
         if not _IDENTIFIER.fullmatch(str(column)) or prefix in found:
             continue
-        if any(
-            not isinstance(v, (int, float))
-            or isinstance(v, bool)
-            or not math.isfinite(v)
-            or abs(v) > bound
-            for v in bounds
-        ):
+        if any(not is_finite_number(v) or abs(v) > bound for v in bounds):
             continue
         found[prefix] = str(column)
     return found
@@ -836,16 +831,7 @@ def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] 
         valid_lon: list[float] = []
         valid_lat: list[float] = []
         for x, y in zip(lons, lats, strict=True):
-            if (
-                isinstance(x, (int, float))
-                and not isinstance(x, bool)
-                and isinstance(y, (int, float))
-                and not isinstance(y, bool)
-                and math.isfinite(x)
-                and math.isfinite(y)
-                and -180 <= x <= 180
-                and -90 <= y <= 90
-            ):
+            if is_finite_number(x) and is_finite_number(y) and -180 <= x <= 180 and -90 <= y <= 90:
                 valid_lon.append(float(x))
                 valid_lat.append(float(y))
     except Exception:

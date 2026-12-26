@@ -26,6 +26,7 @@ from panel_flowdash.queryable import (
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
+from panel_flowdash.value_text import is_finite_number
 from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
 from panel_flowdash.views._resident import highlight_rows, prepare_highlights, selection_callback
@@ -441,10 +442,6 @@ def selection_warnings(spec: dict[str, t.Any]) -> list[str]:
     return list(dict.fromkeys(warnings_list))
 
 
-def _finite(value: t.Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 def _is_id(name: str) -> bool:
     lowered = name.lower()
     if lowered in ("id", "index") or lowered.endswith("_id"):
@@ -460,7 +457,7 @@ def _named_year_meta(name: str, kind: str, hi: t.Any = None) -> bool:
         or lowered.startswith("year_")
     ):
         return False
-    return kind == "integer" or not _finite(hi) or hi <= YEARS[1]
+    return kind == "integer" or not is_finite_number(hi) or hi <= YEARS[1]
 
 
 def _is_date_text_enum(enum: t.Any) -> bool:
@@ -505,7 +502,7 @@ def schema_kinds(schema: Mapping[str, t.Any] | None) -> dict[str, list[str]]:
             continue
         bounds = [entry[k] for k in ("inclusiveMinimum", "inclusiveMaximum") if k in entry]
         jtype = entry.get("type")
-        if jtype in ("number", "integer") and any(not _finite(v) for v in bounds):
+        if jtype in ("number", "integer") and any(not is_finite_number(v) for v in bounds):
             continue
         if entry.get("format") in _TEMPORAL_FORMATS or (
             jtype == "string" and _is_date_text_enum(enum)
@@ -517,8 +514,8 @@ def schema_kinds(schema: Mapping[str, t.Any] | None) -> dict[str, list[str]]:
             kinds["year"].append(col)
         elif (
             jtype == "integer"
-            and _finite(entry.get("inclusiveMinimum"))
-            and _finite(entry.get("inclusiveMaximum"))
+            and is_finite_number(entry.get("inclusiveMinimum"))
+            and is_finite_number(entry.get("inclusiveMaximum"))
             and YEARS[0] <= entry["inclusiveMinimum"] <= entry["inclusiveMaximum"] <= YEARS[1]
             and not _is_id(col)
         ):
