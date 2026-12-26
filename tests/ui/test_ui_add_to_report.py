@@ -7,13 +7,10 @@ from panel.tests.util import wait_until
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai import Agent
-
 from panel_flowdash import MemoryAssetStore
-from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
-from tests._helpers.agent import scripted
+from tests._helpers.ui.chat import _note_agent
 from tests._helpers.ui.shell import _serve_app
 
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, ask_button
@@ -22,14 +19,6 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = pytest.mark.ui
-
-
-def _agent():
-    return Agent(
-        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
 
 
 def _ask(page, apps, explore, question="Write me a note"):
@@ -60,8 +49,8 @@ def test_a_chat_answer_is_added_to_a_new_report_and_opened(page, scheme):
         store,
         f"/asset/{chat.asset_id}",
         apps,
-        agent=_agent(),
-        explore_agent=_agent(),
+        agent=_note_agent(),
+        explore_agent=_note_agent(),
         chats=True,
         page_options={"dark_theme": scheme == "dark"},
     )
@@ -102,8 +91,8 @@ def test_an_answer_asked_on_a_report_is_added_at_its_end(page):
         store,
         f"/asset/{report.asset_id}",
         apps,
-        agent=_agent(),
-        explore_agent=_agent(),
+        agent=_note_agent(),
+        explore_agent=_note_agent(),
     )
     expect(page.get_by_role("heading", name="Notes of the week")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT

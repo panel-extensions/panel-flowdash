@@ -12,15 +12,13 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import DataChip, MemoryAssetStore
+from panel_flowdash import DataChip
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
-from panel_flowdash.asset_store import CHAT_KIND
-from panel_flowdash.auth import resolve_identity
 from panel_flowdash.ui.chat_page import OUTLINE_BREAKPOINT, READING_WIDTH
 from tests._helpers.agent import scripted
-from tests._helpers.ui.shell import _serve_app
+from tests._helpers.ui.chat import _ask, _note_agent, _serve_chat
 
-from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT
+from .util import AGENT_RUN_TIMEOUT
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -42,50 +40,6 @@ _WATCH_SCROLL = """
   return el.scrollTop
 }
 """
-
-
-def _serve_chat(page, agent, width=1280, **params):
-    store = MemoryAssetStore()
-    chat = store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND)
-    apps = []
-    page.set_viewport_size({"width": width, "height": 800})
-    _serve_app(
-        page,
-        store,
-        f"/asset/{chat.asset_id}",
-        apps,
-        agent=agent,
-        explore_agent=agent,
-        chats=True,
-        **params,
-    )
-    explore = page.locator(".flowdash-explore")
-    expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    return explore, apps
-
-
-def _ask(page, explore, apps, question):
-    composer = explore.locator("textarea").first
-    composer.fill(question)
-    composer.press("Enter")
-    feed = apps[0]._editor.explore_feed
-    wait_until(
-        lambda: (
-            feed.runner is not None
-            and bool(feed.runner.state.runs)
-            and not feed.runner.state.running
-        ),
-        page,
-        timeout=AGENT_RUN_TIMEOUT,
-    )
-
-
-def _note_agent():
-    return Agent(
-        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
 
 
 def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
