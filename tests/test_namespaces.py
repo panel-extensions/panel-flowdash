@@ -11,7 +11,7 @@ import panel as pn
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash import DashboardSettings, FlowDash, MemoryAssetStore
 from panel_flowdash.agent.yaml_format import (
     FORMAT_VERSION,
     dashboard_from_yaml,
@@ -718,12 +718,8 @@ def test_energy_and_wind_share_one_component_set(examples):
         store = MemoryAssetStore()
         package.seed_dashboards(store, "demo")
         view = components.view([namespace])
-        options = (
-            {"settings_class": package.settings_class}
-            if hasattr(package, "settings_class")
-            else {}
-        )
-        editor = FlowDash(components=view, store=store, **options)
+        settings_class = getattr(package, "settings_class", DashboardSettings)
+        editor = FlowDash(components=view, store=store, settings_class=settings_class)
         try:
             for asset_id in _seeds(directory):
                 editor.load(asset_id)
@@ -742,10 +738,10 @@ def test_example_dashboards_save_their_component_ids_unchanged(examples, directo
     package = import_directory(directory)
     store = MemoryAssetStore()
     package.seed_dashboards(store, "demo")
-    options = (
-        {"settings_class": package.settings_class} if hasattr(package, "settings_class") else {}
+    settings_class = getattr(package, "settings_class", DashboardSettings)
+    editor = FlowDash(
+        components=build_registry(directory), store=store, settings_class=settings_class
     )
-    editor = FlowDash(components=build_registry(directory), store=store, **options)
     try:
         for model in list(store.all_assets()):
             before = sorted(item.component_id for item in model.nodes())
