@@ -1378,11 +1378,13 @@ class MemoryAssetStore(BaseAssetStore):
             saved.updated_at = model.updated_at or saved.updated_at
 
     def _load_any(self, asset_id: str) -> AssetModel | None:
-        model = self._dashboards.get(asset_id)
-        return copy.deepcopy(model) if model is not None else None
+        with self._lock:
+            model = self._dashboards.get(asset_id)
+            return copy.deepcopy(model) if model is not None else None
 
     def _all_assets(self) -> list[AssetModel]:
-        return [copy.deepcopy(self._dashboards[did]) for did in self._order]
+        with self._lock:
+            return [copy.deepcopy(self._dashboards[did]) for did in self._order]
 
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         with self._lock:
@@ -1422,19 +1424,21 @@ class MemoryAssetStore(BaseAssetStore):
         return kept
 
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
-        model = self._dashboards.get(asset_id)
-        if model is None or model.user_id != user_id:
-            return False
-        model.title = new_title
-        model.updated_at = datetime.now(UTC)
+        with self._lock:
+            model = self._dashboards.get(asset_id)
+            if model is None or model.user_id != user_id:
+                return False
+            model.title = new_title
+            model.updated_at = datetime.now(UTC)
         return True
 
     def set_permission(self, asset_id: str, permission: Permission) -> bool:
-        model = self._dashboards.get(asset_id)
-        if model is None:
-            return False
-        model.permission = copy.deepcopy(permission)
-        model.updated_at = datetime.now(UTC)
+        with self._lock:
+            model = self._dashboards.get(asset_id)
+            if model is None:
+                return False
+            model.permission = copy.deepcopy(permission)
+            model.updated_at = datetime.now(UTC)
         return True
 
     def set_owner(self, asset_id: str, owner: str) -> bool:

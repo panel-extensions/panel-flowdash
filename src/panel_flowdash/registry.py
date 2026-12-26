@@ -441,14 +441,20 @@ class Registration:
         if self.record.component:
             _check_component_class(app, self.record.title)
         try:
-            ref = weakref.ref(app)
-        except TypeError:
-            ref = app
-        _APP_METADATA_BY_ID[id(app)] = (ref, self.record)
-        try:
             app.__panel_app_metadata__ = self.record
         except Exception:
-            pass
+            app_id = id(app)
+
+            def _drop(dead, app_id=app_id):
+                entry = _APP_METADATA_BY_ID.get(app_id)
+                if entry is not None and entry[0] is dead:
+                    _APP_METADATA_BY_ID.pop(app_id, None)
+
+            try:
+                ref = weakref.ref(app, _drop)
+            except TypeError:
+                ref = app
+            _APP_METADATA_BY_ID[app_id] = (ref, self.record)
         return app
 
 

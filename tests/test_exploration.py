@@ -1557,3 +1557,99 @@ async def test_a_read_inside_an_edit_leaves_its_note_to_the_edit(store, monkeypa
     result = await run_tool_call(deps, rescale, run_id="next", lock=True)
     assert "Use 's2_2'" in result
     assert _config(exploration, "s2_2") == {"factor": 3}
+
+
+async def test_cancelling_first_add_lets_waiter_retry():
+    from panel_flowdash.agent.exploration import ExplorationOps
+
+    ops = ExplorationOps.__new__(ExplorationOps)
+    ops._adding = {}
+    calls = 0
+    first_started = asyncio.Event()
+
+    async def fake_add(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            first_started.set()
+            await asyncio.sleep(10)
+        return "added_name"
+
+    ops._add = fake_add
+    first = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await first_started.wait()
+    second = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second == "added_name"
+    assert not second.cancelled()
+    assert calls == 2
+
+
+async def test_cancelling_waiter_does_not_cancel_first_add():
+    from panel_flowdash.agent.exploration import ExplorationOps
+
+    ops = ExplorationOps.__new__(ExplorationOps)
+    ops._adding = {}
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_add(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return "added_name"
+
+    ops._add = fake_add
+    first = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await started.wait()
+    second = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await asyncio.sleep(0)
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    release.set()
+    assert await first == "added_name"
+
+
+async def test_cancelling_first_add_lets_waiter_retry_through_real_add(store, monkeypatch):
+    app, model = _open(store, monkeypatch, explore_agent=_exploring("twice"))
+    session = app._agent_session
+    editor = app._editor
+    await session.explore_runner.run("Double it")
+    run = session.explore_runner.run_id
+    ops = session.explorations
+
+    waiting = asyncio.Event()
+    await session.edit_lock.acquire(model.asset_id, "hold", ADD_LABEL)
+    try:
+        first = asyncio.create_task(
+            ops.add_to_dashboard(
+                run,
+                "twice",
+                question="Double it",
+                edit_lock=session.edit_lock,
+                on_wait=lambda _label: waiting.set(),
+            )
+        )
+        await waiting.wait()
+        second = asyncio.create_task(
+            ops.add_to_dashboard(
+                run,
+                "twice",
+                question="Double it",
+                edit_lock=session.edit_lock,
+            )
+        )
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        session.edit_lock.release("hold")
+
+    assert await second == "twice"
+    assert not second.cancelled()
+    assert _nodes(editor) == ["base", "twice"]
+    assert len(editor.turns) == 1
