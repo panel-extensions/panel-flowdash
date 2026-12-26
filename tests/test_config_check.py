@@ -152,27 +152,22 @@ class TestRunCheck:
         spec = _spec(editor, component)
         started = threading.Event()
         exited = threading.Event()
-        finished = False
         if component == ASYNC:
             release = asyncio.Event()
 
             async def slow(config, inputs):
-                nonlocal finished
                 started.set()
                 try:
                     await release.wait()
-                    finished = True
                 finally:
                     exited.set()
         else:
             release = threading.Event()
 
             def slow(config, inputs):
-                nonlocal finished
                 started.set()
                 try:
-                    if release.wait(30):
-                        finished = True
+                    release.wait(30)
                 finally:
                     exited.set()
 
@@ -182,7 +177,6 @@ class TestRunCheck:
         try:
             (problem,) = await run_check(slow_spec, {}, {}, timeout=0.3)
             assert started.is_set()
-            assert not finished
             assert "did not finish within the time allowed" in problem
         finally:
             release.set()

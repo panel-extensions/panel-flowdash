@@ -475,6 +475,9 @@ class TestJsonSpelling:
         payload = json.dumps({"flowdash": 1, **{f"x{i}": 1 for i in range(n)}})
         data = read_dashboard_text(payload)
         assert len(data) == n + 1
+        assert all(type(k) is CountingKey for k in data), (
+            "keys were not decoded through the patched json.loads"
+        )
         assert comparisons <= n, (
             f"duplicate-key check made {comparisons} key comparisons for {n} keys"
         )
