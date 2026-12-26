@@ -582,3 +582,16 @@ def test_a_run_is_estimated_from_the_models_price():
     cost = REAL_ESTIMATE_COST("openai:gpt-4o", 1_000_000, 0)
     assert cost is not None and 1 < cost < 10
     assert REAL_ESTIMATE_COST("fn:luna", 1000, 100) is None
+
+
+def test_direct_construction_with_stored_output():
+    stored = ModelResult(
+        text="hi",
+        key="k",
+        model="m",
+        label="m",
+        at="2026-01-01T00:00:00+00:00",
+    ).to_data()
+    model = Model(output=stored)
+    assert model.text == "hi"
+    assert model._result is not None and model._result.text == "hi"

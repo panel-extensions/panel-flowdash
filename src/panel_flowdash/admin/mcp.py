@@ -37,6 +37,7 @@ from panel_flowdash.admin.kit import (
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
+    _text,
     caption,
     cell,
     chip,
@@ -122,11 +123,6 @@ _TRANSPORT_COLORS = {"http": "#0072B5", "stdio": "#455a64"}
 
 def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
     type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
-
-
-def _text(widget) -> str:
-    value = widget.value_input if widget.value_input is not None else widget.value
-    return (value or "").strip()
 
 
 def _ago(when: dt.datetime) -> str:

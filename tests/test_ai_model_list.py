@@ -112,3 +112,9 @@ async def test_a_list_is_reused_for_the_same_key_and_never_keyed_by_it():
     await list_models("openai", KEY + "other", fetch=fetch)
     assert len(seen) == 2
     assert KEY not in repr(ai._MODEL_LISTS)
+
+
+@pytest.mark.parametrize("bad", [10**400, -(10**400), float("inf"), float("nan"), True])
+def test_model_settings_rejects_non_finite_and_oversized_numbers(bad):
+    problems = ai.check_model_settings({"temperature": bad})
+    assert problems == [(("temperature",), "`temperature` is a number.")]

@@ -22,6 +22,7 @@ from panel_flowdash.command import main
 from panel_flowdash.project import PROJECT_FILE, Project, load_project
 from panel_flowdash.project_archive import (
     ArchiveError,
+    _incoming_section,
     apply_import,
     export_project,
     plan_import,
@@ -652,6 +653,159 @@ class TestArchiveChecks:
             read_archive(self._with_manifest(data, assets={"id": "x"}))
         with pytest.raises(ArchiveError, match="sources that is not a list"):
             read_archive(self._with_manifest(data, sources="dev_db"))
+
+    @pytest.mark.parametrize(
+        "secrets_removed",
+        [
+            [[]],
+            [5],
+            [[1, "x"]],
+            [[True, "x"]],
+            [["ai", True]],
+            [["ai", -1]],
+        ],
+    )
+    def test_malformed_secrets_removed_is_refused(self, dev, secrets_removed):
+        project, store, _ = dev
+        data = export_project(project, store)
+        bad = self._with_manifest(data, secrets_removed=secrets_removed)
+        with pytest.raises(ArchiveError, match="secrets_removed"):
+            read_archive(bad)
+        with pytest.raises(ArchiveError, match="secrets_removed"):
+            plan_import(bad, None, None)
+
+    def test_top_level_secrets_removed_round_trips(self, tmp_path):
+        source = Project(data={"title": "token Bearer abcdefghijklmnopqrstuvwxyz0123456789"})
+        data = export_project(source, None)
+        assert read_archive(data).secrets_removed == [("title",)]
+        assert plan_import(data, None, None)
+        existing = _project(tmp_path / "prod", "title: existing\n")
+        assert plan_import(data, existing, None, policy="overwrite")
+
+        # Even if the section is still present in the archive, a length-1 path
+        # must not crash _set_path or overwrite the whole section.
+        with_section = self._replace(data, "flowdash.yaml", b"ai:\n  default: test\n")
+        with_section = self._with_manifest(with_section, secrets_removed=[["ai"]])
+        target = _project(tmp_path / "prod-ai", "ai:\n  default: mine\n")
+        plan = plan_import(
+            with_section, target, None, policy="overwrite", secrets={"ai": "${AI_SECRET}"}
+        )
+        assert any(r.key == "secret:ai" and r.action == "set it" for r in plan.rows)
+
+    @pytest.mark.parametrize(
+        "archive_yaml,secrets_removed,secret_map,target_yaml",
+        [
+            (
+                b"ai: oops\n",
+                [["ai", "api_key"]],
+                {},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai: oops\n",
+                [["ai", "api_key"]],
+                {"ai.api_key": "${KEY}"},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai: null\n",
+                [["ai", "api_key"]],
+                {},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai: 42\n",
+                [["ai", "api_key"]],
+                {},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai:\n  provider: openai\n",
+                [["ai", "provider", "api_key"]],
+                {},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai:\n  provider: null\n",
+                [["ai", "provider", "api_key"]],
+                {},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai:\n  - item\n",
+                [["ai", "api_key"]],
+                {},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai:\n  provider: openai\n",
+                [["ai", "provider", "deep", "api_key"]],
+                {},
+                "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+            ),
+            (
+                b"ai:\n  provider: openai\n",
+                [["ai", 0]],
+                {"ai.0": "${KEY}"},
+                "ai:\n  provider: mine\n",
+            ),
+            (
+                b"ai:\n  provider: openai\n",
+                [["ai", 0]],
+                {},
+                "ai:\n  - k\n",
+            ),
+            (
+                b"ai:\n  provider: openai\n",
+                [["ai", 0, "api_key"]],
+                {},
+                "ai:\n  - api_key: sk-mine\n",
+            ),
+            (
+                b"ai:\n  provider: openai\n",
+                [["ai", "a", 0]],
+                {"ai.a.0": "${KEY}"},
+                "ai:\n  provider: mine\n",
+            ),
+        ],
+    )
+    def test_mismatched_secrets_removed_path_does_not_crash(
+        self, tmp_path, archive_yaml, secrets_removed, secret_map, target_yaml
+    ):
+        data = export_project(Project(data={}), None)
+        data = self._replace(data, "flowdash.yaml", archive_yaml)
+        data = self._with_manifest(data, secrets_removed=secrets_removed)
+        target = _project(tmp_path / "prod", target_yaml)
+        plan = plan_import(data, target, None, policy="overwrite", secrets=secret_map)
+        expected_key = "secret:" + ".".join(str(p) for p in secrets_removed[0])
+        assert any(r.key == expected_key and r.action == "set it" for r in plan.rows)
+
+    def test_int_keyed_mapping_secret_restores_and_mixed_keys_diff(self, tmp_path):
+        data = export_project(Project(data={}), None)
+        data = self._replace(data, "flowdash.yaml", b"ai:\n  0: {}\n")
+        data = self._with_manifest(data, secrets_removed=[["ai", 0, "api_key"]])
+        target = _project(tmp_path / "int-key", "ai:\n  0:\n    api_key: sk-mine\n")
+        plan = plan_import(data, target, None, policy="overwrite")
+        assert not any(r.action == "set it" for r in plan.rows)
+
+        # No-target import must not insert an int key or leave a partial dict behind.
+        mismatched = self._replace(data, "flowdash.yaml", b"ai:\n  provider: openai\n")
+        mismatched = self._with_manifest(mismatched, secrets_removed=[["ai", 0], ["ai", "a", 0]])
+        plan = plan_import(mismatched, None, None, secrets={"ai.0": "${KEY}", "ai.a.0": "${KEY}"})
+        assert any(r.key == "secret:ai.0" and r.action == "set it" for r in plan.rows)
+        assert any(r.key == "secret:ai.a.0" and r.action == "set it" for r in plan.rows)
+        incoming, filled = _incoming_section(
+            read_archive(mismatched), "ai", {}, {"ai.0": "${KEY}", "ai.a.0": "${KEY}"}
+        )
+        assert incoming == {"provider": "openai"}
+        assert filled == []
+
+        # Diffing a section with mixed int/str keys must not crash.
+        mixed = _project(tmp_path / "mixed", "ai:\n  provider: mine\n  0: x\n")
+        diff_data = self._replace(data, "flowdash.yaml", b"ai:\n  provider: openai\n")
+        diff_data = self._with_manifest(diff_data, secrets_removed=[])
+        plan = plan_import(diff_data, mixed, None, policy="overwrite")
+        assert any(r.key == "section:ai" and "Differs in" in r.detail for r in plan.rows)
 
     def test_only_theme_images_are_imported(self, dev, tmp_path):
         project, store, _ = dev

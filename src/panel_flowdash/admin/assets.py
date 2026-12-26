@@ -25,7 +25,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import admin_name
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading, toolbar
+from panel_flowdash.admin.kit import _text, caption, cell, clear_text, esc, heading, toolbar
 from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.asset_store import (
     CHAT_KIND,
@@ -771,7 +771,7 @@ class AssetsAdmin(Viewer):
             choice = self._share_choice.value
             done = self.share(ids, choice, list(self._share_groups.value or []))
         elif action == "owner":
-            owner = (self._owner_input.value_input or self._owner_input.value or "").strip()
+            owner = _text(self._owner_input)
             done = self.change_owner(ids, owner)
         elif action == "download":
             done = self.download(ids)

@@ -31,7 +31,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, clear_text, esc, toolbar
+from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, _text, clear_text, esc, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -679,7 +679,7 @@ class AIStep(WizardStep):
         return list(found.ids)
 
     def _variable(self) -> str:
-        return (self._env.value_input or self._env.value or "").strip()
+        return _text(self._env)
 
     def _sync(self, *_events):
         stored = self._source.value == "stored"
@@ -715,7 +715,7 @@ class AIStep(WizardStep):
     def _api_key(self) -> t.Any:
         """Return the project file value of the key: a reference, or the typed key encrypted."""
         if self._source.value == "stored":
-            typed = self._key.value_input or self._key.value or ""
+            typed = _text(self._key)
             if not typed:
                 existing = (self._ai.get("providers") or {}).get(self.provider) or {}
                 if existing.get("api_key") is not None:
@@ -747,7 +747,7 @@ class AIStep(WizardStep):
 
     def _resolved_key(self) -> str | None:
         if self._source.value == "stored":
-            return (self._key.value_input or self._key.value or "") or None
+            return _text(self._key) or None
         return resolve_secret(ai_reference(self._variable()))
 
     async def test(self) -> KeyCheck:
@@ -785,9 +785,9 @@ class AIStep(WizardStep):
         providers = dict(ai.get("providers") or {})
         providers[self.provider] = {**(providers.get(self.provider) or {}), "api_key": api_key}
         ai["providers"] = providers
-        model = (self._model.value_input or self._model.value or "").strip()
+        model = _text(self._model)
         if model:
-            label = (self._label.value_input or self._label.value or "").strip()
+            label = _text(self._label)
             models = [dict(m) for m in ai.get("models") or []]
             if not any(m.get("id") == model for m in models):
                 models.append({"id": model, **({"label": label} if label else {})})
@@ -810,7 +810,7 @@ class AIStep(WizardStep):
         else:
             source = f"${{{self._variable()}}}"
         lines = [f"Provider: {label}, key from {source}"]
-        model = (self._model.value_input or self._model.value or "").strip()
+        model = _text(self._model)
         if model:
             lines.append(f"Model: {model}")
         if self.last_check is not None and not self.last_check.ok:

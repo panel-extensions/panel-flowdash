@@ -1077,14 +1077,14 @@ class Model(_AutoRefresh, Viewer):
         # only answers this process generated, so a dashboard file cannot plant
         # one for others.
         self._result = ModelResult.from_data(self.output)
-        if self._result is not None:
-            self.text = self._result.text
         self._prepared: _Plan | None = None
         self._estimate: float | None = None
         self._pending_rows: int | None = None
         self._shown = ModelNodeVisibility(height=1, margin=0, sizing_mode="stretch_width")
         self._shown.param.watch(self._on_shown, "shown")
         self._build_view()
+        if self._result is not None:
+            self.text = self._result.text
         self._check()
 
     @property

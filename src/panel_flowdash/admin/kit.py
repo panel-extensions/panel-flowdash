@@ -247,6 +247,12 @@ def caption(text: str, **params) -> pn.ui.Typography:
     return text_typography(text, variant="caption", sx=CAPTION_SX, **params)
 
 
+def _text(widget) -> str:
+    """Return what a text field holds, including typing the browser has not committed."""
+    value = widget.value_input if widget.value_input is not None else widget.value
+    return (value or "").strip()
+
+
 def clear_text(widget) -> None:
     """Empty a text field, including what the browser last reported typing."""
     with edit_readonly(widget):
