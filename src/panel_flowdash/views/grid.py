@@ -522,7 +522,7 @@ class Grid(ChartView):
             return None
         from panel_flowdash.export.build import _ViewReader
 
-        block = _ViewReader._holoviews(self._hv_obj)
+        block = _ViewReader._holoviews(self._hv_obj, dpi=ctx.dpi)
         block.node = ctx.node
         return block
 
