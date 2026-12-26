@@ -619,6 +619,7 @@ class TestBlockSize:
         plt = pytest.importorskip("matplotlib.pyplot")
         hv = pytest.importorskip("holoviews")
         np = pytest.importorskip("numpy")
+        hv.extension("bokeh", logo=False)
         from panel_flowdash.export.build import _ViewReader
 
         seen: list[int | None] = []
@@ -686,7 +687,7 @@ class TestHelpers:
 
         pl = pytest.importorskip("polars")
         nw = pytest.importorskip("narwhals")
-        from panel_flowdash.export.document import ExportDocument, Provenance
+        from panel_flowdash.export.document import ExportDocument, Provenance, table_rows_note
         from panel_flowdash.export.docx import write_docx
         from panel_flowdash.export.html import write_html
         from panel_flowdash.export.markdown import write_markdown
@@ -727,8 +728,25 @@ class TestHelpers:
             nb = json.loads(write_notebook(doc))
             assert any(note in "".join(cell.get("source", [])) for cell in nb["cells"])
             (output,) = _outputs(nbformat, block)
-            assert output["data"]["text/plain"] == "Table of 5 rows shown (total unknown)"
+            assert output["data"]["text/plain"] == note
             assert note in output["data"]["text/html"]
+
+        short = NarwhalsQueryable(pl.DataFrame({"a": range(3)}).lazy())
+        short_block = table_block(short, 5)
+        assert isinstance(short_block, Table)
+        assert len(short_block.rows) == 3
+        assert short_block.total_rows == 3
+        assert table_rows_note(short_block) == ""
+        short_doc = ExportDocument(
+            title="Short count",
+            provenance=Provenance(
+                dashboard="Short count",
+                generated_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+            ),
+            blocks=[short_block],
+        )
+        assert "total unknown" not in write_html(short_doc)
+        assert "total unknown" not in write_markdown(short_doc)
 
     @pytest.mark.parametrize(
         "value,expected",

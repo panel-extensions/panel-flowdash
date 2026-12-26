@@ -22,6 +22,7 @@ from panel_flowdash.export.document import (
     Placeholder,
     Section,
     Table,
+    table_rows_note,
 )
 from panel_flowdash.export.markdown import _block as markdown_block, provenance_markdown
 
@@ -93,12 +94,11 @@ def _outputs(nbformat, block: Block) -> list:
         from panel_flowdash.export.html import _table
 
         data["text/html"] = _table(block)
-        if block.total_rows is None:
-            shown = len(block.rows)
-            unit = "row" if shown == 1 else "rows"
-            data["text/plain"] = f"Table of {shown:,} {unit} shown (total unknown)"
-        else:
-            data["text/plain"] = f"Table of {block.total_rows:,} rows"
+        data["text/plain"] = (
+            table_rows_note(block)
+            if block.total_rows is None
+            else f"Table of {block.total_rows:,} rows"
+        )
     else:
         text = markdown_block(block, 1)
         if not text:

@@ -326,7 +326,7 @@ def _frame(value: t.Any, rows: int) -> tuple[t.Any, int | None] | _FrameFailed |
             logger.warning(
                 "Could not count rows of a table for an export: %s", redact_secrets(str(exc))
             )
-            total = None
+            total = len(head) if len(head) < rows else None
     elif hasattr(value, "__len__"):
         try:
             total = len(value)
@@ -334,7 +334,7 @@ def _frame(value: t.Any, rows: int) -> tuple[t.Any, int | None] | _FrameFailed |
             logger.warning(
                 "Could not count rows of a table for an export: %s", redact_secrets(str(exc))
             )
-            total = None
+            total = len(head) if len(head) < rows else None
     return head, total
 
 
@@ -608,10 +608,10 @@ class _ViewReader:
             self.add(self.ctx.table(obj.object))
             return
         if isinstance(obj, pn.pane.Matplotlib):
-            self.add(self._matplotlib(obj.object, dpi=self.ctx.dpi or PAGES["html"].dpi))
+            self.add(self._matplotlib(obj.object, dpi=self.ctx.dpi))
             return
         if isinstance(obj, pn.pane.HoloViews):
-            self.add(self._holoviews(obj.object, dpi=self.ctx.dpi or PAGES["html"].dpi))
+            self.add(self._holoviews(obj.object, dpi=self.ctx.dpi))
             return
         if isinstance(obj, pn.pane.image.ImageBase):
             self.add(self._image(obj))
