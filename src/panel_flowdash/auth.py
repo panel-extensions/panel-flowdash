@@ -1564,11 +1564,9 @@ def is_authorized(
         return True
 
     if permission.allow_users or permission.allow_groups:
-        if permission.allow_users and identity.is_user(permission.allow_users):
-            return True
-        if permission.allow_groups and identity.in_groups(permission.allow_groups):
-            return True
-        return False
+        return identity.is_user(permission.allow_users) or identity.in_groups(
+            permission.allow_groups
+        )
 
     return default_allow
 
@@ -1772,13 +1770,7 @@ def make_authorize_callback(
             # An authorization config that cannot be read denies rather than allows.
             logger.exception("Denying %s: the authorization config cannot be read.", route)
             return False
-        # Pass trusted_proxies only when group_header is set so callers/tests
-        # stubbing resolve_identity(config) with a single argument stay compatible.
-        identity = (
-            resolve_identity(config, trusted_proxies=proxies)
-            if config.group_header
-            else resolve_identity(config)
-        )
+        identity = resolve_identity(config, trusted_proxies=proxies)
         if entry_authorized(entry, identity, default_allow=config.default_allow):
             return True
         if denied_route is None:

@@ -224,16 +224,8 @@ class CommandPaletteController:
     def _canvas_shown(self) -> bool:
         """Whether the dataflow canvas, and the status bar with its view controls, is shown."""
         editor = self._editor
-        return (
-            editor.editable
-            and (
-                editor._is_split
-                or (
-                    editor.mode != "dashboard"
-                    and getattr(editor, "surface", "workspace") == "workspace"
-                )
-            )
-            and getattr(editor, "_status_bar", None) is not None
+        return editor.editable and (
+            editor._is_split or (editor.mode != "dashboard" and editor.surface == "workspace")
         )
 
     def _has_rail_toggle(self) -> bool:
@@ -357,9 +349,9 @@ class CommandPaletteController:
         for item in editor._tile_items:
             instance_id = item["instance_id"]
             tile = editor._inspect_tiles.get(instance_id)
-            if tile is None or not getattr(tile, "shown", True):
+            if tile is None or not tile.shown:
                 continue
-            title = self._tile_title(item)
+            title = editor._instance_title(instance_id)
             if self._can_inspect(item):
                 items.append(
                     {
@@ -370,29 +362,15 @@ class CommandPaletteController:
                         "icon": "data_object",
                     }
                 )
-            # Tiles framed with a title bar can be expanded to the full window.
-            if callable(getattr(tile, "expand", None)):
-                items.append(
-                    {
-                        "id": f"expand:{instance_id}",
-                        "group": "On this dashboard",
-                        "label": f"Expand {title}",
-                        "icon": "open_in_full",
-                    }
-                )
+            items.append(
+                {
+                    "id": f"expand:{instance_id}",
+                    "group": "On this dashboard",
+                    "label": f"Expand {title}",
+                    "icon": "open_in_full",
+                }
+            )
         return items
-
-    def _tile_title(self, item: dict) -> str:
-        instance_title = getattr(self._editor, "_instance_title", None)
-        if instance_title is not None:
-            return instance_title(item["instance_id"])
-        if "placeholder" in item:
-            return item["placeholder"].title
-        title = item.get("config", {}).get("title")
-        if isinstance(title, str) and title:
-            return title
-        spec = self._editor._component_specs.get(item["component_id"])
-        return spec.title if spec is not None else item["instance_id"]
 
     def _can_inspect(self, item: dict) -> bool:
         editor = self._editor
@@ -732,7 +710,7 @@ class CommandPaletteController:
             self._inspect(value)
         elif kind == "expand":
             tile = self._editor._inspect_tiles.get(value)
-            if tile is not None and callable(getattr(tile, "expand", None)):
+            if tile is not None:
                 tile.expand()
         elif kind == "action":
             self._run_action(value)

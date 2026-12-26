@@ -540,9 +540,7 @@ def off_grid(editor) -> list[OffGrid]:
             continue
         if area != GRID:
             # Without a controls bar, the host shows the components beside the grid itself.
-            reason = (
-                f"in {AREA_NAMES[area] if getattr(editor, 'controls_bar', False) else 'sidebar'}"
-            )
+            reason = f"in {AREA_NAMES[area] if editor.controls_bar else 'sidebar'}"
         elif item["instance_id"] in hidden:
             role = _ROLE_NAMES.get(editor._node_role(item["component_id"]))
             reason = f"{role} · {HIDDEN}" if role else HIDDEN

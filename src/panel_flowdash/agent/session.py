@@ -1479,7 +1479,7 @@ class _SessionRunner(AgentRunner):
             # The host's agent runs on the model it was built with, e.g. one it wrapped.
             kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
         # An insertion waiting on the runner reaches deps.ops only once the request starts.
-        profile = "report_insert" if getattr(self, "report_insert", None) else self.deps.profile
+        profile = "report_insert" if self.report_insert else self.deps.profile
         base_toolsets = list(self.run_kwargs.get("toolsets") or ())
         palette = [ts for ts in base_toolsets if isinstance(ts, ActionToolset)]
         if palette and profile not in PALETTE_PROFILES:
@@ -1670,12 +1670,10 @@ def _step_label(tool_name: str) -> str:
 
 def _run_was_cancelled(state: RunState, run_id: str) -> bool:
     run = state.runs.get(run_id)
-    if run is not None and getattr(run, "status", None) == "cancelled":
+    if run is not None and run.status == "cancelled":
         return True
     return any(
-        isinstance(ev, RunError)
-        and ev.run_id == run_id
-        and getattr(ev, "code", None) == "cancelled"
+        isinstance(ev, RunError) and ev.run_id == run_id and ev.code == "cancelled"
         for ev in reversed(state.events)
     )
 

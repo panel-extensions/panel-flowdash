@@ -408,8 +408,8 @@ class MCPSettings(Viewer):
 
     def _oauth_connect_url(self, server_name: str) -> str:
         prefix = url_prefix()
-        loc = getattr(pn.state, "location", None)
-        pathname = getattr(loc, "pathname", None) if loc is not None else None
+        loc = pn.state.location
+        pathname = loc.pathname if loc is not None else None
         next_path = safe_return_to(pathname, route_url("/admin/mcp"))
         return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
 
@@ -571,7 +571,7 @@ class MCPSettings(Viewer):
         allowed_env: frozenset[str],
         allowed_secret_env: tuple[str, ...],
     ):
-        oauth_info = self._oauth_connection_info(server) if server.is_oauth else None
+        oauth_info = self._oauth_connection_info(server)
         oauth_blocked = self._oauth_storage_blocked() if server.is_oauth else None
         status = server_status(
             server,
@@ -1754,13 +1754,13 @@ class MCPSettings(Viewer):
         )
         if err:
             problems.append(err)
-        elif init_t is not None and init_t != DEFAULT_INIT_TIMEOUT:
+        elif init_t != DEFAULT_INIT_TIMEOUT:
             entry["init_timeout"] = init_t
 
         call_t, err = _positive_float(_text(self._timeout), "Call timeout", DEFAULT_TIMEOUT)
         if err:
             problems.append(err)
-        elif call_t is not None and call_t != DEFAULT_TIMEOUT:
+        elif call_t != DEFAULT_TIMEOUT:
             entry["timeout"] = call_t
 
         if self._auto_approve.value:

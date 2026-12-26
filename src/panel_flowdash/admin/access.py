@@ -131,10 +131,8 @@ def _server_start() -> str:
     # A worker forked by ``--num-procs`` may import this module after the fork
     # (``panel serve app.py``), so its own _START differs from its siblings'.
     # They all share the parent, which a restart replaces.
-    try:
-        from tornado.process import task_id
-    except ImportError:
-        return _START
+    from tornado.process import task_id
+
     return _START if task_id() is None else f"ppid-{os.getppid()}"
 
 
@@ -328,11 +326,7 @@ def shared_password_sign_in() -> bool:
         for config in getattr(state, "_server_config", {}).values()
         if isinstance(config, dict)
     ]
-    try:
-        configured = pn.config.basic_auth
-    except Exception:
-        configured = None
-    values += [os.environ.get("PANEL_BASIC_AUTH"), configured]
+    values += [os.environ.get("PANEL_BASIC_AUTH"), pn.config.basic_auth]
     for value in values:
         if not value:
             continue

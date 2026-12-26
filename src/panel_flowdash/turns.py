@@ -208,8 +208,6 @@ def decode_turns(value: t.Any) -> list[AssetTurn]:
         return []
     if not isinstance(value, list):
         raise TypeError(f"turns must be a list, not {type(value).__name__}")
-    if not value:
-        return []
     turns = [AssetTurn.from_dict(item) for item in value]
     ids = [turn.id for turn in turns]
     if len(set(ids)) != len(ids):

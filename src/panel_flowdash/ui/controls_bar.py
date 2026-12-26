@@ -551,7 +551,7 @@ class ControlsBar(Viewer):
 
         editor = self.editor
         shown = editor.controls_bar or editor.fullscreen
-        areas = getattr(editor, "_area_views", {}) if shown else {}
+        areas = editor._area_views if shown else {}
         top_views, side_views = list(areas.get(TOP, ())), list(areas.get(SIDEBAR, ()))
         if self.beside_canvas:
             top_views, side_views = top_views + side_views, []

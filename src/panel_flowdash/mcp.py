@@ -792,10 +792,8 @@ def clear_mcp_check(
     else:
         for cached in [k for k in list(MCP_CHECKS) if k[:2] == key]:
             MCP_CHECKS.pop(cached, None)
-    try:
-        from panel_flowdash.tool_node import clear_mcp_tools
-    except ImportError:
-        return
+    from panel_flowdash.tool_node import clear_mcp_tools
+
     clear_mcp_tools(server_name, project_key=key[0], user=user)
 
 
@@ -1108,10 +1106,7 @@ def _project_directory(section: Section) -> Path | None:
 
 
 def _section_allowed_secret_env(section: Section) -> tuple[str, ...]:
-    ctx = section.context or {}
-    if "mcp_secret_env_vars" in ctx and ctx["mcp_secret_env_vars"] is not None:
-        return allowed_secret_env_vars(ctx["mcp_secret_env_vars"])
-    return allowed_secret_env_vars(None)
+    return allowed_secret_env_vars((section.context or {}).get("mcp_secret_env_vars"))
 
 
 def _check_secret_mapping(
@@ -1222,7 +1217,7 @@ def _server_problems(section: Section, name: str, config: t.Any) -> list:
         has_auth = config.get("auth") is not None
         if has_auth:
             problems.extend(_check_oauth_config(section, (*path, "auth"), config.get("auth")))
-        if "token" in config and config.get("token") is not None:
+        if config.get("token") is not None:
             if has_auth:
                 problems.append(
                     section.problem(
@@ -1478,7 +1473,7 @@ def configured_servers(project: t.Any, app: t.Any = None) -> dict[str, MCPServer
         except ProjectError as exc:
             logger.warning("Could not read the project file's mcp section: %s", exc)
             mcp_data = {}
-    code_servers = getattr(app, "mcp_servers", None) if app is not None else None
+    code_servers = getattr(app, "mcp_servers", None)
     locked = (
         app._code_setting_source("mcp_servers")
         if app is not None and hasattr(app, "_code_setting_source")

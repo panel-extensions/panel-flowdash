@@ -85,7 +85,7 @@ def _activate_late(spec: OptionalViewSpec) -> None:
 def _is_available(package: str) -> bool:
     try:
         return importlib.util.find_spec(package) is not None
-    except (ImportError, ModuleNotFoundError, ValueError):
+    except (ImportError, ValueError):
         return False
 
 
@@ -103,13 +103,11 @@ def optional_extension_views() -> dict[str, type[Viewer]]:
 
 
 def _build_perspective_view() -> type[Viewer]:
-    import panel as pn
-
     from panel_flowdash.queryable import Queryable
     from panel_flowdash.views.base import SpecView, register_view, spec_param
 
     pp = importlib.import_module("panel_perspective")
-    perspective_cls = getattr(pp, "Perspective", None) or pn.pane.Perspective
+    perspective_cls = pp.Perspective
 
     @register_view(
         title="Perspective",

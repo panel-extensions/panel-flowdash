@@ -180,7 +180,7 @@ def rate(
         entry = {
             "rating": rating,
             "note": (note or "").strip()[:MAX_NOTE],
-            "by": feedback.user if feedback is not None else getattr(editor, "user", None),
+            "by": feedback.user if feedback is not None else editor.user,
             "at": now(),
             "question": answer.get("question"),
             "title": answer.get("title") or node,

@@ -150,8 +150,8 @@ def given_model(app: FlowDashApp | None) -> tuple[str, str]:
     """
     if app is None:
         return "", ""
-    models = list(getattr(app, "agent_models", None) or [])
-    default = getattr(app, "agent_model", None)
+    models = list(app.agent_models)
+    default = app.agent_model
     if default:
         match = next((m for m in models if _model_id(m) == default), None)
         return default, _model_label(match) if match is not None else ""
@@ -1078,7 +1078,7 @@ class SetupWizard(Viewer):
     # ------------------------------------------------------------------
 
     def _build(self):
-        title = (getattr(self._app, "title", None) or "FlowDash") if self._app else "FlowDash"
+        title = (self._app.title or "FlowDash") if self._app else "FlowDash"
         self._stepper = pn.ui.StepperMenu(
             items=self._items(),
             active=0,

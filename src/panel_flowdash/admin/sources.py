@@ -298,7 +298,7 @@ class SourcesAdmin(Viewer):
         return has_sign_in(getattr(self._app, "_identity", None))
 
     def _audit(self, action: str, name: str, kind: str | None, ok: bool = True) -> None:
-        if self._app is None or not hasattr(self._app, "_audit"):
+        if self._app is None:
             return
         try:
             self._app._audit(
@@ -313,7 +313,7 @@ class SourcesAdmin(Viewer):
             logger.exception("Could not record the source %s of %r in the audit log", action, name)
 
     def _notify(self, severity: str, message: str) -> None:
-        if self._app is not None and hasattr(self._app, "_notify"):
+        if self._app is not None:
             self._app._notify(severity, message, duration=5000)
 
     def _show_problem(self, message: str | None) -> None:

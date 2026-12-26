@@ -65,7 +65,7 @@ def _call_time(call: ToolCallState | ModelCallState, now: float | None = None) -
 
 def approval_text(call: ToolCallState) -> str | None:
     """Say how the approval *call* waited for was decided, e.g. "Approved by ada", or None."""
-    request = getattr(call, "approval", None)
+    request = call.approval
     if request is None or request.status == "pending":
         return None
     if request.status == "approved":
@@ -345,8 +345,7 @@ class WhatIDid:
             elif not parts:
                 n = len(tools)
                 parts = [f"{n} step{'s' * (n != 1)}"]
-            if parts:
-                parts[0] = parts[0][:1].upper() + parts[0][1:]
+            parts[0] = parts[0][:1].upper() + parts[0][1:]
         note = ""
         if failed and not running:
             retried = [c for c in failed if RETRIED in (c.error or "")]
@@ -526,7 +525,7 @@ class AnswerChat(AgentChat):
 
     def _sync_footer(self):
         super()._sync_footer()
-        lead = list(getattr(self, "footer_lead", None) or [])
+        lead = list(self.footer_lead)
         if not lead:
             return
         widget = self._feed._widget

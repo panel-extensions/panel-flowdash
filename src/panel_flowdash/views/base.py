@@ -562,7 +562,7 @@ class SpecView(Viewer):
         if not default:
             return False
         node_id = self.node_id()
-        if editor is not None and node_id is not None and hasattr(editor, "set_default"):
+        if editor is not None and node_id is not None:
             editor.set_default(node_id, {"spec": default})
             return bool(self.spec)
         self.spec = default
