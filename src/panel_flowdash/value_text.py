@@ -13,6 +13,7 @@ import decimal
 import enum
 import errno
 import fractions
+import math
 import numbers
 import pathlib
 import re
@@ -71,6 +72,17 @@ _PASSWORD_PLAIN = re.compile(
 _BEARER = re.compile(
     r"\b(bearer\s+)(?=[\w~+/.-]*(?:\d|[~+/.][\w~+/-])|\w{16})[\w~+/.-]+=*", re.IGNORECASE
 )
+
+
+def is_finite_number(value: t.Any) -> bool:
+    """Whether *value* is a finite ``int`` or ``float`` (not a ``bool`` or oversized int)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # JSON integers can exceed the float64 range.
+        return False
 
 
 def is_plain(value: t.Any) -> bool:

@@ -439,22 +439,26 @@ class ThresholdsInput(CompositeWidget):
             css_classes=["fd-threshold-picker"],
         )
         remove = self._remove_button(index)
-        current = {"color": color}
+        current = {"limit": _number(limit), "color": color}
+
+        def _current_limit():
+            return current["limit"] if number.value is None else _number(number.value)
 
         def limit_changed(event):
             if event.new is not None:
-                self._set(index, [_number(event.new), current["color"]])
+                current["limit"] = _number(event.new)
+                self._set(index, [current["limit"], current["color"]])
 
         def color_picked(event):
             # A custom color is stored once one is picked, not when the picker opens.
             picker.visible = event.new == _CUSTOM
             if event.new != _CUSTOM:
                 current["color"] = event.new
-                self._set(index, [_number(number.value), event.new])
+                self._set(index, [_current_limit(), event.new])
 
         def custom_picked(event):
             current["color"] = event.new
-            self._set(index, [_number(number.value), event.new])
+            self._set(index, [_current_limit(), event.new])
 
         number.param.watch(limit_changed, "value")
         select.param.watch(color_picked, "value")

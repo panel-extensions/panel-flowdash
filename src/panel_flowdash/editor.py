@@ -1088,11 +1088,15 @@ class _AskRow(pn.Row):
 
 def _plain_integer_formatters(df) -> dict[str, dict[str, str]]:
     """Show integer columns below 10,000 without thousands separators, as cards do (years, ids)."""
+    import pandas as pd
+
     formatters = {}
-    for column in df.columns:
-        values = df[column]
-        if getattr(values.dtype, "kind", None) in "iu" and len(values):
-            if values.abs().max() < 10_000:
+    for i, column in enumerate(df.columns):
+        values = df.iloc[:, i] if hasattr(df, "iloc") else df[column]
+        kind = getattr(getattr(values, "dtype", None), "kind", None)
+        if isinstance(kind, str) and kind in "iu" and len(values):
+            top = values.abs().max()
+            if pd.notna(top) and top < 10_000:
                 formatters[str(column)] = {"type": "plaintext"}
     return formatters
 

@@ -649,6 +649,9 @@ class _FilterMismatch(ValueError):
     """Raised internally when a predicate cannot be coerced to a column's type."""
 
 
+_UNCOMPARABLE = "holds values the filter cannot be compared with"
+
+
 def _wrap_narwhals(obj: t.Any) -> nw.DataFrame[t.Any] | nw.LazyFrame[t.Any] | None:
     """Return *obj* as a Narwhals DataFrame/LazyFrame, or None if not a supported frame."""
     if isinstance(obj, (nw.DataFrame, nw.LazyFrame)):
@@ -825,11 +828,14 @@ def _to_bool(value: t.Any) -> bool | None:
 def _coerce_values(
     p: Predicate,
     kind: ColumnKind,
-    dtype: nw.dtypes.DType,
+    dtype: t.Any,
     unordered_cat: bool,
     string_cat: bool = False,
+    *,
+    numeric_cat: bool = False,
+    coerce_datetime: Callable[[t.Any], t.Any] | None = None,
 ) -> tuple[t.Any, ...]:
-    """Coerce *p.values* to match the column's semantic kind and Narwhals dtype."""
+    """Coerce *p.values* to match the column's semantic kind and dtype."""
     if p.op in _NULLARY_OPS:
         return ()
     if p.op == "contains":
@@ -848,6 +854,8 @@ def _coerce_values(
             raise _FilterMismatch("holds unordered categories, which have no range")
         if p.op in ("in", "not_in", "eq", "ne") and string_cat:
             return tuple(_to_text(v) for v in p.values)
+        if numeric_cat:
+            return tuple(_to_number(v) for v in p.values)
         return tuple(_unwrap_scalar(v) for v in p.values)
 
     if kind in ("integer", "number"):
@@ -857,6 +865,8 @@ def _coerce_values(
         return tuple(_to_date(v) for v in p.values)
 
     if kind == "datetime":
+        if coerce_datetime is not None:
+            return tuple(coerce_datetime(v) for v in p.values)
         tz = getattr(dtype, "time_zone", None)
         return tuple(_to_datetime(v, tz) for v in p.values)
 
@@ -1087,12 +1097,7 @@ class NarwhalsQueryable:
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
             except (TypeError, ValueError, nw.exceptions.NarwhalsError):
-                unapplied.append(
-                    UnappliedFilter(
-                        p.column,
-                        "holds values the filter's cannot be compared with",
-                    )
-                )
+                unapplied.append(UnappliedFilter(p.column, _UNCOMPARABLE))
         return prepared, unapplied
 
     @_serialized
@@ -1163,12 +1168,7 @@ class NarwhalsQueryable:
                 current = current.filter(expr)
                 applied_any = True
             except (TypeError, ValueError, nw.exceptions.NarwhalsError):
-                unapplied.append(
-                    UnappliedFilter(
-                        p.column,
-                        "holds values the filter's cannot be compared with",
-                    )
-                )
+                unapplied.append(UnappliedFilter(p.column, _UNCOMPARABLE))
         if not applied_any:
             return self, unapplied
         return NarwhalsQueryable(current), unapplied

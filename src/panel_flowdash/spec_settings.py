@@ -30,6 +30,7 @@ import copy
 import datetime as dt
 import io
 import json
+import logging
 import typing as t
 from dataclasses import dataclass, field
 
@@ -762,7 +763,16 @@ def text_spans(text: str) -> dict[Path, tuple[int, int]]:
     """
     try:
         doc = _yaml().load(text) if text.strip() else None
-    except YAMLError:
+    except (
+        YAMLError,
+        RecursionError,
+        TypeError,
+        SpecTextError,
+        ValueError,
+        AssertionError,
+        KeyError,
+        IndexError,
+    ):
         return {}
     spans: dict[Path, tuple[int, int]] = {}
     lines = text.splitlines()
@@ -783,11 +793,14 @@ def text_spans(text: str) -> dict[Path, tuple[int, int]]:
             # Closing brackets and blank lines after a value are not its own.
             while stop > start and lines[stop].strip().rstrip(",") in ("", "}", "]"):
                 stop -= 1
+            # Same-line flow/JSON entries share their line with the next entry.
+            stop = max(start, stop)
             spans[path] = (start, stop)
             walk(value, path, stop)
 
     try:
         walk(doc, (), last)
     except Exception:
+        logging.getLogger(__name__).debug("Could not compute spec text spans", exc_info=True)
         return {}
     return spans

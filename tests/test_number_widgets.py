@@ -345,3 +345,16 @@ async def test_the_inspector_edits_a_placed_kpi():
     assert editor._component_instances[node].thresholds == [[100, "error"]]
     editor.dispose()
     await _settle(0.1)
+
+
+def test_color_change_keeps_previous_limit_when_limit_cleared():
+    widget = ThresholdsInput(value=[[50, "error"], [100, "success"]])
+    row, picker = widget._rows[0]
+    number, select = row.objects[0], row.objects[1]
+
+    number.value = None
+    select.value = "primary"
+    assert widget.value == [[50, "primary"], [100, "success"]]
+
+    picker.value = "#123456"
+    assert widget.value == [[50, "#123456"], [100, "success"]]

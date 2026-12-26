@@ -905,6 +905,21 @@ class TestYaml:
         assert "transform" in lines[start]
         assert text_spans("a: [") == {}
 
+    @pytest.mark.parametrize(
+        ("text", "expected_path"),
+        [
+            ('{"mark": "bar", "title": "x"}', ("mark",)),
+            ("mark: {type: bar, tooltip: true}", ("mark", "type")),
+        ],
+    )
+    def test_spans_on_same_line_are_not_inverted(self, text, expected_path):
+        spans = text_spans(text)
+        assert spans[expected_path] == (0, 0)
+
+    @pytest.mark.parametrize("text", ["a: !!bool maybe", 'a: !!int ""', f"a: {'9' * 5000}"])
+    def test_spans_returns_empty_for_unreadable_yaml_scalars(self, text):
+        assert text_spans(text) == {}
+
 
 class TestFieldYaml:
     def test_the_text_is_yaml_and_the_form_follows_it(self):

@@ -925,6 +925,8 @@ class TestGridView:
             check_grid({"variable": "missing"}, ["temp"])
         with pytest.raises(ValueError, match="clim"):
             check_grid({"clim": [10, 5]}, ["temp"])
+        with pytest.raises(ValueError, match=r"clim.*finite"):
+            check_grid({"clim": [0, 10**400]}, ["temp"])
 
     def test_grid_renders_2d_image_quadmesh_1d_curve_and_exports(self):
         hv = pytest.importorskip("holoviews")
