@@ -8,7 +8,7 @@ from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui._material import Reveal
 
-from .util import serve_component
+from .util import serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -278,7 +278,8 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     expect(target).to_be_attached()
     # From the end of the grid, so the tile scrolls up to the top of the pane.
     page.locator(".plain").last.scroll_into_view_if_needed()
-    page.wait_for_timeout(500)
+    stable_box(page.locator(".plain").last, page)
+    assert target.bounding_box()["y"] < bar.bounding_box()["y"]
     scroll.scroll_to("target", highlight=False, block="nearest")
 
     def below_bar():

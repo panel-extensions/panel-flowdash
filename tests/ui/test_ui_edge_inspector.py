@@ -139,7 +139,6 @@ def test_invalid_step_is_flagged_counted_and_fixed(page):
     page.locator(".react-flow__pane").click(position={"x": 10, "y": 10})
     wait_until(lambda: not editor._flow.selection["edges"], page)
     expect(issues).to_be_visible()
-    page.wait_for_timeout(500)
     issues.click()
     wait_until(lambda: editor._flow.selection["edges"] == list(editor._edge_id_map), page)
 
