@@ -9,6 +9,7 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import update_tile
+from tests._helpers.ui.tile_fill import SLACK
 
 from .util import serve_component
 
@@ -55,7 +56,6 @@ class FixedGrid(Viewer):
 
 
 IMAGE, MESH, FIXED = "Demo/grid_image", "Demo/grid_mesh", "Demo/fixed_grid"
-SLACK = 120
 
 
 def _editor(editable=False, sized=True):

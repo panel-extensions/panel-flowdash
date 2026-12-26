@@ -7,16 +7,12 @@ from panel.tests.util import wait_until
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai import Agent
-
 from panel_flowdash import MemoryAssetStore
-from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.auth import resolve_identity
-from tests._helpers.agent import scripted
-from tests._helpers.ui.shell import _serve_app
+from tests._helpers.ui.chat import _ask, _note_agent, _serve_chat
 
-from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT
+from .util import DASHBOARD_LOAD_TIMEOUT
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -29,38 +25,8 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     user = resolve_identity().user
     store.create_asset(user, "Fleet overview")
     chat = store.create_asset(user, "Notes", kind=CHAT_KIND)
-    agent = Agent(
-        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-    apps = []
-    page.set_viewport_size({"width": 1280, "height": 800})
-    _serve_app(
-        page,
-        store,
-        f"/asset/{chat.asset_id}",
-        apps,
-        agent=agent,
-        explore_agent=agent,
-        chats=True,
-    )
-
-    explore = page.locator(".flowdash-explore")
-    expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    composer = explore.locator("textarea").first
-    composer.fill("Write me a note")
-    composer.press("Enter")
-    feed = apps[0]._editor.explore_feed
-    wait_until(
-        lambda: (
-            feed.runner is not None
-            and bool(feed.runner.state.runs)
-            and not feed.runner.state.running
-        ),
-        page,
-        timeout=AGENT_RUN_TIMEOUT,
-    )
+    explore, apps = _serve_chat(page, _note_agent(), store=store, chat=chat)
+    _ask(page, explore, apps, "Write me a note")
     expect(explore.locator(".explore-make-dashboard")).to_be_visible()
 
     card = page.locator(".answer-card").last
@@ -89,37 +55,8 @@ def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
     store = MemoryAssetStore()
     user = resolve_identity().user
     chat = store.create_asset(user, "Notes", kind=CHAT_KIND)
-    agent = Agent(
-        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-    apps = []
-    page.set_viewport_size({"width": 1280, "height": 800})
-    _serve_app(
-        page,
-        store,
-        f"/asset/{chat.asset_id}",
-        apps,
-        agent=agent,
-        explore_agent=agent,
-        chats=True,
-    )
-    explore = page.locator(".flowdash-explore")
-    expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    composer = explore.locator("textarea").first
-    composer.fill("Write me a note")
-    composer.press("Enter")
-    feed = apps[0]._editor.explore_feed
-    wait_until(
-        lambda: (
-            feed.runner is not None
-            and bool(feed.runner.state.runs)
-            and not feed.runner.state.running
-        ),
-        page,
-        timeout=AGENT_RUN_TIMEOUT,
-    )
+    explore, apps = _serve_chat(page, _note_agent(), store=store, chat=chat)
+    _ask(page, explore, apps, "Write me a note")
     wait_until(lambda: bool(store._load_any(chat.asset_id).items), page, timeout=10000)
 
     page.reload()

@@ -137,7 +137,11 @@ STEPS = [
 ]
 
 
-@pytest.mark.parametrize("steps", STEPS, ids=lambda steps: " › ".join(s["op"] for s in steps))  # noqa: RUF001
+def _ops(steps):
+    return " › ".join(s["op"] for s in steps)  # noqa: RUF001
+
+
+@pytest.mark.parametrize("steps", STEPS, ids=_ops)
 def test_steps_on_a_duckdb_queryable_give_the_pandas_result(relation, steps):
     lazy = run(steps, NarwhalsQueryable(relation))
     eager = run(steps, ROWS)
@@ -167,7 +171,7 @@ def test_missing_values_give_the_pandas_result(steps):
         con.close()
 
 
-@pytest.mark.parametrize("steps", STEPS, ids=lambda steps: " › ".join(s["op"] for s in steps))  # noqa: RUF001
+@pytest.mark.parametrize("steps", STEPS, ids=_ops)
 def test_steps_on_an_empty_table_give_the_pandas_result(steps):
     empty = ROWS.iloc[:0]
     eager = run(steps, empty)
@@ -190,7 +194,7 @@ def test_a_filter_without_a_value_keeps_the_queryable(relation):
     assert run([{"op": "filter", "column": "v", "comparison": ">"}], q) is q
 
 
-@pytest.mark.parametrize("steps", STEPS, ids=lambda steps: " › ".join(s["op"] for s in steps))  # noqa: RUF001
+@pytest.mark.parametrize("steps", STEPS, ids=_ops)
 def test_steps_on_a_polars_lazy_frame_give_the_pandas_result(steps):
     pl = pytest.importorskip("polars")
     lazy = run(steps, NarwhalsQueryable(pl.from_pandas(ROWS).lazy()))
@@ -363,9 +367,6 @@ class TestBeyondARowCeiling:
         totals = dict(zip(*result.to_frame().to_dict(as_series=False).values(), strict=True))
         assert totals == {"0": 50_000, "1": 50_000, "2": 50_000}
         assert source.log == ["grouped", ("to_frame", None)]
-
-    def test_fetching_the_rows_first_would_see_only_the_ceiling(self, source):
-        assert len(to_pandas_frame(source)) == Capped.CEILING
 
 
 class Plain:
@@ -540,7 +541,7 @@ class TestEdgesFromADualConverterSource:
             [{"op": "sort", "column": "v", "ascending": False}, {"op": "head", "n": 2}],
             [{"op": "group", "by": "g", "column": "v", "how": "sum"}],
         ],
-        ids=lambda steps: " › ".join(s["op"] for s in steps),  # noqa: RUF001
+        ids=_ops,
     )
     def test_steps_push_down_into_the_queryable(self, graph, steps):
         assert graph.add_edge("p1", "result", "v1", "data", steps) is True

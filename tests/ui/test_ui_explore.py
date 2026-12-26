@@ -18,6 +18,7 @@ from panel_flowdash.agent.highlight import TILE_CLASSES
 from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui import tile_layout
 from tests._helpers.agent import scripted
+from tests._helpers.ui.chat import _note_agent
 from tests._helpers.ui.selection import CHART, FRAME, ROWS, SelectionChart, SelectionRows, _drag
 from tests._helpers.ui.shell import _serve_app, _store_with
 
@@ -61,11 +62,7 @@ def _ask(page, apps, text="Add another note"):
 
 def test_a_question_asked_in_ask_shows_its_answer_and_output(page):
     store, (dash,) = _store_with("Plant")
-    agent = Agent(
-        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
+    agent = _note_agent()
     apps, errors = [], []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
@@ -121,11 +118,7 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     model = store._load_any(dash)
     model.items = []
     store.save_asset(model)
-    agent = Agent(
-        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
+    agent = _note_agent()
     apps = []
     _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
     _ask(page, apps)

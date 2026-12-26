@@ -309,7 +309,7 @@ layout:
         editor.settings.tile_titles = True
         tile = _view_tiles(editor)[editor._tile_objects[0]]
         assert tile.title == "Top projects"
-        assert tile.label == "Inspect data for Top projects"[len("Inspect data for ") :]
+        assert tile.label == "Top projects"
 
         editor.graph.get_config_state(instance_id).title = ""
 
@@ -738,7 +738,9 @@ class TestRestricted:
         assert exception_text(group) == RESTRICTED_ERROR_TEXT
 
     def test_overlay_says_restricted_without_names_or_details(self):
-        failures = self._failure(PermissionError("You do not have permission to access 'x'."))
+        failures = self._failure(
+            PermissionError("You do not have permission to access 'secret_table'.")
+        )
         described = []
         overlay = with_failure_overlay(
             pn.pane.Markdown("chart"),
@@ -752,7 +754,8 @@ class TestRestricted:
         texts = " ".join(_texts(scrim))
         assert "Restricted" in texts
         assert overlay.summary.object == RESTRICTED_TEXT
-        assert "Secret metric" not in texts and "permission" not in texts and "x" not in texts
+        assert "Secret metric" not in texts and "permission" not in texts
+        assert "secret_table" not in texts
         assert not overlay.details_toggle.visible and not overlay.actions.visible
         assert described == []
 

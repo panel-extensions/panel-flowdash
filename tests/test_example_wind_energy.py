@@ -10,6 +10,7 @@ from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 from panel_flowdash.util import ReactiveError
+from tests._helpers.tiles import tile_view as tile
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "wind_energy"
 SEEDS = sorted(p.stem for p in (EXAMPLE / "_dashboards").glob("*.json"))
@@ -47,11 +48,6 @@ def editor(project):
     )
     yield editor
     editor.dispose()
-
-
-def tile(editor, instance_id):
-    index = [item["instance_id"] for item in editor._tile_items].index(instance_id)
-    return editor._tile_objects[index]
 
 
 def texts(view):

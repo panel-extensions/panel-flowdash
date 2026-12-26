@@ -24,7 +24,7 @@ from tests._helpers.ui.escaping import _FOUND
 from tests._helpers.ui.shell import COMPONENTS, _serve_app, _store_with
 
 from ..untrusted_payloads import ALL, PAYLOADS
-from .util import ask_button, ask_from_palette, choose_dataflow, open_assistant, serve_component
+from .util import ask_agent, ask_button, ask_from_palette, choose_dataflow, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -42,10 +42,7 @@ def test_the_agent_adds_a_component_from_the_drawer(page):
     _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
-    open_assistant(page)
-    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
-    chat.fill("Add another note")
-    chat.press("Enter")
+    chat = ask_agent(page, "Add another note")
 
     wait_until(lambda: len(apps[0]._editor._tile_items) == 2, page, timeout=20000)
     expect(page.get_by_text("Unsaved changes")).to_be_visible(timeout=20000)
@@ -101,10 +98,7 @@ def test_untrusted_text_reaches_the_drawer_as_text(page):
 
     serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     page.get_by_text("note tile").first.wait_for()
-    open_assistant(page)
-    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
-    chat.fill("Tidy up " + PAYLOADS["raw_html"])
-    chat.press("Enter")
+    ask_agent(page, "Tidy up " + PAYLOADS["raw_html"])
     session = apps[0]._agent_session
     wait_until(lambda: bool(session.runner.state.pending_approvals), page, timeout=30000)
     for tab in ("chat", "artifacts", "approvals"):
@@ -173,10 +167,7 @@ def test_a_refused_step_shows_its_reason_and_the_retry_that_followed(page, monke
     _serve_app(page, store, f"/asset/{dash}", agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
-    open_assistant(page)
-    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
-    chat.fill("Fetch the rows")
-    chat.press("Enter")
+    ask_agent(page, "Fetch the rows")
 
     page.get_by_text("Done: Fetched 3 rows.").wait_for(timeout=20000)
     # The refused step is not folded into the run's steps: it opens on its reason and its retry.
@@ -206,10 +197,7 @@ def test_a_build_on_the_canvas_ends_fitted_at_no_more_than_100_percent(page):
     _serve_app(page, store, f"/asset/{model.asset_id}?edit=true", apps, agent=agent)
     choose_dataflow(page)
     expect(page.locator(".react-flow").filter(visible=True).first).to_be_visible()
-    open_assistant(page)
-    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
-    chat.fill("Add a note")
-    chat.press("Enter")
+    ask_agent(page, "Add a note")
     page.get_by_text(re.compile(r"Done: Added node 'first'")).wait_for(timeout=20000)
     expect(page.locator(".react-flow__node")).to_have_count(1)
     wait_until(lambda: (apps[0]._editor._flow.viewport or {}).get("zoom") == 1, page)

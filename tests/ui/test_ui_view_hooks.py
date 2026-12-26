@@ -6,15 +6,12 @@ import math
 import re
 
 import pandas as pd
-import panel as pn
-import param
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.registry import register
 from panel_flowdash.views.table import TABLE_ID
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import ROWS, Aggregated
 
 from .util import serve_component
@@ -28,19 +25,7 @@ HOURS = pd.DataFrame({"site": ["A", "B", "C"], "hours": [math.nan, 1234.56, 0.0]
 
 
 def _serve(page, frame, spec, **params):
-    @register(
-        page=False,
-        component=True,
-        title="Hook Source",
-        provides=[{"key": "data", "type": "Queryable"}],
-    )
-    class HookSource(Viewer):
-        @param.output("data", param.Parameter)
-        def data_out(self):
-            return frame
-
-        def __panel__(self):
-            return pn.pane.Str("source")
+    HookSource = source_of(frame, "Hook Source", label="source")
 
     editor = FlowDash({"Test/HookSource": HookSource}, notifications=False, **params)
     ops = DashboardOps(editor)

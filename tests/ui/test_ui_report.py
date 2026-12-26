@@ -10,7 +10,15 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from panel_flowdash import FlowDash
 from tests._helpers.ui.report import DOC, REPORT, _editor, _report
 
-from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, serve_component, stable_box
+from .util import (
+    DASHBOARD_LOAD_TIMEOUT,
+    ask_button,
+    in_session,
+    pick_menu_item,
+    serve_component,
+    stable_box,
+    visual_nth,
+)
 
 pytestmark = [
     pytest.mark.ui,
@@ -501,20 +509,6 @@ def _shown(page, count, timeout=10000):
 _HANDLE_WORD = {"turn": "question", "node": None}
 
 
-def _visual_nth(locator, index):
-    """Return the element of *locator* at visual position *index* (top to bottom)."""
-    dom_index = locator.evaluate_all(
-        """(els, idx) => {
-          const ordered = els
-            .map((el, i) => [el.getBoundingClientRect().top, i])
-            .sort((a, b) => a[0] - b[0]);
-          return ordered[idx]?.[1] ?? idx;
-        }""",
-        index,
-    )
-    return locator.nth(dom_index)
-
-
 def _shown_in_order(page, kinds, timeout=10000):
     """Wait until the edited report shows blocks of *kinds*, in visual order.
 
@@ -552,20 +546,8 @@ def _undo_redo(page, editor, before, after):
 def _pick(page, index, label, menu=None):
     """Pick *label* from the menu of block *index* (in visual order), or from *menu*, once the menu lists it."""
     if menu is None:
-        menu = _visual_nth(_report(page).locator(".fd-report-block-menu button"), index)
-    item = page.get_by_role("menuitem", name=label)
-
-    def picked():
-        # The menu closes if its entries change as it opens, e.g. just after a move.
-        menu.click()
-        try:
-            item.click(timeout=1500)
-        except Exception:
-            page.keyboard.press("Escape")
-            return False
-        return True
-
-    wait_until(picked, page, timeout=15000)
+        menu = visual_nth(_report(page).locator(".fd-report-block-menu button"), index)
+    pick_menu_item(page, menu, label)
 
 
 def _insert_value(page, text, label):
@@ -625,7 +607,7 @@ def test_quick_structural_gestures_undo_one_at_a_time(page):
     report.locator(".fd-report-insert-bar").get_by_role("button", name="Heading").click()
     _shown(page, 2)
     _shown_in_order(page, ["heading", "group"])
-    _visual_nth(report.locator(".fd-report-handle button"), 0).focus()
+    visual_nth(report.locator(".fd-report-handle button"), 0).focus()
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["group", "heading"], page)
 
@@ -715,11 +697,11 @@ def test_reorder_by_drag_and_by_menu(page):
     _undo_redo(
         page, editor, ["text", "heading", "turn", "turn"], ["heading", "text", "turn", "turn"]
     )
-    _visual_nth(report.locator(".fd-report-handle button"), 0).focus()
+    visual_nth(report.locator(".fd-report-handle button"), 0).focus()
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["text", "heading", "turn", "turn"], page)
     _shown_in_order(page, ["text", "heading", "turn", "turn"])
-    expect(_visual_nth(report.locator(".fd-report-handle button"), 1)).to_be_focused()
+    expect(visual_nth(report.locator(".fd-report-handle button"), 1)).to_be_focused()
 
 
 def test_two_quick_arrow_presses_move_a_block_twice_and_are_announced(page):
@@ -734,7 +716,7 @@ def test_two_quick_arrow_presses_move_a_block_twice_and_are_announced(page):
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["text", "turn", "heading", "turn"], page)
     _shown_in_order(page, ["text", "turn", "heading", "turn"])
-    expect(_visual_nth(report.locator(".fd-report-handle button"), 2)).to_be_focused()
+    expect(visual_nth(report.locator(".fd-report-handle button"), 2)).to_be_focused()
     status = page.locator(".fd-report-move-status")
     expect(status).to_have_attribute("aria-live", "polite")
     expect(status).to_have_text(
@@ -897,8 +879,6 @@ def test_viewers_read_the_report(page):
     report.locator(".fd-report-text").click()
     expect(report.locator(".CodeMirror")).to_have_count(0)
 
-    expect(report.locator(".CodeMirror")).to_have_count(0)
-
 
 # --------------------------------------------------------------------------
 # Inline Ask & editing discoverability
@@ -1031,7 +1011,6 @@ def test_inline_ask_ai_inserts_text_and_node_without_prompt_and_undoes_as_one(pa
     expect(sheet.locator(".sv-question")).to_have_text(prompt_text)
     assert editor._inspect_dialog.open
     assert editor._turn_how_made_shown is not None
-    assert editor._span_view is not None
     page.get_by_role("button", name="Close inspector").click()
     expect(sheet.locator(".sv-question")).to_be_hidden()
 

@@ -22,7 +22,7 @@ from .util import serve_component
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = pytest.mark.ui
 
 SECRET = "mcp-secret-token-typed-in-browser-987654321"
 

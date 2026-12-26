@@ -7,6 +7,7 @@ import panel as pn
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from tests._helpers.tiles import tile_view
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "simple_dataflow"
 
@@ -19,11 +20,6 @@ def editor(monkeypatch):
     for name in list(sys.modules):
         if name.split(".")[0] == "Components":
             del sys.modules[name]
-
-
-def tile_view(editor, instance_id):
-    index = [item["instance_id"] for item in editor._tile_items].index(instance_id)
-    return editor._tile_objects[index]
 
 
 def shown(editor, instance_id):

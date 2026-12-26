@@ -88,10 +88,11 @@ def test_every_node_card_has_its_content_after_quick_edits(page, run):
         ops.add_node("Test/chart", name=f"chart{i}")
         ops.connect("picker.picked", f"chart{i}.unit")
 
-    wait_until(lambda: len(_node_heights(page)) == 4, page, timeout=10000)
-    page.wait_for_timeout(1500)
-    heights = _node_heights(page)
-    assert all(height > 20 for height in heights.values()), heights
+    def filled():
+        heights = _node_heights(page)
+        return len(heights) == 4 and all(height > 20 for height in heights.values())
+
+    wait_until(filled, page, timeout=10000)
 
 
 @pytest.mark.parametrize("run", range(10))

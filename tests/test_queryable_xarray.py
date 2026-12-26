@@ -10,7 +10,10 @@ import sys
 import narwhals as nw
 import numpy as np
 import pandas as pd
+import panel as pn
+import param
 import pytest
+from panel.viewable import Viewer
 
 from panel_flowdash.queryable import (
     Polygon,
@@ -24,6 +27,7 @@ from panel_flowdash.queryable import (
     queryable_span,
     try_as_queryable,
 )
+from panel_flowdash.registry import register
 
 xr = pytest.importorskip("xarray")
 
@@ -33,6 +37,40 @@ try:
     HAS_DASK = True
 except ImportError:
     HAS_DASK = False
+
+
+@register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
+class GridSource(Viewer):
+    data = param.Parameter(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("grid source")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "data", "type": "xarray.Dataset"}],
+)
+class GridView(Viewer):
+    data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("grid view")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "table", "type": "DataFrame"}],
+)
+class PandasView(Viewer):
+    table = param.DataFrame(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("pandas view")
 
 
 # ---------------------------------------------------------------------------
@@ -942,45 +980,9 @@ def test_port_types_columns_and_delivery_for_xarray():
 
 
 def test_global_filter_bar_on_xarray_data_ports():
-    import panel as pn
-    import param
-    from panel.viewable import Viewer
-
     from panel_flowdash.agent import DashboardOps
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.registry import register
     from panel_flowdash.ui.global_filters import FilterBar
-
-    @register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
-    class GridSource(Viewer):
-        data = param.Parameter(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid source")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "data", "type": "xarray.Dataset"}],
-    )
-    class GridView(Viewer):
-        data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid view")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "table", "type": "DataFrame"}],
-    )
-    class PandasView(Viewer):
-        table = param.DataFrame(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("pandas view")
 
     components = {
         "Grid/Source": GridSource,
@@ -1054,51 +1056,15 @@ def test_global_filter_bar_on_xarray_data_ports():
 
 def test_global_filter_non_rectangular_mask_preserved_for_tabular_views():
     """Blocking #3: non-rectangular 2D coord filter omits masked corners in DataFrame views."""
-    import panel as pn
-    import param
-    from panel.viewable import Viewer
-
     from panel_flowdash.agent import DashboardOps
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.registry import register
-
-    @register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
-    class GridSource(Viewer):
-        data = param.Parameter(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid source")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "data", "type": "xarray.Dataset"}],
-    )
-    class GridView(Viewer):
-        data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid view")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "table", "type": "DataFrame"}],
-    )
-    class PandasView(Viewer):
-        table = param.DataFrame(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("pandas view")
 
     @register(component=True, page=False, tags=["view"])
     class UntypedGridView(Viewer):
         data = param.Parameter(default=None, allow_None=True)
 
         def __panel__(self):
-            return pn.pane.Markdown("untyped grid view")
+            return pn.ui.Markdown("untyped grid view")
 
     components = {
         "Grid/Source": GridSource,

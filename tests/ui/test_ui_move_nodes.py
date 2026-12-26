@@ -182,7 +182,7 @@ def test_a_move_copies_upstream_that_stays_in_use_and_undo_takes_it_back(page, t
     _open(page, tmp_path, store, model, edit=True)
 
     page.locator(".react-flow__node[data-id='output']").click()
-    page.locator(".fd-inspector-menu button, button.fd-inspector-menu").first.click()
+    page.locator(".fd-inspector-menu button").first.click()
     page.get_by_role("menuitem", name="Move to…").click()
     dialog = _dialog(page)
     _pick_target(page, dialog, "Outputs (dashboard)")

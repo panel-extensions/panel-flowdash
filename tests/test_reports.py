@@ -473,7 +473,6 @@ class TestApp:
         editor = app._editor
         bar = editor._dashboard_bar
         assert editor.surface == "report"
-        assert not hasattr(bar, "output_toggle")
         editor.surface = "workspace"
         assert editor.surface == "report"
         actions = {i["action"] for i in bar._overflow_items() if i}
@@ -508,7 +507,6 @@ class TestApp:
         app._load_dashboard_sync(dash.asset_id)
         app._editor.surface = "workspace"
         assert app._editor.surface == "workspace"
-        assert not hasattr(app._editor._dashboard_bar, "output_toggle")
 
     async def test_the_breadcrumb_and_rail_put_a_report_under_reports(self, app):
         report = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)

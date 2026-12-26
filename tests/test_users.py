@@ -901,21 +901,12 @@ def test_the_admin_link_is_refused_while_an_admin_source_is_unreadable(tmp_path)
     assert check_token(token)
 
 
-def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
-    import os
-
-    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
-    from panel_flowdash.admin.sections import claim_admin
+def _project_app(tmp_path):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.auth import AuthConfig
-    from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
 
-    path = tmp_path / "flowdash.yaml"
-    path.write_text("general:\n  admins: []\npermissions: {}\n")
-    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
-    assert current().admin_groups == frozenset()
-    app = FlowDashApp(
+    return FlowDashApp(
         registry={},
         project_dir=tmp_path,
         store=MemoryAssetStore(),
@@ -923,6 +914,33 @@ def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
         notifications=False,
         include_builtin_components=False,
     )
+
+
+def _claim_as_eve(app, token):
+    """Claim the first admin seat for eve with *token*, wired as the app wires it."""
+    from panel_flowdash.admin.sections import claim_admin
+
+    return claim_admin(
+        app._settings_project(),
+        "auth:eve@example.com",
+        token,
+        lambda: app._fresh_admin_groups(),
+        other_admins=lambda: app._other_admins_exist(strict=True),
+    )
+
+
+def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
+    import os
+
+    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
+    from panel_flowdash.auth import AuthConfig
+    from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
+
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("general:\n  admins: []\npermissions: {}\n")
+    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
+    assert current().admin_groups == frozenset()
+    app = _project_app(tmp_path)
     assert app._fresh_admin_groups() == frozenset()
     path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: 5\n")
     stat = path.stat()
@@ -933,13 +951,7 @@ def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
     assert app._admins_may_exist() is True
     reset_admin_token()
     token = admin_token()
-    outcome = claim_admin(
-        app._settings_project(),
-        "auth:eve@example.com",
-        token,
-        lambda: app._fresh_admin_groups(),
-        other_admins=lambda: app._other_admins_exist(strict=True),
-    )
+    outcome = _claim_as_eve(app, token)
     assert outcome == "unreadable"
     assert check_token(token)
     assert "eve" not in path.read_text()
@@ -1114,21 +1126,10 @@ def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
     import os
 
     from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
-    from panel_flowdash.admin.sections import claim_admin
-    from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.asset_store import MemoryAssetStore
-    from panel_flowdash.auth import AuthConfig
 
     path = tmp_path / "flowdash.yaml"
     path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: []\n")
-    app = FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=MemoryAssetStore(),
-        auth_config=AuthConfig(),
-        notifications=False,
-        include_builtin_components=False,
-    )
+    app = _project_app(tmp_path)
     assert app._fresh_admin_groups() == frozenset()
     stat = path.stat()
     path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: [owner]\n")
@@ -1136,13 +1137,7 @@ def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
     assert app._fresh_admin_groups() == frozenset({"owner"})
     reset_admin_token()
     token = admin_token()
-    outcome = claim_admin(
-        app._settings_project(),
-        "auth:eve@example.com",
-        token,
-        lambda: app._fresh_admin_groups(),
-        other_admins=lambda: app._other_admins_exist(strict=True),
-    )
+    outcome = _claim_as_eve(app, token)
     assert outcome == "taken"
     assert check_token(token)
 
@@ -1230,22 +1225,13 @@ def test_saved_settings_that_are_not_valid_refuse_everyone_but_named_admins(
 
 def test_saved_settings_that_are_not_valid_withhold_and_refuse_the_admin_link(tmp_path):
     from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
-    from panel_flowdash.admin.sections import claim_admin
     from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.auth import AuthConfig
     from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
 
     path = tmp_path / "flowdash.yaml"
     path.write_text("general:\n  admins: []\n")
-    app = FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=MemoryAssetStore(),
-        auth_config=AuthConfig(),
-        notifications=False,
-        include_builtin_components=False,
-    )
+    app = _project_app(tmp_path)
     FlowDashApp.build_routes(registry={}, project_dir=tmp_path)
     current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
     assert app._admins_may_exist() is False
@@ -1255,13 +1241,7 @@ def test_saved_settings_that_are_not_valid_withhold_and_refuse_the_admin_link(tm
     assert _admins_may_exist(current, path, tmp_path) is True
     reset_admin_token()
     token = admin_token()
-    outcome = claim_admin(
-        app._settings_project(),
-        "auth:eve@example.com",
-        token,
-        lambda: app._fresh_admin_groups(),
-        other_admins=lambda: app._other_admins_exist(strict=True),
-    )
+    outcome = _claim_as_eve(app, token)
     assert outcome == "unreadable"
     assert check_token(token)
     assert "eve" not in path.read_text()

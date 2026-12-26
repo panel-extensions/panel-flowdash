@@ -106,7 +106,6 @@ async def test_no_notice_outside_full_screen(session):
 
 async def test_the_palette_offers_to_ask_the_assistant(session, monkeypatch):
     palette = session.app._command_palette
-    assert palette is not None
     assert palette.palette.query_label == "Ask"
     asked = []
     monkeypatch.setattr(session.chrome, "ask", asked.append)

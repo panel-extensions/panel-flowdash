@@ -11,19 +11,18 @@ pytest.importorskip("pydantic_ai")
 
 from playwright.sync_api import expect
 from pydantic_ai import Agent
-from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
-from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.turns import AssetTurn
+from tests._helpers.ui.shell import _model
 
-from .util import serve_component, wait_for_page
+from .util import goto_path, serve_component
 
 pytestmark = [
     pytest.mark.ui,
@@ -44,20 +43,6 @@ def about(config):
 
 
 WIDTHS = [1440, 390]
-
-
-def _model():
-    async def stream(messages, info):
-        yield "ok"
-
-    return FunctionModel(stream_function=stream, model_name="answering")
-
-
-@pytest.fixture
-def ledger(monkeypatch):
-    ledger = UsageLedger()
-    monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
-    return ledger
 
 
 def _store(reports=True):
@@ -87,9 +72,7 @@ def _serve(page, store, width, path="/?view=browse"):
     )
     serve_component(page, routes)
     if path != "/":
-        route, _, query = path.partition("?")
-        page.goto(urlparse(page.url)._replace(path=route or "/", query=query).geturl())
-        wait_for_page(page)
+        goto_path(page, path)
 
 
 def _header(page):

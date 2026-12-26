@@ -18,15 +18,11 @@ from tests._helpers.ui.command_palette import (
     expect,
 )
 from tests._helpers.ui.shell import _store_with
-from tests.ui.util import choose_dataflow, edit_button
+from tests.ui.util import choose_dataflow, edit_button, url_path
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-
-def _path(page):
-    return urlparse(page.url).path
 
 
 def test_dashboard_loads_shared_scripts_once_and_skips_report_and_code(page):
@@ -65,7 +61,7 @@ def test_ctrl_k_opens_and_enter_switches_dashboards(page):
 
     search.press("Enter")
     expect(_dialog(page)).to_have_count(0)
-    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{depot}", page, timeout=10000)
     wait_until(lambda: apps[0]._current_dashboard.asset_id == depot, page, timeout=10000)
 
 
@@ -90,7 +86,7 @@ def test_enter_before_the_items_load_runs_the_match_once_they_do(page):
     search.press_sequentially("dpt")
     search.press("Enter")
     expect(_dialog(page)).to_have_count(0)
-    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{depot}", page, timeout=10000)
 
 
 def test_field_opens_arrows_move_and_escape_closes(page):

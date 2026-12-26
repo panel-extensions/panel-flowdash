@@ -1,6 +1,5 @@
 """Subscriptions of async Viewer views and of awaitables sync components return end with them."""
 
-import asyncio
 import gc
 
 import pytest
@@ -13,6 +12,7 @@ from tests._helpers.async_viewer_subscriptions import (
     COMPONENTS,
     FIRED,
     MARKERS,
+    _settle,
 )
 
 
@@ -27,12 +27,6 @@ def _reset():
 def editor():
     with set_curdoc(Document()):
         yield FlowDash(COMPONENTS, include_builtin_components=False, notifications=False)
-
-
-async def _settle():
-    """Let the bodies Panel scheduled when the tiles' panes were created run to the end."""
-    for _ in range(10):
-        await asyncio.sleep(0)
 
 
 @pytest.mark.parametrize(

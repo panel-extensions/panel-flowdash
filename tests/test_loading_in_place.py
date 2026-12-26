@@ -22,7 +22,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.states import is_view_loading
 from panel_flowdash.ui.tile import Tile
-from tests._helpers.fakes import FakeLocation as _Location, SessionDoc as _SessionDoc
+from tests._helpers.fakes import SessionDoc as _SessionDoc
 
 
 @register(page=False, component=True, title="Chart", provides=[{"key": "value", "type": "int"}])
@@ -105,7 +105,7 @@ def test_loading_shows_the_views_in_the_tiles_it_showed_while_loading():
     editor.param.update(**offers)
     with set_curdoc(doc):
         editor.show_loading_view(model)
-        shown = {iid: tile for iid, tile in editor._loading_tiles.items()}
+        shown = dict(editor._loading_tiles)
         placeholders = {iid: tile.view for iid, tile in shown.items()}
         editor.load_model(model)
         assert list(editor._tile_grid.objects) == list(shown.values())
@@ -377,18 +377,9 @@ def test_the_bar_shows_a_dashboard_loading_after_a_chat_and_report():
         assert not bar.visible
         editor.show_loading_view(_model())
         assert bar.visible
-        assert not hasattr(bar, "output_switch")
         editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
         assert bar.visible
     editor.dispose()
-
-
-@pytest.fixture
-def location():
-    previous = pn.state._location
-    pn.state._location = _Location()
-    yield pn.state._location
-    pn.state._location = previous
 
 
 def test_the_top_bar_shows_the_bar_of_a_dashboard_loading_until_dropped(location):

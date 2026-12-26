@@ -12,7 +12,13 @@ from panel.io.state import set_curdoc
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.util import _SteppedParamMethod
-from tests._helpers.async_viewer_subscriptions import COMPONENTS, FIRED, MARKERS, _subscribe
+from tests._helpers.async_viewer_subscriptions import (
+    COMPONENTS,
+    FIRED,
+    MARKERS,
+    _settle,
+    _subscribe,
+)
 
 GATE: dict[str, asyncio.Event] = {}
 
@@ -47,11 +53,6 @@ def editor():
             include_builtin_components=False,
             notifications=False,
         )
-
-
-async def _settle():
-    for _ in range(10):
-        await asyncio.sleep(0)
 
 
 async def test_a_rerun_releases_the_previous_runs_subscriptions(editor):

@@ -13,13 +13,25 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
-def test_sql_is_edited_over_several_lines_and_applied_on_blur(page):
-    editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
-    node = editor.add_component("D/query", position=(0, 0))
+# Whether the focused element, through shadow roots, is inside an Ace editor.
+_FOCUS_IN_ACE = """() => {
+  let el = document.activeElement
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
+  return !!(el && el.closest && el.closest('.ace_editor'))
+}"""
+
+
+def _serve(page, editor):
     # Where the code panel cannot edit a field, the inspector's code field edits it.
     editor._code_panel_allowed = lambda: False
     page.set_viewport_size({"width": 900, "height": 800})
     serve_component(page, editor)
+
+
+def test_sql_is_edited_over_several_lines_and_applied_on_blur(page):
+    editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
+    node = editor.add_component("D/query", position=(0, 0))
+    _serve(page, editor)
 
     page.locator(f".react-flow__node[data-id='{node}']").click()
     snippet = page.locator(".fd-code-snippet").first
@@ -49,10 +61,7 @@ def test_sql_is_edited_over_several_lines_and_applied_on_blur(page):
 def test_the_expand_button_opens_a_large_editor(page):
     editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
     node = editor.add_component("D/query", position=(0, 0))
-    # Where the code panel cannot edit a field, the inspector's code field edits it.
-    editor._code_panel_allowed = lambda: False
-    page.set_viewport_size({"width": 900, "height": 800})
-    serve_component(page, editor)
+    _serve(page, editor)
 
     page.locator(f".react-flow__node[data-id='{node}']").click()
     page.locator(".fd-code-expand").first.click(timeout=8000)
@@ -81,10 +90,7 @@ def test_save_while_typing_stores_the_checked_text(page):
     editor = _saved_editor()
     node = editor.add_component("D/checked", position=(0, 0))
     editor.save()
-    # Where the code panel cannot edit a field, the inspector's code field edits it.
-    editor._code_panel_allowed = lambda: False
-    page.set_viewport_size({"width": 900, "height": 800})
-    serve_component(page, editor)
+    _serve(page, editor)
 
     page.locator(f".react-flow__node[data-id='{node}']").click()
     expect(page.locator(".fd-code-status").first).to_contain_text("Check passed", timeout=8000)
@@ -113,28 +119,18 @@ def test_save_while_typing_stores_the_checked_text(page):
 def test_escape_then_tab_leaves_the_editor(page):
     editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
     node = editor.add_component("D/query", position=(0, 0))
-    # Where the code panel cannot edit a field, the inspector's code field edits it.
-    editor._code_panel_allowed = lambda: False
-    page.set_viewport_size({"width": 900, "height": 800})
-    serve_component(page, editor)
+    _serve(page, editor)
 
     page.locator(f".react-flow__node[data-id='{node}']").click()
     page.locator(".fd-code-edit").first.click(timeout=8000)
     large = page.locator(".fd-code-field-large")
     expect(large.locator(".ace_content")).to_contain_text("SELECT 1", timeout=8000)
     large.locator(".ace_content").click()
+    # An Escape pressed as the editor takes focus can be lost, and Tab then stays in it.
     page.wait_for_timeout(500)
     page.keyboard.press("Escape")
     page.keyboard.press("Tab")
-    page.wait_for_timeout(300)
-    inside = page.evaluate(
-        """() => {
-          let el = document.activeElement
-          while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
-          return !!(el && el.closest && el.closest('.ace_editor'))
-        }"""
-    )
-    assert not inside
+    wait_until(lambda: not page.evaluate(_FOCUS_IN_ACE), page, timeout=8000)
     assert editor._component_instances[node].sql == "SELECT 1", "Tab inserted nothing"
 
 
@@ -142,10 +138,7 @@ def test_a_long_line_wraps_in_the_large_editor(page):
     editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
     long_sql = "SELECT " + ", ".join(f"column_{i}" for i in range(60)) + " FROM turbines"
     node = editor.add_component("D/query", {"sql": long_sql}, position=(0, 0))
-    # Where the code panel cannot edit a field, the inspector's code field edits it.
-    editor._code_panel_allowed = lambda: False
-    page.set_viewport_size({"width": 900, "height": 800})
-    serve_component(page, editor)
+    _serve(page, editor)
 
     page.locator(f".react-flow__node[data-id='{node}']").click()
     page.locator(".fd-code-edit").first.click(timeout=8000)
@@ -160,16 +153,13 @@ def test_a_long_line_wraps_in_the_large_editor(page):
 def test_the_large_editor_closes_on_escape(page):
     editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
     node = editor.add_component("D/query", position=(0, 0))
-    # Where the code panel cannot edit a field, the inspector's code field edits it.
-    editor._code_panel_allowed = lambda: False
-    page.set_viewport_size({"width": 900, "height": 800})
-    serve_component(page, editor)
+    _serve(page, editor)
 
     page.locator(f".react-flow__node[data-id='{node}']").click()
     page.locator(".fd-code-expand").first.click(timeout=8000)
     large = page.locator(".fd-code-field-large")
     expect(large).to_have_count(1, timeout=8000)
-    page.wait_for_timeout(500)
+    wait_until(lambda: page.evaluate(_FOCUS_IN_ACE), page, timeout=8000)
     page.keyboard.type("-- note\n")
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
@@ -185,10 +175,7 @@ def test_typing_then_deleting_leaves_save_disabled(page):
     editor = _saved_editor()
     node = editor.add_component("D/query", position=(0, 0))
     editor.save()
-    # Where the code panel cannot edit a field, the inspector's code field edits it.
-    editor._code_panel_allowed = lambda: False
-    page.set_viewport_size({"width": 900, "height": 800})
-    serve_component(page, editor)
+    _serve(page, editor)
 
     page.locator(f".react-flow__node[data-id='{node}']").click()
     page.locator(".fd-code-edit").first.click(timeout=8000)

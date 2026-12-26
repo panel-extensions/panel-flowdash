@@ -17,6 +17,7 @@ from tests._helpers.docs_examples import (
     run,
     snippets,
 )
+from tests._helpers.tiles import tile_view
 
 DOCS = ROOT / "docs"
 PAGES = sorted([ROOT / "README.md", *DOCS.rglob("*.md")])
@@ -58,11 +59,6 @@ def transforms():
     yield
     TRANSFORMS.clear()
     TRANSFORMS.update(saved)
-
-
-def tile_view(editor: FlowDash, instance_id: str):
-    index = [item["instance_id"] for item in editor._tile_items].index(instance_id)
-    return editor._tile_objects[index]
 
 
 def markdown_text(view) -> str:

@@ -41,7 +41,6 @@ def test_export_markdown_with_pending_questions(page, tmp_path):
 
 
 def test_export_pdf_through_chromium(page):
-    pytest.importorskip("playwright.sync_api")
     editor = _editor()
     editor.surface = "report"
     serve_component(page, editor)

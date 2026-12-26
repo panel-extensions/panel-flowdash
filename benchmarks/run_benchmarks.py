@@ -410,6 +410,11 @@ _CATEGORIES = tuple(f"Cat-{i:02d}" for i in range(12))
 _DATAFRAME_CACHE: dict[tuple[int, int], pd.DataFrame] = {}
 
 
+def _rows(quick: bool) -> int:
+    """Return the rows of synthetic data a scenario's setup builds."""
+    return 1500 if quick else 50_000
+
+
 def make_synthetic_dataframe(rows: int = 50_000, seed: int = 42) -> pd.DataFrame:
     """Build or return a deterministic synthetic tabular DataFrame."""
     key = (rows, seed)
@@ -1111,88 +1116,80 @@ def build_asset_model(
         )
         tile_idx += 1
 
-    for i in range(n_kpis):
-        iid = f"kpi_{i}"
+    def _add_view(iid, component_id, config, y, width, height=None, feed=None):
+        """Add a view at *y*, fed by data feed number *feed*, and its tile."""
         views_created.append(iid)
-        up_id, up_port = data_feed_pool[i % len(data_feed_pool)]
-        metric = ("revenue_sum", "row_count", "avg")[i % 3]
         items.append(
-            AssetItem(
-                instance_id=iid,
-                component_id="Bench/KpiView",
-                config={"label": f"KPI {i + 1}", "metric": metric},
-                x=1040,
-                y=60 + i * 150,
-            )
+            AssetItem(instance_id=iid, component_id=component_id, config=config, x=1040, y=y)
         )
-        edges.append(AssetEdge(source=up_id, source_port=up_port, target=iid, target_port="data"))
-        _add_tile(iid, 25)
+        if feed is not None:
+            up_id, up_port = data_feed_pool[feed % len(data_feed_pool)]
+            edges.append(
+                AssetEdge(source=up_id, source_port=up_port, target=iid, target_port="data")
+            )
+        _add_tile(iid, width, height)
+
+    for i in range(n_kpis):
+        metric = ("revenue_sum", "row_count", "avg")[i % 3]
+        _add_view(
+            f"kpi_{i}",
+            "Bench/KpiView",
+            {"label": f"KPI {i + 1}", "metric": metric},
+            60 + i * 150,
+            25,
+            feed=i,
+        )
 
     for i in range(n_charts):
-        iid = f"chart_{i}"
-        views_created.append(iid)
-        up_id, up_port = data_feed_pool[i % len(data_feed_pool)]
-        items.append(
-            AssetItem(
-                instance_id=iid,
-                component_id="Bench/VegaChartView",
-                config={
-                    "title": f"Revenue by Region {i + 1}",
-                    "spec": {
-                        "mark": "bar" if i % 2 == 0 else "line",
-                        "encoding": {
-                            "x": {
-                                "field": "region" if i % 2 == 0 else "segment",
-                                "type": "nominal",
-                            },
-                            "y": {"field": "revenue", "type": "quantitative"},
+        _add_view(
+            f"chart_{i}",
+            "Bench/VegaChartView",
+            {
+                "title": f"Revenue by Region {i + 1}",
+                "spec": {
+                    "mark": "bar" if i % 2 == 0 else "line",
+                    "encoding": {
+                        "x": {
+                            "field": "region" if i % 2 == 0 else "segment",
+                            "type": "nominal",
                         },
-                        "title": f"Chart {i + 1}",
+                        "y": {"field": "revenue", "type": "quantitative"},
                     },
+                    "title": f"Chart {i + 1}",
                 },
-                x=1040,
-                y=60 + (n_kpis + i) * 180,
-            )
+            },
+            60 + (n_kpis + i) * 180,
+            50,
+            320,
+            feed=i,
         )
-        edges.append(AssetEdge(source=up_id, source_port=up_port, target=iid, target_port="data"))
-        _add_tile(iid, 50, 320)
 
     for i in range(n_tables):
-        iid = f"table_{i}"
-        views_created.append(iid)
-        up_id, up_port = data_feed_pool[i % len(data_feed_pool)]
-        items.append(
-            AssetItem(
-                instance_id=iid,
-                component_id="Bench/TabulatorView",
-                config={
-                    "title": f"Orders Table {i + 1}",
-                    "columns": ["order_id", "region", "segment", "revenue", "units"],
-                    "page_size": 12,
-                },
-                x=1040,
-                y=60 + (n_kpis + n_charts + i) * 200,
-            )
+        _add_view(
+            f"table_{i}",
+            "Bench/TabulatorView",
+            {
+                "title": f"Orders Table {i + 1}",
+                "columns": ["order_id", "region", "segment", "revenue", "units"],
+                "page_size": 12,
+            },
+            60 + (n_kpis + n_charts + i) * 200,
+            100,
+            320,
+            feed=i,
         )
-        edges.append(AssetEdge(source=up_id, source_port=up_port, target=iid, target_port="data"))
-        _add_tile(iid, 100, 320)
 
     for i in range(n_notes):
-        iid = f"note_{i}"
-        views_created.append(iid)
-        items.append(
-            AssetItem(
-                instance_id=iid,
-                component_id="Bench/MarkdownView",
-                config={
-                    "title": f"Section Note {i + 1}",
-                    "content": "Automated summary block tracking segment performance.",
-                },
-                x=1040,
-                y=60 + (n_kpis + n_charts + n_tables + i) * 160,
-            )
+        _add_view(
+            f"note_{i}",
+            "Bench/MarkdownView",
+            {
+                "title": f"Section Note {i + 1}",
+                "content": "Automated summary block tracking segment performance.",
+            },
+            60 + (n_kpis + n_charts + n_tables + i) * 160,
+            50,
         )
-        _add_tile(iid, 50)
 
     turns = [
         AssetTurn(
@@ -1517,7 +1514,7 @@ def _setup_seeded_store(quick: bool) -> dict[str, t.Any]:
     tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     tmp_path = pathlib.Path(tmp.name)
     n_assets = 40 if quick else 200
-    rows = 1500 if quick else 50_000
+    rows = _rows(quick)
     return {
         "tmp": tmp,
         "tmp_path": tmp_path,
@@ -1667,7 +1664,7 @@ def _setup_hydrate(
     size: str,
 ) -> dict[str, t.Any]:
     """Prepare component registry and medium or large AssetModel."""
-    rows = 1500 if quick else 50_000
+    rows = _rows(quick)
     registry = build_benchmark_registry(rows)
     if size == "medium":
         model = build_asset_model(
@@ -1768,7 +1765,7 @@ def _cleanup_editor_doc(_ctx: dict[str, t.Any], res: t.Any) -> None:
 
 def _setup_global_filter(quick: bool) -> dict[str, t.Any]:
     """Hydrate a 20-node/10-view dashboard in view mode with Queryable push-down on a Document."""
-    rows = 1500 if quick else 50_000
+    rows = _rows(quick)
     registry = build_benchmark_registry(rows)
     # 20 nodes: 2 sources (1 DatasetSource + 1 QueryableSource), 2 controls,
     # 6 transforms (3 Filter + 3 Aggregate), 10 views (1 QueryableView + 3 KPI + 3 Chart + 2 Table + 1 Markdown).
@@ -1879,7 +1876,7 @@ def _teardown_persistent_editor(ctx: dict[str, t.Any]) -> None:
 
 def _setup_20_node_editor(quick: bool) -> dict[str, t.Any]:
     """Hydrate a 20-node dashboard attached to a live Bokeh Document."""
-    rows = 1500 if quick else 50_000
+    rows = _rows(quick)
     registry = build_benchmark_registry(rows)
     model = build_asset_model(
         "mode-dash",
@@ -2026,7 +2023,7 @@ def _cleanup_node_selection(ctx: dict[str, t.Any], _res: t.Any) -> None:
 def _setup_authoring_ops(quick: bool) -> dict[str, t.Any]:
     """Build the 40-node dashboard each run opens in a fresh store and FlowDashApp session."""
     tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-    rows = 1500 if quick else 50_000
+    rows = _rows(quick)
     base_model = build_asset_model(
         "authoring-dash",
         "40-Node Authoring Benchmark",
@@ -2124,7 +2121,7 @@ def _teardown_authoring_ops(ctx: dict[str, t.Any]) -> None:
 
 def _setup_report_20_blocks(quick: bool) -> dict[str, t.Any]:
     """Create a 20-block report AssetModel with template refs, charts, tables, and KPIs."""
-    rows = 1500 if quick else 50_000
+    rows = _rows(quick)
     registry = build_benchmark_registry(rows)
     model = build_asset_model(
         "report-20",
@@ -2220,7 +2217,7 @@ def _agent_unavailable() -> str | None:
 
 def _setup_agent_turn(quick: bool) -> dict[str, t.Any]:
     """Build the medium dashboard the agent edits, opened afresh before every run."""
-    rows = 1500 if quick else 50_000
+    rows = _rows(quick)
     model = build_asset_model(
         "agent-dash",
         "Agent Turn Benchmark",

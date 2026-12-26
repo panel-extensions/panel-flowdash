@@ -7,8 +7,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pandas as pd
-import panel as pn
 import pytest
+from panel.tests.util import async_wait_until
 
 pytest.importorskip("pydantic_ai")
 
@@ -272,8 +272,7 @@ async def test_an_on_change_node_asks_again_once_its_inputs_settle(calls, monkey
     _source(editor, source).subtype = "a"
     _source(editor, source).subtype = "b"
     assert model.stale
-    await asyncio.sleep(0.3)
-    assert not model.stale
+    await async_wait_until(lambda: not model.stale, interval=10)
     assert len(calls.messages) == 2
     assert "KRAS" in calls.messages[-1] and "MET" not in calls.messages[-1]
 
@@ -287,7 +286,7 @@ async def test_a_when_shown_node_waits_until_it_is_on_screen(calls, monkeypatch)
     await asyncio.sleep(0.1)
     assert model.stale and len(calls.messages) == 1
     model._shown.shown = True
-    await asyncio.sleep(0.1)
+    await async_wait_until(lambda: not model.stale, interval=10)
     assert not model.stale and len(calls.messages) == 2
 
 
@@ -391,7 +390,6 @@ def test_the_node_is_a_builtin_component():
     spec = editor._component_specs[MODEL]
     assert [p.name for p in spec.outputs] == ["text", "decision", "table"]
     assert [p.name for p in spec.inputs] == ["data", "chart", "context"]
-    assert pn.state is not None
 
 
 async def test_the_answer_is_shown_as_text_not_markup():
@@ -444,8 +442,8 @@ async def test_a_run_under_way_finishes_and_counts_when_the_inputs_change(monkey
     await asyncio.wait_for(blocked.started.wait(), 1)
     assert "KRAS" not in blocked.messages[-1]
     blocked.release.set()
-    await asyncio.sleep(0.05)
-    assert model.text == "Answer 2." and not model.stale
+    await async_wait_until(lambda: model.text == "Answer 2.", interval=10)
+    assert not model.stale
     assert ledger.month("fn:luna") == (2 * COST, 2)
 
 

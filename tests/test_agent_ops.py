@@ -10,7 +10,7 @@ import yaml
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.asset_store import AssetItem
-from tests._helpers.editors import _editor
+from tests._helpers.editors import _editor, _opened
 
 
 @pytest.fixture
@@ -353,20 +353,13 @@ class TestPreview:
 class TestRights:
     """The agent can never do more than the user it acts for."""
 
-    def _opened(self, store, **params):
-        editor = _editor(store, **params)
-        (model,) = store._all_assets()
-        ops = DashboardOps(editor)
-        ops.open_dashboard(model.asset_id)
-        return ops, model.asset_id
-
     def test_restricted_components_are_neither_listed_nor_placeable(self, ops):
         assert "T/secret" not in [c["component"] for c in ops.list_components()]
         with pytest.raises(OperationError, match="Unknown component 'T/secret'"):
             ops.add_node("T/secret")
 
     def test_restricted_nodes_cannot_be_read_or_changed(self, finance_store):
-        ops, _ = self._opened(finance_store)
+        ops, _ = _opened(finance_store)
         text = ops.get_dashboard()
         assert "salary" not in text
         assert yaml.safe_load(text)["nodes"]["secret"]["component"] == "flowdash:restricted"
@@ -377,7 +370,7 @@ class TestRights:
         assert "outputs" not in ops.preview()["nodes"]["secret"]
 
     def test_replace_yaml_cannot_change_or_add_restricted_nodes(self, finance_store):
-        ops, did = self._opened(finance_store)
+        ops, did = _opened(finance_store)
         ops.replace_yaml(
             "flowdash: 1\nnodes:\n  secret: {component: 'flowdash:restricted'}\n"
             "  double: {component: T/doubler}\nedges:\n  - {from: secret, to: double.value}\n",
@@ -402,14 +395,14 @@ class TestRights:
             ops.replace_yaml(yaml.safe_dump(doc), revision=ops.revision())
 
     def test_a_user_with_access_sees_everything(self, finance_store):
-        ops, _ = self._opened(finance_store, finance=True)
+        ops, _ = _opened(finance_store, finance=True)
         doc = yaml.safe_load(ops.get_dashboard())
         assert doc["nodes"]["secret"]["config"] == {"query": "SELECT salary"}
         assert ops.preview()["nodes"]["double"]["outputs"]["doubled"]["value"] == 2_000_000
 
     def test_viewers_cannot_change_or_save(self, finance_store):
         (model,) = finance_store._all_assets()
-        ops, did = self._opened(finance_store, access={model.asset_id: "view"})
+        ops, did = _opened(finance_store, access={model.asset_id: "view"})
         assert ops.editor.read_only
         for call in (
             lambda: ops.add_node("T/number"),
@@ -425,7 +418,7 @@ class TestRights:
 
     def test_edit_rights_revoked_after_opening_stop_further_changes(self, finance_store):
         access = {}
-        ops, did = self._opened(finance_store, access=access)
+        ops, did = _opened(finance_store, access=access)
         ops.add_node("T/number")
         access[did] = "view"
         with pytest.raises(PermissionError, match="no longer have edit access"):
@@ -448,7 +441,7 @@ class TestRights:
     def test_viewers_do_not_see_what_the_dashboard_hides(self, finance_store):
         (model,) = finance_store._all_assets()
         access = {model.asset_id: "view"}
-        ops, _ = self._opened(finance_store, finance=True, access=access, inspect_outputs=True)
+        ops, _ = _opened(finance_store, finance=True, access=access, inspect_outputs=True)
         with pytest.raises(PermissionError, match="Only people who can edit"):
             ops.get_dashboard(model.asset_id)
         report = ops.preview()
@@ -456,7 +449,7 @@ class TestRights:
 
         model.settings["viewers_can_inspect"] = True
         finance_store.save_asset(model)
-        ops, _ = self._opened(finance_store, finance=True, access=access, inspect_outputs=True)
+        ops, _ = _opened(finance_store, finance=True, access=access, inspect_outputs=True)
         assert "double" in ops.get_dashboard(model.asset_id)
         assert "outputs" in ops.preview()["nodes"]["double"]
 

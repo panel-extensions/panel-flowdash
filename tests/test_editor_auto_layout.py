@@ -10,8 +10,9 @@ pytest.importorskip("pydantic_ai")
 
 from panel_flowdash import FlowDash
 from panel_flowdash.agent import DashboardOps
-from panel_flowdash.agent.tools import dashboard_toolset
+from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.ui.node_card import CARD_WIDTH, NodeCard
+from panel_flowdash.ui.tile_layout import off_grid, update_tile
 from tests._helpers.agent import _runner
 from tests._helpers.editor_auto_layout import (
     EXTRA,
@@ -178,8 +179,6 @@ class TestTiles:
         assert shown[-1] == "source"
 
     def _request(self, ops, calls, during):
-        from panel_flowdash.agent.tools import FlowDashDeps
-
         deps = FlowDashDeps(ops)
         deps.start_request("Build it")
         _build(ops, calls)
@@ -188,8 +187,6 @@ class TestTiles:
 
     @pytest.mark.parametrize("who", ["agent", "person"])
     def test_a_source_shown_during_a_request_is_arranged_and_stays_shown(self, ops, who):
-        from panel_flowdash.ui.tile_layout import update_tile
-
         def show():
             if who == "agent":
                 ops.place_tile("source", visible=True)
@@ -229,8 +226,6 @@ class TestTiles:
 
     @pytest.mark.parametrize("who", ["agent", "person"])
     def test_showing_a_source_between_requests_keeps_the_layout_automatic(self, ops, who):
-        from panel_flowdash.ui.tile_layout import update_tile
-
         self._request(ops, GRAPH[:3], lambda: None)
         if who == "agent":
             ops.place_tile("source", visible=True)
@@ -254,8 +249,6 @@ class TestTiles:
         assert tiles[-1]["instance_id"] == "source"
 
     def test_hidden_sources_say_what_they_are(self, ops):
-        from panel_flowdash.ui.tile_layout import off_grid
-
         _build(ops)
         reasons = {o.instance_id: (o.reason, o.restorable) for o in off_grid(ops.editor)}
         assert reasons == {
@@ -264,8 +257,6 @@ class TestTiles:
         }
 
     def test_tiles_wait_for_the_end_of_the_agents_request(self, ops):
-        from panel_flowdash.agent.tools import FlowDashDeps
-
         deps = FlowDashDeps(ops)
         deps.start_request("Build it")
         _build(ops, GRAPH[:3])

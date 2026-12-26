@@ -578,16 +578,7 @@ class TestPlacingSchemaComponents:
         assert names and all(n in form._widgets for n in names)
 
     async def test_ref_fields_are_labelled_by_their_own_name(self):
-        @register(
-            page=False,
-            component=True,
-            title="Schema",
-            config_schema=_schema_components()["pydantic"],
-        )
-        def app(config):
-            return "schema"
-
-        spec = build_component_spec(RegistryEntry.from_app(app, app_id="Demo/schema"))
+        spec = build_component_spec(RegistryEntry.from_app(pydantic_app, app_id="Demo/schema"))
         labels = {f.name: f.label for f in spec.config}
         assert labels["inner"] == "Inner" and labels["maybe_color"] == "Maybe Color"
         assert labels["colors"] == "Colors"
@@ -595,17 +586,8 @@ class TestPlacingSchemaComponents:
         assert isinstance(p.colors, param.ListSelector) and p.colors.objects == ["red", "blue"]
 
     async def test_pydantic_defaults_are_json_data(self):
-        @register(
-            page=False,
-            component=True,
-            title="Schema",
-            config_schema=_schema_components()["pydantic"],
-        )
-        def app(config):
-            return "schema"
-
         editor = FlowDash(
-            {"Demo/schema": app}, notifications=False, include_builtin_components=False
+            {"Demo/schema": pydantic_app}, notifications=False, include_builtin_components=False
         )
         state = editor.graph.get_config_state(editor.add_component("Demo/schema"))
         assert (state.window, state.inner, state.color) == ([1, 2], {"a": 1}, "red")
@@ -613,17 +595,8 @@ class TestPlacingSchemaComponents:
         assert state.param.color.objects == ["red", "blue"]
 
     async def test_the_form_offers_multi_choice_and_clearable_selects(self):
-        @register(
-            page=False,
-            component=True,
-            title="Schema",
-            config_schema=_schema_components()["pydantic"],
-        )
-        def app(config):
-            return "schema"
-
         editor = FlowDash(
-            {"Demo/schema": app}, notifications=False, include_builtin_components=False
+            {"Demo/schema": pydantic_app}, notifications=False, include_builtin_components=False
         )
         node = editor.add_component("Demo/schema")
         select_on_canvas(editor._flow, node_id=node)
@@ -650,6 +623,13 @@ class TestInspectorCoalescing:
         await _settle(0.8)
         assert 1 <= len(CALLS) <= 2
         assert "when" in CALLS[-1].columns
+
+
+@register(
+    page=False, component=True, title="Schema", config_schema=_schema_components()["pydantic"]
+)
+def pydantic_app(config):
+    return "schema"
 
 
 @register(page=False, component=True, title="Params", config_schema=_schema_components()["param"])

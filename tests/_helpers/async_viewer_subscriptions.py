@@ -16,6 +16,12 @@ class _Marker:
     pass
 
 
+async def _settle():
+    """Let the bodies Panel scheduled when the tiles' panes were created run to the end."""
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
 def _subscribe(label):
     marker = _Marker()
     MARKERS.append(weakref.ref(marker))

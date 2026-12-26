@@ -20,7 +20,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.shell import RAIL_PREFERENCE
 from tests._helpers.ui.shell import COMPONENTS, _overflow, _serve_app, _store_with
 
-from .util import edit_button, serve_component, stable_box
+from .util import edit_button, serve_component, stable_box, url_path
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -33,10 +33,6 @@ pytestmark = [
     pytest.mark.xdist_group(__name__),
     pytest.mark.usefixtures("shared_server"),
 ]
-
-
-def _path(page):
-    return urlparse(page.url).path
 
 
 def _current_crumb(scope):
@@ -89,7 +85,7 @@ def test_breadcrumb_switches_dashboards(page):
     switcher.click()
     page.get_by_role("menuitem", name="Depot").click()
 
-    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{depot}", page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the header.
     wait_until(
         lambda: apps[0]._shell.breadcrumb.segments[-1]["label"] == "Depot", page, timeout=20000
@@ -106,7 +102,7 @@ def test_rail_navigates_and_marks_the_route(page):
 
     page.get_by_role("button", name="Components", exact=True).click()
 
-    wait_until(lambda: _path(page) == "/components", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/components", page, timeout=10000)
     # The rail item and the breadcrumb's current page.
     expect(
         page.locator(".pmui-navigation-rail").get_by_role("button", name="Components", exact=True)
@@ -114,7 +110,7 @@ def test_rail_navigates_and_marks_the_route(page):
     expect(_current_crumb(page)).to_have_text("Components")
     page.get_by_text("Building blocks for dashboards").wait_for()
     page.get_by_role("button", name="Home", exact=True).last.click()
-    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/", page, timeout=10000)
 
 
 def test_rail_groups_destinations_into_sections(page):
@@ -145,7 +141,7 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     dialog.get_by_role("combobox").press("Enter")
 
     wait_until(
-        lambda: _path(page) == "/" and urlparse(page.url).query == "view=browse",
+        lambda: url_path(page) == "/" and urlparse(page.url).query == "view=browse",
         page,
         timeout=10000,
     )
@@ -158,10 +154,12 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     # Enter runs the option selected, once the search has narrowed the list to it.
     expect(dialog.get_by_role("option").first).to_contain_text("Dashboards")
     dialog.get_by_role("combobox").press("Enter")
-    wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/dashboards", page, timeout=10000)
     expect(page.locator(".flowdash-browse-header h1")).to_have_text("Dashboards")
     page.get_by_role("button", name="Home", exact=True).first.click()
-    wait_until(lambda: _path(page) == "/" and urlparse(page.url).query == "", page, timeout=10000)
+    wait_until(
+        lambda: url_path(page) == "/" and urlparse(page.url).query == "", page, timeout=10000
+    )
     page.get_by_text("note tile").wait_for()
 
 
@@ -182,7 +180,7 @@ def test_rail_collapses_behind_a_menu_button_on_narrow_screens(page):
     expect(page.get_by_role("button", name="Components", exact=True)).to_be_hidden()
     page.get_by_role("button", name="Open drawer").click()
     page.locator(".MuiListItemButton-root").filter(has_text="Components").click()
-    wait_until(lambda: _path(page) == "/components", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/components", page, timeout=10000)
     # Navigating closes the drawer again.
     expect(page.locator(".MuiDrawer-paper.sidebar")).to_be_hidden()
 
@@ -196,7 +194,7 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     _serve_app(page, store, "/")
 
     page.get_by_role("button", name="Components", exact=True).click()
-    wait_until(lambda: _path(page) == "/components", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/components", page, timeout=10000)
     rail = page.locator("nav.rail")
     expect(rail).to_have_css("width", "80px")
     header = page.locator(".header")
@@ -439,7 +437,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     expect(page.get_by_role("menuitem", name="New report")).to_be_visible()
 
     page.get_by_role("menuitem", name="Weekly Summary").click()
-    wait_until(lambda: _path(page) == "/reports/weekly", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/reports/weekly", page, timeout=10000)
     page.get_by_text("Weekly Summary body").wait_for()
     expect(header.get_by_role("link", name="Reports", exact=True)).to_be_visible()
     expect(header.get_by_role("button", name="Weekly Summary", exact=True)).to_be_visible()
@@ -471,7 +469,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
 
     # "+ New" creates an item, refreshes the section and navigates to it.
     page.get_by_role("menuitem", name="New report").click()
-    wait_until(lambda: _path(page) == "/reports/q3", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/reports/q3", page, timeout=10000)
     page.get_by_text("Q3 Forecast body").wait_for()
 
     # Query-string items highlight distinctly and show the right crumb.
@@ -503,7 +501,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     expect(q1_row).not_to_have_class(re.compile(r"Mui-selected"))
 
     drawer.locator(".MuiListItemButton-root").filter(has_text="Monthly KPI").click()
-    wait_until(lambda: _path(page) == "/reports/monthly", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/reports/monthly", page, timeout=10000)
     page.get_by_text("Monthly KPI body").wait_for()
     expect(drawer).to_be_hidden()
 
@@ -609,7 +607,7 @@ def test_external_ctx_navigate_opens_one_popup_without_leaving_app(page):
     page.wait_for_function("() => Bokeh.documents.every((d) => d.is_idle)", timeout=10000)
     page.wait_for_timeout(300)
     assert len(popups) == 1
-    assert _path(page) == "/components"
+    assert url_path(page) == "/components"
     expect(page.get_by_text("Building blocks for dashboards")).to_be_visible()
     popup.close()
 
@@ -668,7 +666,7 @@ def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, na
     )
     for label in ["Metrics", "Sources", "Tables"]:
         nav.locator(".MuiListItemButton-root").filter(has_text=label).click()
-        wait_until(lambda label=label: _path(page) == f"/data/{label.lower()}", page)
+        wait_until(lambda label=label: url_path(page) == f"/data/{label.lower()}", page)
         expect(page.get_by_text(f"{label} page")).to_be_visible()
     page.wait_for_timeout(1200)
     assert page.evaluate("window.navLostFrames") == 0

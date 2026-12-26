@@ -26,7 +26,7 @@ pytest.importorskip("playwright")
 pytest.importorskip("cryptography")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = pytest.mark.ui
 
 
 @pytest.fixture

@@ -1,6 +1,5 @@
 """UI test for a node's own view shown on the result side of the code panel."""
 
-import pandas as pd
 import panel as pn
 import param
 import pytest
@@ -9,14 +8,13 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from tests._helpers.ui.spec_settings import DATA, Rows
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-DATA = pd.DataFrame({"year": [2014, 2015, 2016, 2017], "capacity": [5.0, 8.6, 8.2, 7.1]})
 
 SPEC = {
     "mark": "bar",
@@ -25,16 +23,6 @@ SPEC = {
         "y": {"field": "capacity", "type": "quantitative"},
     },
 }
-
-
-@register(
-    page=False, component=True, title="Rows", provides=[{"key": "data", "type": "DataFrame"}]
-)
-class Rows(Viewer):
-    data = param.DataFrame(default=DATA)
-
-    def __panel__(self):
-        return pn.pane.Str("rows")
 
 
 @register(page=False, component=True, title="Chart", config=["spec"], extensions=["vega"])

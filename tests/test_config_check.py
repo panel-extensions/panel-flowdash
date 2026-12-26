@@ -48,6 +48,7 @@ from tests._helpers.config_check import (
     check_sql,
     check_sql_async,
 )
+from tests._helpers.config_choices import _settle
 
 
 def check_sum(config, inputs):
@@ -134,15 +135,15 @@ class TestRunCheck:
             spec_with = dataclasses.replace(spec, check_config=check)
             assert await run_check(spec_with, {}, {}) == []
 
-    @pytest.mark.parametrize("component", [QUERY, ASYNC])
-    async def test_another_exception_is_a_logged_failed_check(self, editor, component, caplog):
+    @pytest.mark.parametrize(("component", "title"), [(QUERY, "Query"), (ASYNC, "Async query")])
+    async def test_another_exception_is_a_logged_failed_check(
+        self, editor, component, title, caplog
+    ):
         spec = _spec(editor, component)
         config = effective_config(spec, {"sql": "BUG"})
         with caplog.at_level(logging.ERROR, logger="panel_flowdash"):
             problems = await run_check(spec, config, {})
-        assert problems == ["The config check of 'Query' failed (RuntimeError)."] or problems == [
-            "The config check of 'Async query' failed (RuntimeError)."
-        ]
+        assert problems == [f"The config check of '{title}' failed (RuntimeError)."]
         assert "bug in the check" not in problems[0]
         assert any("bug in the check" in str(r.exc_info[1]) for r in caplog.records if r.exc_info)
 
@@ -793,12 +794,6 @@ async def _check_started(sql, timeout=10):
         await asyncio.sleep(0.01)
 
 
-async def _settle(seconds=0.3):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        await asyncio.sleep(0.01)
-
-
 async def _checked(editor):
     """Wait until the check of the edits made in the inspector's form has finished."""
     assert await editor._inspector._draft.settle(10)
@@ -831,7 +826,7 @@ class TestInspectorDraft:
         form = self._form(editor, query)
         await _settle()
         form._widgets["sql"].value = "DROP SLOW"
-        await asyncio.sleep(0.05)
+        await _check_started("DROP SLOW")
         select_on_canvas(editor._flow, node_id=limit)
         await _settle(0.8)
         assert editor._inspector._status_info == ("Up to date", "success")
@@ -854,22 +849,14 @@ class TestInspectorDraft:
         await _checked(editor)
         assert config_state.sql == "SELECT 1"
         assert editor._component_instances[query].sql == "SELECT 1"
-        alerts = [
-            a
-            for a in pn.Column(*editor._inspector._body).select()
-            if "fd-config-check-alert" in getattr(a, "css_classes", [])
-        ]
+        alerts = _alerts(editor)
         assert len(alerts) == 1 and "Only SELECT statements are allowed." in alerts[0].object
         form._widgets["sql"].value = "SELECT 2"
         await _checked(editor)
         assert config_state.sql == "SELECT 2"
         assert editor._component_instances[query].sql == "SELECT 2"
         assert editor._tile_items[0]["config"] == {"sql": "SELECT 2"}
-        alerts = [
-            a
-            for a in pn.Column(*editor._inspector._body).select()
-            if "fd-config-check-alert" in getattr(a, "css_classes", [])
-        ]
+        alerts = _alerts(editor)
         assert alerts == []
 
     def _stored_editor(self, by_agent):
@@ -932,11 +919,7 @@ class TestInspectorDraft:
             assert inspector._draft is draft
             assert form._widgets["sql"].value == "DROP t"
             assert inspector._status_info == ("Edit not applied", "warning")
-            alerts = [
-                a
-                for a in pn.Column(*inspector._body).select()
-                if "fd-config-check-alert" in getattr(a, "css_classes", [])
-            ]
+            alerts = _alerts(editor)
             assert len(alerts) == 1 and "Only SELECT statements are allowed." in alerts[0].object
         finally:
             editor.dispose()
@@ -1076,7 +1059,7 @@ class TestRaces:
     async def test_a_check_is_repeated_when_the_config_changed_meanwhile(self, ops):
         ops.add_node(QUERY, name="q")
         task = asyncio.ensure_future(ops.set_config_async("q", {"sql": "X SLOW"}))
-        await asyncio.sleep(0.1)
+        await _check_started("X SLOW")
         ops.set_config("q", {"rows": 10})
         with pytest.raises(OperationError, match="X needs at most 5 rows"):
             await task
@@ -1148,7 +1131,7 @@ class TestRaces:
         releases = draft.bind(state, ["sql", "rows"])
         try:
             draft.state.sql = "SELECT SLOW"
-            await asyncio.sleep(0.1)
+            await _check_started("SELECT SLOW")
             ops = DashboardOps(editor)
             await ops.set_config_async(ops.nodes()[0]["name"], {"sql": "SELECT agent"})
             assert draft.state.sql == "SELECT agent"
@@ -1165,7 +1148,7 @@ class TestRaces:
         releases = draft.bind(state, ["sql", "rows"])
         try:
             draft.state.sql = "X SLOW"
-            await asyncio.sleep(0.1)
+            await _check_started("X SLOW")
             ops = DashboardOps(editor)
             await ops.set_config_async(ops.nodes()[0]["name"], {"rows": 10})
             await _settle(1.5)
@@ -1193,11 +1176,7 @@ class TestPlacement:
         node = editor.add_component(DROP)
         select_on_canvas(editor._flow, node_id=node)
         await _settle()
-        alerts = [
-            a
-            for a in pn.Column(*editor._inspector._body).select()
-            if "fd-config-check-alert" in getattr(a, "css_classes", [])
-        ]
+        alerts = _alerts(editor)
         assert len(alerts) == 1 and "Only SELECT statements are allowed." in alerts[0].object
         assert alerts[0].title == "Config refused"
         assert editor._inspector._status_info == ("Config refused", "error")
@@ -1315,24 +1294,17 @@ class TestPool:
 
 
 class TestDraftState:
-    def _alerts(self, editor):
-        return [
-            a
-            for a in pn.Column(*editor._inspector._body).select()
-            if "fd-config-check-alert" in getattr(a, "css_classes", [])
-        ]
-
     async def test_the_alert_stays_while_the_config_still_fails(self, editor):
         node = editor.add_component(DROP)
         select_on_canvas(editor._flow, node_id=node)
         await _settle()
-        assert len(self._alerts(editor)) == 1
+        assert len(_alerts(editor)) == 1
         editor._apply_config_patch(node, {"rows": 3})
         await _settle()
-        assert len(self._alerts(editor)) == 1
+        assert len(_alerts(editor)) == 1
         editor._apply_config_patch(node, {"sql": "SELECT 1"})
         await _settle()
-        assert self._alerts(editor) == []
+        assert _alerts(editor) == []
 
     async def test_selecting_a_node_again_reuses_the_last_check(self, editor):
         node, other = editor.add_component(DROP), editor.add_component(LIMIT)
@@ -1343,7 +1315,7 @@ class TestDraftState:
         select_on_canvas(editor._flow, node_id=node)
         await _settle()
         assert len(CALLS) == 1
-        assert "Only SELECT statements are allowed." in self._alerts(editor)[0].object
+        assert "Only SELECT statements are allowed." in _alerts(editor)[0].object
         select_on_canvas(editor._flow, node_id=other)
         editor._apply_config_patch(node, {"rows": 3})
         select_on_canvas(editor._flow, node_id=node)
@@ -1656,7 +1628,7 @@ class TestCoalescing:
         node = editor.add_component(QUERY, {"sql": "SELECT PAUSE"})
         first = asyncio.ensure_future(recheck_node(editor, node))
         queued = asyncio.ensure_future(recheck_node(editor, node))
-        await asyncio.sleep(0.05)
+        await _check_started("SELECT PAUSE")
         (slot,) = config_check._SLOTS[editor].values()
         slot.task.cancel()
         for waiter in (first, queued):
@@ -1669,7 +1641,7 @@ class TestCoalescing:
         node = editor.add_component(QUERY, {"sql": "SELECT PAUSE"})
         limit = editor.add_component(LIMIT)
         first = asyncio.ensure_future(recheck_node(editor, node))
-        await asyncio.sleep(0.05)
+        await _check_started("SELECT PAUSE")
         second = asyncio.ensure_future(recheck_node(editor, node))
         editor.connect(limit, "limit", node, "limit")
         third = asyncio.ensure_future(recheck_node(editor, node))
@@ -1680,7 +1652,7 @@ class TestCoalescing:
     async def test_the_latest_patch_wins_among_queued_requests(self, editor):
         node = editor.add_component(QUERY)
         first = asyncio.ensure_future(recheck_node(editor, node, {"sql": "SELECT PAUSE"}))
-        await asyncio.sleep(0.05)
+        await _check_started("SELECT PAUSE")
         stale = asyncio.ensure_future(recheck_node(editor, node, {"sql": "DROP t"}))
         latest = asyncio.ensure_future(recheck_node(editor, node, {"sql": "SELECT 2"}))
         assert await first == []

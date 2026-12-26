@@ -6,11 +6,11 @@ holding the coroutine's repr, the body never runs, and Python emits
 therefore defer async callables to Panel rather than calling them inline.
 """
 
-import asyncio
 import sys
 
 import panel as pn
 import pytest
+from panel.tests.util import async_wait_until
 
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetStore
@@ -76,30 +76,17 @@ class TestPageRendering:
 
     async def test_async_page_is_awaited(self, app, recwarn):
         view = await app._render_page(("Async", "async_page"))
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: getattr(_content(view), "object", None) == "async page")
 
         assert isinstance(_content(view), pn.pane.Markdown)
-        assert _content(view).object == "async page"
         assert not [w for w in recwarn if "never awaited" in str(w.message)]
 
     async def test_async_generator_page_is_iterated(self, app):
         view = await app._render_page(("Async", "gen_page"))
-        await asyncio.sleep(0.05)
-
-        assert _content(view).object == "second"
+        await async_wait_until(lambda: getattr(_content(view), "object", None) == "second")
 
     async def test_async_viewer_page_is_awaited(self, app):
         view = await app._render_page(("Async", "viewer_page"))
-        await asyncio.sleep(0.05)
-
-        assert _content(view).object == "async viewer page"
-
-    @pytest.mark.parametrize("page", ["async_page", "gen_page", "viewer_page"])
-    async def test_pages_never_render_a_coroutine_repr(self, app, page):
-        """The bug's signature: the repr of an un-awaited coroutine on screen."""
-        view = await app._render_page(("Async", page))
-        await asyncio.sleep(0.05)
-
-        rendered = str(_content(view).object)
-        assert "coroutine" not in rendered
-        assert "async_generator" not in rendered
+        await async_wait_until(
+            lambda: getattr(_content(view), "object", None) == "async viewer page"
+        )
