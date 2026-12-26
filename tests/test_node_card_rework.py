@@ -403,6 +403,21 @@ class TestPreviewSizing:
         assert "fd-port fd-out" in _card(editor, src)._ports_html()
         assert 'title="' not in _card(editor, src)._ports_html()
 
+    def test_plain_integer_formatters_handles_all_na_duplicate_and_polars(self):
+        from panel_flowdash.editor import _plain_integer_formatters
+
+        all_na = pd.DataFrame({"a": pd.array([None, None], dtype="Int64")})
+        assert _plain_integer_formatters(all_na) == {}
+
+        mixed = pd.DataFrame({"a": pd.array([42, None], dtype="Int64")})
+        assert _plain_integer_formatters(mixed) == {"a": {"type": "plaintext"}}
+
+        dups = pd.DataFrame([[1, 2]], columns=["a", "a"])
+        assert _plain_integer_formatters(dups) == {"a": {"type": "plaintext"}}
+
+        pl = pytest.importorskip("polars")
+        assert _plain_integer_formatters(pl.DataFrame({"a": [1, 2]})) == {}
+
 
 class TestCardViewEdits:
     async def test_switching_the_output_is_undoable(self):

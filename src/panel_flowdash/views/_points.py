@@ -33,6 +33,7 @@ from panel_flowdash.selection import Selection, from_geometry
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 from panel_flowdash.ui.tokens import TYPE, m, px
+from panel_flowdash.value_text import is_finite_number
 
 try:
     import datashader_rs as ds
@@ -217,20 +218,11 @@ def _cartesian_state(x, y):
     }
 
 
-def _finite_number(value):
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return False
-    try:
-        return math.isfinite(value)
-    except OverflowError:  # JSON integers can exceed the float64 range.
-        return False
-
-
 def _finite_pair(values):
     if (
         not isinstance(values, (list, tuple))
         or len(values) != 2
-        or not all(map(_finite_number, values))
+        or not all(map(is_finite_number, values))
     ):
         raise ValueError("Expected two finite coordinates.")
     return tuple(values)
@@ -410,7 +402,7 @@ class PointColumns:
 
     def click(self, lon, lat, zoom, source):
         """Return None for malformed clicks, distinct from a click that clears the selection."""
-        if not all(map(_finite_number, (lon, lat, zoom))) or not -50 <= zoom <= 50:
+        if not all(map(is_finite_number, (lon, lat, zoom))) or not -50 <= zoom <= 50:
             return None
         x, y = self.position
         if self.key:

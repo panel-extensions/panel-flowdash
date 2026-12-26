@@ -13,6 +13,7 @@ requiring Lumen or eagerly loading lazy/dask-backed data variables.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import math
 import operator
 import sys
@@ -25,20 +26,18 @@ import numpy as np
 
 from panel_flowdash.geometry import within_mask
 from panel_flowdash.queryable import (
+    _UNCOMPARABLE,
     _VALID_OPS,
     ColumnKind,
     ColumnMeta,
     Predicate,
     Queryable,
     UnappliedFilter,
+    _coerce_values,
     _FilterMismatch,
     _is_na,
     _is_number,
-    _to_bool,
-    _to_date,
     _to_datetime,
-    _to_number,
-    _to_text,
     _unwrap_scalar,
 )
 
@@ -246,6 +245,31 @@ def _to_np_datetime(value: t.Any) -> t.Any:
     return np.datetime64(converted)
 
 
+def _cftime_coercer(sample_obj: t.Any) -> t.Callable[[t.Any], t.Any]:
+    """Return a coercer that converts scalars into *sample_obj*'s cftime calendar class."""
+    cls = type(sample_obj)
+
+    def _coerce(v: t.Any) -> t.Any:
+        if _is_na(v):
+            return None
+        if _is_cftime(v):
+            return v
+        py_dt = _to_datetime(v, None)
+        if py_dt is None:
+            return None
+        return cls(
+            py_dt.year,
+            py_dt.month,
+            py_dt.day,
+            py_dt.hour,
+            py_dt.minute,
+            py_dt.second,
+            py_dt.microsecond,
+        )
+
+    return _coerce
+
+
 def _coerce_for_xarray(
     p: Predicate,
     kind: ColumnKind,
@@ -254,20 +278,11 @@ def _coerce_for_xarray(
     sample_obj: t.Any = None,
 ) -> tuple[t.Any, ...]:
     """Coerce *p.values* to match an xarray coordinate or variable's semantic kind and dtype."""
-    if p.op in ("is_null", "is_not_null"):
-        return ()
-    if p.op == "contains":
-        if kind not in ("string", "categorical"):
-            raise _FilterMismatch(f"holds {kind} values, which cannot be searched as text")
-        val = _unwrap_scalar(p.values[0])
-        if not isinstance(val, str):
-            raise _FilterMismatch(f"contains expects a string, got {val!r}")
-        return (val,)
-
+    unordered_cat = False
+    string_cat = False
+    numeric_cat = False
     if kind == "categorical":
-        ordered = bool(getattr(dtype, "ordered", False))
-        if p.op in ("range", "lt", "le", "gt", "ge") and not ordered:
-            raise _FilterMismatch("holds unordered categories, which have no range")
+        unordered_cat = not bool(getattr(dtype, "ordered", False))
         cats = getattr(dtype, "categories", None)
         cat_kind: ColumnKind = "other"
         if cats is not None:
@@ -279,64 +294,27 @@ def _coerce_for_xarray(
                 and isinstance(_unwrap_scalar(cats[0]), str)
             ):
                 cat_kind = "string"
-        if p.op in ("in", "not_in", "eq", "ne") and cat_kind == "string":
-            return tuple(_to_text(v) for v in p.values)
-        if cat_kind in ("integer", "number"):
-            return tuple(_to_number(v) for v in p.values)
-        return tuple(_unwrap_scalar(v) for v in p.values)
+        string_cat = cat_kind == "string"
+        numeric_cat = cat_kind in ("integer", "number")
 
-    if kind in ("integer", "number"):
-        return tuple(_to_number(v) for v in p.values)
-
-    if kind == "date":
-        return tuple(_to_date(v) for v in p.values)
-
+    coerce_datetime: t.Callable[[t.Any], t.Any] | None = None
     if kind == "datetime":
         if sample_obj is not None and _is_cftime(sample_obj):
-            out: list[t.Any] = []
-            for v in p.values:
-                if _is_na(v):
-                    out.append(None)
-                elif _is_cftime(v):
-                    out.append(v)
-                else:
-                    py_dt = _to_datetime(v, None)
-                    if py_dt is None:
-                        out.append(None)
-                        continue
-                    out.append(
-                        type(sample_obj)(
-                            py_dt.year,
-                            py_dt.month,
-                            py_dt.day,
-                            py_dt.hour,
-                            py_dt.minute,
-                            py_dt.second,
-                            py_dt.microsecond,
-                        )
-                    )
-            return tuple(out)
-        if (tz := getattr(dtype, "tz", None)) is not None:
-            tz_str = _tz_name(tz)
-            return tuple(_to_datetime(v, tz_str) for v in p.values)
-        return tuple(_to_np_datetime(v) for v in p.values)
+            coerce_datetime = _cftime_coercer(sample_obj)
+        elif (tz := getattr(dtype, "tz", None)) is not None:
+            coerce_datetime = functools.partial(_to_datetime, time_zone=_tz_name(tz))
+        else:
+            coerce_datetime = _to_np_datetime
 
-    if kind == "boolean":
-        if p.op in ("range", "lt", "le", "gt", "ge"):
-            raise _FilterMismatch("holds booleans, which have no range")
-        return tuple(_to_bool(v) for v in p.values)
-
-    if kind == "string":
-        if p.op in ("range", "lt", "le", "gt", "ge"):
-            unwrapped = tuple(_unwrap_scalar(v) for v in p.values)
-            if not all(v is None or isinstance(v, str) for v in unwrapped):
-                raise _FilterMismatch(
-                    "holds text, which a range of numbers or dates cannot compare"
-                )
-            return unwrapped
-        return tuple(_to_text(v) for v in p.values)
-
-    return tuple(_unwrap_scalar(v) for v in p.values)
+    return _coerce_values(
+        p,
+        kind,
+        dtype,
+        unordered_cat,
+        string_cat=string_cat,
+        numeric_cat=numeric_cat,
+        coerce_datetime=coerce_datetime,
+    )
 
 
 def _compare_masked(
@@ -798,12 +776,7 @@ class XarrayQueryable:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
                 continue
             except (TypeError, ValueError):
-                unapplied.append(
-                    UnappliedFilter(
-                        p.column,
-                        "holds values the filter's cannot be compared with",
-                    )
-                )
+                unapplied.append(UnappliedFilter(p.column, _UNCOMPARABLE))
                 continue
 
             if did_apply:
