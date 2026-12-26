@@ -362,16 +362,18 @@ def cells_library(tmp_path, monkeypatch):
     sys.modules.pop("fd_cells_library", None)
 
 
+@pytest.mark.parametrize("namespaced", [False, True])
 async def test_a_component_library_offers_its_tools_to_both_agents(
-    tmp_path, monkeypatch, cells_library
+    tmp_path, monkeypatch, cells_library, namespaced
 ):
+    entry = f"mine={cells_library}" if namespaced else cells_library
     assistant, explore = Seen(), Seen()
     project = tmp_path / "project"
     project.mkdir()
     session = _app(
         project,
         monkeypatch,
-        component_libraries=[cells_library],
+        component_libraries=[entry],
         agent_sensitive_components=["Cells/*"],
         **_factories(assistant, explore),
     )._agent_session
@@ -382,7 +384,7 @@ async def test_a_component_library_offers_its_tools_to_both_agents(
         assert "Use describe_cells first." in seen.instructions
     assert session.approval_policy().requires_approval("describe_cells", {})
     # Built once however many sessions use it.
-    _app(project, monkeypatch, component_libraries=[cells_library], **_factories(Seen(), Seen()))
+    _app(project, monkeypatch, component_libraries=[entry], **_factories(Seen(), Seen()))
     assert sys.modules[cells_library].CALLS == [1]
 
 
