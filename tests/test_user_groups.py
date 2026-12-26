@@ -59,11 +59,6 @@ def _keep_stamp(path, text):
 INVITED_OPS = "users:\n  access: invited\npermissions:\n  admin_groups: [ops]\n"
 
 
-# ---------------------------------------------------------------------------
-# Admin groups at the gate
-# ---------------------------------------------------------------------------
-
-
 def test_an_admin_group_from_the_sign_in_lets_them_in(sign_in, tmp_path):
     _, gate = _serve(tmp_path, INVITED_OPS)
     callback = pn.config.authorize_callback
@@ -161,11 +156,6 @@ def test_groups_a_callback_gives_as_an_iterator_count(sign_in, tmp_path):
     assert app._is_admin and app._still_admin()
 
 
-# ---------------------------------------------------------------------------
-# Groups in the directory
-# ---------------------------------------------------------------------------
-
-
 def test_directory_groups_count_for_permissions_and_admin(sign_in, tmp_path):
     _, gate = _serve(tmp_path, INVITED_OPS)
     directory = gate.directory(create=True)
@@ -224,11 +214,6 @@ def test_the_ledger_keeps_the_sign_ins_groups_apart(tmp_path):
         assert (person["groups"], person["provider_groups"]) == (["ops", "sales"], ["ops"])
 
 
-# ---------------------------------------------------------------------------
-# Apps sharing a process
-# ---------------------------------------------------------------------------
-
-
 def test_apps_with_different_group_policies_in_code_do_not_share_a_gate(sign_in, tmp_path):
     def build(config, mount=""):
         FlowDashApp.build_routes(
@@ -244,11 +229,6 @@ def test_apps_with_different_group_policies_in_code_do_not_share_a_gate(sign_in,
     assert not build(other, "/other").conflict
     assert not first.conflict
     assert build(other).conflict
-
-
-# ---------------------------------------------------------------------------
-# Admin > Users
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture

@@ -64,9 +64,7 @@ from panel_flowdash.queryable import (
 from panel_flowdash.transforms import Column, Filter, Group, Head, Sort, apply_transform
 from panel_flowdash.ui.global_filters import FilterBar
 
-# ---------------------------------------------------------------------------
 # Multi-backend fixtures
-# ---------------------------------------------------------------------------
 
 BASE_ROWS: dict[str, list[Any]] = {
     "state": ["TX", "OK", "TX", "CA", None],
@@ -143,9 +141,7 @@ def backend_frame(request):
     return request.param, _make_backend_frame(request.param)
 
 
-# ---------------------------------------------------------------------------
 # Protocol, types, and Predicate
-# ---------------------------------------------------------------------------
 
 
 def _table_case(kind: str) -> Any:
@@ -340,9 +336,7 @@ class TestProtocolAndTypes:
             Predicate("col", **kwargs)
 
 
-# ---------------------------------------------------------------------------
 # NarwhalsQueryable backend conformance
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -721,9 +715,7 @@ class TestNarwhalsQueryableConformance:
         assert unapplied[0].reason == "holds values the filter's cannot be compared with"
 
 
-# ---------------------------------------------------------------------------
 # Port delivery and compatibility
-# ---------------------------------------------------------------------------
 
 
 class TestPortDelivery:
@@ -864,9 +856,7 @@ class TestPortDelivery:
         assert ("to_frame", None) not in q.log
 
 
-# ---------------------------------------------------------------------------
 # FlowDash global filter bar, push-down, and UnappliedFilter hints
-# ---------------------------------------------------------------------------
 
 
 class TrackingQueryable:

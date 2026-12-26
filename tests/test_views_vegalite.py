@@ -87,11 +87,6 @@ def _sample_pandas() -> pd.DataFrame:
     )
 
 
-# ---------------------------------------------------------------------------
-# Queryable projection & aggregation push-down
-# ---------------------------------------------------------------------------
-
-
 class TestQueryablePushdown:
     def test_narwhals_select_and_to_frame_across_backends(self):
         pdf = _sample_pandas()
@@ -167,11 +162,6 @@ class TestQueryablePushdown:
         df = queryable_frame(q, columns=["x", "temp"], limit=2)
         assert list(df.columns) == ["x", "temp"]
         assert len(df) == 2
-
-
-# ---------------------------------------------------------------------------
-# Vega-Lite spec validation, defaults, chart design hooks
-# ---------------------------------------------------------------------------
 
 
 class TestVegaLiteValidationAndDesign:
@@ -287,11 +277,6 @@ class TestVegaLiteValidationAndDesign:
             unregister_chart_design_hook(add_subtitle)
 
 
-# ---------------------------------------------------------------------------
-# VegaLite built-in view node with Narwhals & Queryable push-down
-# ---------------------------------------------------------------------------
-
-
 def _render_marks(spec):
     vl = pytest.importorskip("vl_convert")
     chart = {**spec, "width": 300, "height": 200}
@@ -389,13 +374,11 @@ class TestVegaLiteView:
         )
         editor.exclude_from_filter("state", o_iid)
 
-        # Filtered chart sees only TX rows; opted-out chart still sees all 5 rows; upstream unchanged.
         assert {r["state"] for r in f_view._rendered.object["data"]["values"]} == {"TX"}
         assert len(f_view._rendered.object["data"]["values"]) == 2
         assert len(o_view._rendered.object["data"]["values"]) == 5
         assert len(spy.to_frame()) == 5
 
-        # UnappliedFilter on `year` surfaces in tile notes!
         _, f_hint, f_detail = editor._global_filters.notes(f_iid)
         assert "Year" in f_hint
         assert "rejected by backend" in f_detail
@@ -1020,14 +1003,12 @@ class TestVegaLiteView:
         assert block is not None
         assert getattr(block, "svg", None) or getattr(block, "text", None)
 
-        # _inline_frames handles Polars LazyFrame & Queryable directly without pandas
         inlined = _inline_frames({"data": {"values": pl_df.lazy()}})
         assert inlined["data"]["values"] == [
             {"state": "TX", "capacity": 100.0},
             {"state": "CA", "capacity": 80.0},
         ]
 
-        # table_block handles Polars LazyFrame & Queryable directly
         tbl = table_block(pl_df.lazy(), max_rows=1)
         assert tbl.columns == ["state", "capacity"]
         assert len(tbl.rows) == 1
@@ -1072,11 +1053,6 @@ class TestVegaLiteView:
         assert called == []
 
 
-# ---------------------------------------------------------------------------
-# KPI and Markdown over Narwhals & Queryable
-# ---------------------------------------------------------------------------
-
-
 class TestKPIAndMarkdownQueryable:
     def test_kpi_reads_polars_duckdb_and_pushes_global_filters(self):
         pdf = _sample_pandas()
@@ -1094,7 +1070,6 @@ class TestKPIAndMarkdownQueryable:
         import param
         from panel.viewable import Viewer
 
-        # Global filter push-down on KPI wired to Queryable
         @register(
             page=False,
             component=True,
@@ -1157,16 +1132,10 @@ class TestKPIAndMarkdownQueryable:
         assert len(problems) == 1
         assert not any(op == "to_frame" for op, _ in spy3.log)
 
-        # Markdown component wired to Polars LazyFrame + global filter push-down
         pl_lf = pl.from_pandas(_sample_pandas()).lazy()
         md = Markdown(text="State: {{ table.state }}", table=pl_lf)
         assert "TX" in md._editor.html
         assert md.__export__(ExportContext()).markdown == "State: TX"
-
-
-# ---------------------------------------------------------------------------
-# Review fixes: truncation, expression columns, transform outputs, Perspective
-# ---------------------------------------------------------------------------
 
 
 def _bar_sum_spec() -> dict[str, t.Any]:

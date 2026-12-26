@@ -200,9 +200,6 @@ class TestRegisterPortType:
         assert not port_types_compatible("String", "Ticker")
 
 
-# Component and port aliases ------------------------------------------------
-
-
 @register(
     page=False,
     component=True,

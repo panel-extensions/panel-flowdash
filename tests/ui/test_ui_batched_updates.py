@@ -8,7 +8,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash
 from tests._helpers.ui.command_palette import _open_with_keyboard, _serve_app
-from tests._helpers.ui.shell import _store_with
+from tests._helpers.ui.shell import _serve_app as _serve_shell, _store_with
 from tests._helpers.ui.spec_settings import Chart, Rows
 from tests.ui.util import (
     PatchRecorder,
@@ -121,13 +121,11 @@ def _agent():
 
 def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
     pytest.importorskip("pydantic_ai")
-    from tests._helpers.ui.shell import _serve_app as serve_app, _store_with as store_with
-
     page.set_viewport_size({"width": 1700, "height": 900})
     recorder = PatchRecorder(page)
-    store, (dash,) = store_with("Plant")
+    store, (dash,) = _store_with("Plant")
     apps = []
-    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
+    _serve_shell(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     inspector, drawer = apps[0]._editor._inspector, apps[0]._agent_session.drawer
     wait_until(lambda: inspector.visible and not inspector.collapsed, page, timeout=TIMEOUT)
@@ -157,12 +155,10 @@ def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
 
 def test_a_node_the_assistant_adds_reaches_the_canvas_in_one_message(page):
     pytest.importorskip("pydantic_ai")
-    from tests._helpers.ui.shell import _serve_app as serve_app, _store_with as store_with
-
     recorder = PatchRecorder(page)
-    store, (dash,) = store_with("Plant")
+    store, (dash,) = _store_with("Plant")
     apps = []
-    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
+    _serve_shell(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     open_assistant(page)

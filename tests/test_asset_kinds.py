@@ -99,7 +99,7 @@ class TestSetting:
         assert [p.message for p in problems] == ["Keep at least one kind of asset on."]
         assert problems[0].keys == ("chats",)
 
-    async def test_admin_saves_a_switch_and_a_new_session_hides_the_kind(self, make_app, tmp_path):
+    async def test_admin_saves_a_switch_and_a_new_session_hides_the_kind(self, make_app):
         app = await make_app(home="explore")
         app.store.create_asset(app._user_id, "Fleet")
         app._refresh_sidebar_dashboards()
@@ -126,7 +126,7 @@ class TestSetting:
         assert not app._kind_on(DASHBOARD_KIND) and app._kind_on(CHAT_KIND)
         assert app._editor.asset_kinds == [CHAT_KIND]
 
-    async def test_admin_refuses_to_turn_the_last_kind_off(self, make_app, tmp_path):
+    async def test_admin_refuses_to_turn_the_last_kind_off(self, make_app):
         app = await make_app("  chats: false\n  reports: false\n")
         form = app._admin_view(f"{ADMIN_ROUTE}/general").view("general")
         form._widgets["dashboards"].value = False
@@ -319,7 +319,7 @@ class TestNavigation:
         assert [m.title for m in no_rep.store.all_assets(REPORT_KIND)] == ["Board deck"]
         assert any("reports are turned off" in msg.lower() for _, msg in rep_notices)
 
-    async def test_assets_are_kept_and_come_back_when_turned_on(self, make_app, tmp_path):
+    async def test_assets_are_kept_and_come_back_when_turned_on(self, make_app):
         app = await make_app("  reports: false\n")
         app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)
         assert [m.title for m in app._build_launcher().assets] == []

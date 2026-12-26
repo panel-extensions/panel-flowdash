@@ -1,4 +1,4 @@
-"""A smoke test through the redesigned app: launcher, view, edit and back."""
+"""A smoke test through the app: launcher, view, edit and back."""
 
 from urllib.parse import urlparse
 

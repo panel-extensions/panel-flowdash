@@ -512,7 +512,7 @@ class TestSplitAcrossSurfaces:
         assert filtered_editor.surface == "report" and filtered_editor._is_split
         assert filtered_editor._flow.selection == {"nodes": [chart_id], "edges": []}
 
-        # Without split, "Select on canvas" switches to Dataflow as before.
+        # Without split, "Select on canvas" switches to Dataflow.
         filtered_editor.split = False
         report_view._select_on_canvas(map_id)
         assert (filtered_editor.surface, filtered_editor.mode) == ("workspace", "wiring")

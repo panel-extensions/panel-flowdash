@@ -185,7 +185,7 @@ def test_the_wal_switch_gives_up_after_the_busy_timeout(monkeypatch):
     assert conn.calls <= BUSY_TIMEOUT / 10 + 1
 
 
-def test_the_wal_switch_does_not_retry_other_errors(monkeypatch):
+def test_the_wal_switch_does_not_retry_other_errors():
     conn = _LockedConnection([sqlite3.OperationalError("disk I/O error")])
     with pytest.raises(sqlite3.OperationalError, match="disk"):
         asset_store._enable_wal(conn, "assets.db")
@@ -310,7 +310,7 @@ def test_the_audit_log_skips_a_line_another_process_is_still_writing(tmp_path, c
     assert "not JSON" not in caplog.text
 
 
-def test_an_audit_line_cut_short_by_a_crash_does_not_swallow_the_next(tmp_path, caplog):
+def test_an_audit_line_cut_short_by_a_crash_does_not_swallow_the_next(tmp_path):
     trail = AuditTrail(tmp_path / "audit.jsonl")
     trail.record("tool_call", person="me")
     with (tmp_path / "audit.jsonl").open("a", encoding="utf-8") as f:

@@ -75,7 +75,7 @@ MATRIX = {
 
 PALETTE = {"list_commands", "run_command"}
 
-# Opening or creating another asset, which a report's agent must not do (T534).
+# Opening or creating another asset, which a report's agent must not do.
 OTHER_ASSETS = {
     "list_dashboards",
     "open_dashboard",
@@ -351,7 +351,7 @@ async def test_a_chat_offers_its_profiles_extension_tools(monkeypatch):
 
 
 async def test_the_report_assistant_cannot_build_a_dashboard(monkeypatch):
-    # T534: asked for a dashboard while editing a report, the assistant had
+    # Asked for a dashboard while editing a report, the assistant had
     # new_dashboard and built one, leaving the report.
     seen = {}
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))

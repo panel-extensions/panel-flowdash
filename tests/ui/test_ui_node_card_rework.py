@@ -151,19 +151,16 @@ def test_stacked_card_interactions_handles_and_popout(page, scheme, monkeypatch,
     opt_handle = join_node.locator('.react-flow__handle-left[data-handleid="opt_a"]')
     expect(opt_handle).to_have_class(pytest.importorskip("re").compile(r"fd-handle-hidden"))
 
-    # Click folded optional inputs row to expand, verify handles align
     join_node.locator('[data-fd-action="toggle_optional"]').click()
     wait_until(lambda: _card(editor, join).show_optional, page, timeout=8000)
     expect(join_node).to_contain_text("Opt a")
     expect(opt_handle).not_to_have_class(pytest.importorskip("re").compile(r"fd-handle-hidden"))
     _assert_aligned(page)
 
-    # Click output row on multi-output SQL node to switch preview_output
     sql_node.locator('[data-fd-action="select_output"][data-fd-port="pipeline"]').click()
     wait_until(lambda: _card(editor, sql).preview_output == "pipeline", page, timeout=8000)
     expect(sql_node.locator("table")).to_have_count(0)
 
-    # Switch back to data output
     sql_node.locator('[data-fd-action="select_output"][data-fd-port="data"]').click()
     wait_until(lambda: _card(editor, sql).preview_output == "data", page, timeout=8000)
     expect(sql_node.locator("table")).to_have_count(1)
@@ -193,7 +190,6 @@ def test_stacked_card_interactions_handles_and_popout(page, scheme, monkeypatch,
     )
     _assert_aligned(page)
 
-    # Pop-out preview dialog opens from card pop-out button
     sql_node.locator('[data-fd-action="popout"]').click()
     dialog = page.locator(".MuiDialog-root")
     expect(dialog).to_contain_text("turbines_by_year.data")

@@ -17,7 +17,13 @@ from panel_flowdash.agent import (
     dashboard_to_yaml,
     validate_dashboard,
 )
-from panel_flowdash.agent.yaml_format import MAX_SIZE, editor_restricted, load_yaml, node_names
+from panel_flowdash.agent.yaml_format import (
+    MAX_SIZE,
+    editor_restricted,
+    load_yaml,
+    node_names,
+    read_dashboard_text,
+)
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 from tests._helpers.yaml_components import COMPONENTS, _editor, _errors
 
@@ -432,8 +438,6 @@ class TestUnicode:
     def test_json_with_escaped_emoji_keeps_it(self):
         editor = _editor()
         text = json.dumps({"flowdash": 1, "title": "Wind 🌬", "settings": {"description": "🌬"}})
-        from panel_flowdash.agent.yaml_format import read_dashboard_text
-
         assert read_dashboard_text(text)["title"] == "Wind 🌬"
         editor.new_dashboard("mine")
         editor.import_dashboard(text)

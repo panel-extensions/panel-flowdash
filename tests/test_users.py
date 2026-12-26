@@ -751,8 +751,6 @@ def test_a_malformed_project_file_refuses_through_the_route_builder(oauth, tmp_p
 
 
 def test_a_local_directory_without_sqlalchemy_is_unavailable(tmp_path, monkeypatch):
-    import sys
-
     from panel_flowdash.project import Project
 
     project = Project(str(tmp_path / "flowdash.yaml"))
@@ -766,8 +764,6 @@ def test_a_local_directory_without_sqlalchemy_is_unavailable(tmp_path, monkeypat
 
 
 def test_a_relative_sqlite_url_without_sqlalchemy_is_unavailable(tmp_path, monkeypatch):
-    import sys
-
     from panel_flowdash.project import Project
 
     (tmp_path / "flowdash.yaml").write_text("database:\n  url: sqlite:///assets.db\n")
@@ -902,8 +898,6 @@ def test_the_admin_link_is_refused_while_an_admin_source_is_unreadable(tmp_path)
 
 
 def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
-    import os
-
     from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
     from panel_flowdash.admin.sections import claim_admin
     from panel_flowdash.app import FlowDashApp
@@ -1111,8 +1105,6 @@ def test_the_sign_in_pages_embed_only_images(tmp_path):
 
 
 def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
-    import os
-
     from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
     from panel_flowdash.admin.sections import claim_admin
     from panel_flowdash.app import FlowDashApp

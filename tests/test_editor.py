@@ -1079,7 +1079,7 @@ class TestComponentDisposal:
         assert instance_id not in disposal_editor.graph.node_ids
         assert other.disposals == 0
 
-    async def test_failing_hook_does_not_stop_clear(self, disposal_editor, caplog):
+    async def test_failing_hook_does_not_stop_clear(self, disposal_editor):
         _, failing = _place_disposable(disposal_editor, "Demo/failing")
         _, other = _place_disposable(disposal_editor)
 
@@ -1285,7 +1285,7 @@ class TestModelRoundTrip:
         state.ticker = "abc"
         assert fresh.graph.get_state(ids[-1]).ticker == "ABC"
 
-    async def test_load_model_shows_node_with_invalid_data_as_failed(self, editor, caplog):
+    async def test_load_model_shows_node_with_invalid_data_as_failed(self, editor):
         # panel-reactflow only validates node data when jsonschema is installed.
         pytest.importorskip("jsonschema")
         model = AssetModel(
@@ -3000,7 +3000,6 @@ class TestInspectOutputs:
 
     async def test_app_passes_the_switch_to_its_editor(self):
         from panel_flowdash.app import FlowDashApp
-        from panel_flowdash.asset_store import MemoryAssetStore
 
         registry = normalize_components(COMPONENTS)
         on = FlowDashApp(

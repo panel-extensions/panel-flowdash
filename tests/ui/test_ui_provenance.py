@@ -13,8 +13,10 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from panel_agents import RunState, events as ev
 from pydantic_ai import Agent
 
+from panel_flowdash import FlowDash
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, MemoryAssetStore
+from panel_flowdash.auth import resolve_identity
 from panel_flowdash.turns import agent_edits
 from tests._helpers.agent import scripted
 from tests._helpers.editors import _editor
@@ -248,8 +250,6 @@ def _report_run_state():
 
 
 def _report_editor():
-    from panel_flowdash import FlowDash
-
     editor = FlowDash({}, notifications=False, editable=False)
     editor.import_dashboard(REPORT_DOC + REPORT_BLOCK)
     editor.agent_state = _report_run_state()
@@ -257,8 +257,6 @@ def _report_editor():
 
 
 def _serve_provenance_app(page, kind=REPORT_KIND):
-    from panel_flowdash.auth import resolve_identity
-
     source = _report_editor()
     store = MemoryAssetStore()
     model = source.to_model()

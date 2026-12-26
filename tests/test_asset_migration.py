@@ -126,7 +126,7 @@ class TestSqlite:
         _check_v4(first)
         _check_v4(second)
 
-    def test_a_failed_migration_leaves_the_database_as_it_was(self, old_copy, monkeypatch):
+    def test_a_failed_migration_leaves_the_database_as_it_was(self, old_copy):
         path = old_copy("v4.db")
         with closing(sqlite3.connect(path)) as conn, conn:
             # A table named like the target makes the history rename fail midway.

@@ -42,7 +42,7 @@ ME = getpass.getuser()
 
 
 @pytest.fixture(autouse=True)
-def secret_env(monkeypatch, tmp_path):
+def secret_env(monkeypatch):
     monkeypatch.setenv(KEY_ENV, fernet_key())
     monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
     monkeypatch.delenv("FLOWDASH_SOURCE_PASSWORD", raising=False)

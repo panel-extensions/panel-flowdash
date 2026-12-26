@@ -52,11 +52,6 @@ def ms(text):
     return pd.Timestamp(text, tz="UTC").value // 1_000_000
 
 
-# ---------------------------------------------------------------------------
-# The value
-# ---------------------------------------------------------------------------
-
-
 def test_empty_selection_keeps_every_row():
     assert EMPTY.empty
     assert Selection(source="chart").empty
@@ -134,11 +129,6 @@ def test_selection_port_type_is_registered():
     assert SELECTION_TYPE == "selection"
     assert port_types_compatible("Selection", "selection")
     assert not port_types_compatible("Selection", "DataFrame")
-
-
-# ---------------------------------------------------------------------------
-# Vega-Lite
-# ---------------------------------------------------------------------------
 
 
 def spec(**x):
@@ -335,11 +325,6 @@ def test_vega_fields_in_layers_are_found():
     }
     selection = from_vega({"category": ["A"]}, "interval", layered)
     assert selection.predicates == (Predicate("category", "in", ("A",)),)
-
-
-# ---------------------------------------------------------------------------
-# HoloViews
-# ---------------------------------------------------------------------------
 
 
 class _Dim(SimpleNamespace):
@@ -561,10 +546,6 @@ def test_holoviews_streams():
     picked.event(index=[0])
     assert link.value.predicates == (Predicate("category", "in", ("B",)),)
 
-
-# ---------------------------------------------------------------------------
-# Linking
-# ---------------------------------------------------------------------------
 
 BRUSH = {
     "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
@@ -948,8 +929,6 @@ def test_current_node_id_outside_creation_is_none():
 
 def test_selection_dict_is_json_safe():
     import json
-
-    import numpy as np
 
     selection = Selection(
         (

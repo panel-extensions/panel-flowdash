@@ -75,7 +75,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
 )
 
-cryptography = pytest.importorskip("cryptography")
+pytest.importorskip("cryptography")
 
 
 TOKEN_SECRET = "ghp_super_secret_mcp_token_987654321"
@@ -892,7 +892,7 @@ class TestMCPSettingsAndHostHooks:
 
 
 class TestStoredSecretsWithSignIn:
-    """With sign-in, a token is stored encrypted only with FLOWDASH_SECRET_KEY (Q15)."""
+    """With sign-in, a token is stored encrypted only with FLOWDASH_SECRET_KEY."""
 
     @pytest.fixture
     def signed_in(self, monkeypatch):

@@ -567,8 +567,6 @@ def test_inspect_button_is_absent_by_default(page):
 # Bokeh as a model it already knows; see `test_edge_transform_editor_applies_changes`.
 @pytest.mark.filterwarnings("ignore:reference already known")
 def test_inspect_button_in_app_dashboard_page(page):
-    from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.component_library import normalize_components
 
     store = MemoryAssetStore()
