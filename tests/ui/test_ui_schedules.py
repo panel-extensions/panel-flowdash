@@ -52,7 +52,7 @@ def test_admin_adds_a_schedule_sends_it_now_and_sees_the_delivery(page, tmp_path
     history = page.locator(".flowdash-admin-deliveries .flowdash-admin-row")
     expect(history).to_have_count(1)
     expect(history.first).to_contain_text("Sent now")
-    expect(history.first).to_contain_text("Sent")
+    expect(history.first.locator(".fd-cell-status")).to_have_text("Sent")
     assert sent[0].subject == "Weekly sales" and sent[0].reason == "manual"
     _shot(page, "schedules-admin")
 

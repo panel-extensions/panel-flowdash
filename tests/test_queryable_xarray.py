@@ -1162,7 +1162,7 @@ def test_apply_filters_fails_closed_and_hides_raw_exception_text(monkeypatch):
     same, unapplied = q.apply_filters([Predicate("lat", "eq", 10.0)])
     assert same is q
     assert len(unapplied) == 1
-    assert unapplied[0].reason == "holds values the filter's cannot be compared with"
+    assert unapplied[0].reason == "holds values the filter cannot be compared with"
     assert "secret" not in unapplied[0].reason
 
 
@@ -1415,3 +1415,14 @@ def test_projection_never_changes_the_row_count():
     assert len(queryable_frame(q, columns=["time", "b"])) == 6
     filtered, _unapplied = q.apply_filters([Predicate("a", "gt", 2.5)])
     assert len(queryable_frame(filtered, columns=["time", "b"])) == len(queryable_frame(filtered))
+
+
+@pytest.mark.parametrize("column", ["v", "i"])
+@pytest.mark.parametrize("op", ["lt", "le", "gt", "ge"])
+def test_ordering_predicate_with_none_is_unapplied(column, op):
+    ds = xr.Dataset({"v": ("i", [1.0, 2.0, 3.0])}, coords={"i": [0, 1, 2]})
+    q = XarrayQueryable(ds)
+    res, unapplied = q.apply_filters([Predicate(column, op, None)])
+    assert res is q
+    assert res.to_dataset().sizes == {"i": 3}
+    assert unapplied == [UnappliedFilter(column, f"{op!r} requires a non-null value")]

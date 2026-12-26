@@ -236,8 +236,16 @@ def _literal(value: t.Any) -> t.Any:
 def python_literal(frame) -> str:
     """Python that rebuilds the first rows of *frame*, for pasting into a notebook."""
     shown = frame.head(MAX_COPY_ROWS)
-    data = {str(column): [_literal(v) for v in shown[column].tolist()] for column in shown.columns}
-    source = pprint.pformat(data, width=88, sort_dicts=False)
+    columns = [str(column) for column in shown.columns]
+    if len(set(columns)) == len(columns):
+        data = {
+            name: [_literal(v) for v in shown.iloc[:, i].tolist()]
+            for i, name in enumerate(columns)
+        }
+        source = pprint.pformat(data, width=88, sort_dicts=False)
+    else:
+        rows = [[_literal(v) for v in row] for row in shown.itertuples(index=False, name=None)]
+        source = f"{pprint.pformat(rows, width=88)}, columns={pprint.pformat(columns, width=88)}"
     note = ""
     if len(frame) > len(shown):
         note = f"# The first {len(shown):,} of {len(frame):,} rows\n"
@@ -273,17 +281,19 @@ def csv_text(frame: t.Any) -> str:
 
 def dataframe_preview(frame, filename: str) -> pn.Column:
     """Columns with their dtypes, the first rows and export actions; never the whole frame."""
-    chips = [
-        pn.ui.Typography(
-            f"{column_icon_html(frame[column])}{escape_markdown(column)} "
-            f"<span style='opacity: 0.7'>{escape_markdown(short_dtype(frame[column]))}</span>",
-            variant="caption",
-            margin=m(r=2, b=2),
-            sx=_CHIP_SX,
-            stylesheets=[stylesheet("column-icon")],
+    chips = []
+    for i, column in enumerate(list(frame.columns)[:MAX_COLUMN_CHIPS]):
+        series = frame.iloc[:, i]
+        chips.append(
+            pn.ui.Typography(
+                f"{column_icon_html(series)}{escape_markdown(column)} "
+                f"<span style='opacity: 0.7'>{escape_markdown(short_dtype(series))}</span>",
+                variant="caption",
+                margin=m(r=2, b=2),
+                sx=_CHIP_SX,
+                stylesheets=[stylesheet("column-icon")],
+            )
         )
-        for column in list(frame.columns)[:MAX_COLUMN_CHIPS]
-    ]
     hidden = len(frame.columns) - MAX_COLUMN_CHIPS
     if hidden > 0:
         chips.append(

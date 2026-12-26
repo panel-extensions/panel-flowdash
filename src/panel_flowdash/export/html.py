@@ -21,6 +21,7 @@ from panel_flowdash.export.document import (
     Section,
     Table,
     Text,
+    table_rows_note,
 )
 from panel_flowdash.report import CompactGroup
 from panel_flowdash.ui.tokens import GUTTER, RADIUS, TYPE, WIDTH
@@ -164,8 +165,8 @@ def _table(block: Table) -> str:
     notes = []
     if block.caption:
         notes.append(_e(block.caption))
-    if block.total_rows > len(block.rows):
-        notes.append(f"First {len(block.rows):,} of {block.total_rows:,} rows.")
+    if row_note := table_rows_note(block):
+        notes.append(row_note)
     note = f'<div class="fd-caption">{" ".join(notes)}</div>' if notes else ""
     return (
         f'<div class="fd-block fd-table"><table><thead><tr>{head}</tr></thead>'

@@ -234,27 +234,6 @@ def editor_restricted_edges(editor) -> list[dict]:
     ]
 
 
-def editor_restricted(editor) -> tuple[set[str], list[dict]]:
-    """Return the restricted nodes of an editor's canvas by name, and their connections as YAML edges.
-
-    Pass them as ``restricted_nodes`` and ``restricted_edges`` to
-    :func:`~panel_flowdash.agent.validate_dashboard`, so YAML meant for this
-    canvas is checked against what the canvas holds rather than what the text says.
-    """
-    data = editor.export_dashboard()
-    doc = dashboard_to_dict(data, editor_restricted_edges(editor))
-    nodes = doc.get("nodes") or {}
-    restricted = {
-        name for name, node in nodes.items() if node["component"] == RESTRICTED_COMPONENT
-    }
-    edges = [
-        {"from": e["from"], "to": e["to"]}
-        for e in doc.get("edges") or []
-        if "." not in e["from"] or "." not in e["to"]
-    ]
-    return restricted, edges
-
-
 def _tile(entry: dict, names: dict[str, str], keys: tuple[str, ...]) -> dict | None:
     instance_id = entry.get("instance_id")
     if instance_id not in names:
@@ -714,11 +693,12 @@ def read_dashboard_text(text: str | bytes) -> t.Any:
     _check_size(text)
 
     def refuse_duplicates(pairs):
-        keys = [key for key, _ in pairs]
-        for key in keys:
-            if keys.count(key) > 1:
+        mapping = {}
+        for key, value in pairs:
+            if key in mapping:
                 raise DashboardYAMLError("document", f"{key!r} is defined twice.")
-        return dict(pairs)
+            mapping[key] = value
+        return mapping
 
     data = json.loads(text, object_pairs_hook=refuse_duplicates)
     _check_document(data)

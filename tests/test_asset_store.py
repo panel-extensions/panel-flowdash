@@ -1333,3 +1333,75 @@ class TestFindById:
 
         assert store.find_by_id_or_title(chat.asset_id, _identity("bob")) is None
         assert store.find_by_id_or_title(chat.asset_id, _identity("alice")).owner == "alice"
+
+
+class TestMemoryAssetStoreLocking:
+    @pytest.mark.parametrize("op", ["load_any", "all_assets", "rename", "set_permission"])
+    def test_operations_wait_for_lock(self, op):
+        store = MemoryAssetStore()
+        store.save_asset(AssetModel("a0", "u", "t0"))
+        calls = {
+            "load_any": lambda: store._load_any("a0"),
+            "all_assets": store._all_assets,
+            "rename": lambda: store.rename_asset("u", "a0", "t1"),
+            "set_permission": lambda: store.set_permission("a0", Permission()),
+        }
+        entered = threading.Event()
+        finished = threading.Event()
+
+        def run():
+            entered.set()
+            calls[op]()
+            finished.set()
+
+        with store._lock:
+            thread = threading.Thread(target=run)
+            thread.start()
+            assert entered.wait(timeout=2)
+            assert not finished.wait(timeout=0.05)
+        assert finished.wait(timeout=2)
+        thread.join(timeout=2)
+
+    def test_all_assets_is_consistent_during_concurrent_save(self, monkeypatch):
+        import copy
+
+        store = MemoryAssetStore()
+        for aid in ("a0", "a1", "a2"):
+            store.save_asset(AssetModel(aid, "u", f"t-{aid}"))
+        real_deepcopy = copy.deepcopy
+        main_thread = threading.current_thread()
+        triggered = False
+        writer_started = threading.Event()
+        writer_done = threading.Event()
+        writer_thread: list[threading.Thread] = []
+        finished_during_copy = False
+
+        def save_a0():
+            writer_started.set()
+            store.save_asset(AssetModel("a0", "u", "t-a0-updated"))
+            writer_done.set()
+
+        def hooked_deepcopy(obj, memo=None):
+            nonlocal triggered, finished_during_copy
+            if (
+                not triggered
+                and threading.current_thread() is main_thread
+                and isinstance(obj, AssetModel)
+                and obj.asset_id == "a2"
+            ):
+                triggered = True
+                thread = threading.Thread(target=save_a0)
+                writer_thread.append(thread)
+                thread.start()
+                assert writer_started.wait(timeout=2)
+                finished_during_copy = writer_done.wait(timeout=0.05)
+            return real_deepcopy(obj) if memo is None else real_deepcopy(obj, memo)
+
+        monkeypatch.setattr(asset_store.copy, "deepcopy", hooked_deepcopy)
+        models = store.all_assets()
+        for thread in writer_thread:
+            thread.join(timeout=2)
+        assert triggered
+        assert not finished_during_copy
+        assert [m.asset_id for m in models] == ["a2", "a1", "a0"]
+        assert writer_done.is_set()
