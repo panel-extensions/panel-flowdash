@@ -1,4 +1,4 @@
-"""Tests for duration-weighted UI sharding and module-scoped server fixtures."""
+"""Tests for duration-weighted UI sharding, module-scoped server fixtures, and FLAKY_UI_TESTS."""
 
 import ast
 import inspect

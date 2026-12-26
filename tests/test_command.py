@@ -466,7 +466,7 @@ class TestCLI:
         )
         assert result.returncode == 0
         version = result.stdout.strip()
-        assert version != "unknown"
+        assert version != "unknown", "panel_flowdash has no package metadata"
         assert version == importlib.import_module("panel_flowdash").__version__
 
     def test_help(self):

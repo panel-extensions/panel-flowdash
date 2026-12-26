@@ -429,9 +429,11 @@ _GRID_TILES = """() => {
     const b = el.getBoundingClientRect()
     return {x: b.x, y: b.y, right: b.right, bottom: b.bottom}
   }
-  const tiles = [...grid.querySelectorAll(":scope > .muuri-grid-item")]
+  const els = [...grid.querySelectorAll(":scope > .muuri-grid-item")]
     .filter((item) => item.getBoundingClientRect().width > 0)
-    .map((item) => box(item.querySelector(".flowdash-tile")))
+    .map((item) => item.querySelector(".flowdash-tile"))
+  if (els.some((el) => !el)) return null
+  const tiles = els.map(box)
   return {grid: box(grid.getRootNode().host), tiles}
 }"""
 
