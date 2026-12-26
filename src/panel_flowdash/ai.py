@@ -234,11 +234,6 @@ def provider_name(model_id: str) -> str | None:
     return prefix if sep else None
 
 
-# ---------------------------------------------------------------------------
-# Loading the section
-# ---------------------------------------------------------------------------
-
-
 def _number(value: t.Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -521,11 +516,6 @@ def _model_problems(section: Section, i: int, model: t.Any, seen: set[str]) -> l
     return problems
 
 
-# ---------------------------------------------------------------------------
-# The models of a session
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ModelEntry:
     """A model as the admin view and the sessions see it: from code, the project file or both.
@@ -743,11 +733,6 @@ def model_choice(entry: ModelEntry, ai: Mapping[str, t.Any] | None, default: str
 
     tag = DEFAULT_TAG if default is not None and entry.id == default else None
     return ModelChoice(entry.id, entry.label, entry.description, model_object(entry, ai), tag=tag)
-
-
-# ---------------------------------------------------------------------------
-# Spending
-# ---------------------------------------------------------------------------
 
 
 def check_cost(cost: float | None) -> None:
@@ -1162,11 +1147,6 @@ def select_model(
     )
 
 
-# ---------------------------------------------------------------------------
-# Testing a key
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class KeyCheck:
     """How a provider answered a test of its key, never holding the key."""
@@ -1271,11 +1251,6 @@ async def check_key(
     return KeyCheck(False, f"{provider.label} answered {status} {reason}.".rstrip() + ".")
 
 
-# ---------------------------------------------------------------------------
-# The models a provider offers
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ModelList:
     """The model ids a provider listed, as pydantic-ai ids (``openai:gpt-5``), or why it did not."""
@@ -1374,8 +1349,6 @@ async def list_models(
     :data:`MODEL_LIST_TTL` seconds. A provider that cannot be reached or
     refuses the key gives no ids and a message saying why.
     """
-    import hashlib
-
     provider = PROVIDERS[name]
     if not provider.local and not key and name != "openrouter":
         return ModelList((), "No key is set.")

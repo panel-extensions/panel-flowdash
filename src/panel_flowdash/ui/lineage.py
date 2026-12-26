@@ -12,7 +12,7 @@ import typing as t
 
 import panel as pn
 
-from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND, may_view
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 
 if t.TYPE_CHECKING:
@@ -174,8 +174,6 @@ def asset_lineage_markup(
     *index* is a `panel_flowdash.lineage.LineageIndex`. Assets *identity*
     may not open, and chats of other people, are counted, not named.
     """
-    from panel_flowdash.asset_store import may_view
-
     reads = index.reads(asset_id)
     if reads is None:
         return ""
