@@ -191,7 +191,7 @@ def _is_list_port(port) -> bool:
         return port.multiple
     if port.type is None:
         return False
-    return port.type.lower() in ("list", "List")
+    return port.type.lower() == "list"
 
 
 def _item_class(port) -> type | None:

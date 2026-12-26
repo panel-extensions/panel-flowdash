@@ -1223,7 +1223,6 @@ class FlowDashApp(Viewer):
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
         session_state_class = build_session_state_class(registry)
-        self._registry = registry
         self._page_entries = page_entries
         # Pages hidden from this session's menus until their rules are resolved.
         self._pending_pages = [e for e in page_entries.values() if e.metadata.auth_pending]
@@ -1246,7 +1245,7 @@ class FlowDashApp(Viewer):
         self._admin_possible = signed_in or session_is_local(pn.state.curdoc, self.trusted_proxies)
         first_visit = self._first_visit()
         self._note_visit()
-        self._user_id = self._resolve_user_id()
+        self._user_id = self._identity.user
         self._access_ended = self._access_watched = False
         self._watch_access()
         # Components log the queries they run on sources with `audit.record_data_access`.
@@ -2057,9 +2056,6 @@ class FlowDashApp(Viewer):
             person = person or next((p for p in directory.everyone() if p.login == user), None)
             return person.email if person and person.email else None
 
-        def default_allow():
-            return app._default_allow()
-
         def make_editor(identity):
             options = {
                 k: v
@@ -2093,15 +2089,13 @@ class FlowDashApp(Viewer):
             assets=self.store,
             schedules=self._schedule_store(),
             make_editor=make_editor,
-            channels=lambda: delivery_channels(
-                delivery_settings(app._settings_project()), app.deliveries
-            ),
+            channels=app._delivery_channels,
             people=ledger.people,
             groups_of=self.user_groups_of,
             workspace_groups=workspace_groups,
             email_of=email_of,
             audit=trail.record,
-            default_allow=default_allow,
+            default_allow=app._default_allow,
             base_url=lambda: delivery_settings(app._settings_project()).base_url,
             refresh=refresh if follow_settings else None,
         )
@@ -2190,10 +2184,6 @@ class FlowDashApp(Viewer):
             logger.exception("Could not read the admins; %s is not admin", self._identity.user)
             return False
         return is_admin(identity, config.admin_groups, ())
-
-    def _manages_users(self) -> bool:
-        """Whether this session may change who has access: whether it is still an admin."""
-        return self._still_admin()
 
     def _fresh_auth_config(self) -> AuthConfig:
         """Return the `AuthConfig` as the code and the permissions, read strictly, give it now.
@@ -2713,9 +2703,8 @@ class FlowDashApp(Viewer):
         if finished and wizard is not None:
             for section in wizard.written:
                 self._on_admin_saved(section)
-            if self._admin_page is not None:
-                # Its forms show what the file had before setup.
-                self._admin_page = None
+            # Its forms show what the file had before setup.
+            self._admin_page = None
             self._navigate_to("/")
         else:
             self._navigate_to(f"{ADMIN_ROUTE}/general")
@@ -3185,9 +3174,6 @@ class FlowDashApp(Viewer):
         groups = self._fresh_identity(self._fresh_auth_config()).groups
         return groups | {"admins"} if self._still_admin() else groups
 
-    def _resolve_user_id(self) -> str:
-        return self._identity.user
-
     @staticmethod
     @cache
     def _accepted_injected_params(app):
@@ -3488,7 +3474,7 @@ class FlowDashApp(Viewer):
             on_open=lambda did: self._request_navigation(f"{ASSET_ROUTE_PREFIX}{did}"),
             on_all=partial(
                 self._navigate_url,
-                f"/{DASHBOARDS_ROUTE}" if self._kind_on(DASHBOARD_KIND) else self._launcher_path(),
+                f"/{DASHBOARDS_ROUTE}" if self._kind_on(DASHBOARD_KIND) else HOME_BROWSE_URL,
             ),
         )
 
@@ -3969,7 +3955,7 @@ class FlowDashApp(Viewer):
         self._refresh_sidebar_dashboards()
         navigate(path, "?edit=true")
         self._sync_menu_active(path)
-        self._apply_layout_config(self._component_view, path)
+        self._apply_layout_config(self._editor, path)
 
     def _notify(self, severity: str, message: str, duration: int = 3000):
         """Surface a message to the user, or log it when notifications are unavailable."""
@@ -3996,11 +3982,6 @@ class FlowDashApp(Viewer):
     def _component_entries(self) -> dict[str, RegistryEntry]:
         """Component entries offered by the editor."""
         return self._editor._component_entries
-
-    @property
-    def _component_view(self):
-        """The editor view, mounted into `_page.main` for editor routes."""
-        return self._editor
 
     @property
     def _current_dashboard(self) -> AssetModel | None:
@@ -4213,9 +4194,9 @@ class FlowDashApp(Viewer):
             route = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
             # The top bar seats the dashboard bar, with the breadcrumb titled for *model*.
             self._sync_menu_active(route)
-            self._apply_layout_config(self._component_view, route)
+            self._apply_layout_config(self._editor, route)
             self._page.main = [
-                self._nav_content(self._component_view),
+                self._nav_content(self._editor),
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
@@ -4311,9 +4292,9 @@ class FlowDashApp(Viewer):
             location.search = _without_query(search, "edit")
             self._editor.fullscreen = True
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{asset_id}")
-        self._apply_layout_config(self._component_view, f"{ASSET_ROUTE_PREFIX}{asset_id}")
+        self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{asset_id}")
         self._page.main = [
-            self._nav_content(self._component_view),
+            self._nav_content(self._editor),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
@@ -4373,11 +4354,9 @@ class FlowDashApp(Viewer):
         self._refresh_sidebar_dashboards()
         self._show_edit_mode()
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
-        self._apply_layout_config(
-            self._component_view, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}"
-        )
+        self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
         self._page.main = [
-            self._nav_content(self._component_view),
+            self._nav_content(self._editor),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
@@ -4988,10 +4967,6 @@ class FlowDashApp(Viewer):
         if self._home_page is not None and self._home_page.ask is not None:
             self._home_page.ask.refresh_chats()
 
-    def _launcher_path(self) -> str:
-        """Return where Browse opens: ``/?view=browse``."""
-        return HOME_BROWSE_URL
-
     def _on_launcher(self) -> bool:
         """Whether the launcher is the page shown now."""
         return (
@@ -5128,9 +5103,6 @@ class FlowDashApp(Viewer):
         if model_id and "model_id" in chat.param:
             chat.model_id = model_id
         pn.state.execute(partial(chat.submit, question), schedule=True)
-
-    def _launcher_navigate(self, path, *_args):
-        self._request_navigation(path)
 
     def _apply_layout_config(self, content, route):
         """Run the ``configure_layout`` hook for the current navigation, if any."""
@@ -5326,7 +5298,6 @@ class FlowDashApp(Viewer):
         if pathname.startswith(ASSET_ROUTE_PREFIX):
             asset_id = pathname[len(ASSET_ROUTE_PREFIX) :].strip("/")
             if asset_id:
-                search = pn.state.location.search or ""
                 edit_requested = "edit=true" in search
                 await self._run_navigation_task(
                     self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
@@ -5860,9 +5831,7 @@ class FlowDashApp(Viewer):
         if name.strip() and (previous is None or name != previous.name):
             return
         template = picker.template
-        title = template.name if template is not None else ""
-        if template is not None:
-            title = unique_title(self.store, self._user_id, template.name)
+        title = "" if template is None else unique_title(self.store, self._user_id, template.name)
         self._dialog_name_input.value = title
 
     def _sync_dialog_step(self, *_):
@@ -5913,9 +5882,6 @@ class FlowDashApp(Viewer):
         if done:
             self._dialog.open = False
             self._dialog_context = {}
-
-    async def _start_template_binding(self):
-        await self._template_picker.start_binding()
 
     def _create_from_template(self, title: str) -> bool:
         """Create a dashboard from the chosen template with the slots bound and open it to edit."""
@@ -6049,7 +6015,7 @@ class FlowDashApp(Viewer):
                 if error:
                     self._show_dialog_name_error(error)
                     return
-                pn.state.execute(self._start_template_binding)
+                pn.state.execute(picker.start_binding)
                 return
             if not picker.valid:
                 return
@@ -6407,11 +6373,8 @@ class FlowDashApp(Viewer):
             if pending:
                 pending()
 
-        def _on_stay():
-            _take_pending()
-
         self._unsaved_view = UnsavedChangesDialog(
-            on_leave=_on_leave, on_save=_on_save, on_stay=_on_stay
+            on_leave=_on_leave, on_save=_on_save, on_stay=_take_pending
         )
         self._unsaved_dialog = self._unsaved_view.dialog
         return self._unsaved_dialog

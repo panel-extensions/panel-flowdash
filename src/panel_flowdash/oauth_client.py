@@ -143,7 +143,7 @@ class _Captured:
         self.client_info = client_info
 
 
-def _provider(pending: t.Mapping[str, t.Any], client_id: str) -> OAuthClientProvider:
+def _provider(pending: t.Mapping[str, t.Any]) -> OAuthClientProvider:
     """Return the SDK's provider for *pending*, as it stands after discovery and registration."""
     redirect_uri = pending["redirect_uri"]
     provider = OAuthClientProvider(
@@ -160,14 +160,14 @@ def _provider(pending: t.Mapping[str, t.Any], client_id: str) -> OAuthClientProv
             pending["prm"]
         )
     context.client_info = create_client_info_from_metadata_url(
-        client_id, redirect_uris=[redirect_uri]
+        pending["client_id"], redirect_uris=[redirect_uri]
     )
     return provider
 
 
 def authorization_url(pending: t.Mapping[str, t.Any], state: str, pkce: PKCEParameters) -> str:
     """Return the authorization request the SDK's flow would send the browser to for *pending*."""
-    context = _provider(pending, pending["client_id"]).context
+    context = _provider(pending).context
     params = {
         "response_type": "code",
         "client_id": pending["client_id"],
@@ -191,7 +191,7 @@ async def exchange_code(
 
     Returns the tokens and the client information to refresh them with.
     """
-    provider = _provider(pending, pending["client_id"])
+    provider = _provider(pending)
     context = provider.context
     try:
         validate_authorization_response_iss(iss, context.oauth_metadata)

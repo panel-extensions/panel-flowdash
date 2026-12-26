@@ -617,47 +617,45 @@ export function render({model}) {
     )
   } else {
     content = (
-      <>
-        <div role="list" aria-label={title || "Assets"} className={list ? "fd-browse-list" : "fd-browse-grid"}>
-          {list ? (
-            <div className="row head flowdash-browse-list-head" aria-hidden="true">
-              <div/><div>Name</div>{columns.map((key) => <div key={key}>{COLUMN_LABELS[key]}</div>)}<div/>
+      <div role="list" aria-label={title || "Assets"} className={list ? "fd-browse-list" : "fd-browse-grid"}>
+        {list ? (
+          <div className="row head flowdash-browse-list-head" aria-hidden="true">
+            <div/><div>Name</div>{columns.map((key) => <div key={key}>{COLUMN_LABELS[key]}</div>)}<div/>
+          </div>
+        ) : null}
+        {visible.map((item, index) => (
+          <div key={item.id} role="listitem" className={`flowdash-dashboard-card flowdash-${item.kind}-card`}>
+            <div
+              ref={(el) => { cards.current[index] = el }}
+              className={list ? "card row" : `card ${item.kind}`}
+              role="button"
+              tabIndex={index === active ? 0 : -1}
+              aria-label={`Open ${item.title}`}
+              onClick={() => { setActive(index); open(item) }}
+              onFocus={() => setActive(index)}
+              onKeyDown={(event) => onCardKey(event, index, item)}
+            >
+              <CardContent item={item} list={list} columns={columns} badge={badge} ownerRow={ownerRow}/>
             </div>
-          ) : null}
-          {visible.map((item, index) => (
-            <div key={item.id} role="listitem" className={`flowdash-dashboard-card flowdash-${item.kind}-card`}>
-              <div
-                ref={(el) => { cards.current[index] = el }}
-                className={list ? "card row" : `card ${item.kind}`}
-                role="button"
-                tabIndex={index === active ? 0 : -1}
-                aria-label={`Open ${item.title}`}
-                onClick={() => { setActive(index); open(item) }}
-                onFocus={() => setActive(index)}
-                onKeyDown={(event) => onCardKey(event, index, item)}
-              >
-                <CardContent item={item} list={list} columns={columns} badge={badge} ownerRow={ownerRow}/>
-              </div>
-              {item.menu.length ? (
-                <span className="flowdash-card-menu" style={{top: list ? `calc(50% - ${CONTROL / 2}px)` : thumbHeight + 8}}>
-                  <IconButton
-                    ref={(el) => { menuButtons.current[index] = el }}
-                    size="small"
-                    tabIndex={index === active ? 0 : -1}
-                    aria-label={`More actions for ${item.title}`}
-                    title={`More actions for ${item.title}`}
-                    aria-haspopup="menu"
-                    onClick={(event) => { event.stopPropagation(); setActive(index); setMenu({item, anchor: event.currentTarget}) }}
-                    sx={{color: "text.secondary", width: CONTROL, height: CONTROL}}
-                  >
-                    <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
-                  </IconButton>
-                </span>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </>
+            {item.menu.length ? (
+              <span className="flowdash-card-menu" style={{top: list ? `calc(50% - ${CONTROL / 2}px)` : thumbHeight + 8}}>
+                <IconButton
+                  ref={(el) => { menuButtons.current[index] = el }}
+                  size="small"
+                  tabIndex={index === active ? 0 : -1}
+                  aria-label={`More actions for ${item.title}`}
+                  title={`More actions for ${item.title}`}
+                  aria-haspopup="menu"
+                  onClick={(event) => { event.stopPropagation(); setActive(index); setMenu({item, anchor: event.currentTarget}) }}
+                  sx={{color: "text.secondary", width: CONTROL, height: CONTROL}}
+                >
+                  <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
+                </IconButton>
+              </span>
+            ) : null}
+          </div>
+        ))}
+      </div>
     )
   }
 

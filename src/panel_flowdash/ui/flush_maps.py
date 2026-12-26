@@ -130,12 +130,8 @@ def _deck_types() -> tuple[type, ...]:
     return (DeckGL, *((extra.DeckGL,) if extra is not None else ()))
 
 
-def _map_types() -> tuple[type, ...]:
-    return (*_deck_types(), HoloViews)
-
-
 def _map_pane(view: Viewable) -> bool:
-    return isinstance(view, _map_types())
+    return isinstance(view, (*_deck_types(), HoloViews))
 
 
 def flush_framed_maps(view: Viewable, root: Model, changed: Viewable, old_models: t.Any) -> None:

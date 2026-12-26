@@ -291,7 +291,6 @@ class TestLauncherRoute:
         app.home_dashboard = "Plant"
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
-        assert app._launcher_path() == HOME_BROWSE_URL
         await _goto(app, LAUNCHER_ROUTE)
         assert pn.state.location.pathname == "/" and pn.state.location.search == "?view=browse"
         assert app._current_dashboard is None
@@ -314,7 +313,6 @@ class TestLauncherRoute:
         assert list(app._page.main) == shown
 
     async def test_without_a_home_dashboard_both_show_the_launcher(self, app):
-        assert app._launcher_path() == HOME_BROWSE_URL
         for path in ("/", LAUNCHER_ROUTE, HOME_BROWSE_URL):
             await _goto(app, path)
             assert app._current_dashboard is None and app._on_launcher()

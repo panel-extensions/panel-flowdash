@@ -22,7 +22,7 @@ def test_split_gutter_uses_the_palette_divider():
 
 def test_code_editors_share_the_ace_theme_css(served_stylesheets):
     field = CodeField(value="x", language="python")
-    assert "/assets/ace-theme.css" in field._make_editor(100, []).stylesheets
+    assert "/assets/ace-theme.css" in field._large.stylesheets
     editor, _query = make_editor()
     panel = CodePanel(editor=editor)
     assert "/assets/ace-theme.css" in panel.code.stylesheets
