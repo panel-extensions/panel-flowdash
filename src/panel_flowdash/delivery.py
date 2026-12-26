@@ -419,8 +419,6 @@ class SMTPDelivery:
             with self._connect() as server:
                 for recipient in recipients:
                     server.send_message(email_message(message, recipient, self.settings.sender))
-        except DeliveryError:
-            raise
         except EndpointBlocked as error:
             raise DeliveryError(f"The SMTP server is not allowed: {error}") from None
         except smtplib.SMTPException as error:
