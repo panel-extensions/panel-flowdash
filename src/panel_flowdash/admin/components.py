@@ -144,7 +144,7 @@ def _size(entry: RegistryEntry) -> str:
         bits.append(f"min height {minimum.get('height') or minimum.get('h')}")
     if meta.framed is not None:
         bits.append("framed" if meta.framed else "unframed")
-    return ", ".join(str(b) for b in bits) or "Default"
+    return ", ".join(bits) or "Default"
 
 
 class ComponentsSettings(Viewer):

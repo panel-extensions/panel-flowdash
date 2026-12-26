@@ -533,7 +533,7 @@ class SettingsForm(Viewer):
         self._locked_values: dict[str, t.Any] = {}
         context = getattr(self.project, "context", None) or {}
         extra = (context.get("locked_settings") or {}).get(self.section) or {}
-        app = current_app()
+        app = self._app
         for key, leaf in self._leaves.items():
             if key in extra:
                 locks[key] = str(extra[key])

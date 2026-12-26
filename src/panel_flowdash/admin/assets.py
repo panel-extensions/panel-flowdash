@@ -746,7 +746,7 @@ class AssetsAdmin(Viewer):
 
     def _what_breaks(self, asset_ids: t.Sequence[str]) -> str:
         """Return the markup listing what uses the assets *asset_ids*, other than one another."""
-        lineage = getattr(self._app, "lineage", None) if self._app is not None else None
+        lineage = self._app.lineage if self._app is not None else None
         if lineage is None:
             return ""
         deleted = set(asset_ids)

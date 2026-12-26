@@ -117,8 +117,8 @@ class AdminPage(Viewer):
         self.project = project
         self._on_select = on_select
         self._on_saved = on_saved
-        hidden = app._hidden_admin_sections() if hasattr(app, "_hidden_admin_sections") else set()
-        if getattr(app, "source_registry", None) is None:
+        hidden = app._hidden_admin_sections()
+        if app.source_registry is None:
             hidden = {*hidden, SOURCES.name}
         self._sections = {s.name: s for s in admin_sections() if s.name not in hidden}
         self._views: dict[str, t.Any] = {}
@@ -441,7 +441,7 @@ class AdminPage(Viewer):
         return view if isinstance(view, SettingsForm) else None
 
     def _on_dirty(self, name: str):
-        if self._views.get(name) is not None and self._views[name].dirty:
+        if self._views[name].dirty:
             self._saved.discard(name)
         self._sync_actions()
 

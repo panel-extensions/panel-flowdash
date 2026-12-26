@@ -350,7 +350,7 @@ class PermissionEditor(Viewer):
 
     @param.depends("disabled", watch=True)
     def _sync_disabled(self) -> None:
-        locked = bool(self.disabled)
+        locked = self.disabled
         for widget in (
             self._allow_users,
             self._allow_groups,
