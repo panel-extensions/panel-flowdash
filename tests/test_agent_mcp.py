@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import pytest
 
-pydantic_ai = pytest.importorskip("pydantic_ai")
+pytest.importorskip("pydantic_ai")
 try:
     from fastmcp import FastMCP
 except ImportError:

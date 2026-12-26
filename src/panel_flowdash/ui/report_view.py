@@ -687,10 +687,6 @@ class ReportView(Viewer):
         """Render the view."""
         return self._layout
 
-    # ------------------------------------------------------------------
-    # Keeping up with the dashboard
-    # ------------------------------------------------------------------
-
     @param.depends("shown", watch=True)
     def _on_shown(self):
         if self.shown:
@@ -800,10 +796,6 @@ class ReportView(Viewer):
             state = graph.get_state(instance_id)
             if state is not None and port in state.param:
                 self._watchers.append((state, state.param.watch(self._schedule_values, port)))
-
-    # ------------------------------------------------------------------
-    # Building the document
-    # ------------------------------------------------------------------
 
     @pn.io.hold()
     def show_loading(self, model: AssetModel, items: dict[str, dict]):
@@ -1859,10 +1851,6 @@ class ReportView(Viewer):
             css_classes=["fd-report-pending", anchor],
         )
 
-    # ------------------------------------------------------------------
-    # Authoring
-    # ------------------------------------------------------------------
-
     def _editing(self) -> bool:
         """Whether the report can be edited here: in edit mode, by someone who may edit the dashboard."""
         editor = self.editor
@@ -2638,8 +2626,6 @@ class ReportView(Viewer):
                 "Edited a caption",
                 coalesce=True,
             )
-
-    # The insert bar
 
     def _open_insert(self, index: int):
         if not self._editing() or self._ask_running:

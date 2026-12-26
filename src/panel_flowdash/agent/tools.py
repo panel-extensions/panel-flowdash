@@ -27,11 +27,12 @@ from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.tools import ToolDefinition
 
 from panel_flowdash import web_tables
-from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, AssetModel, AssetStoreError
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
 from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.namespaces import matches_pattern
+from panel_flowdash.report import fill_report_text
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.value_text import error_text
 
@@ -51,9 +52,6 @@ from .steps import NOT_AVAILABLE, REFUSED
 from .tool_calls import guarded, text_of as _text
 from .validation import _in_other_namespaces
 from .yaml_format import dashboard_to_dict
-
-if t.TYPE_CHECKING:
-    from panel_flowdash.asset_store import AssetModel
 
 logger = logging.getLogger(__name__)
 
@@ -1563,8 +1561,6 @@ def _report_texts(ops: DashboardOps) -> list[str]:
 
 
 def _report_result(ops: DashboardOps, message: str, issues, before: list[str]) -> t.Any:
-    from panel_flowdash.report import fill_report_text
-
     if issues:
         message += " Warnings:\n" + "\n".join(f"- {i}" for i in issues)
     text = f"{message}\n{_fenced('The report now', ops.get_report())}"
@@ -1690,8 +1686,6 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
             "The dashboard changed after the user was shown what saving stores. Call "
             "save_dashboard again, on its own, so the user approves what is saved now."
         )
-    from panel_flowdash.asset_store import AssetStoreError
-
     try:
         saved = deps.ops.save()
     except AssetStoreError as exc:
@@ -2212,18 +2206,18 @@ _OTHER_ASSETS = (
     "new_dashboard_from_template",
 )
 
-#: The dashboard tools each profile may offer, by profile; see ``FlowDashDeps.profile``.
-#: An agent offers those of its own tools its run's profile has: the Explore view and
-#: chats read the asset and add, change and remove nodes of their own, editing a dashboard has every tool,
-#: editing a report all but those of tiles, the filter bar and other assets, and
-#: inserting at a place in a report only what writes there. On a dashboard the
-#: ``REPORT_TOOLS`` are offered only while it has a report of its own or it is on screen.
 # An exploration keeps the asset's own nodes and earlier answers, so removing and
 # disconnecting there change only the run's own nodes.
 _EXPLORING = tuple(
     name for name in _TOOL_NAMES if name in (*ASKING_TOOLS, "remove_node", "disconnect")
 )
 
+#: The dashboard tools each profile may offer, by profile; see ``FlowDashDeps.profile``.
+#: An agent offers those of its own tools its run's profile has: the Explore view and
+#: chats read the asset and add, change and remove nodes of their own, editing a dashboard has every tool,
+#: editing a report all but those of tiles, the filter bar and other assets, and
+#: inserting at a place in a report only what writes there. On a dashboard the
+#: ``REPORT_TOOLS`` are offered only while it has a report of its own or it is on screen.
 PROFILE_TOOLS: dict[str, tuple[str, ...]] = {
     "chat": _EXPLORING,
     "explore": _EXPLORING,

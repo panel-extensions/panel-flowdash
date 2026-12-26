@@ -527,8 +527,6 @@ async def test_the_wait_is_given_up_when_the_session_ends(store, monkeypatch):
         def add_next_tick_callback(self, callback):
             callback()
 
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=Doc()), ui=pn.ui)
     )
@@ -687,8 +685,6 @@ class _Doc(Document):
 
 @pytest.mark.parametrize("typed", [False, True])
 async def test_a_keystroke_before_the_questions_are_shown_drops_them(store, monkeypatch, typed):
-    from types import SimpleNamespace
-
     doc = _Doc()
     monkeypatch.setattr(
         starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=doc), ui=pn.ui)

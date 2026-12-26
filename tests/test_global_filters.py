@@ -494,8 +494,6 @@ class TypedResultView(Viewer):
 
 
 def _add_labels(editor):
-    from panel_flowdash.ui.global_filters import FilterBar
-
     bar = FilterBar(filters=editor._global_filters, editable=True)
     bar.sync()
     return {item["column"]: item["label"] for item in bar._add.items}
@@ -518,8 +516,6 @@ class TestColumnTypes:
         assert typed.editor._global_filters.column_types() == {"state": "string", "year": "string"}
 
     def test_the_add_menu_reads_types_from_the_port_types_column_reader(self, typed):
-        from panel_flowdash.ui.global_filters import FilterBar
-
         bar = FilterBar(filters=typed.editor._global_filters, editable=True)
         bar.sync()
         labels = {item["column"]: item["label"] for item in bar._add.items}
@@ -531,8 +527,6 @@ class TestColumnTypes:
         }
 
     def test_a_filter_on_a_typed_column_shows_its_icon(self, typed, served_stylesheets):
-        from panel_flowdash.ui.global_filters import FilterBar
-
         typed.editor.set_filters([{"column": "mw"}, {"column": "dimension"}])
         bar = FilterBar(filters=typed.editor._global_filters, editable=True)
         bar.sync()
@@ -902,8 +896,6 @@ class TestSharedChips:
         filters = editor._global_filters
         assert [iid for iid, _ in filters.shared] == [ops._instance("recent")]
         assert notes(ops, "a")[0] == notes(ops, "b")[0] == []
-        from panel_flowdash.ui.global_filters import FilterBar
-
         bar = FilterBar(filters=filters)
         assert [o.label for o in bar._row if "fd-filter-shared" in o.css_classes] == [
             "Recent · all views"
@@ -915,8 +907,6 @@ class TestSharedChips:
         editor.dispose()
 
     def test_the_bar_reads_the_column_schemas_once_per_sync(self, ops, monkeypatch):
-        from panel_flowdash.ui.global_filters import FilterBar
-
         filters = ops.editor._global_filters
         ops.editor.set_filters([{"column": "state", "value": ["TX"]}, {"column": "mw"}])
         bar = FilterBar(filters=filters, editable=True)
@@ -951,8 +941,6 @@ class TestSharedChips:
 
 class TestBatching:
     def test_load_model_coalesces_filter_bar_sync_once(self, monkeypatch):
-        from panel_flowdash.ui.global_filters import FilterBar
-
         editor = FlowDash(COMPONENTS, notifications=False)
         ops = DashboardOps(editor)
         ops.add_node("T/Fleet", {}, name="fleet")
@@ -1019,8 +1007,6 @@ class TestBatching:
         shared_target.dispose()
 
     def test_hold_exception_does_not_flush_or_mask_error(self, monkeypatch):
-        from panel_flowdash.ui.global_filters import FilterBar
-
         editor = FlowDash(COMPONENTS, notifications=False)
         filters = editor._global_filters
         bar = FilterBar(filters=filters)

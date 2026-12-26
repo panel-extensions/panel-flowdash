@@ -468,8 +468,6 @@ def test_the_data_tab_reads_the_first_dataframe_output_not_the_first_output():
 
 @pytest.mark.parametrize("fails", [False, True], ids=["adds", "fails"])
 async def test_the_add_button_loads_from_the_pick_until_the_add_settles(fails):
-    import asyncio
-
     from panel_flowdash.ui.answer_card import AnswerCard
 
     started = asyncio.Event()
@@ -657,8 +655,6 @@ def test_overlay_row_is_reused_in_place_across_multiple_overlays():
 
 
 async def test_an_add_under_way_is_not_started_again_when_the_browser_clears_adding():
-    import asyncio
-
     target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
     started = []
     release = asyncio.Event()

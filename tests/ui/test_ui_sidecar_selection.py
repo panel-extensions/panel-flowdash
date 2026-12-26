@@ -103,7 +103,7 @@ def test_a_deselect_right_after_a_tab_switch_clears_the_selection(page):
     _node(page, "q").click()
     _shows_node(page, editor, "q")
 
-    # Well within the 3 s the canvas's old view once had to let go of its selection.
+    # Well under the 3 s a stale canvas view would hold on to its selection.
     # The clicks wait for the canvas in its new place: a click on the outgoing canvas,
     # still shown until the page renders the new tab, is not reported.
     quick = 1500

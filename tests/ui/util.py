@@ -16,8 +16,7 @@ from panel.tests.util import serve_and_wait, serve_component as _serve_component
 
 _MODULE_SERVERS = {}
 
-# Whether every stylesheet linked into a shadow root has loaded. Panel's own
-# test utilities only gained this helper after the oldest Panel tested here.
+# Whether every stylesheet linked into a shadow root has loaded.
 _STYLESHEETS_SETTLED = """() => {
     const settled = (root) => [...root.querySelectorAll('*')].every((el) => el.shadowRoot == null || (
         [...el.shadowRoot.querySelectorAll('link[rel="stylesheet"]')].every((link) => link.sheet != null)

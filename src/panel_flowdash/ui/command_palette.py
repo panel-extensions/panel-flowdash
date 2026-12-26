@@ -78,8 +78,6 @@ _TRIGGER_SX = {
     },
 }
 
-_FULLSCREEN_LABELS = ("Full screen", "Exit full screen")
-
 
 class EditorShortcuts(CompiledJSComponent):
     """FlowDash-specific browser hooks alongside ``pn.ui.CommandPalette``.
@@ -179,7 +177,7 @@ class CommandPaletteController:
         command = item.get("id") if isinstance(item, dict) else None
         if isinstance(command, str):
             # Full screen is toggled synchronously inside the browser gesture by
-            # _EditorShortcuts so the browser grants native full screen.
+            # EditorShortcuts so the browser grants native full screen.
             if command == "action:fullscreen":
                 return
             self.run(command)

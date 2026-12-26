@@ -75,7 +75,7 @@ def test_left_panel_stacks_its_controls(page):
     serve_component(page, editor)
     expect(page.locator(".fd-controls-panel")).to_be_visible()
     expect(page.get_by_role("combobox")).to_have_count(2)
-    # Each control is about 40 px tall; spread out, they sat about 340 px apart.
+    # Each control is about 40 px tall; spread over the panel they would sit about 340 px apart.
     wait_until(lambda: 0 <= _control_gap(page) < 80, page, timeout=8000)
 
     editor.fullscreen = True

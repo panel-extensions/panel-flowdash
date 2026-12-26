@@ -1097,7 +1097,6 @@ def build_asset_model(
     ] or [("src_0", "data")]
 
     tile_idx = 0
-    views_created: list[str] = []
 
     def _add_tile(iid: str, width: int, height: int | None = None) -> None:
         nonlocal tile_idx
@@ -1113,7 +1112,6 @@ def build_asset_model(
 
     for i in range(n_kpis):
         iid = f"kpi_{i}"
-        views_created.append(iid)
         up_id, up_port = data_feed_pool[i % len(data_feed_pool)]
         metric = ("revenue_sum", "row_count", "avg")[i % 3]
         items.append(
@@ -1130,7 +1128,6 @@ def build_asset_model(
 
     for i in range(n_charts):
         iid = f"chart_{i}"
-        views_created.append(iid)
         up_id, up_port = data_feed_pool[i % len(data_feed_pool)]
         items.append(
             AssetItem(
@@ -1159,7 +1156,6 @@ def build_asset_model(
 
     for i in range(n_tables):
         iid = f"table_{i}"
-        views_created.append(iid)
         up_id, up_port = data_feed_pool[i % len(data_feed_pool)]
         items.append(
             AssetItem(
@@ -1179,7 +1175,6 @@ def build_asset_model(
 
     for i in range(n_notes):
         iid = f"note_{i}"
-        views_created.append(iid)
         items.append(
             AssetItem(
                 instance_id=iid,
@@ -1226,7 +1221,6 @@ def build_asset_model(
         value_port = "headline" if aggs else ("summary_total" if filters else "data")
         table_port = "summary" if aggs else ("filtered" if filters else "data")
 
-        # Interleave headings, rich template markdown, and node view blocks cleanly.
         idx_c = idx_t = idx_k = 0
         for b_idx in range(with_report_blocks):
             slot = b_idx % 5

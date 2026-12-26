@@ -267,7 +267,6 @@ def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
     assert max(lefts) - min(lefts) <= 1
     assert rows[-1]["color"] == ERROR_COLOR
     assert all(row["color"] != ERROR_COLOR for row in rows[:-1])
-    # panel-material-ui 0.18.0rc9 puts each icon in a ListItemIcon; earlier it is the row's first child.
     icons = page.locator(".MuiMenu-list .MuiMenuItem-root .MuiIcon-root").filter(visible=True)
     expect(icons).to_have_count(3)
     assert {round(_box(icons.nth(i))["width"]) for i in range(icons.count())} == {20}

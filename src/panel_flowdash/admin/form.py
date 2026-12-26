@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import html
-import logging
 import re
 import typing as t
 from collections.abc import Callable, Mapping, Sequence
@@ -38,8 +37,6 @@ from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
-
-logger = logging.getLogger(__name__)
 
 NOT_ADMIN = "You are no longer an admin of this project, so this was not saved."
 
@@ -382,10 +379,6 @@ class SettingsForm(Viewer):
         self._layout = self._build(aside)
         self._sync_dirty()
 
-    # ------------------------------------------------------------------
-    # Values
-    # ------------------------------------------------------------------
-
     def _read(self) -> dict[str, t.Any]:
         try:
             return dict(self._to_form(self.project.get(self.section)))
@@ -466,10 +459,6 @@ class SettingsForm(Viewer):
             widget.options = list(dict.fromkeys([*value, *widget.value]))
         widget.value = value
 
-    # ------------------------------------------------------------------
-    # Actions
-    # ------------------------------------------------------------------
-
     def save(self) -> bool:
         """Write the form's value to the project file; show the problems if it is rejected."""
         if not self.editable:
@@ -524,10 +513,6 @@ class SettingsForm(Viewer):
             self._render_text(setting)
         self._alert.param.update(object="\n\n".join(general), visible=bool(general))
 
-    # ------------------------------------------------------------------
-    # Locks
-    # ------------------------------------------------------------------
-
     def _find_locks(self) -> dict[str, str]:
         locks: dict[str, str] = {}
         self._locked_values: dict[str, t.Any] = {}
@@ -556,10 +541,6 @@ class SettingsForm(Viewer):
         for setting in self._settings.values():
             self._sync_disabled(setting)
             self._render_text(setting)
-
-    # ------------------------------------------------------------------
-    # Layout
-    # ------------------------------------------------------------------
 
     def _build(self, aside):
         columns: list[list] = [[] for _ in range(max(self._columns, 1))]

@@ -905,7 +905,6 @@ class TestSQLiteRobustness:
 
 
 def _rich_model(asset_id: str = "rich-1", user_id: str = "alice") -> AssetModel:
-    from panel_flowdash.groups import DashboardGroup
     from panel_flowdash.parameters import DashboardParameter
     from panel_flowdash.turns import AssetTurn
 

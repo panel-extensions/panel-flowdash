@@ -111,11 +111,6 @@ _TEMPORAL_FORMATS = ("date", "datetime", "date-time")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?")
 
 
-# ---------------------------------------------------------------------------
-# Spec inspection, validation, and responsive/theme helpers
-# ---------------------------------------------------------------------------
-
-
 def is_compound_vegalite(spec: Mapping[str, t.Any]) -> bool:
     """Return whether *spec* lays out multiple views (composition or facet channels)."""
     if any(key in spec for key in VIEW_COMPOSITION_KEYS):
@@ -447,11 +442,6 @@ def selection_warnings(spec: dict[str, t.Any]) -> list[str]:
     return list(dict.fromkeys(warnings_list))
 
 
-# ---------------------------------------------------------------------------
-# Default spec generation from Queryable.schema() or Lumen-style JSON schema
-# ---------------------------------------------------------------------------
-
-
 def _is_id(name: str) -> bool:
     lowered = name.lower()
     if lowered in ("id", "index") or lowered.endswith("_id"):
@@ -617,11 +607,6 @@ def vega_lite_default(schema: Mapping[str, t.Any] | None) -> dict[str, t.Any] | 
     if spec is not None and (title := derived_title(spec)):
         spec["title"] = title
     return spec
-
-
-# ---------------------------------------------------------------------------
-# Curated SpecSettings for the code panel / inspector form
-# ---------------------------------------------------------------------------
 
 
 def _mark_obj(spec: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -961,11 +946,6 @@ def _build_vegalite_settings() -> list[SpecSetting]:
 
 
 VEGA_LITE_SETTINGS: list[SpecSetting] = _build_vegalite_settings()
-
-
-# ---------------------------------------------------------------------------
-# VegaLite built-in view component
-# ---------------------------------------------------------------------------
 
 
 def _escape_field_names(spec: t.Any, columns: set[str]) -> t.Any:

@@ -363,8 +363,6 @@ async def test_undo_keeps_the_unsaved_flag_of_an_assistant_edit_the_add_waited_f
 
 
 async def test_undo_waits_for_the_assistants_request(store, monkeypatch):
-    from pydantic_ai import Agent
-    from pydantic_ai.models.function import FunctionModel
 
     from panel_flowdash.agent.handover import UNDO_BUSY
     from panel_flowdash.agent.tools import FlowDashDeps

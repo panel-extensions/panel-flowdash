@@ -54,7 +54,7 @@ def test_lasso_updates_resident_charts_and_clears_in_place(page, projected, geom
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")
     from panel_flowdash import Predicate, Selection, from_geometry
-    from panel_flowdash.views import DeckGL, Grid, VegaLite
+    from panel_flowdash.views import Grid, VegaLite
 
     points = pl.DataFrame({"x": list(range(5)), "y": list(range(5))})
     chart = VegaLite(
@@ -155,7 +155,7 @@ def test_lasso_alone_dims_the_full_line_behind_the_selected_segment(page):
 def test_brush_updates_resident_map_and_grid_without_resending_data(page, filtered):
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")
-    from panel_flowdash.views import DeckGL, Grid, VegaLite
+    from panel_flowdash.views import Grid, VegaLite
 
     points = pl.DataFrame({"x": list(range(10)), "y": list(range(10))})
     source = VegaLite(
@@ -250,8 +250,6 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page, filter
 @pytest.mark.parametrize("mode", ["resident", "server"])
 def test_datashaded_map_brush_and_legend(page, mode):
     from PIL import Image
-
-    from panel_flowdash.views import DeckGL
 
     rng = np.random.default_rng(42)
     n = 4000

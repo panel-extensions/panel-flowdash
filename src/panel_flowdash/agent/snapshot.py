@@ -175,10 +175,6 @@ class DashboardSnapshot:
             self._outgoing.setdefault(source.split(".", 1)[0], []).append(edge)
             self._incoming.setdefault(target.split(".", 1)[0], []).append(edge)
 
-    # ------------------------------------------------------------------
-    # Nodes
-    # ------------------------------------------------------------------
-
     def nodes(self, component: str | None = None) -> list[dict[str, t.Any]]:
         """List the nodes in the order they were placed, as :meth:`DashboardOps.nodes` does.
 
@@ -230,10 +226,6 @@ class DashboardSnapshot:
             if node["component"] == RESTRICTED_COMPONENT
         }
 
-    # ------------------------------------------------------------------
-    # Edges
-    # ------------------------------------------------------------------
-
     @property
     def _edges(self) -> list[dict[str, t.Any]]:
         return self.document.get("edges") or []
@@ -283,10 +275,6 @@ class DashboardSnapshot:
             for edge in self._outgoing.get(name, ())
             if self._matches(edge["from"], name, port)
         ]
-
-    # ------------------------------------------------------------------
-    # Text
-    # ------------------------------------------------------------------
 
     @property
     def revision(self) -> str:

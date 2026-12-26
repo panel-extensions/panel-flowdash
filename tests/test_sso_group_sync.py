@@ -874,8 +874,6 @@ class TestEntraGroupOverage:
 
 class TestTrustedHeaderGroups:
     def test_workspace_gate_sees_trusted_proxy_admin(self, tmp_path, monkeypatch):
-        from panel_flowdash.app import FlowDashApp
-        from panel_flowdash.project import Project
         from panel_flowdash.users import installed_gate
 
         path = tmp_path / "flowdash.yaml"

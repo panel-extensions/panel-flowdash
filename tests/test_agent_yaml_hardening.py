@@ -464,8 +464,6 @@ class TestUnicode:
     def test_json_with_escaped_emoji_keeps_it(self):
         editor = _editor()
         text = json.dumps({"flowdash": 1, "title": "Wind 🌬", "settings": {"description": "🌬"}})
-        from panel_flowdash.agent.yaml_format import read_dashboard_text
-
         assert read_dashboard_text(text)["title"] == "Wind 🌬"
         editor.new_dashboard("mine")
         editor.import_dashboard(text)

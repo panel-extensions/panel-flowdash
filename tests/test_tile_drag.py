@@ -355,8 +355,6 @@ class TestAgent:
 
 class TestControls:
     def test_inspector_moves_the_selected_component(self, editor):
-        from panel_flowdash.ui.status_bar import select_on_canvas
-
         editor.mode = "wiring"
         select_on_canvas(editor._flow, node_id="kpi")
         inspector = editor._inspector

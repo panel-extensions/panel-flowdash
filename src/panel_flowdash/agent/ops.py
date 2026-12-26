@@ -2168,8 +2168,6 @@ class DashboardOps:
         sources and transforms, whose tiles start hidden, stay on the
         Dataflow canvas.
         """
-        from panel_flowdash.ui import tile_layout
-
         self.last_report_block = False
         self.last_report_block_index = None
         editor = self.editor

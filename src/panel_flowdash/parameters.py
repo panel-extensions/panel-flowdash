@@ -341,11 +341,6 @@ def _check_json(value: t.Any):
             raise ParameterError("value", f"must be JSON data, got a {type(item).__name__}.")
 
 
-# --------------------------------------------------------------------------
-# Contracts
-# --------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ContractProblem:
     """Something a bound value lacks that the dashboard relies on.
@@ -564,11 +559,6 @@ def failures(problems: Mapping[str, list[ContractProblem]]) -> dict[str, list[Co
     """Return the problems that refuse a value, leaving out warnings."""
     refused = {name: [p for p in items if not p.warning] for name, items in problems.items()}
     return {name: items for name, items in refused.items() if items}
-
-
-# --------------------------------------------------------------------------
-# Binding
-# --------------------------------------------------------------------------
 
 
 def suggest_name(name: str, names: Iterable[str]) -> str:

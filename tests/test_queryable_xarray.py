@@ -35,11 +35,6 @@ except ImportError:
     HAS_DASK = False
 
 
-# ---------------------------------------------------------------------------
-# Helpers and fixtures
-# ---------------------------------------------------------------------------
-
-
 def _make_dataset() -> xr.Dataset:
     """Synthetic (time=3, lat=3, lon=4) grid with two vars and non-index coords."""
     times = np.array(["2024-01-01", "2024-01-02", "2024-01-03"], dtype="datetime64[ns]")
@@ -129,11 +124,6 @@ def _make_lazy_backend_dataset() -> tuple[
     return ds, temp_arr, precip_arr
 
 
-# ---------------------------------------------------------------------------
-# Optional import & adapter registration
-# ---------------------------------------------------------------------------
-
-
 def test_importing_queryable_does_not_import_xarray():
     code = (
         "import sys; "
@@ -180,11 +170,6 @@ def test_registration_in_as_queryable_and_protocol_conformance():
 
     with pytest.raises(TypeError, match="Dataset or DataArray"):
         XarrayQueryable({"not": "xarray"})  # type: ignore[arg-type]
-
-
-# ---------------------------------------------------------------------------
-# Schema, distinct_values, and column_span
-# ---------------------------------------------------------------------------
 
 
 def test_schema_lists_dims_coords_vars_with_attrs():
@@ -341,11 +326,6 @@ def test_bare_dimension_without_coordinate():
     near, unapplied = q.apply_filters([Predicate("y", "eq", 1.7, nearest=True)])
     assert unapplied == []
     assert near.to_dataset()["v"].values.tolist() == [[2], [5]]
-
-
-# ---------------------------------------------------------------------------
-# Dimension coordinate predicates (every PredicateOp + nearest + edge cases)
-# ---------------------------------------------------------------------------
 
 
 def test_dim_coord_equality_and_membership():
@@ -564,11 +544,6 @@ def test_datetime_precision_and_timezone_alignment():
         assert f2.to_dataset().v.values.tolist() == [20, 30]
 
 
-# ---------------------------------------------------------------------------
-# Non-index coordinates, data variables, and UnappliedFilter cases
-# ---------------------------------------------------------------------------
-
-
 def test_non_index_coords_1d_and_2d_and_scalar():
     ds = _make_dataset()
     q = XarrayQueryable(ds)
@@ -646,11 +621,6 @@ def test_unapplied_filters_partial_application():
     assert all(isinstance(u, UnappliedFilter) and u.reason for u in unapplied)
 
 
-# ---------------------------------------------------------------------------
-# DataArray support and to_frame / to_dataset round trips
-# ---------------------------------------------------------------------------
-
-
 def test_dataarray_named_and_unnamed():
     ds = _make_dataset()
     da_named = ds["temp"]
@@ -723,18 +693,13 @@ def test_to_frame_and_to_dataset_round_trips_and_limits():
     assert len(q_0d.to_frame(limit=0)) == 0
 
 
-# ---------------------------------------------------------------------------
-# Lazy loading guarantees (BackendArray without dask + dask-backed tests)
-# ---------------------------------------------------------------------------
-
-
 def test_coordinate_only_work_never_loads_lazy_backend_data_vars():
     ds, temp_arr, precip_arr = _make_lazy_backend_dataset()
     q = XarrayQueryable(ds)
     assert q.is_lazy
 
     # Schema, distinct_values, and column_span on coordinates load nothing
-    _ = q.schema()
+    q.schema()
     assert q.distinct_values("time") == [
         dt.datetime(2024, 1, 1),
         dt.datetime(2024, 1, 2),
@@ -887,11 +852,6 @@ def test_dask_backed_dataarray_stays_lazy():
     assert unapplied == []
     assert filtered.to_dataset()["wind"].chunks is not None
     assert filtered.to_dataset().sizes == {"time": 2, "lat": 3}
-
-
-# ---------------------------------------------------------------------------
-# FlowDash data ports, port_types, Selection, and Global Filter Bar integration
-# ---------------------------------------------------------------------------
 
 
 def test_port_types_columns_and_delivery_for_xarray():
@@ -1053,7 +1013,7 @@ def test_global_filter_bar_on_xarray_data_ports():
 
 
 def test_global_filter_non_rectangular_mask_preserved_for_tabular_views():
-    """Blocking #3: non-rectangular 2D coord filter omits masked corners in DataFrame views."""
+    """Non-rectangular 2D coord filter omits masked corners in DataFrame views."""
     import panel as pn
     import param
     from panel.viewable import Viewer
@@ -1144,7 +1104,7 @@ def test_global_filter_non_rectangular_mask_preserved_for_tabular_views():
 
 
 def test_apply_filters_fails_closed_and_hides_raw_exception_text(monkeypatch):
-    """Blocking #2: non-comparison errors propagate; TypeError/ValueError uses static reason."""
+    """Non-comparison errors propagate; TypeError/ValueError uses static reason."""
     ds = _make_dataset()
     q = XarrayQueryable(ds)
 
@@ -1167,7 +1127,7 @@ def test_apply_filters_fails_closed_and_hides_raw_exception_text(monkeypatch):
 
 
 def test_extension_dtypes_categorical_and_tz_aware_datetime():
-    """Blocking #4 & Should-fix #2: CategoricalIndex (str/int) and tz-aware DatetimeIndex."""
+    """CategoricalIndex (str/int) and tz-aware DatetimeIndex."""
     # String CategoricalIndex
     ds_cat_str = xr.Dataset(
         {"v": ("cat", [10, 20, 30])},
@@ -1249,7 +1209,7 @@ def test_extension_dtypes_categorical_and_tz_aware_datetime():
 
 
 def test_in_null_semantics_match_narwhals():
-    """Should-fix #1: `in` containing None matches NaN/None entries."""
+    """`in` containing None matches NaN/None entries."""
     ds = xr.Dataset({"v": ("x", [10, 20, 30])}, coords={"x": [1.0, np.nan, 3.0]})
     q = XarrayQueryable(ds)
 
@@ -1267,7 +1227,7 @@ def test_in_null_semantics_match_narwhals():
 
 
 def test_multiindex_distinct_values_and_duplicate_monotonic_nearest():
-    """Should-fix #3 & #4: MultiIndex deduplication and nearest on duplicate monotonic coords."""
+    """MultiIndex deduplication and nearest on duplicate monotonic coords."""
     mi = pd.MultiIndex.from_tuples([("a", 1), ("a", 2), ("b", 1)], names=["k1", "k2"])
     ds_mi = xr.Dataset(
         {"v": ("m", [10, 20, 30])}, coords=xr.Coordinates.from_pandas_multiindex(mi, "m")
@@ -1289,7 +1249,7 @@ def test_multiindex_distinct_values_and_duplicate_monotonic_nearest():
 
 
 def test_object_dtype_with_none_ordering_and_byte_string_coords():
-    """Should-fix #5 & #7: ordering on object arrays with None, and fixed-length |S coords."""
+    """Ordering on object arrays with None, and fixed-length |S coords."""
     ds_obj = xr.Dataset(
         {"v": ("s", [1, 2, 3])},
         coords={"s": ("s", np.array(["a", None, "c"], dtype=object))},
@@ -1334,10 +1294,10 @@ def test_object_dtype_with_none_ordering_and_byte_string_coords():
 
 
 def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
-    """Nits #1, #2, #3, #5: cell-masked distinct/span, empty-dim checks, lazy 0D limit=0, object var."""
+    """Cell-masked distinct/span, empty-dim checks, lazy 0D limit=0, object var."""
     from xarray.core import indexing
 
-    # Nit #1: distinct_values and column_span respect _cell_mask
+    # distinct_values and column_span respect _cell_mask
     ds = _make_dataset()
     q_zone, unapplied = XarrayQueryable(ds).apply_filters([Predicate("zone", "eq", "A")])
     assert unapplied == []
@@ -1345,7 +1305,7 @@ def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
     frame_temp = q_zone.to_frame()["temp"].to_list()
     assert queryable_span(q_zone, "temp") == (min(frame_temp), max(frame_temp))
 
-    # Nit #2: empty-dimension validation runs before empty short-circuit
+    # Empty-dimension validation runs before empty short-circuit
     ds_empty = xr.Dataset(
         {"v": ("station", np.array([], dtype=float))},
         coords={"station": np.array([], dtype="U10")},
@@ -1364,7 +1324,7 @@ def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
     assert same_rng is q_empty
     assert u_rng == []
 
-    # Nit #3: lazy 0D Dataset to_frame(limit=0) performs 0 reads
+    # Lazy 0D Dataset to_frame(limit=0) performs 0 reads
     scalar_backend = _CountingBackendArray(np.array(42.0))
     ds_0d_lazy = xr.Dataset(
         {"val": xr.Variable((), indexing.LazilyIndexedArray(scalar_backend))},
@@ -1376,7 +1336,7 @@ def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
     assert list(empty_0d.columns) == ["tag", "val"]
     assert scalar_backend.reads == []
 
-    # Nit #5: eager object-dtype data variable supports contains and temporal filters
+    # Eager object-dtype data variable supports contains and temporal filters
     ds_obj_var = xr.Dataset(
         {
             "note": ("x", np.array(["wind_fast", "solar_peak", "wind_calm"], dtype=object)),

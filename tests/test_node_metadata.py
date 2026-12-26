@@ -141,11 +141,6 @@ def _all_stores(tmp_path):
     ]
 
 
-# ------------------------------------------------------------------
-# 1. History: changed_nodes + layout/report/settings flags
-# ------------------------------------------------------------------
-
-
 class TestDiffModels:
     def test_before_none_is_empty(self):
         """Missing before/after model returns {} so callers omit diff keys instead of recording a no-op."""
@@ -328,7 +323,7 @@ class TestHistoryChangedNodes:
         editor.save()
         asset_id = editor.dashboard.asset_id
 
-        # 1. Add node (with generated instance_id to ensure instance_id is recorded, not YAML slug)
+        # Add with a generated instance_id, so the instance_id is recorded, not the YAML slug.
         iid = editor.add_component("T/number", {"value": 1})
         v_add = editor.edit_history.versions[-1]
         assert v_add.metadata["changed_nodes"] == {
@@ -337,7 +332,6 @@ class TestHistoryChangedNodes:
             "changed": [],
         }
 
-        # 2. Config change
         editor._apply_config_patch(iid, {"value": 7})
         v_cfg = editor.edit_history.versions[-1]
         assert v_cfg.metadata["changed_nodes"] == {
@@ -349,7 +343,6 @@ class TestHistoryChangedNodes:
         assert v_cfg.metadata["report_changed"] is False
         assert v_cfg.metadata["settings_changed"] is False
 
-        # 3. Description change
         editor.set_node_description(iid, "Primary counter")
         v_desc = editor.edit_history.versions[-1]
         assert v_desc.metadata["changed_nodes"] == {
@@ -358,7 +351,7 @@ class TestHistoryChangedNodes:
             "changed": [iid],
         }
 
-        # 4. Layout-only edit (canvas move)
+        # A layout-only edit: move the node on the canvas.
         editor._flow.nodes = [
             {**n, "position": {"x": 320, "y": 140}} if n["id"] == iid else n
             for n in editor._flow.nodes
@@ -374,7 +367,6 @@ class TestHistoryChangedNodes:
         assert v_layout.metadata["report_changed"] is False
         assert v_layout.metadata["settings_changed"] is False
 
-        # 5. Report-only edit
         editor.set_report({"blocks": [{"text": "Summary"}]})
         v_report = editor.edit_history.versions[-1]
         assert v_report.metadata["changed_nodes"] == {
@@ -384,7 +376,6 @@ class TestHistoryChangedNodes:
         }
         assert v_report.metadata["report_changed"] is True
 
-        # 6. Settings-only edit
         ops = DashboardOps(editor)
         ops.set_settings({"description": "Executive summary"})
         v_settings = editor.edit_history.versions[-1]
@@ -395,7 +386,6 @@ class TestHistoryChangedNodes:
         }
         assert v_settings.metadata["settings_changed"] is True
 
-        # 7. Remove node
         editor.remove_component(iid)
         v_remove = editor.edit_history.versions[-1]
         assert v_remove.metadata["changed_nodes"] == {
@@ -572,11 +562,6 @@ class TestHistoryChangedNodes:
         editor.dispose()
 
 
-# ------------------------------------------------------------------
-# 2. AssetItem.description
-# ------------------------------------------------------------------
-
-
 class TestNodeDescription:
     def test_asset_item_description_omitted_when_empty_and_normalized(self):
         empty = AssetItem("n1", "T/number")
@@ -746,11 +731,6 @@ class TestNodeDescription:
         assert ops.nodes()[0]["description"] == "Quarterly sales by region"
         assert "description: Quarterly sales by region" in ops.get_dashboard()
         editor.dispose()
-
-
-# ------------------------------------------------------------------
-# 3. AssetItem.output_schema
-# ------------------------------------------------------------------
 
 
 class TestOutputSchema:
@@ -1200,7 +1180,7 @@ class TestOutputSchema:
         editor.dispose()
 
     def test_copy_nodes_preserves_description_with_uid_and_provenance(self):
-        from panel_flowdash.asset_store import AssetModel, default_node_uid
+        from panel_flowdash.asset_store import default_node_uid
         from panel_flowdash.graph_ops import copy_nodes
 
         src = AssetModel(

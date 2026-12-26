@@ -79,9 +79,6 @@ PEOPLE = {
 }
 
 
-# A fake SMTP server and webhook, each keeping what it was sent.
-
-
 class _SMTPHandler(socketserver.StreamRequestHandler):
     def handle(self):
         def reply(text):
@@ -235,9 +232,6 @@ def _schedule(assets, **params):
     return Schedule(asset_id=assets.asset_id, owner="alice@example.com", **params)
 
 
-# When a schedule runs.
-
-
 @pytest.mark.parametrize(
     "params, after, expected",
     [
@@ -289,9 +283,6 @@ def test_crossed_compares_numbers_only():
     assert crossed(None, ">", 1) is None
     assert crossed(True, ">", 0) is None
     assert crossed(float("nan"), "<", 1) is None
-
-
-# The store.
 
 
 def test_the_store_keeps_schedules_in_a_file_and_claims_each_run_once(tmp_path):
@@ -363,9 +354,6 @@ def test_a_user_name_that_is_an_address_is_always_sent_to_that_address():
     ]
 
 
-# Delivery settings.
-
-
 class _Section:
     def __init__(self, value):
         self.value = value
@@ -434,9 +422,6 @@ def test_the_project_file_section_is_read_through_the_project(tmp_path):
 
 def test_load_delivery_reads_an_empty_section_as_no_channels():
     assert channels(load_delivery(_Section(None))) == {}
-
-
-# Running a schedule.
 
 
 async def test_email_goes_to_each_recipient_who_may_open_the_report(assets, smtp):
@@ -615,9 +600,6 @@ def test_delivery_error_is_a_runtime_error():
     assert Identity(user="x").groups == frozenset()
 
 
-# Runs that come too late, and a store file that cannot be read.
-
-
 def test_a_run_more_than_an_hour_late_is_recorded_as_missed_and_not_sent(assets):
     store = ScheduleStore()
     monday = dt.datetime(2026, 12, 7, 6, tzinfo=UTC)
@@ -714,9 +696,6 @@ def test_saving_an_earlier_copy_keeps_what_the_scheduler_recorded(assets):
     assert store.save(loaded).alert_state is None
 
 
-# Whose rights a recipient's copy is rendered with.
-
-
 async def test_without_a_group_lookup_groups_seen_long_ago_do_not_count(assets, smtp):
     now = dt.datetime(2026, 12, 7, 7, tzinfo=UTC)
     people = {
@@ -786,9 +765,6 @@ async def test_a_named_address_is_recorded_in_the_history_and_audit(assets, smtp
     record = await run_schedule(context, schedule)
     assert record["addresses"] == {"dave": "someone@elsewhere.example"}
     assert context.logged[0]["addresses"] == record["addresses"]
-
-
-# Signing in to SMTP.
 
 
 @pytest.mark.parametrize(

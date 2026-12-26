@@ -494,8 +494,6 @@ class SQLAssetStore(BaseAssetStore):
         """Close the database's pooled connections."""
         self.db.dispose()
 
-    # -- reading -----------------------------------------------------------
-
     def _select(self, *where: t.Any) -> list[AssetModel]:
         query = sa.select(self._assets).where(*where).order_by(self._assets.c.updated_at.desc())
         with self.db.begin() as conn:
@@ -586,8 +584,6 @@ class SQLAssetStore(BaseAssetStore):
         """Check for existing assets without loading their models."""
         with self.db.begin() as conn:
             return conn.execute(sa.select(self._assets.c.asset_id).limit(1)).first() is not None
-
-    # -- writing -----------------------------------------------------------
 
     def save_asset(self, dashboard: AssetModel) -> None:
         c = self._assets.c
@@ -812,8 +808,6 @@ class SQLAssetStore(BaseAssetStore):
             return kept
 
         return self.db.run(change)
-
-    # -- copying -----------------------------------------------------------
 
     def import_asset(
         self,

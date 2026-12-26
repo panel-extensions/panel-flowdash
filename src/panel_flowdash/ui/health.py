@@ -63,7 +63,7 @@ class DashboardHealth(param.Parameterized):
         self._watchers: list[tuple[param.Parameterized, t.Any]] = []
         self._tracked: tuple = ()
 
-    def _nodes(self) -> list[tuple[str, t.Any]]:
+    def _nodes(self) -> list[tuple[dict, t.Any]]:
         """Return the placed items with the spec of their component, if it is loaded."""
         editor = self._editor
         return [
@@ -172,7 +172,7 @@ class DashboardHealth(param.Parameterized):
         return [*self.failed, *self.waiting]
 
     def summary(self) -> str:
-        """Return the chip label: "All 5 tiles up to date" or "1 failed, 1 waiting"."""
+        """Return the chip's tooltip: "All 5 tiles up to date" or "1 failed, 1 waiting"."""
         if not self.tiles:
             return ""
         parts = []

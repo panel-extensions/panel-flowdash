@@ -650,11 +650,9 @@ class TestViewerComponents:
         assert graph.add_edge("s1", "selected", "t1", "input_val") is True
         assert graph.add_edge("t1", "output_val", "d1", "text") is True
 
-        # First hop: selector output propagates to transformer input
         graph.get_state("s1").selected = "hello"
         assert graph.get_state("t1").input_val == "hello"
 
-        # Second hop: transformer writes its output, which propagates to display
         graph.get_state("t1").output_val = "HELLO"
         assert graph.get_state("d1").text == "HELLO"
 

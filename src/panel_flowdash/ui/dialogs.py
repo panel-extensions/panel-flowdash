@@ -2,7 +2,7 @@
 
 Every dialog made with :func:`make_dialog` gets:
 
-- a width from :data:`DIALOG_SIZES` (small, medium or large) that does not
+- a width from :data:`DIALOG_SIZES` (small, medium, large or xlarge) that does not
   depend on its content;
 - the title, a close button at the top right and content aligned with the
   title's left edge;
@@ -27,7 +27,7 @@ import param
 
 from panel_flowdash.ui.compiled import CompiledJSComponent
 
-#: The three dialog widths, as panel-material-ui ``width_option`` values:
+#: The four dialog widths, as panel-material-ui ``width_option`` values:
 #: small (444 px) for confirmations and one-field prompts, medium (600 px) for
 #: forms, large (900 px) for multi-section settings, editors and traces, and
 #: xlarge (1200 px) for viewers of wide content such as a popped-out table.
@@ -218,7 +218,7 @@ def make_dialog(
     title
         Heading of the dialog, in sentence case.
     size
-        ``"small"``, ``"medium"`` or ``"large"`` (see :data:`DIALOG_SIZES`).
+        ``"small"``, ``"medium"``, ``"large"`` or ``"xlarge"`` (see :data:`DIALOG_SIZES`).
     primary, cancel
         The main action (see :func:`primary_button`) and the dismissing one
         (see :func:`cancel_button`); either may be left out.

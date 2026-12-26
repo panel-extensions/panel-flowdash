@@ -231,10 +231,6 @@ class AssetsAdmin(Viewer):
         )
         self.refresh()
 
-    # ------------------------------------------------------------------
-    # Data
-    # ------------------------------------------------------------------
-
     def _store(self):
         return self._app.store if self._app is not None else None
 
@@ -354,10 +350,6 @@ class AssetsAdmin(Viewer):
     def visible(self) -> list[AssetRow]:
         """Return the assets the filter chip passes."""
         return [r for r in self._rows if self._passes(r, self.filter)]
-
-    # ------------------------------------------------------------------
-    # Rendering
-    # ------------------------------------------------------------------
 
     @param.depends("kind", watch=True)
     def _on_kind(self):
@@ -524,10 +516,6 @@ class AssetsAdmin(Viewer):
             )
         self._log.object = f'<div class="k"><ul>{"".join(lines)}</ul></div>'
 
-    # ------------------------------------------------------------------
-    # Selection and the bulk bar
-    # ------------------------------------------------------------------
-
     def _build_bulk_bar(self):
         self._bulk_count = pn.ui.Typography(
             "", variant="body2", margin=0, sx={"color": "primary.text", "fontWeight": 500}
@@ -591,10 +579,6 @@ class AssetsAdmin(Viewer):
 
     def _selected_rows(self) -> list[AssetRow]:
         return [r for r in self._rows if r.id in self.selection]
-
-    # ------------------------------------------------------------------
-    # Confirmation dialog
-    # ------------------------------------------------------------------
 
     def _build_dialog(self):
         self._pending: tuple[str, list[str]] | None = None
@@ -796,10 +780,6 @@ class AssetsAdmin(Viewer):
         else:
             self._dialog_alert.param.update(object=self._alert.object, visible=True)
         return done
-
-    # ------------------------------------------------------------------
-    # Actions, each checked on the server
-    # ------------------------------------------------------------------
 
     def _show_error(self, message: str):
         self._alert.param.update(object=escape_markdown(message), visible=True)

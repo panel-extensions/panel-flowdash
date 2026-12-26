@@ -375,7 +375,6 @@ def test_split_on_report_shows_canvas_resizes_and_collapses(page):
     assert canvas["x"] + canvas["width"] <= gutter["x"] + 1
     assert report["x"] >= gutter["x"] + gutter["width"] - 1
 
-    # Dragging the gutter resizes canvas beside report and remembers sizes.
     before = canvas["width"]
     before_pct = editor._split_view.split.sizes[0]
     x, y = center(stable_box(page.locator(".gutter")))

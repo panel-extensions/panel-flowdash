@@ -507,8 +507,6 @@ class Comments:
                 "comment", asset=_asset(model), action="viewers_comment", allowed=bool(allowed)
             )
 
-    # ------------------------------------------------------------------
-
     @staticmethod
     def _check_body(body: t.Any) -> str:
         if not isinstance(body, str) or not body.strip():

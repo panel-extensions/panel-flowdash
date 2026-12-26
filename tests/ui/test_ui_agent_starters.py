@@ -163,9 +163,8 @@ def test_a_new_dashboard_opens_with_ask_and_starter_questions(page, width, schem
     chat = page.get_by_placeholder(re.compile("^Ask the agent")).filter(visible=True)
     expect(chat).to_be_visible()
 
-    # Each question fits the drawer, a touch target on a phone and one line elsewhere,
-    # and its label reads clearly on the drawer.
-    # Once the drawer has slid in.
+    # Once the drawer has slid in, each question fits it, a touch target on a phone and one line
+    # elsewhere, and its label reads clearly on it.
     drawer_box = stable_box(page.locator(".MuiDrawer-paper").filter(has=starters).first, page)
     for button in buttons.all():
         box = button.bounding_box()

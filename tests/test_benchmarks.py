@@ -192,7 +192,7 @@ def test_benchmark_suite_quick_run_and_compare_cli(bench, tmp_path, capsys):
     assert entry["median_ms"] > 0
     assert entry["peak_rss_mb"] > 0
     assert entry["run_peak_rss_mb"] > 0
-    # The process peak no longer includes the run peak tracker's own reading, so this can fail.
+    # The process peak leaves out the run peak tracker's own reading, so the run peak can exceed it slightly.
     assert entry["run_peak_rss_mb"] <= entry["peak_rss_mb"] + 0.5
     assert entry["run_peak_method"] in {"vmhwm", "process_peak", "sampled"}
     assert "py_peak_mb" in entry

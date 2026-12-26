@@ -4,7 +4,7 @@ With sign-in (Panel's OAuth, e.g. Google), any account the provider accepts
 gets in unless the project limits it. The ``users`` section of the project
 file, or Admin → Users, picks the access mode:
 
-- ``signed_in``: anyone who signs in, as before;
+- ``signed_in``: anyone who signs in, the default;
 - ``invited``: only the people invited in Admin → Users;
 - ``domains``: anyone with an email at the given domains, plus anyone invited.
 

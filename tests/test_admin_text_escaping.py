@@ -86,7 +86,7 @@ def test_a_wizard_step_that_failed_shows_its_error_as_text(tmp_path):
     _assert_shown_as_text(pn.ui.Column(step.view()))
 
 
-def test_permission_editor_problems_and_lockout_reason(tmp_path):
+def test_permission_editor_problems_and_lockout_reason():
     from panel_flowdash.admin.permission_editor import PermissionEditor
     from panel_flowdash.auth import Permission
 

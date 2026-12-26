@@ -932,7 +932,6 @@ class TestGridView:
         hv = pytest.importorskip("holoviews")
         ds = _sample_dataset()
 
-        # Regular 2D -> hv.Image
         view = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y", "slices": {"time": 1}})
         assert view._error == ""
         assert isinstance(view._rendered, pn.pane.HoloViews)
@@ -942,11 +941,9 @@ class TestGridView:
         block = view.__export__(ExportContext(format="html", node="grid"))
         assert block is not None
 
-        # Explicit quadmesh
         view_qm = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y", "kind": "quadmesh"})
         assert isinstance(view_qm._hv_obj, hv.QuadMesh)
 
-        # 1D slice -> hv.Curve
         ds_1d = ds.isel(time=0, y=0)
         view_1d = Grid(data=ds_1d, spec={"variable": "temp", "x": "x", "kind": "line"})
         assert isinstance(view_1d._hv_obj, hv.Curve)
@@ -1084,7 +1081,7 @@ class TestGridView:
         editor.set_filters([{"column": "x", "label": "X", "value": [0.0, 4.0]}])
         editor.exclude_from_filter("x", a_iid)
 
-        # Filtered grid pruned x coordinate lazily to <= 4.0 (3 cells), opted-out kept all 6!
+        # x in [0, 4] keeps 3 of the 6 cells; the opted-out view keeps all 6.
         assert f_view._last_dataset.sizes["x"] == 3
         assert a_view._last_dataset.sizes["x"] == 6
         assert ds.sizes["x"] == 6

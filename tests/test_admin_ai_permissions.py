@@ -1522,7 +1522,7 @@ def test_processes_sharing_the_ledger_lose_no_spend(tmp_path):
 
 
 class TestStoredSecretsWithSignIn:
-    """With sign-in, a key is stored encrypted only with FLOWDASH_SECRET_KEY (Q15)."""
+    """With sign-in, a key is stored encrypted only with FLOWDASH_SECRET_KEY."""
 
     @pytest.fixture
     def signed_in(self, monkeypatch):
