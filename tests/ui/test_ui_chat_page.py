@@ -15,7 +15,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import DataChip
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.ui.chat_page import OUTLINE_BREAKPOINT, READING_WIDTH
-from tests._helpers.agent import scripted
+from tests._helpers.agent import _streaming, scripted
 from tests._helpers.ui.chat import _ask, _note_agent, _serve_chat
 
 from .util import AGENT_RUN_TIMEOUT
@@ -145,7 +145,6 @@ def _per_question_agent():
         ToolReturnPart,
         UserPromptPart,
     )
-    from pydantic_ai.models.function import DeltaToolCall
 
     def model(messages, info):
         asked = [
@@ -168,21 +167,8 @@ def _per_question_agent():
             ]
         )
 
-    async def stream(messages, info):
-        for i, part in enumerate(model(messages, info).parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            else:
-                yield {
-                    i: DeltaToolCall(
-                        name=part.tool_name,
-                        json_args=part.args_as_json_str(),
-                        tool_call_id=part.tool_call_id,
-                    )
-                }
-
     return Agent(
-        FunctionModel(model, stream_function=stream),
+        _streaming(model),
         deps_type=FlowDashDeps,
         toolsets=[dashboard_toolset()],
     )
