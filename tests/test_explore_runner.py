@@ -325,7 +325,7 @@ async def test_an_explore_approval_left_behind_shows_a_notice(store, monkeypatch
     chrome.review()
     # In view mode the feed comes back docked in Ask, beside the dashboard.
     assert editor.feed_shown and not chrome.notice.visible
-    assert editor.ask_docked or editor.explore
+    assert editor.ask_docked
     session.explore_runner.state.resolve_approval("c2", False)
     editor.param.update(explore=False, ask=False)
     assert not chrome.notice.visible

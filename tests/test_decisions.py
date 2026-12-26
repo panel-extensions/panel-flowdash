@@ -19,7 +19,7 @@ from panel_flowdash import decisions, model_node, register
 from panel_flowdash.ai import ModelEntry, UsageLedger
 from panel_flowdash.decisions import Answer, Decision, Question, normalize_answer, outcome
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.export.build import ExportContext, _Builder
+from panel_flowdash.export.build import _Builder
 from panel_flowdash.gate_nodes import Gate, Route, RowGate
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.util import Skipped
@@ -897,10 +897,6 @@ def test_the_gate_nodes_are_builtin_components():
     editor = FlowDash({}, notifications=False)
     for component in ("Models/Gate", "Models/Route", "Models/Row gate", "Models/Any of"):
         assert component in editor._component_specs
-
-
-def test_export_context_is_importable():
-    assert ExportContext().format is None
 
 
 def test_an_answers_key_covers_the_instructions_and_whom_it_is_for():

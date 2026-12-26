@@ -72,25 +72,20 @@ class TestBasicWiring:
             source.value = "deferred"
         assert target.value == "deferred"
 
-    async def test_nonexistent_source_node(self):
-        result = self.graph.add_edge("missing", "value", "c1", "value")
+    @pytest.mark.parametrize(
+        ("edge", "error"),
+        [
+            (("missing", "value", "c1", "value"), "not found"),
+            (("p1", "value", "missing", "value"), "not found"),
+            (("p1", "nope", "c1", "value"), "does not exist"),
+            (("p1", "value", "c1", "nope"), "does not exist"),
+        ],
+        ids=["source-node", "target-node", "source-port", "target-port"],
+    )
+    async def test_nonexistent_endpoint(self, edge, error):
+        result = self.graph.add_edge(*edge)
         assert isinstance(result, str)
-        assert "not found" in result
-
-    async def test_nonexistent_target_node(self):
-        result = self.graph.add_edge("p1", "value", "missing", "value")
-        assert isinstance(result, str)
-        assert "not found" in result
-
-    async def test_nonexistent_source_port(self):
-        result = self.graph.add_edge("p1", "nope", "c1", "value")
-        assert isinstance(result, str)
-        assert "does not exist" in result
-
-    async def test_nonexistent_target_port(self):
-        result = self.graph.add_edge("p1", "value", "c1", "nope")
-        assert isinstance(result, str)
-        assert "does not exist" in result
+        assert error in result
 
     async def test_validation_is_pure_and_add_edge_uses_it(self):
         """Previewing a connection leaves values, watchers and edges untouched."""
@@ -265,67 +260,29 @@ class TestCycleDetection:
 
 
 class TestTypeCompatibility:
-    async def test_matching_types(self):
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val", type="str")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="val", type="str")]),
-        }
-        graph = DataflowGraph(specs)
-        graph.add_node("s", "src")
-        graph.add_node("t", "tgt")
-        assert graph.add_edge("s", "val", "t", "val") is True
+    @pytest.mark.parametrize(
+        ("out_type", "in_type"),
+        [("str", "str"), (None, "str"), ("int", None), (None, None), ("String", "string")],
+        ids=["matching", "untyped-source", "untyped-target", "both-untyped", "case-insensitive"],
+    )
+    async def test_compatible_types_connect(self, out_type, in_type):
+        assert _typed_edge(out_type, in_type) is True
 
     async def test_mismatched_types(self):
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val", type="int")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="val", type="str")]),
-        }
-        graph = DataflowGraph(specs)
-        graph.add_node("s", "src")
-        graph.add_node("t", "tgt")
-        result = graph.add_edge("s", "val", "t", "val")
+        result = _typed_edge("int", "str")
         assert isinstance(result, str)
         assert "Type mismatch" in result
 
-    async def test_untyped_source_allows_connection(self):
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val", type=None)]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="val", type="str")]),
-        }
-        graph = DataflowGraph(specs)
-        graph.add_node("s", "src")
-        graph.add_node("t", "tgt")
-        assert graph.add_edge("s", "val", "t", "val") is True
 
-    async def test_untyped_target_allows_connection(self):
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val", type="int")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="val", type=None)]),
-        }
-        graph = DataflowGraph(specs)
-        graph.add_node("s", "src")
-        graph.add_node("t", "tgt")
-        assert graph.add_edge("s", "val", "t", "val") is True
-
-    async def test_both_untyped_allows_connection(self):
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val", type=None)]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="val", type=None)]),
-        }
-        graph = DataflowGraph(specs)
-        graph.add_node("s", "src")
-        graph.add_node("t", "tgt")
-        assert graph.add_edge("s", "val", "t", "val") is True
-
-    async def test_case_insensitive_match(self):
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val", type="String")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="val", type="string")]),
-        }
-        graph = DataflowGraph(specs)
-        graph.add_node("s", "src")
-        graph.add_node("t", "tgt")
-        assert graph.add_edge("s", "val", "t", "val") is True
+def _typed_edge(out_type, in_type):
+    specs = {
+        "src": make_spec("src", outputs=[OutputPort(name="val", type=out_type)]),
+        "tgt": make_spec("tgt", inputs=[InputPort(name="val", type=in_type)]),
+    }
+    graph = DataflowGraph(specs)
+    graph.add_node("s", "src")
+    graph.add_node("t", "tgt")
+    return graph.add_edge("s", "val", "t", "val")
 
 
 class TestNodeStateCreation:
@@ -345,13 +302,10 @@ class TestNodeStateCreation:
     async def test_shared_port_name_uses_single_param(self):
         spec = make_spec(
             "passthrough",
-            inputs=[InputPort(name="val")],
+            inputs=[InputPort(name="val", default=42)],
             outputs=[OutputPort(name="val")],
         )
-        cls = build_node_state_class(spec)
-        instance = cls()
-        instance.val = "test"
-        assert instance.val == "test"
+        assert build_node_state_class(spec)().val == 42
 
     async def test_allows_refs(self):
         spec = make_spec(
@@ -713,7 +667,6 @@ class TestViewerComponents:
         assert isinstance(result, str)
         assert "cycle" in result.lower()
 
-    @pytest.mark.skip(reason="param.output introspection differs between released and dev param")
     async def test_viewer_single_source_rejected(self):
         class Source(Viewer):
             @param.output(param.String)
@@ -768,32 +721,35 @@ class TestViewerComponents:
         assert graph.get_state("ch1").company == "Weiss AG"
 
 
+class _TypedCount(param.Parameterized):
+    count = param.Integer(default=0, allow_None=True)
+
+
+def _typed_count_graph(on_error=None):
+    """A graph from ``s.val`` to a node ``t`` whose ``count`` takes only integers."""
+    specs = {
+        "src": make_spec("src", outputs=[OutputPort(name="val")]),
+        "tgt": make_spec("tgt", inputs=[InputPort(name="count")]),
+    }
+    graph = DataflowGraph(specs, on_error=on_error)
+    graph.add_node("s", "src")
+    typed_state = _TypedCount(name="t")
+    graph._nodes["t"] = typed_state
+    graph._node_specs["t"] = specs["tgt"]
+    return graph, typed_state
+
+
 class TestRuntimeValidation:
     """Tests that runtime type errors during propagation are caught and reported."""
 
     async def test_on_error_called_on_assignment_failure(self):
         """When target param rejects a value, on_error fires instead of crashing."""
-
-        class TypedTarget(param.Parameterized):
-            count = param.Integer(default=0, allow_None=True)
-
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="count")]),
-        }
-
         errors = []
 
         def capture_error(src_id, src_port, tgt_id, tgt_port, exc):
             errors.append((src_id, src_port, tgt_id, tgt_port, exc))
 
-        graph = DataflowGraph(specs, on_error=capture_error)
-        graph.add_node("s", "src")
-
-        typed_state = TypedTarget(name="t")
-        graph._nodes["t"] = typed_state
-        graph._node_specs["t"] = specs["tgt"]
-
+        graph, _typed_state = _typed_count_graph(capture_error)
         graph.add_edge("s", "val", "t", "count")
 
         graph.get_state("s").val = "hello"
@@ -806,23 +762,8 @@ class TestRuntimeValidation:
 
     async def test_on_error_with_typed_node_state(self):
         """Use a custom NodeState with a typed param to trigger validation."""
-
-        class TypedState(param.Parameterized):
-            count = param.Integer(default=0, allow_None=True)
-
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="count")]),
-        }
-
         errors = []
-        graph = DataflowGraph(specs, on_error=lambda *args: errors.append(args))
-        graph.add_node("s", "src")
-
-        typed_state = TypedState(name="t")
-        graph._nodes["t"] = typed_state
-        graph._node_specs["t"] = specs["tgt"]
-
+        graph, _typed_state = _typed_count_graph(lambda *args: errors.append(args))
         graph.add_edge("s", "val", "t", "count")
 
         graph.get_state("s").val = "not_an_int"
@@ -846,21 +787,7 @@ class TestRuntimeValidation:
 
     async def test_on_error_not_set_still_works(self):
         """Without on_error callback, bad assignments are silently swallowed."""
-
-        class TypedState(param.Parameterized):
-            count = param.Integer(default=0, allow_None=True)
-
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="count")]),
-        }
-        graph = DataflowGraph(specs)
-        graph.add_node("s", "src")
-
-        typed_state = TypedState(name="t")
-        graph._nodes["t"] = typed_state
-        graph._node_specs["t"] = specs["tgt"]
-
+        graph, typed_state = _typed_count_graph()
         graph.add_edge("s", "val", "t", "count")
 
         graph.get_state("s").val = "not_an_int"
@@ -889,22 +816,8 @@ class TestRuntimeValidation:
 
     async def test_initial_propagation_failure_rejects_connection(self):
         """A value the target rejects at wire time undoes the edge instead of leaving it broken."""
-
-        class TypedState(param.Parameterized):
-            count = param.Integer(default=0, allow_None=True)
-
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="count")]),
-        }
         errors = []
-        graph = DataflowGraph(specs, on_error=lambda *args: errors.append(args))
-        graph.add_node("s", "src")
-
-        typed_state = TypedState(name="t")
-        graph._nodes["t"] = typed_state
-        graph._node_specs["t"] = specs["tgt"]
-
+        graph, typed_state = _typed_count_graph(lambda *args: errors.append(args))
         graph.get_state("s").val = "bad_value"
 
         result = graph.add_edge("s", "val", "t", "count")
@@ -977,20 +890,9 @@ class TestRuntimeValidation:
 
     async def test_rejected_value_is_skipped_without_raising_in_source(self):
         """The source keeps working and the target recovers on the next valid value."""
-
-        class TypedState(param.Parameterized):
-            count = param.Integer(default=0, allow_None=True)
-
-        specs = {
-            "src": make_spec("src", outputs=[OutputPort(name="val")]),
-            "tgt": make_spec("tgt", inputs=[InputPort(name="count")]),
-        }
         errors = []
-        graph = DataflowGraph(specs, on_error=lambda *args: errors.append(args))
-        source = graph.add_node("s", "src")
-        typed_state = TypedState(name="t")
-        graph._nodes["t"] = typed_state
-        graph._node_specs["t"] = specs["tgt"]
+        graph, typed_state = _typed_count_graph(lambda *args: errors.append(args))
+        source = graph.get_state("s")
         graph.add_edge("s", "val", "t", "count")
 
         source.val = 1

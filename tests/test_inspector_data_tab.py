@@ -2,7 +2,6 @@
 
 import contextlib
 import datetime as dt
-import json
 
 import pandas as pd
 import panel as pn
@@ -17,6 +16,7 @@ from panel_flowdash.ui.inspector import _table_preview
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
+from tests._helpers.fakes import SessionDoc
 from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS, _texts
 
 FRAME = pd.DataFrame({"case_id": range(40), "state": ["AK", "CA"] * 20})
@@ -248,8 +248,6 @@ async def test_view_without_input_says_no_value_yet(editor):
 
 async def test_value_preview_falls_back_to_text_for_values_json_cannot_hold(editor):
     moment = dt.datetime(2026, 11, 22, 9, 30)
-    with pytest.raises(TypeError):
-        json.dumps(moment)
     assert isinstance(editor._value_preview({"a": 1}), pn.pane.JSON)
     # Shown as typed, without the margins and highlighting of a Markdown code block.
     preview = editor._value_preview(moment)
@@ -381,18 +379,6 @@ async def test_data_tab_runs_hooks_only_while_shown(editor):
     assert len(instance.calls) == 2
 
 
-class _Doc:
-    """Records next-tick callbacks instead of running them."""
-
-    session_context = object()
-
-    def __init__(self):
-        self.callbacks = []
-
-    def add_next_tick_callback(self, callback):
-        self.callbacks.append(callback)
-
-
 async def test_off_loop_preview_coalesces_and_drops_stale_results(editor, monkeypatch):
     from panel_flowdash.ui import inspector as module
 
@@ -401,7 +387,7 @@ async def test_off_loop_preview_coalesces_and_drops_stale_results(editor, monkey
     node = editor.add_component(LAZY)
     select_on_canvas(editor._flow, node_id=node)
     inspector = editor._inspector
-    doc = _Doc()
+    doc = SessionDoc()
     inspector._doc = doc
     monkeypatch.setattr(module, "set_curdoc", lambda doc: contextlib.nullcontext())
     instance = editor._component_instances[node]
@@ -410,15 +396,15 @@ async def test_off_loop_preview_coalesces_and_drops_stale_results(editor, monkey
     instance._preview_rev += 1
     instance._preview_rev += 1
     # A burst of changes is one rebuild on the next tick.
-    assert len(doc.callbacks) == 1
+    assert len(doc.ticks) == 1
     assert instance.calls == []
-    doc.callbacks.pop()()
+    doc.ticks.pop()()
     assert len(jobs) == 2
     assert "Loading the preview\u2026" in _texts(inspector._data_column)
 
     stale = jobs[:]
     instance._preview_rev += 1
-    doc.callbacks.pop()()
+    doc.ticks.pop()()
     for work, then in stale:
         then(work())
     # The superseded results are dropped; the current rebuild still loads.
@@ -444,12 +430,12 @@ async def test_pending_refresh_skips_hooks_once_the_tab_is_left(editor, monkeypa
     node = editor.add_component(LAZY)
     select_on_canvas(editor._flow, node_id=node)
     inspector = editor._inspector
-    doc = _Doc()
+    doc = SessionDoc()
     inspector._doc = doc
     instance = editor._component_instances[node]
 
     inspector._node_tabs.active = inspector._tab_labels.index("Data")
-    (refresh,) = doc.callbacks
+    (refresh,) = doc.ticks
     inspector._node_tabs.active = inspector._tab_labels.index("Settings")
     refresh()
     assert instance.calls == []

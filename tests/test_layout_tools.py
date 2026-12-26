@@ -26,6 +26,10 @@ from tests._helpers.editors import COMPONENTS
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 
+def _tool_returns(messages):
+    return [p for m in messages for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
+
+
 @register(
     page=False,
     component=True,
@@ -310,12 +314,7 @@ class TestReports:
             tile_layout.update_tile(ops.editor, ops._instance(name), height=None)
 
         def model(messages, info):
-            results = [
-                p
-                for m in messages
-                for p in getattr(m, "parts", [])
-                if isinstance(p, ToolReturnPart)
-            ]
+            results = _tool_returns(messages)
             if not results:
                 return ModelResponse(
                     parts=[
@@ -364,12 +363,7 @@ class TestReports:
         names = ["k1", "k2", "k3", "k4", "k5"]
 
         def model(messages, info):
-            results = [
-                p
-                for m in messages
-                for p in getattr(m, "parts", [])
-                if isinstance(p, ToolReturnPart)
-            ]
+            results = _tool_returns(messages)
             if not results:
                 return ModelResponse(
                     parts=[
@@ -394,12 +388,7 @@ class TestReports:
         ops.arrange_tiles()
 
         def model(messages, info):
-            results = [
-                p
-                for m in messages
-                for p in getattr(m, "parts", [])
-                if isinstance(p, ToolReturnPart)
-            ]
+            results = _tool_returns(messages)
             if not results:
                 return ModelResponse(
                     parts=[

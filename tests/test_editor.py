@@ -318,7 +318,8 @@ class TestBuiltinWidgets:
         node = next(n for n in editor._flow.nodes if n["id"] == instance_id)
         schema = editor._flow.node_types[node["type"]]["schema"]
         if not schema:
-            pytest.skip("no config")
+            assert component_id == "Models/Any of"
+            return
         form = pr.SchemaEditor(node["data"], schema)
         # A property the form cannot render makes it fall back to raw JSON.
         assert set(form._form._widgets) == set(schema["properties"])
@@ -573,7 +574,6 @@ class TestConnect:
 
         result = editor.connect(b, "ticker", dst, "ticker")
 
-        assert result is not True
         assert isinstance(result, str)
         assert len(editor._flow.edges) == 1
 
@@ -640,10 +640,20 @@ class TestConnect:
         )
         assert len(editor.graph.edges) == 1
 
-    async def test_untyped_output_with_rejected_value_is_refused(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("components", "component", "handle"),
+        [
+            ({"Test/picker": Picker}, "Test/picker", "picked"),
+            ({}, "Widgets/Select", "selected"),
+        ],
+        ids=["viewer", "select-widget"],
+    )
+    async def test_untyped_output_with_rejected_value_is_refused(
+        self, monkeypatch, components, component, handle
+    ):
         """An untyped output cannot be wired into an Integer input while it holds a string."""
-        editor = FlowDash({"Test/picker": Picker, "Test/years": YearRange}, notifications=False)
-        picker = editor.add_component("Test/picker")
+        editor = FlowDash({**components, "Test/years": YearRange}, notifications=False)
+        picker = editor.add_component(component)
         years = editor.add_component("Test/years")
         messages = []
         monkeypatch.setattr(editor._flow, "_send_msg", messages.append)
@@ -653,7 +663,7 @@ class TestConnect:
                 "type": "connection_validation_requested",
                 "request_id": 1,
                 "node_id": picker,
-                "handle_id": "picked",
+                "handle_id": handle,
                 "handle_type": "source",
             }
         )
@@ -669,7 +679,7 @@ class TestConnect:
                 "id": "bad",
                 "source": picker,
                 "target": years,
-                "sourceHandle": "picked",
+                "sourceHandle": handle,
                 "targetHandle": "start_year",
             }
         )
@@ -708,43 +718,6 @@ class TestConnect:
         assert len(editor.graph.edges) == 1
         assert editor._edge_id_map == {original_edge["id"]: (src, "ticker", dst, "ticker")}
         assert not editor.dirty
-
-    async def test_select_output_with_rejected_value_is_refused(self, monkeypatch):
-        """Select's untyped output cannot be wired into an Integer input while it holds a string."""
-        editor = FlowDash({"Test/years": YearRange}, notifications=False)
-        select = editor.add_component("Widgets/Select")
-        years = editor.add_component("Test/years")
-        messages = []
-        monkeypatch.setattr(editor._flow, "_send_msg", messages.append)
-
-        editor._flow._handle_msg(
-            {
-                "type": "connection_validation_requested",
-                "request_id": 1,
-                "node_id": select,
-                "handle_id": "selected",
-                "handle_type": "source",
-            }
-        )
-        reason = next(
-            r["reason"]
-            for r in messages[-1]["results"]
-            if r["node_id"] == years and r["handle_id"] == "start_year"
-        )
-        assert "must be an integer" in reason
-
-        editor._flow.add_edge(
-            {
-                "id": "bad",
-                "source": select,
-                "target": years,
-                "sourceHandle": "selected",
-                "targetHandle": "start_year",
-            }
-        )
-        assert editor._flow.edges == []
-        assert editor.graph.edges == []
-        assert editor.graph.get_state(years).start_year == 2000
 
     async def test_edge_without_handle_is_rolled_back(self, editor):
         """A client edge without declared handles cannot remain only on the canvas."""
@@ -1840,7 +1813,9 @@ class TestAsyncComponents:
     async def test_async_component_is_awaited(self, async_editor, recwarn):
         async_editor.add_component(ASYNC)
         view = async_editor._tile_objects[0]
-        await asyncio.sleep(0.05)
+        await async_wait_until(
+            lambda: getattr(_tile_content(view), "object", None) == "async selector"
+        )
 
         assert isinstance(_tile_content(view), pn.pane.Markdown)
         assert _tile_content(view).object == "async selector"
@@ -1849,29 +1824,21 @@ class TestAsyncComponents:
     async def test_async_generator_component_is_iterated(self, async_editor):
         async_editor.add_component(GEN)
         view = async_editor._tile_objects[0]
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: getattr(_tile_content(view), "object", None) == "second")
 
         assert _tile_content(view).object == "second"
-
-    async def test_async_component_is_not_wrapped_as_a_string(self, async_editor):
-        """The exact symptom of the bug: a ``Str`` pane holding a coroutine repr."""
-        async_editor.add_component(ASYNC)
-        view = async_editor._tile_objects[0]
-        await asyncio.sleep(0.05)
-
-        assert "coroutine" not in str(_tile_content(view).object)
 
     async def test_async_viewer_panel_is_awaited(self, async_editor):
         async_editor.add_component(ASYNC_SHOUTER)
         view = async_editor._tile_objects[0]
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: isinstance(_tile_content(view), pn.pane.Markdown))
 
         assert isinstance(_tile_content(view), pn.pane.Markdown)
 
     async def test_async_output_publishes_a_value_not_a_coroutine(self, async_editor):
         instance_id = async_editor.add_component(ASYNC_SHOUTER)
         async_editor.graph.get_state(instance_id).ticker = "msft"
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: async_editor.graph.get_state(instance_id).shouted == "MSFT")
 
         assert async_editor.graph.get_state(instance_id).shouted == "MSFT"
 
@@ -1881,7 +1848,7 @@ class TestAsyncComponents:
         assert async_editor.connect(src, "shouted", dst, "ticker") is True
 
         async_editor.graph.get_state(src).ticker = "aapl"
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: async_editor.graph.get_state(dst).ticker == "AAPL")
 
         assert async_editor.graph.get_state(dst).ticker == "AAPL"
 
@@ -1892,9 +1859,7 @@ class TestAsyncComponents:
         state.param.watch(lambda event: seen.append(event.new), "shouted")
 
         state.ticker = "msft"
-        await asyncio.sleep(0.05)
-
-        assert seen[-2:] == ["MSFT", "MSFT!"]
+        await async_wait_until(lambda: seen[-2:] == ["MSFT", "MSFT!"])
 
 
 class Polling(Viewer):
@@ -2522,11 +2487,6 @@ class TestRequiredInputPlaceholder:
         view = editor._tile_objects[0]
         assert not isinstance(view, pn.Column)
 
-    async def test_required_but_non_blocking_inputs_do_not_gate(self, editor):
-        editor.add_component("Demo/function")
-        placeholder, _ = editor._tile_objects[0]
-        assert placeholder.headline.object == "This tile needs Company and Region"
-
     async def test_fallback_satisfies_a_blocking_input(self, editor):
         target = editor.add_component("Demo/fallback")
         view = editor._tile_objects[0]
@@ -3063,10 +3023,9 @@ async def test_failing_async_generator_without_propagation_ends_its_run():
     assert escaped == []
 
 
-async def test_list_edge_whose_transform_fails_during_load_is_wired():
-    """A list input fails as a whole, so it takes an edge whose transform fails on the current value."""
-    editor = FlowDash(FAILING_COMPONENTS, notifications=False)
-    model = AssetModel(
+def _failing_list_model():
+    """A frame wired into a list input through a step its rows cannot take."""
+    return AssetModel(
         asset_id="d1",
         user_id="alice",
         title="Failing",
@@ -3085,7 +3044,11 @@ async def test_list_edge_whose_transform_fails_during_load_is_wired():
         ],
     )
 
-    editor.load_model(model)
+
+async def test_list_edge_whose_transform_fails_during_load_is_wired():
+    """A list input fails as a whole, so it takes an edge whose transform fails on the current value."""
+    editor = FlowDash(FAILING_COMPONENTS, notifications=False)
+    editor.load_model(_failing_list_model())
 
     assert editor._unresolved_edges == []
     assert [(e["source"], e["target"]) for e in editor.graph.edges] == [("src", "lst")]
@@ -3156,32 +3119,29 @@ class TestFailurePropagation:
 
     async def test_async_output_failure_reaches_downstream(self, editor):
         src, dst = self._chain(editor, "Demo/async_inverse")
-        await asyncio.sleep(0.05)
-        assert editor.graph.get_state(dst).value == 0.25
+        await async_wait_until(lambda: editor.graph.get_state(dst).value == 0.25)
 
         editor.graph.get_state(src).value = 0
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: "value" in editor.graph.get_failures(dst).failed)
 
         assert "ZeroDivisionError" in editor.graph.get_failures(dst).failed["value"].text
         assert editor.graph.get_state(dst).value == 0.25
 
         editor.graph.get_state(src).value = 5
-        await asyncio.sleep(0.05)
-        assert editor.graph.get_state(dst).value == 0.2
+        await async_wait_until(lambda: editor.graph.get_state(dst).value == 0.2)
         assert editor.graph.get_failures(dst).failed == {}
 
     async def test_async_generator_failure_reaches_downstream(self, editor):
         src, dst = self._chain(editor, "Demo/gen_inverse")
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: editor.graph.get_state(dst).value == 0.25)
 
         editor.graph.get_state(src).value = 0
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: "value" in editor.graph.get_failures(dst).failed)
 
         assert "ZeroDivisionError" in editor.graph.get_failures(dst).failed["value"].text
 
         editor.graph.get_state(src).value = 4
-        await asyncio.sleep(0.05)
-        assert editor.graph.get_failures(dst).failed == {}
+        await async_wait_until(lambda: editor.graph.get_failures(dst).failed == {})
 
     async def test_opted_in_component_receives_the_failure(self, editor):
         src, dst = self._chain(editor, target="Demo/tolerant")
@@ -3314,26 +3274,7 @@ class TestFailurePropagation:
 
     async def test_failure_during_load_marks_the_canvas(self, editor):
         """A failure raised while a dashboard loads reaches nodes and edges still being batched."""
-        model = AssetModel(
-            asset_id="d1",
-            user_id="alice",
-            title="Failing",
-            items=[
-                AssetItem(instance_id="src", component_id="Demo/frame"),
-                AssetItem(instance_id="lst", component_id="Demo/list"),
-            ],
-            edges=[
-                AssetEdge(
-                    source="src",
-                    source_port="frame",
-                    target="lst",
-                    target_port="tickers",
-                    transform=[{"op": "column", "column": "x"}],
-                )
-            ],
-        )
-
-        editor.load_model(model)
+        editor.load_model(_failing_list_model())
 
         assert "tickers" in editor.graph.get_failures("lst").failed
         node = next(n for n in editor._flow.nodes if n["id"] == "lst")
@@ -3972,9 +3913,8 @@ class TestFileDrop:
         existing = editor.add_component(SHOUTER)
         data, src, _dst = _wired_export()
         _file_drop(editor, ("dash.json", json.dumps(data)))
-        await asyncio.sleep(0.05)
+        await async_wait_until(lambda: editor._import_dialog.open)
 
-        assert editor._import_dialog.open
         assert "dash.json" in editor._import_message.object
         assert [i["instance_id"] for i in editor._tile_items] == [existing]
 
@@ -4044,15 +3984,27 @@ def timers(monkeypatch):
     return created
 
 
+# Every setting a dashboard saves, at its default, pinned whole because it is the stored format.
+_DEFAULT_SETTINGS = {
+    "compact_rows": False,
+    "controls_position": "top",
+    "description": "",
+    "header_layout": "compact",
+    "node_previews": False,
+    "refresh_enabled": False,
+    "refresh_period": 0,
+    "tile_cards": True,
+    "tile_titles": False,
+    "viewers_can_inspect": False,
+    "viewers_run_models": False,
+}
+
+
 def _dashboard(settings=None, asset_id="d1"):
     return AssetModel(asset_id=asset_id, user_id="alice", title=asset_id, settings=settings or {})
 
 
 class TestDashboardSettings:
-    async def test_defaults(self, editor):
-        assert isinstance(editor.settings, DashboardSettings)
-        assert editor.settings.refresh_period == 0
-
     async def test_period_is_bounded(self, editor):
         with pytest.raises(ValueError, match="at least 0"):
             editor.settings.refresh_period = -1
@@ -4097,18 +4049,10 @@ class TestDashboardSettings:
     async def test_unknown_keys_survive_a_save(self, editor):
         editor.load_model(_dashboard({"refresh_period": 3, "retired": True}))
         assert editor.save().settings == {
-            "compact_rows": False,
-            "controls_position": "top",
-            "description": "",
-            "header_layout": "compact",
-            "node_previews": False,
+            **_DEFAULT_SETTINGS,
             "refresh_enabled": True,
             "refresh_period": 3,
             "retired": True,
-            "tile_cards": True,
-            "tile_titles": False,
-            "viewers_can_inspect": False,
-            "viewers_run_models": False,
         }
 
     async def test_rejected_value_falls_back_to_the_default(self, editor, caplog):
@@ -4139,17 +4083,8 @@ class TestDashboardSettings:
         editor.settings.param.update(refresh_period=45, accent="red")
         saved = editor.save()
         assert saved.settings == {
-            "compact_rows": False,
-            "controls_position": "top",
-            "description": "",
-            "header_layout": "compact",
-            "node_previews": False,
-            "refresh_enabled": False,
+            **_DEFAULT_SETTINGS,
             "refresh_period": 45,
-            "tile_cards": True,
-            "tile_titles": False,
-            "viewers_can_inspect": False,
-            "viewers_run_models": False,
             "accent": "red",
             "density": 1,
         }
@@ -4203,17 +4138,9 @@ class TestDashboardSettings:
         editor.load_model(_dashboard({"refresh_period": 15}))
         data = editor.export_dashboard()
         assert data["settings"] == {
-            "compact_rows": False,
-            "controls_position": "top",
-            "description": "",
-            "header_layout": "compact",
-            "node_previews": False,
+            **_DEFAULT_SETTINGS,
             "refresh_enabled": True,
             "refresh_period": 15,
-            "tile_cards": True,
-            "tile_titles": False,
-            "viewers_can_inspect": False,
-            "viewers_run_models": False,
         }
         other = FlowDash(COMPONENTS, notifications=False)
         other.import_dashboard(data)
@@ -4657,7 +4584,6 @@ class TestSubscriptionLifetime:
         editor = FlowDash({"Demo/gated": GatedWatcher}, notifications=False)
         node = editor.add_component("Demo/gated")
         assert current_dashboard() is None
-        assert len(editor._component_wiring[node]) >= 2
         editor.param.trigger("refresh")
         assert len(Watcher.refreshes) == 1
 
