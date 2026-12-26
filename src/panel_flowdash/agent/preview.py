@@ -48,12 +48,10 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
         return {"type": None, "value": None}
     if is_failure(value):
         return {"type": "failure", "error": failure_text(value)}
-    try:
-        import pandas as pd
-    except ImportError:
-        pd = None
+    import pandas as pd
+
     rows = max(0, min(rows, _MAX_ROWS))
-    if pd is not None and isinstance(value, pd.DataFrame):
+    if isinstance(value, pd.DataFrame):
         shown = value.iloc[:rows, :_MAX_COLUMNS]
         sample = {
             "type": "DataFrame",
@@ -93,7 +91,7 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
         if len(schema) > _MAX_COLUMNS:
             sample["columns_not_shown"] = len(schema) - _MAX_COLUMNS
         return sample
-    if pd is not None and isinstance(value, pd.Series):
+    if isinstance(value, pd.Series):
         return {
             "type": "Series",
             "length": len(value),

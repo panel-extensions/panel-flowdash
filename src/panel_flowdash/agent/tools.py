@@ -869,11 +869,8 @@ async def _offer_view(
     if camera is None or not camera.connected:
         return None
     profile = getattr(ctx.model, "profile", None)
-    # A model profile is a mapping in newer pydantic-ai versions, an object in older ones.
     reads_images = (
-        profile.get("supports_image_input", True)
-        if isinstance(profile, t.Mapping)
-        else getattr(profile, "supports_image_input", True)
+        profile.get("supports_image_input", True) if isinstance(profile, t.Mapping) else True
     )
     return tool_def if reads_images else None
 
@@ -911,7 +908,7 @@ def render_picture(value: t.Any, **options) -> t.Any:
         pane(
             image.data,
             width=thumbnail,
-            height=max(1, round(height * thumbnail / max(width, 1))),
+            height=max(1, round(height * thumbnail / width)),
             margin=0,
             styles={"border": "1px solid var(--mui-palette-divider)"},
         ),

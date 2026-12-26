@@ -196,10 +196,7 @@ def unresolved_failures(messages: t.Sequence[t.Any]) -> list[tuple[str, str]]:
             called = args.get(part.tool_call_id or "", {})
             failures = [f for f in failures if not (f[0] == tool and same_target(f[1], called))]
             # A failed call is a return part with another outcome; before pydantic-ai 2.65, a retry prompt.
-            if (
-                part.part_kind == "retry-prompt"
-                or getattr(part, "outcome", "success") != "success"
-            ):
+            if part.part_kind == "retry-prompt" or part.outcome != "success":
                 text = (
                     part.content
                     if isinstance(part.content, str)

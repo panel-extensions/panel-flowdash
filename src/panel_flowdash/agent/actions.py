@@ -26,7 +26,7 @@ _PERSON_ONLY = frozenset({"action:undo", "action:redo"})
 
 
 def _controller(app: FlowDashApp) -> CommandPaletteController:
-    return getattr(app, "_command_palette", None) or CommandPaletteController(app)
+    return app._command_palette or CommandPaletteController(app)
 
 
 async def _check_defaults(app: FlowDashApp, component_id: str):

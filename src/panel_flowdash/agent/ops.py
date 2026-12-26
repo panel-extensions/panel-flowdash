@@ -1399,8 +1399,6 @@ class DashboardOps:
 
     def _provenance_issues(self, doc: dict, canvas: DashboardSnapshot) -> list[Issue]:
         """Warn that turns and node origins *doc* changes are ignored, see :func:`without_provenance`."""
-        if not isinstance(doc, dict):
-            return []
         current = canvas.document
         nodes = doc.get("nodes") if isinstance(doc.get("nodes"), dict) else {}
         current_nodes = current.get("nodes") or {}
