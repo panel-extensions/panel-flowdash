@@ -1064,7 +1064,7 @@ class ExploreFeed(Viewer):
                 timestamp=0.0,
             )
         elif earlier:
-            entries.append((float("-inf"), self._earlier_run(earlier, names)))
+            entries.append((float("-inf"), self._earlier_run(earlier)))
             cells[f"{_EARLIER_RUN}:nodes"] = ev.ArtifactPublished(
                 artifact_id=f"{_EARLIER_RUN}:nodes",
                 value={"nodes": earlier},
@@ -1183,7 +1183,7 @@ class ExploreFeed(Viewer):
             runs[run_id] = events
         return runs
 
-    def _earlier_run(self, earlier: list[str], names: dict[str, str]) -> list[ev.Event]:
+    def _earlier_run(self, earlier: list[str]) -> list[ev.Event]:
         count = len(earlier)
         text = (
             f"This dashboard came with {count} output{'s' * (count != 1)}. "

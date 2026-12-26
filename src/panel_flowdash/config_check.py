@@ -329,10 +329,6 @@ def _problems(result: t.Any) -> CheckResult:
     )
 
 
-def _failed(spec: ComponentSpec, exc: BaseException) -> CheckResult:
-    return CheckResult(_failure(spec, exc))
-
-
 def _failure(spec: ComponentSpec, exc: BaseException) -> list[str]:
     if isinstance(exc, _NoWorker):
         return [
@@ -490,7 +486,7 @@ async def run_check(
             await run_hook(spec.check_config, config, inputs, editor=editor, timeout=timeout)
         )
     except Exception as exc:
-        return _failed(spec, exc)
+        return CheckResult(_failure(spec, exc))
     finally:
         _STORED.reset(token)
 
@@ -534,7 +530,7 @@ def run_check_sync(
             raise
         return _problems(result)
     except Exception as exc:
-        return _failed(spec, exc)
+        return CheckResult(_failure(spec, exc))
     finally:
         _STORED.reset(stored_token)
         instantiating.reset(token)

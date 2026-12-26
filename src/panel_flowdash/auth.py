@@ -319,11 +319,6 @@ class Identity:
         return bool(users) and not self.user_names.isdisjoint(users)
 
 
-def _is_uuid(value: str) -> bool:
-    """Whether *value* is a canonical hyphenated UUID (such as an Entra tenant GUID)."""
-    return bool(_UUID_RE.fullmatch(value))
-
-
 def is_valid_entra_tenant(value: Any) -> bool:
     """Whether *value* is a valid Microsoft Entra tenant GUID or domain name."""
     return (
@@ -792,7 +787,7 @@ def _entra_lookup_key(
             )
         return None
 
-    if _is_uuid(config.tenant_id):
+    if _UUID_RE.fullmatch(config.tenant_id):
         tid = user_info.get("tid")
         if not isinstance(tid, str) or tid.strip().lower() != config.tenant_id.lower():
             if warn:
