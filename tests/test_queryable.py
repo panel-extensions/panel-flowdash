@@ -64,8 +64,6 @@ from panel_flowdash.queryable import (
 from panel_flowdash.transforms import Column, Filter, Group, Head, Sort, apply_transform
 from panel_flowdash.ui.global_filters import FilterBar
 
-# Multi-backend fixtures
-
 BASE_ROWS: dict[str, list[Any]] = {
     "state": ["TX", "OK", "TX", "CA", None],
     "year": [2001, 2005, 2010, 2020, 2021],
@@ -139,9 +137,6 @@ ALL_BACKENDS = [
 @pytest.fixture(params=ALL_BACKENDS)
 def backend_frame(request):
     return request.param, _make_backend_frame(request.param)
-
-
-# Protocol, types, and Predicate
 
 
 def _table_case(kind: str) -> Any:
@@ -334,9 +329,6 @@ class TestProtocolAndTypes:
     def test_invalid_predicate_arguments_raise(self, kwargs):
         with pytest.raises(ValueError):
             Predicate("col", **kwargs)
-
-
-# NarwhalsQueryable backend conformance
 
 
 @pytest.mark.parametrize(
@@ -715,9 +707,6 @@ class TestNarwhalsQueryableConformance:
         assert unapplied[0].reason == "holds values the filter cannot be compared with"
 
 
-# Port delivery and compatibility
-
-
 class TestPortDelivery:
     def test_port_types_compatible_between_queryable_and_dataframe(self):
         assert port_types_compatible("Queryable", "DataFrame")
@@ -854,9 +843,6 @@ class TestPortDelivery:
         assert list(sampled["columns"]) == ["state", "year", "mw"]
         assert ("to_frame", 2) in q.log
         assert ("to_frame", None) not in q.log
-
-
-# FlowDash global filter bar, push-down, and UnappliedFilter hints
 
 
 class TrackingQueryable:

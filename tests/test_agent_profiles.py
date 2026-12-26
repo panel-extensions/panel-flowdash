@@ -351,8 +351,7 @@ async def test_a_chat_offers_its_profiles_extension_tools(monkeypatch):
 
 
 async def test_the_report_assistant_cannot_build_a_dashboard(monkeypatch):
-    # Asked for a dashboard while editing a report, the assistant had
-    # new_dashboard and built one, leaving the report.
+    """A report assistant does not offer new_dashboard or leave the report."""
     seen = {}
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
     await session.runner.run("Build me a dashboard of the rows")
