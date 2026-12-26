@@ -653,6 +653,49 @@ def test_an_unreadable_schedules_file_is_moved_aside_not_overwritten(tmp_path, a
     assert len(store.all()) == 1 and aside.exists()
 
 
+def test_store_write_fsyncs_retries_sharing_and_keeps_private_mode(tmp_path, monkeypatch):
+    import contextlib
+    import os
+    import stat
+
+    import panel_flowdash.project as project_module
+    import panel_flowdash.schedules as schedules_module
+
+    path = tmp_path / "schedules.json"
+    store = ScheduleStore(path)
+    events = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+    replace_calls = 0
+
+    def spy_fsync(fd):
+        events.append("fsync")
+        return real_fsync(fd)
+
+    def flaky_replace(src, dst):
+        nonlocal replace_calls
+        replace_calls += 1
+        if replace_calls < 3:
+            raise PermissionError(13, "Access is denied")
+        events.append("replace")
+        return real_replace(src, dst)
+
+    is_posix = os.name != "nt"
+    monkeypatch.setattr(schedules_module, "file_lock", lambda _path: contextlib.nullcontext())
+    monkeypatch.setattr(schedules_module.os, "fsync", spy_fsync)
+    monkeypatch.setattr(schedules_module.os, "replace", flaky_replace)
+    monkeypatch.setattr(project_module.os, "name", "nt")
+    monkeypatch.setattr(project_module.time, "sleep", lambda seconds: None)
+
+    saved = store.save(Schedule(asset_id="a", owner="o", subscribers=["alice@example.com"]))
+    assert events == ["fsync", "replace"]
+    assert replace_calls == 3
+    assert store.get(saved.id) is not None
+    if is_posix:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert list(tmp_path.glob(".schedules.*")) == []
+
+
 def test_saving_an_earlier_copy_keeps_what_the_scheduler_recorded(assets):
     store = ScheduleStore()
     alert = {"node": "revenue", "output": "total", "op": ">", "threshold": 150}
