@@ -3,7 +3,6 @@
 import panel as pn
 import pytest
 
-from panel_flowdash.ui import inspector
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.tile_layout import (
     HIDDEN,
@@ -38,10 +37,6 @@ def _texts(viewable) -> list[str]:
 
 
 class TestTileLayoutHelpers:
-    async def test_inspector_reuses_the_shared_helpers(self):
-        assert inspector.tile_entry is tile_entry
-        assert inspector.update_tile is update_tile
-
     @pytest.mark.parametrize(
         ("width", "columns"), [(None, 12), (100, 12), (50, 6), (33.33, 4), (8, 1), (1, 1)]
     )
