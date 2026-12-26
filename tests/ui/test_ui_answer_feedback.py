@@ -14,7 +14,7 @@ from panel_flowdash.feedback import FEEDBACK_SETTING, feedback_of
 from tests._helpers.ui.admin import _serve as _serve_admin
 from tests._helpers.ui.answer_card import _ask, _chat, _serve
 
-from .util import DASHBOARD_LOAD_TIMEOUT, _shot
+from .util import DASHBOARD_LOAD_TIMEOUT, SHOTS, _shot
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -41,7 +41,8 @@ def test_an_answer_is_rated_flagged_wrong_with_a_note_and_taken_back(page):
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("This answer was wrong")
     dialog.get_by_label("What was wrong? (optional)").fill("2015 is missing")
-    page.wait_for_timeout(600)
+    if SHOTS:
+        page.wait_for_timeout(600)
     _shot(page, "feedback-dialog")
     dialog.get_by_role("button", name="Send").click()
     expect(dialog).to_have_count(0)
@@ -111,5 +112,5 @@ def test_admin_reviews_feedback_and_exports_the_reviewed_as_eval_cases(page, tmp
 def test_admin_feedback_is_not_offered_to_someone_not_an_admin(page, tmp_path):
     store, _ = _store_with_feedback()
     _serve_admin(page, tmp_path, suffix="/admin/feedback", admin=False, store=store)
-    page.wait_for_timeout(2000)
+    expect(page.get_by_text("You don't have access to Admin")).to_be_visible()
     expect(page.locator(".flowdash-admin-feedback")).to_have_count(0)

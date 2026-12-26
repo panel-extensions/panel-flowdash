@@ -16,7 +16,6 @@
   "tests/ui/test_ui.py::test_loading_into_rendered_editor_shows_every_node_view[chromium]": 7.75,
   "tests/ui/test_ui.py::test_palette_click_places_component_inside_panned_viewport[chromium]": 8.99,
   "tests/ui/test_ui.py::test_palette_drag_adds_and_wires_components[chromium]": 9.05,
-  "tests/ui/test_ui.py::test_param_defer_load[chromium]": 1.3,
   "tests/ui/test_ui.py::test_period_change_applies_to_the_running_page[chromium]": 13.6,
   "tests/ui/test_ui.py::test_refresh_button_updates_listening_components_in_view_mode[chromium]": 6.27,
   "tests/ui/test_ui.py::test_refresh_period_refreshes_without_interaction[chromium]": 7.65,
