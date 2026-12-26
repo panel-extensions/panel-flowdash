@@ -290,6 +290,30 @@ class TestCache:
         assert alive() is None
         assert len(lineage_module._indexes[store]) == 0
 
+    def test_a_failed_listing_is_not_cached_as_empty(self, store, monkeypatch):
+        index = LineageIndex(store)
+        real_all_assets = store.all_assets
+        fail = True
+
+        def flaky():
+            if fail:
+                raise RuntimeError("store unavailable")
+            return real_all_assets()
+
+        monkeypatch.setattr(store, "all_assets", flaky)
+        assert index.used_by_source("warehouse").uses == ()
+        fail = False
+        assert len(index.used_by_source("warehouse").uses) == 5
+
+    def test_a_failed_listing_keeps_the_previous_index(self, store, monkeypatch):
+        index = LineageIndex(store)
+        assert len(index.used_by_source("warehouse").uses) == 5
+        index.invalidate()
+        monkeypatch.setattr(
+            store, "all_assets", lambda: (_ for _ in ()).throw(RuntimeError("store unavailable"))
+        )
+        assert len(index.used_by_source("warehouse").uses) == 5
+
 
 class TestHook:
     def test_a_host_hook_replaces_the_config_reads(self, store):

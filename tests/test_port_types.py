@@ -1,5 +1,7 @@
 """Tests for port type normalization, subtype rules and component/port aliases."""
 
+import sys
+import threading
 from unittest.mock import Mock
 
 import param
@@ -189,6 +191,50 @@ class TestRegisterPortType:
     async def test_alias_of_another_type_is_refused(self, restore_type_registry):
         with pytest.raises(ValueError, match="already names"):
             register_port_type("Label", aliases=["String"])
+
+    async def test_failed_registration_leaves_no_partial_aliases(self, restore_type_registry):
+        from panel_flowdash.port_types import is_registered_port_type
+
+        with pytest.raises(ValueError, match="already names"):
+            register_port_type("Foo", aliases=["str"])
+        assert not is_registered_port_type("Foo")
+
+        with pytest.raises(ValueError, match="already names"):
+            register_port_type("Label", aliases=(a for a in ("labels", "String")))
+        assert not is_registered_port_type("Label")
+        assert not is_registered_port_type("labels")
+
+    def test_port_types_compatible_safe_with_concurrent_registration(self, restore_type_registry):
+        old_switch = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        errors: list[BaseException] = []
+        stop = threading.Event()
+
+        def writer():
+            for i in range(500):
+                if stop.is_set():
+                    break
+                register_port_type("ConcurrentA", subtype_of=[f"Parent{i}"])
+
+        def reader():
+            try:
+                while not stop.is_set():
+                    port_types_compatible("ConcurrentA", "zzz")
+            except BaseException as exc:
+                errors.append(exc)
+                stop.set()
+
+        try:
+            t_writer = threading.Thread(target=writer)
+            t_reader = threading.Thread(target=reader)
+            t_writer.start()
+            t_reader.start()
+            t_writer.join(timeout=5)
+            stop.set()
+            t_reader.join(timeout=5)
+        finally:
+            sys.setswitchinterval(old_switch)
+        assert errors == []
 
     async def test_any_cannot_be_a_subtype(self, restore_type_registry):
         with pytest.raises(ValueError, match="any"):

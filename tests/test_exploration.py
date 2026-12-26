@@ -1559,3 +1559,57 @@ async def test_a_read_inside_an_edit_leaves_its_note_to_the_edit(store, monkeypa
     result = await run_tool_call(deps, rescale, run_id="next", lock=True)
     assert "Use 's2_2'" in result
     assert _config(exploration, "s2_2") == {"factor": 3}
+
+
+async def test_cancelling_first_add_lets_waiter_retry():
+    from panel_flowdash.agent.exploration import ExplorationOps
+
+    ops = ExplorationOps.__new__(ExplorationOps)
+    ops._adding = {}
+    calls = 0
+    first_started = asyncio.Event()
+
+    async def fake_add(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            first_started.set()
+            await asyncio.sleep(10)
+        return "added_name"
+
+    ops._add = fake_add
+    first = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await first_started.wait()
+    second = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second == "added_name"
+    assert not second.cancelled()
+    assert calls == 2
+
+
+async def test_cancelling_waiter_does_not_cancel_first_add():
+    from panel_flowdash.agent.exploration import ExplorationOps
+
+    ops = ExplorationOps.__new__(ExplorationOps)
+    ops._adding = {}
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_add(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return "added_name"
+
+    ops._add = fake_add
+    first = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await started.wait()
+    second = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await asyncio.sleep(0)
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    release.set()
+    assert await first == "added_name"

@@ -603,3 +603,33 @@ class TestRefreshing:
         cancelled, scheduled = asyncio.run(run())
         assert cancelled
         assert scheduled == {}
+
+    def test_a_scheduled_refresh_waits_while_a_manual_refresh_is_running(self):
+        registry = RefreshingRegistry()
+        record_refresh("warehouse", at=dt.datetime.now(dt.UTC) - dt.timedelta(hours=2))
+
+        async def run():
+            scheduler = freshness.RefreshScheduler(registry)
+            calls = 0
+            orig_refresh = scheduler._refresh
+
+            async def counting(name, period):
+                nonlocal calls
+                calls += 1
+                if calls >= 50:
+                    raise asyncio.CancelledError
+                return await orig_refresh(name, period)
+
+            scheduler._refresh = counting
+            freshness._RUNNING.add("warehouse")
+            try:
+                task = asyncio.create_task(scheduler._run("warehouse", dt.timedelta(hours=1)))
+                await asyncio.sleep(0.05)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            finally:
+                freshness._RUNNING.discard("warehouse")
+            return calls
+
+        assert asyncio.run(run()) == 1

@@ -1333,3 +1333,31 @@ class TestFindById:
 
         assert store.find_by_id_or_title(chat.asset_id, _identity("bob")) is None
         assert store.find_by_id_or_title(chat.asset_id, _identity("alice")).owner == "alice"
+
+
+class TestMemoryAssetStoreLocking:
+    @pytest.mark.parametrize("op", ["load_any", "all_assets", "rename", "set_permission"])
+    def test_operations_wait_for_lock(self, op):
+        store = MemoryAssetStore()
+        store.save_asset(AssetModel("a0", "u", "t0"))
+        calls = {
+            "load_any": lambda: store._load_any("a0"),
+            "all_assets": store._all_assets,
+            "rename": lambda: store.rename_asset("u", "a0", "t1"),
+            "set_permission": lambda: store.set_permission("a0", Permission()),
+        }
+        entered = threading.Event()
+        finished = threading.Event()
+
+        def run():
+            entered.set()
+            calls[op]()
+            finished.set()
+
+        with store._lock:
+            thread = threading.Thread(target=run)
+            thread.start()
+            assert entered.wait(timeout=2)
+            assert not finished.wait(timeout=0.05)
+        assert finished.wait(timeout=2)
+        thread.join(timeout=2)

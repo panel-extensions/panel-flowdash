@@ -336,7 +336,7 @@ class LineageIndex:
                 models = store.all_assets()
             except Exception:
                 logger.exception("Could not list the assets for their lineage")
-                models = []
+                return
             self._models = {model.asset_id: model for model in models}
             self._build(models)
             self._built = (generation, time.monotonic())

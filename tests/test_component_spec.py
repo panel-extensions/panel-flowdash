@@ -629,20 +629,50 @@ class TestMetadataLookup:
     async def test_reused_id_does_not_inherit_metadata(self, monkeypatch):
         from panel_flowdash import registry
 
+        class Slotted:
+            __slots__ = ("__weakref__",)
+
+            def __call__(self):
+                return "test"
+
+        registered = register(component=True, provides=["picks"])(Slotted())
+        bare = Slotted()
+
+        # Simulate CPython handing a collected app's id to a new object.
+        monkeypatch.setitem(
+            registry._APP_METADATA_BY_ID, id(bare), registry._APP_METADATA_BY_ID[id(registered)]
+        )
+        assert PanelAppMetadata.from_app(bare) == PanelAppMetadata()
+
+    async def test_attribute_capable_app_skips_id_table(self):
+        from panel_flowdash import registry
+
         @register(component=True, provides=["picks"])
         class Registered(Viewer):
             def __panel__(self):
                 return "test"
 
-        class Bare(Viewer):
-            def __panel__(self):
+        assert id(Registered) not in registry._APP_METADATA_BY_ID
+        assert PanelAppMetadata.from_app(Registered).provides == ["picks"]
+
+    async def test_fallback_entry_is_pruned_when_collected(self):
+        import gc
+
+        from panel_flowdash import registry
+
+        class Slotted:
+            __slots__ = ("__weakref__",)
+
+            def __call__(self):
                 return "test"
 
-        # Simulate CPython handing a collected class's id to a new class.
-        monkeypatch.setitem(
-            registry._APP_METADATA_BY_ID, id(Bare), registry._APP_METADATA_BY_ID[id(Registered)]
-        )
-        assert PanelAppMetadata.from_app(Bare) == PanelAppMetadata()
+        obj = register(component=True, provides=["picks"])(Slotted())
+        obj_id = id(obj)
+        assert obj_id in registry._APP_METADATA_BY_ID
+        assert PanelAppMetadata.from_app(obj).provides == ["picks"]
+        del obj
+        gc.collect()
+        assert obj_id not in registry._APP_METADATA_BY_ID
 
 
 class TestRequiredInputMetadata:

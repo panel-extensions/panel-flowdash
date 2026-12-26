@@ -1145,13 +1145,23 @@ class ExplorationOps(DashboardOps):
             If the user may not edit the dashboard, or the dashboard is busy.
         """
         key = (run, node)
-        pending = self._adding.get(key)
-        if pending is not None:
-            return await asyncio.shield(pending)
+        while True:
+            pending = self._adding.get(key)
+            if pending is None:
+                break
+            try:
+                return await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if not pending.cancelled() or (task is not None and task.cancelling() > 0):
+                    raise
         future = asyncio.get_running_loop().create_future()
         self._adding[key] = future
         try:
             name = await self._add(run, node, question, edit_lock, on_wait)
+        except asyncio.CancelledError:
+            future.cancel()
+            raise
         except BaseException as exc:
             future.set_exception(exc)
             # Retrieved, so a failure nobody else waited for is not reported as unhandled.
@@ -1161,7 +1171,8 @@ class ExplorationOps(DashboardOps):
             future.set_result(name)
             return name
         finally:
-            self._adding.pop(key, None)
+            if self._adding.get(key) is future:
+                self._adding.pop(key, None)
 
     async def _add(self, run, node, question, edit_lock, on_wait) -> str:
         target = self.dashboard

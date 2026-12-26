@@ -531,8 +531,11 @@ class RefreshScheduler:
         if registry is None:
             return False
         with _LOCK:
-            if name in _RUNNING:
-                return True
+            running = name in _RUNNING
+        if running:
+            del registry
+            await asyncio.sleep(period.total_seconds())
+            return True
         try:
             await refresh_source(registry, name)
             logger.info("Refreshed the source %r on its schedule.", name)
