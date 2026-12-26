@@ -1,8 +1,6 @@
 """Ask in a workspace, including the handover to another kind of asset."""
 
-import os
 import re
-from pathlib import Path
 
 import pytest
 
@@ -18,7 +16,7 @@ from panel_flowdash.auth import resolve_identity
 from tests._helpers.agent import scripted
 from tests._helpers.ui.shell import _serve_app, _store_with
 
-from .util import ask_button, open_assistant
+from .util import SHOTS, _shot, ask_button, open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -41,9 +39,9 @@ def test_ask_switches_mode_and_waits_for_approval_before_leaving(
     page, source, target, width, scheme
 ):
     def shot(mode):
-        if directory := os.getenv("FLOWDASH_ASK_SHOTS"):
+        if SHOTS:
             page.wait_for_timeout(500)  # Let the overlay finish opening for the screenshot.
-            page.screenshot(path=Path(directory) / f"{source}-{mode}-{width}-{scheme}.png")
+            _shot(page, f"{source}-{mode}-{width}-{scheme}")
 
     page.set_viewport_size({"width": width, "height": 900})
     store, (dash,) = _store_with("Plant")

@@ -13,7 +13,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.node_actions import NodeAction, register_node_action, unregister_node_action
 from tests._helpers.node_cards import Measured
 from tests._helpers.ui.spec_settings import Chart, Rows
-from tests.ui.util import serve_component, stable_box
+from tests.ui.util import contrast, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -159,48 +159,15 @@ def test_a_titled_tile_keeps_its_title_beside_a_warning(page):
     assert title.bounding_box()["width"] >= 20
 
 
-# The contrast of an element's text against the background it is drawn on,
-# compositing translucent text and backgrounds up through shadow roots.
-_CONTRAST = """el => {
-  const rgba = (c) => {
-    const [r, g, b, a = 1] = c.match(/[\\d.]+/g).map(Number)
-    return [r, g, b, a]
-  }
-  const over = ([r, g, b, a], [R, G, B]) => [r * a + R * (1 - a), g * a + G * (1 - a), b * a + B * (1 - a)]
-  const layers = []
-  let node = el
-  while (node) {
-    if (node.nodeType === 1) {
-      const bg = rgba(getComputedStyle(node).backgroundColor)
-      if (bg[3] > 0) { layers.push(bg) }
-      if (bg[3] === 1) { break }
-    }
-    node = node.parentNode || node.host
-  }
-  let bg = [255, 255, 255]
-  for (const layer of layers.reverse()) { bg = over(layer, bg) }
-  const fg = over(rgba(getComputedStyle(el).color), bg)
-  const lum = (c) => {
-    const [r, g, b] = c.map((v) => {
-      v /= 255
-      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
-    })
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
-  const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x)
-  return (hi + 0.05) / (lo + 0.05)
-}"""
-
-
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 def test_a_warnings_label_reads_against_the_tile(page, dark):
     serve_component(page, lambda: pn.ui.Page(main=[_warning_app()], dark_theme=dark))
     note = page.get_by_role("button", name="Warning: First 100,000 rows").first
     label = note.locator(".label")
     expect(label).to_be_visible()
-    assert label.evaluate(_CONTRAST) >= 4.5
+    assert contrast(label) >= 4.5
     # The icon keeps the warning color, which needs 3:1 as a graphic.
-    assert note.locator(".mi").evaluate(_CONTRAST) >= 3
+    assert contrast(note.locator(".mi")) >= 3
 
 
 def test_a_second_click_closes_a_warning_while_hovering(page):

@@ -112,6 +112,15 @@ def open_assistant(page):
         page.mouse.move(0, 0)
 
 
+def ask_agent(page, text):
+    """Open the assistant's drawer, send *text* and return the chat box."""
+    open_assistant(page)
+    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
+    chat.fill(text)
+    chat.press("Enter")
+    return chat
+
+
 def choose_dataflow(page, timeout=DASHBOARD_LOAD_TIMEOUT):
     """Show the Dataflow view of a dashboard opened with ?edit=true.
 
@@ -506,6 +515,44 @@ class HeldSocket:
             held, self._held[source] = self._held[source], []
             for message in held:
                 self._target(source).send(message)
+
+
+# The contrast of an element's text against the background it is drawn on, as
+# WCAG computes it, compositing translucent text and backgrounds up through shadow roots.
+_CONTRAST = """el => {
+  const rgba = (c) => {
+    const [r, g, b, a = 1] = c.match(/[\\d.]+/g).map(Number)
+    return [r, g, b, a]
+  }
+  const over = ([r, g, b, a], [R, G, B]) => [r * a + R * (1 - a), g * a + G * (1 - a), b * a + B * (1 - a)]
+  const layers = []
+  let node = el
+  while (node) {
+    if (node.nodeType === 1) {
+      const bg = rgba(getComputedStyle(node).backgroundColor)
+      if (bg[3] > 0) { layers.push(bg) }
+      if (bg[3] === 1) { break }
+    }
+    node = node.parentNode || node.host
+  }
+  let bg = [255, 255, 255]
+  for (const layer of layers.reverse()) { bg = over(layer, bg) }
+  const fg = over(rgba(getComputedStyle(el).color), bg)
+  const lum = (c) => {
+    const [r, g, b] = c.map((v) => {
+      v /= 255
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}"""
+
+
+def contrast(locator) -> float:
+    """The WCAG contrast ratio of *locator*'s text against what is behind it."""
+    return locator.evaluate(_CONTRAST)
 
 
 def model_ids(*objects) -> set[str]:
