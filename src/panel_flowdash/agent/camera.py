@@ -211,7 +211,10 @@ class DashboardCamera(JSComponent):
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):
             return
-        future = self._waiting.get(msg.get("id"))
+        msg_id = msg.get("id")
+        if not isinstance(msg_id, str):
+            return
+        future = self._waiting.get(msg_id)
         if future is not None and not future.done():
             future.set_result(msg)
 

@@ -127,6 +127,8 @@ def _seen(value: str | None) -> str:
         when = dt.datetime.fromisoformat(value)
     except ValueError:
         return value
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.UTC)
     seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
     if seconds < 120:
         return "now"

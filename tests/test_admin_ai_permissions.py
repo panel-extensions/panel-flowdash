@@ -1646,3 +1646,59 @@ def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):
     assert ai_module.model_fingerprint(entry, ai) != first
     # A model given in code ignores the provider's key.
     assert ai_module.model_fingerprint(coded, ai) == coded_first
+
+
+class TestAdminSmallBugs:
+    async def test_emptied_uncommitted_fields_are_read_as_empty(
+        self, sections, tmp_path, monkeypatch
+    ):
+        app = _app(tmp_path, "ai:\n  models:\n    - id: openai:gpt-5\n")
+        view = _section(app, "ai")
+
+        # Variable field emptied before commit must not write or resolve the stale name.
+        view.open_key_dialog("openai")
+        view._env_name.value = "CUSTOM_OPENAI_KEY"
+        view._env_name._process_events({"value_input": ""})
+        assert "CUSTOM_OPENAI_KEY" not in view._key_info.object
+        assert "OPENAI_API_KEY" in view._key_info.object
+        with pytest.raises(SecretError):
+            view._dialog_key()
+        assert not view.save_key()
+        assert "providers" not in view.ai()
+
+        # _typed_key must return empty when emptied before commit.
+        view._use_env.value = False
+        view._key.value = SECRET
+        view._key._process_events({"value_input": ""})
+        assert view._typed_key() == ""
+
+        # Server URL emptied before commit must pass None to test and not save the stale URL.
+        seen_urls = []
+
+        async def check(name, key, url):
+            seen_urls.append(url)
+            return ai_module.KeyCheck(True, "ok")
+
+        monkeypatch.setattr("panel_flowdash.admin.ai.check_key", check)
+        view.open_key_dialog("ollama")
+        view._base_url.value = "http://localhost:11331"
+        view._base_url._process_events({"value_input": ""})
+        await view.test_typed()
+        assert seen_urls == [None]
+        assert not view.save_key()
+        assert "ollama" not in view.ai().get("providers", {})
+
+        # Model id emptied before commit must fail validation instead of using stale id.
+        view._editing = None
+        view._model_id.value = "openai:gpt-5"
+        view._model_id._process_events({"value_input": ""})
+        entry, problems = view._drawer_entry()
+        assert entry is None and problems
+
+    def test_permissions_seen_accepts_naive_iso_timestamp(self):
+        import datetime as dt
+
+        from panel_flowdash.admin.permissions import _seen
+
+        naive = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=2)).replace(tzinfo=None).isoformat()
+        assert _seen(naive) == "2 h ago"

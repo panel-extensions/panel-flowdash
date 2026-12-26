@@ -396,6 +396,12 @@ def test_a_camera_no_browser_shows_takes_no_picture():
         asyncio.run(camera.capture(types.SimpleNamespace(css_classes=[])))
 
 
+@pytest.mark.parametrize("bad_id", [[], {}, 123, None])
+def test_camera_ignores_non_string_or_unhashable_reply_id(bad_id):
+    camera = _camera(None)
+    camera._handle_msg({"id": bad_id})
+
+
 def _data_url(data, kind="png"):
     return f"data:image/{kind};base64," + base64.b64encode(data).decode()
 

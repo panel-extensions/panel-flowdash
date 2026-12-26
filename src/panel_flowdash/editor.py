@@ -4335,15 +4335,9 @@ class FlowDash(Viewer):
             popup.css_classes = [*popup.css_classes, "fd-popup-leftward"]
         flow.show_popup(popup, position)
 
-    def _on_handle_clicked(self, payload, flow):
-        node_id = payload.get("node_id", "") if isinstance(payload, dict) else ""
-        handle_id = payload.get("handle_id") if isinstance(payload, dict) else None
-        direction = payload.get("direction", "") if isinstance(payload, dict) else ""
-        position = payload.get("position") if isinstance(payload, dict) else None
-        if not node_id or not handle_id or position is None:
-            return
+    def _resolve_handle(self, node_id: str, handle_id: t.Any) -> tuple[str, t.Any] | None:
         if group_id := group_id_of(node_id):
-            # A collapsed group's port shows the value of the first inner port it stands for.
+            # A collapsed group's port stands for the first inner port it represents.
             group = self._groups.get(group_id)
             ends = (
                 []
@@ -4354,9 +4348,20 @@ class FlowDash(Viewer):
                     if port.handle == handle_id
                 ]
             )
-            if not ends:
-                return
-            node_id, handle_id = ends[0]
+            return ends[0] if ends else None
+        return (node_id, handle_id)
+
+    def _on_handle_clicked(self, payload, flow):
+        node_id = payload.get("node_id", "") if isinstance(payload, dict) else ""
+        handle_id = payload.get("handle_id") if isinstance(payload, dict) else None
+        direction = payload.get("direction", "") if isinstance(payload, dict) else ""
+        position = payload.get("position") if isinstance(payload, dict) else None
+        if not node_id or not handle_id or position is None:
+            return
+        target = self._resolve_handle(node_id, handle_id)
+        if target is None:
+            return
+        node_id, handle_id = target
         port = self._port_spec(node_id, handle_id, output=direction == "output")
         label = (port.label if port else None) or handle_id
         subtitle = f"{direction} · {port.type}" if port and port.type else direction
@@ -4411,7 +4416,10 @@ class FlowDash(Viewer):
         if not isinstance(payload, dict):
             return
         if "node_id" in payload:
-            key = ("handle", payload.get("node_id", "") + ":" + str(payload.get("handle_id")))
+            target = self._resolve_handle(payload.get("node_id", ""), payload.get("handle_id"))
+            if target is None:
+                return
+            key = ("handle", target[0] + ":" + str(target[1]))
         else:
             key = ("edge", payload.get("edge_id", ""))
         if key != self._inspection_key:
