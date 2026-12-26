@@ -11,10 +11,8 @@ import narwhals as nw
 import numpy as np
 import pandas as pd
 import panel as pn
-import param
 import polars as pl
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash import (
     GRID_SETTINGS,
@@ -31,9 +29,8 @@ from panel_flowdash import (
 )
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.export.build import FAILED_TEXT, ExportContext
-from panel_flowdash.export.document import Placeholder
+from panel_flowdash.export.document import Chart, Placeholder
 from panel_flowdash.projection import EmbedAndProject
-from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import (
     BASEMAPS,
     DECKGL_ID,
@@ -43,6 +40,7 @@ from panel_flowdash.views.deckgl import (
     map_summary,
 )
 from panel_flowdash.views.grid import GRID_ID, grid_fields
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import SpyQueryable
 
 
@@ -231,19 +229,7 @@ class TestDeckGLView:
     def test_deckgl_global_filters_and_selection(self):
         spy = SpyQueryable(nw.from_native(_geo_points_df()))
 
-        @register(
-            page=False,
-            component=True,
-            title="Spy Map Source",
-            provides=[{"key": "data", "type": "Queryable"}],
-        )
-        class SpyMapSource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return spy
-
-            def __panel__(self):
-                return pn.pane.Str("map")
+        SpyMapSource = source_of(spy, "Spy Map Source")
 
         editor = FlowDash({"Test/MapSrc": SpyMapSource}, notifications=False)
         ops = DashboardOps(editor)
@@ -940,7 +926,7 @@ class TestGridView:
 
         # Export via matplotlib produces Chart block
         block = view.__export__(ExportContext(format="html", node="grid"))
-        assert block is not None
+        assert isinstance(block, Chart)
 
         # Explicit quadmesh
         view_qm = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y", "kind": "quadmesh"})
@@ -1053,19 +1039,7 @@ class TestGridView:
         pytest.importorskip("holoviews")
         ds = _sample_dataset()
 
-        @register(
-            page=False,
-            component=True,
-            title="Grid Source",
-            provides=[{"key": "data", "type": "Dataset"}],
-        )
-        class GridSource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return ds
-
-            def __panel__(self):
-                return pn.pane.Str("grid")
+        GridSource = source_of(ds, "Grid Source", type="Dataset")
 
         editor = FlowDash({"Test/GridSrc": GridSource}, notifications=False)
         ops = DashboardOps(editor)
