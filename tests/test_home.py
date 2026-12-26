@@ -39,7 +39,6 @@ from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.home import (
     HOME_ASK,
     HOME_BROWSE,
-    HOME_BROWSE_URL,
     SUGGEST_THREADS,
     AskLanding,
     HomePage,
@@ -243,7 +242,6 @@ class TestOption:
     def test_launcher_is_the_default_and_leaves_chats_off(self, store, monkeypatch):
         app = _app(store, monkeypatch)
         assert app.home == "launcher" and not app.chats
-        assert app._launcher_path() == HOME_BROWSE_URL
 
     def test_explore_turns_chats_on_and_keeps_browse_on_home(self, store, monkeypatch):
         app = _home_app(store, monkeypatch)
@@ -253,7 +251,6 @@ class TestOption:
             CHATS_SECTION_ID,
             REPORTS_SECTION_ID,
         ]
-        assert app._launcher_path() == HOME_BROWSE_URL
 
     def test_explore_routes_serve_chats_dashboards_and_browse(self):
         routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), home="explore")

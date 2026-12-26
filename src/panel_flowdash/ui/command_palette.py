@@ -12,6 +12,7 @@ import param
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
 from panel_flowdash.ui.dashboards import DASHBOARDS_ROUTE
+from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.value_text import error_text
 
@@ -796,7 +797,7 @@ class CommandPaletteController:
             if app._kind_on(DASHBOARD_KIND):
                 self._navigate(f"/{DASHBOARDS_ROUTE}")
         elif action == "home":
-            self._navigate(app._launcher_path())
+            self._navigate(HOME_BROWSE_URL)
         elif action == "rail" and self._has_rail_toggle():
             app._page.rail_open = not app._page.rail_open
         elif dashboard is None:
