@@ -653,6 +653,27 @@ class TestArchiveChecks:
         with pytest.raises(ArchiveError, match="sources that is not a list"):
             read_archive(self._with_manifest(data, sources="dev_db"))
 
+    @pytest.mark.parametrize(
+        "secrets_removed",
+        [
+            [[]],
+            [5],
+            [["ai"]],
+            [[1, "x"]],
+            [[True, "x"]],
+            [["ai", True]],
+            [["ai", -1]],
+        ],
+    )
+    def test_malformed_secrets_removed_is_refused(self, dev, secrets_removed):
+        project, store, _ = dev
+        data = export_project(project, store)
+        bad = self._with_manifest(data, secrets_removed=secrets_removed)
+        with pytest.raises(ArchiveError, match="secrets_removed"):
+            read_archive(bad)
+        with pytest.raises(ArchiveError, match="secrets_removed"):
+            plan_import(bad, None, None)
+
     def test_only_theme_images_are_imported(self, dev, tmp_path):
         project, store, _ = dev
         data = export_project(project, store)

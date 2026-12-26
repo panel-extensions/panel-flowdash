@@ -609,6 +609,20 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
         for key in ("assets", "sources", "files", "secrets_removed"):
             if not isinstance(manifest.get(key, []), list):
                 raise ArchiveError(f"The archive's manifest.json has {key} that is not a list.")
+        for path in manifest.get("secrets_removed", []):
+            if (
+                not isinstance(path, list)
+                or len(path) < 2
+                or not isinstance(path[0], str)
+                or not all(
+                    isinstance(p, str)
+                    or (isinstance(p, int) and not isinstance(p, bool) and p >= 0)
+                    for p in path[1:]
+                )
+            ):
+                raise ArchiveError(
+                    "The archive's manifest.json has secrets_removed with an invalid path."
+                )
 
         try:
             text = (
