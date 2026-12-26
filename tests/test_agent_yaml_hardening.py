@@ -2,7 +2,7 @@
 
 import json
 import re
-import time
+from types import SimpleNamespace
 
 import param
 import pytest
@@ -441,13 +441,46 @@ class TestJsonSpelling:
         with pytest.raises(ValueError, match="'x' is defined twice"):
             editor.import_dashboard('{"flowdash": 1, "settings": {"x": 1, "x": 2}}')
 
-    def test_large_json_duplicate_key_check_is_linear(self):
-        payload = json.dumps({"flowdash": 1, **{f"x{i}": 1 for i in range(20_000)}})
-        t0 = time.perf_counter()
+    def test_large_json_duplicate_key_check_is_linear(self, monkeypatch):
+        from panel_flowdash.agent import yaml_format
+
+        n = 1_000
+        comparisons = 0
+
+        class CountingKey(str):
+            def __eq__(self, other):
+                nonlocal comparisons
+                comparisons += 1
+                return super().__eq__(other)
+
+            __hash__ = str.__hash__
+
+        def counting_loads(s, *args, object_pairs_hook=None, **kwargs):
+            if object_pairs_hook is None:
+                return json.loads(s, *args, **kwargs)
+            return json.loads(
+                s,
+                *args,
+                object_pairs_hook=lambda pairs: object_pairs_hook(
+                    [(CountingKey(k), v) for k, v in pairs]
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr(
+            yaml_format,
+            "json",
+            SimpleNamespace(loads=counting_loads, JSONDecodeError=json.JSONDecodeError),
+        )
+        payload = json.dumps({"flowdash": 1, **{f"x{i}": 1 for i in range(n)}})
         data = read_dashboard_text(payload)
-        elapsed = time.perf_counter() - t0
-        assert len(data) == 20_001
-        assert elapsed < 0.5, f"read_dashboard_text took {elapsed:.2f}s for 20k keys"
+        assert len(data) == n + 1
+        assert all(type(k) is CountingKey for k in data), (
+            "keys were not decoded through the patched json.loads"
+        )
+        assert comparisons <= n, (
+            f"duplicate-key check made {comparisons} key comparisons for {n} keys"
+        )
 
     def test_flow_style_yaml_is_read_as_yaml(self):
         editor = _editor()

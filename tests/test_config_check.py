@@ -4,6 +4,7 @@ import asyncio
 import concurrent.futures
 import dataclasses
 import logging
+import threading
 import time
 import types
 
@@ -149,11 +150,38 @@ class TestRunCheck:
     @pytest.mark.parametrize("component", [QUERY, ASYNC])
     async def test_a_slow_check_times_out(self, editor, component):
         spec = _spec(editor, component)
-        config = effective_config(spec, {"sql": "SLOW"})
-        start = time.monotonic()
-        (problem,) = await run_check(spec, config, {}, timeout=0.05)
-        assert time.monotonic() - start < 0.4
-        assert "did not finish within the time allowed" in problem
+        started = threading.Event()
+        exited = threading.Event()
+        if component == ASYNC:
+            release = asyncio.Event()
+
+            async def slow(config, inputs):
+                started.set()
+                try:
+                    await release.wait()
+                finally:
+                    exited.set()
+        else:
+            release = threading.Event()
+
+            def slow(config, inputs):
+                started.set()
+                try:
+                    release.wait(30)
+                finally:
+                    exited.set()
+
+            # Warm the pool so thread creation does not consume the start timeout.
+            await run_check(dataclasses.replace(spec, check_config=lambda c, i: None), {}, {})
+        slow_spec = dataclasses.replace(spec, check_config=slow)
+        try:
+            (problem,) = await run_check(slow_spec, {}, {}, timeout=0.3)
+            assert started.is_set()
+            assert "did not finish within the time allowed" in problem
+        finally:
+            release.set()
+            if component == QUERY:
+                exited.wait(5)
 
     async def test_a_sync_check_runs_off_the_event_loop(self, editor):
         spec = _spec(editor, QUERY)
