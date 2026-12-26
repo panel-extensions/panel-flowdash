@@ -4033,10 +4033,7 @@ class FlowDashApp(Viewer):
         return path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
 
     def _on_page_breakpoint(self, *_events):
-        page = getattr(self, "_page", None)
-        if page is None:
-            return
-        self._editor._dashboard_bar.breakpoint = page.breakpoint
+        self._editor._dashboard_bar.breakpoint = self._page.breakpoint
         if self._command_palette is not None and RAIL_TOGGLE:
             self._command_palette._sync_shortcuts()
 
@@ -4641,10 +4638,8 @@ class FlowDashApp(Viewer):
             return None
         resolved = report_blocks(self._editor)
         blocks = [] if empty else resolved.blocks
-        chosen = (
-            title.strip()
-            if isinstance(title, str) and title.strip()
-            else unique_title(self.store, self._user_id, f"{source.title} report", REPORT_KIND)
+        chosen = (title or "").strip() or unique_title(
+            self.store, self._user_id, f"{source.title} report", REPORT_KIND
         )
         return self._finish_created_copy(
             source,
@@ -4671,12 +4666,8 @@ class FlowDashApp(Viewer):
         source = self._copyable_dashboard(current.asset_id)
         if source is None:
             return None
-        chosen = (
-            title.strip()
-            if isinstance(title, str) and title.strip()
-            else unique_title(
-                self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
-            )
+        chosen = (title or "").strip() or unique_title(
+            self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
         )
         tile_boxes = {
             item["instance_id"]: self._editor._tile_box(item) for item in self._editor._tile_items
@@ -4752,7 +4743,6 @@ class FlowDashApp(Viewer):
                 return self._editor.save()
             except Exception:
                 if report_cleared:
-                    undone = False
                     try:
                         undone = self._editor.undo(whole_runs=False)
                     except Exception:
@@ -4796,7 +4786,7 @@ class FlowDashApp(Viewer):
         """Return accessible dashboards and reports linked to *model* by source/copied_from."""
         from panel_flowdash.standalone_report import related_assets
 
-        if model is None or model.kind not in (DASHBOARD_KIND, REPORT_KIND):
+        if model.kind not in (DASHBOARD_KIND, REPORT_KIND):
             return []
         candidates: list[AssetModel] = []
         default_allow = self._default_allow()
@@ -4818,8 +4808,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.standalone_report import format_short_date
 
         if (
-            report is None
-            or report.kind != REPORT_KIND
+            report.kind != REPORT_KIND
             or report.source is None
             or not self._kind_on(DASHBOARD_KIND)
         ):
@@ -6832,7 +6821,7 @@ class FlowDashApp(Viewer):
                 self._served_title = title
                 self._apply_title()
             doc = server_doc(doc, self._page.title, location)
-            if getattr(self, "_access_watched", False):
+            if self._access_watched:
                 # Rendering replaced the document's handler of what the browser sends.
                 self._guard_document(doc)
             return doc
@@ -6864,7 +6853,7 @@ class FlowDashApp(Viewer):
         ):
             # Until an asset has loaded, and been found readable, only the app is named.
             return []
-        shell = getattr(self, "_shell", None)
+        shell = self._shell
         if crumbs is None and shell is not None:
             crumbs = shell.crumbs()
         if crumbs is not None:

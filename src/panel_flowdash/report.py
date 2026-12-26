@@ -359,7 +359,7 @@ def blocks_from_markdown(text: str) -> list[dict[str, t.Any]]:
     ``heading`` blocks, splitting the surrounding prose into ``text`` blocks.
     Empty or whitespace-only text returns an empty list.
     """
-    if not isinstance(text, str) or not text.strip():
+    if not text.strip():
         return []
     blocks: list[dict[str, t.Any]] = []
     prose: list[str] = []
@@ -934,7 +934,7 @@ PLACEHOLDER_HINT_HOOK = "__flowdash_placeholder_hint__"
 def call_placeholder_hint(instance: t.Any) -> PlaceholderHint | None:
     """Return what ``instance.__flowdash_placeholder_hint__`` declares, or None if it has no hook or it fails."""
     hook = getattr(instance, PLACEHOLDER_HINT_HOOK, None)
-    if hook is None or not callable(hook):
+    if not callable(hook):
         return None
     try:
         value = hook()

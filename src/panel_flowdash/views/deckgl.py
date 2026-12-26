@@ -19,6 +19,7 @@ import weakref
 from collections.abc import Mapping
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
 from bokeh.events import DocumentReady
@@ -852,8 +853,6 @@ def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] 
         return None
     if not valid_lon:
         return None
-    import numpy as np
-
     west, east = np.quantile(valid_lon, [0.01, 0.99])
     south, north = np.quantile(valid_lat, [0.01, 0.99])
     span = max(float(east - west), float(north - south) * 1.5, 1e-3)
@@ -1075,10 +1074,8 @@ class DeckGL(ChartView):
             **self._style(bool(self._drawn_dark)),
         )
         self._pane = pane
-        from panel.ui import Column
-
         guard = WebGLGuard(margin=0)
-        wrapper = Column(guard, pane, sizing_mode="stretch_both", margin=0)
+        wrapper = pn.ui.Column(guard, pane, sizing_mode="stretch_both", margin=0)
         node = weakref.ref(self)
 
         def _follow(event: t.Any) -> None:

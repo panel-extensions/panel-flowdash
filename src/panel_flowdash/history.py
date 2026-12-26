@@ -872,10 +872,7 @@ class EditHistory:
             return fallback
         if prev_yaml is None and (artifact := self.artifact) is not None:
             for version in reversed(artifact.versions):
-                if (
-                    not getattr(version, "dropped", False)
-                    and _value_revision(version.value) == base
-                ):
+                if not version.dropped and _value_revision(version.value) == base:
                     prev_yaml = version.value
                     break
         return _model_from_yaml(prev_yaml, base=after) if isinstance(prev_yaml, str) else None
@@ -1043,7 +1040,7 @@ class EditHistory:
         turn_id = turn.id if turn is not None else None
         key = (actor, user, run_id, turn_id)
         now = self._clock()
-        window = self.editor.history_coalesce or 0
+        window = self.editor.history_coalesce
         pending = self._pending
         if (
             pending is not None
@@ -1687,7 +1684,7 @@ class EditHistory:
             (
                 v.version
                 for v in reversed(artifact.versions[: applied.version - 1])
-                if v.metadata.get("version_id") == start and not getattr(v, "dropped", False)
+                if v.metadata.get("version_id") == start and not v.dropped
             ),
             None,
         )

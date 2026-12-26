@@ -1149,11 +1149,10 @@ def select_model(
         if entry is None and current != model_id:
             # A fallback that is no longer a model.
             break
-        if entry is None or over(entry) is None:
+        if over(entry) is None:
             if current == model_id:
                 return current, None
-            name = entry.name if entry is not None else current
-            return current, f"{first.name} reached {reason}, so this request uses {name}."
+            return current, f"{first.name} reached {reason}, so this request uses {entry.name}."
         current = entry.fallback
     return None, (
         f"{first.name} reached {reason}"
@@ -1334,7 +1333,7 @@ def _created(entry: Mapping[str, t.Any]) -> float:
         return float(value)
     if isinstance(value, str):
         with contextlib.suppress(ValueError):
-            return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+            return dt.datetime.fromisoformat(value).timestamp()
     return 0.0
 
 

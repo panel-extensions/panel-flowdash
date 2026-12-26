@@ -197,10 +197,8 @@ def safe_frame(frame: t.Any) -> t.Any:
     frame is copied only when one of them needs to change, so pass only the rows
     to show.
     """
-    try:
-        import pandas as pd
-    except ImportError:
-        return frame
+    import pandas as pd
+
     if not isinstance(frame, pd.DataFrame):
         return frame
     index, labels = _safe_labels(frame.index), _safe_labels(frame.columns)
