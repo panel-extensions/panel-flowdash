@@ -200,6 +200,7 @@ class TestAccess:
         assert len(rows[NUMBER]["used_in"]) == 2
         assert len(rows[MAP]["used_in"]) == 1
         assert not rows[IMAGE]["enabled"]
+        # _passes is the chip/search predicate the server uses; the browser table filters on its own.
         view.filter = "off"
         assert [r["id"] for r in view.rows() if view._passes(r)] == [IMAGE]
         view.filter = "all"

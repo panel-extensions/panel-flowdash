@@ -61,10 +61,6 @@ for running multiple processes or hosts.
 
 `JSONFolderAssetStore.skipped()` lists the files the last `scan()` left out and the reason for each.
 
-### Removed unused APIs
-
-Before 0.1.0, the following unused public names were removed: `admin.ai.ai_settings`, `admin.assets.assets_admin`, `admin.audit.audit_admin`, `admin.components.components_settings`, `admin.components.ComponentsSettings.visible_rows`, `admin.feedback.feedback_admin`, `admin.kit.Table`, `admin.permissions.permissions_settings`, `admin.schedules.schedules_admin`, `admin.sources.sources_admin`, `admin.sources.SourcesAdmin(registry=)`, `admin.transfer.transfer_admin`, `admin.users.users_admin`, `agent.exploration.ExplorationOps.mirror_of`, `agent.highlight.GRID_CSS`, `agent.report_data.example`, `agent.tools.AgentEditLock.holder`, `app.KIOSK_QUERY`, `auth.path_permission_lookup`, `component_settings.disabled_ids`, `lineage.Dependents.of_kind`, `oauth.session_url_prefix`, `schedules.Schedule.is_alert`, `spec_settings.SpecSetting.is_enabled`, `tool_node.wired_ports`, `ui.add_to_menu.AddToMenu.parts`, `ui.chips.MODEL_PILL_CSS`, `ui.dashboard_bar.DONE_COMPACT_BREAKPOINT`, `ui.data_table.KINDS`, `ui.dialogs.dialog_content`, `ui.health_popover.HealthPopover.visible`, `ui.inspector.INSPECTOR_WIDTH`, `ui.launcher.component_role`, `ui.menus.menu_button`, `ui.node_card.port_offsets`, `ui.pipeline.PipelineStrip.visible`, `ui.split_view.LocalPreference.legacy_key`, `ui.split_view.sizes_for_min_right(min_left=)`, `ui.template_picker.TemplatePicker.filled`, `ui.warning_note.NARROW_TILE_WIDTH`, `util.panel_viewer(step=)`, `util.ReactiveError` (use `param.ReactiveError`), and `views.deckgl.DARK_ATTRIBUTION`.
-
 ### Upgrade policy
 
 See the [upgrade policy](trust/upgrade-policy.md) for version guarantees,
@@ -95,7 +91,7 @@ rc7. See the security notes below for affected versions and actions.
 
 The names and paths in this table still work in 0.1.x and are scheduled for removal in 0.2.0. Each warns once per process and names its replacement. Tests can call `panel_flowdash._deprecated.reset_warnings()` before each test to see the warnings again.
 
-For names that no longer work, see [Removed between release candidates](#removed-between-release-candidates).
+For names that no longer work, see [Removed between release candidates](#removed-between-release-candidates) and [Removed unused APIs](#removed-unused-apis).
 
 | Deprecated | Use instead | Warning |
 | --- | --- | --- |
@@ -210,6 +206,17 @@ Serving and API:
 - Move `Breadcrumb.root` to the start of `Breadcrumb.segments`. Call `build_items(segments)` without a separate root.
 - On `DashboardBar`, replace `on_standalone_report` and `may_make_standalone_report` with `on_create_report` and `may_copy`. Replace `report_source` and `on_open_source` with `related_assets` and `on_open_asset`. The actions `standalone_report` and `open_source` become `create_report` and `open_sibling:<id>`.
 - Remove references to the empty `LAUNCHER_ALIASES`. The Dashboards page at `/dashboards` is separate from Browse.
+
+#### Removed unused APIs
+
+These unused public names were removed before 0.1.0:
+
+- `admin`: `admin.ai.ai_settings`, `admin.assets.assets_admin`, `admin.audit.audit_admin`, `admin.components.components_settings`, `admin.components.ComponentsSettings.visible_rows`, `admin.feedback.feedback_admin`, `admin.kit.Table`, `admin.permissions.permissions_settings`, `admin.schedules.schedules_admin`, `admin.sources.sources_admin`, `admin.sources.SourcesAdmin(registry=)`, `admin.transfer.transfer_admin`, `admin.users.users_admin`
+- `agent`: `agent.exploration.ExplorationOps.mirror_of`, `agent.highlight.GRID_CSS`, `agent.report_data.example`, `agent.tools.AgentEditLock.holder`
+- Core: `app.KIOSK_QUERY`, `auth.path_permission_lookup`, `component_settings.disabled_ids`, `lineage.Dependents.of_kind`, `oauth.session_url_prefix`, `schedules.Schedule.is_alert`, `spec_settings.SpecSetting.is_enabled`, `tool_node.wired_ports`, `util.panel_viewer(step=)`, `util.ReactiveError` (use `param.ReactiveError`), `views.deckgl.DARK_ATTRIBUTION`
+- `ui`: `ui.add_to_menu.AddToMenu.parts`, `ui.chips.MODEL_PILL_CSS`, `ui.dashboard_bar.DONE_COMPACT_BREAKPOINT`, `ui.data_table.KINDS`, `ui.dialogs.dialog_content`, `ui.health_popover.HealthPopover.visible`, `ui.inspector.INSPECTOR_WIDTH`, `ui.launcher.component_role`, `ui.menus.menu_button`, `ui.node_card.port_offsets`, `ui.pipeline.PipelineStrip.visible`, `ui.split_view.LocalPreference.legacy_key`, `ui.split_view.sizes_for_min_right(min_left=)`, `ui.template_picker.TemplatePicker.filled`, `ui.warning_note.NARROW_TILE_WIDTH`
+
+Apps served under a path no longer pick up a split position stored by pre-releases under the old shared `panel-flowdash.editor.split` key.
 
 ### Upgrading: dashboards and chats are assets
 
