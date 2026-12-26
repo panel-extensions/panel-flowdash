@@ -291,20 +291,44 @@ class TestIds:
 
     @pytest.mark.parametrize(
         "content",
-        [b"{broken", b"", b"\xff\xfe", b"[]", b"null"],
-        ids=["truncated", "empty", "bad-utf8", "array", "null"],
+        [
+            b"{broken",
+            b"",
+            b"\xff\xfe",
+            b"[]",
+            b"null",
+            b"{}",
+            b'{"asset_id": "d1", "title": "x"}',
+            b'{"asset_id": "d1", "user_id": 5, "title": "x"}',
+            b'{"asset_id": "d1", "user_id": null, "title": "x"}',
+        ],
+        ids=[
+            "truncated",
+            "empty",
+            "bad-utf8",
+            "array",
+            "null",
+            "empty-object",
+            "missing-owner",
+            "int-owner",
+            "null-owner",
+        ],
     )
-    def test_save_refuses_to_overwrite_a_malformed_file(self, tmp_path, content):
+    def test_save_refuses_to_overwrite_a_malformed_file(self, tmp_path, content, caplog):
         store = JSONFolderAssetStore(tmp_path)
         path = tmp_path / "d1.json"
         path.write_bytes(content)
 
-        with pytest.raises(AssetStoreError):
-            store.save_asset(AssetModel(asset_id="d1", user_id="bob", title="Taken"))
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
+            with pytest.raises(AssetStoreError) as exc_info:
+                store.save_asset(AssetModel(asset_id="d1", user_id="bob", title="Taken"))
 
+        assert "d1" in str(exc_info.value)
+        assert str(tmp_path) not in str(exc_info.value)
+        assert str(path) in caplog.text
         assert path.read_bytes() == content
 
-    def test_save_refuses_to_overwrite_when_read_fails(self, tmp_path, monkeypatch):
+    def test_save_refuses_to_overwrite_when_read_fails(self, tmp_path, monkeypatch, caplog):
         store = JSONFolderAssetStore(tmp_path)
         store.save_asset(AssetModel(asset_id="d1", user_id="alice", title="Mine"))
         path = tmp_path / "d1.json"
@@ -316,11 +340,40 @@ class TestIds:
             return real_read_bytes(self)
 
         monkeypatch.setattr(type(path), "read_bytes", deny)
-        with pytest.raises(AssetStoreError):
-            store.save_asset(AssetModel(asset_id="d1", user_id="bob", title="Taken"))
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
+            with pytest.raises(AssetStoreError) as exc_info:
+                store.save_asset(AssetModel(asset_id="d1", user_id="bob", title="Taken"))
 
+        assert "d1" in str(exc_info.value)
+        assert str(tmp_path) not in str(exc_info.value)
+        assert "access denied" not in str(exc_info.value)
+        assert str(path) in caplog.text
+        assert "access denied" in caplog.text
         monkeypatch.undo()
         assert store.load_asset("alice", "d1").title == "Mine"
+
+    def test_save_retries_transient_sharing_violation_on_owner_read(self, tmp_path, monkeypatch):
+        store = JSONFolderAssetStore(tmp_path)
+        model = store.create_asset("alice", "Mine")
+        path = tmp_path / f"{model.asset_id}.json"
+        real_read_bytes = type(path).read_bytes
+        attempts = []
+
+        def flaky_read(self):
+            if self == path:
+                attempts.append(1)
+                if len(attempts) < 2:
+                    raise PermissionError("sharing violation")
+            return real_read_bytes(self)
+
+        with monkeypatch.context() as m:
+            m.setattr("panel_flowdash.project.os.name", "nt")
+            m.setattr(type(path), "read_bytes", flaky_read)
+            model.title = "Updated"
+            store.save_asset(model)
+
+        assert len(attempts) == 2
+        assert store.load_asset("alice", model.asset_id).title == "Updated"
 
     @pytest.mark.skipif(
         os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),

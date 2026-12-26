@@ -13,8 +13,10 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TextIO
 
 try:
     import fcntl
@@ -39,6 +41,7 @@ from panel_flowdash.asset_store import (
     initial_permission,
 )
 from panel_flowdash.auth import Identity, Permission
+from panel_flowdash.project import _retry_sharing
 
 log = logging.getLogger(__name__)
 
@@ -157,7 +160,7 @@ def _claim(tmp: str, target: Path) -> None:
 
 def _write_atomic(
     target: Path,
-    write,
+    write: Callable[[TextIO], object],
     *,
     fsync: bool = False,
     exclusive: bool = False,
@@ -723,24 +726,32 @@ class JSONFolderAssetStore(BaseAssetStore):
     def _fields_on_disk(path: Path) -> dict:
         """Return the JSON object stored in *path*, or {} if it does not exist.
 
-        Raises :class:`AssetStoreError` if *path* cannot be read or is not a
-        JSON object, so a damaged or unreadable file is never overwritten
-        without checking who owns it. Does not require the stored id to match
-        the name: on a case-insensitive file system ``Foo.json`` opens
-        ``foo.json`` and its owner must still be found.
+        Raises :class:`AssetStoreError` if *path* cannot be read, is not a
+        JSON object, or has no string ``user_id``, so a damaged or unreadable
+        file is never overwritten without checking who owns it. Does not
+        require the stored id to match the name: on a case-insensitive file
+        system ``Foo.json`` opens ``foo.json`` and its owner must still be
+        found.
         """
+        message = (
+            f"The dashboard id {path.stem!r} is stored in a file that cannot be read, "
+            "so it cannot be saved. Ask an administrator to check it."
+        )
         try:
-            data = json.loads(path.read_bytes().decode("utf-8"))
+            raw = _retry_sharing(path.read_bytes)
+            data = json.loads(raw.decode("utf-8"))
         except FileNotFoundError:
             return {}
         except (OSError, *MALFORMED_ERRORS) as exc:
-            raise AssetStoreError(
-                f"Cannot read dashboard file {path} to check who owns it ({exc})."
-            ) from exc
-        if not isinstance(data, dict):
-            raise AssetStoreError(
-                f"Cannot read dashboard file {path} to check who owns it (expected a JSON object)."
+            log.warning("Cannot read dashboard file %s to check who owns it: %s", path, exc)
+            raise AssetStoreError(message) from exc
+        if not isinstance(data, dict) or not isinstance(data.get("user_id"), str):
+            log.warning(
+                "Cannot read dashboard file %s to check who owns it: "
+                "expected a JSON object with a string user_id",
+                path,
             )
+            raise AssetStoreError(message)
         return data
 
     def _warn_once(
