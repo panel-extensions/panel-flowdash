@@ -275,17 +275,22 @@ def _set_path(value: t.Any, path: Sequence, new: t.Any) -> bool:
     if not path:
         return False
     for i, key in enumerate(path[:-1]):
-        nxt = path[i + 1]
         if isinstance(value, list):
             if not (isinstance(key, int) and not isinstance(key, bool) and 0 <= key < len(value)):
                 return False
             if value[key] is None:
-                value[key] = [] if isinstance(nxt, int) and not isinstance(nxt, bool) else {}
+                if not all(isinstance(k, str) for k in path[i + 1 :]):
+                    return False
+                value[key] = {}
             value = value[key]
         elif isinstance(value, MutableMapping):
-            value = value.setdefault(
-                key, [] if isinstance(nxt, int) and not isinstance(nxt, bool) else {}
-            )
+            if not (isinstance(key, str) or key in value):
+                return False
+            if key not in value:
+                if not all(isinstance(k, str) for k in path[i + 1 :]):
+                    return False
+                value[key] = {}
+            value = value[key]
         else:
             return False
     last = path[-1]
@@ -295,6 +300,8 @@ def _set_path(value: t.Any, path: Sequence, new: t.Any) -> bool:
             return True
         return False
     if isinstance(value, MutableMapping):
+        if not (isinstance(last, str) or last in value):
+            return False
         value[last] = new
         return True
     return False
@@ -1142,9 +1149,12 @@ def plan_import(
             detail = ""
             if status == CHANGED:
                 changed = sorted(
-                    k
-                    for k in set(_as_mapping(current)) | set(_as_mapping(value))
-                    if _as_mapping(current).get(k) != _as_mapping(value).get(k)
+                    (
+                        k
+                        for k in set(_as_mapping(current)) | set(_as_mapping(value))
+                        if _as_mapping(current).get(k) != _as_mapping(value).get(k)
+                    ),
+                    key=str,
                 )
                 detail = "Differs in " + ", ".join(map(str, changed)) if changed else ""
             if name in KEPT_SECTIONS and status != UNCHANGED:
