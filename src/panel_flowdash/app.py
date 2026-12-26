@@ -252,8 +252,6 @@ _ROUTE_LABELS = {
 }
 #: What the notice on opening a kind of asset Admin turned off calls the kind.
 _KIND_PLURALS = {CHAT_KIND: "Chats", DASHBOARD_KIND: "Dashboards", REPORT_KIND: "Reports"}
-#: Opens a dashboard in the full screen layout, e.g. for a wall display.
-KIOSK_QUERY = "kiosk=1"
 
 
 def _merged(base: dict | None, update: dict | None) -> dict:

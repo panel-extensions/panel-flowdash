@@ -339,11 +339,6 @@ class AuditAdmin(Viewer):
         return self._layout
 
 
-def audit_admin(project: Project, editable: bool) -> AuditAdmin:
-    """Build the Audit section of the admin view."""
-    return AuditAdmin(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`audit` is not a project file section.")])
 
@@ -358,6 +353,6 @@ AUDIT = ProjectSection(
         "Every approval decision, tool call, model call and data access, with who, "
         "on which asset and when. Arguments are kept with their credentials masked, never results or rows."
     ),
-    settings_view=audit_admin,
+    settings_view=AuditAdmin,
     group="Content",
 )

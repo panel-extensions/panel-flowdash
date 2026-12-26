@@ -404,15 +404,6 @@ def bind_arguments(
     return bound, tuple(dict.fromkeys(missing))
 
 
-def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
-    """Return the arguments bound to an input, as ``{argument: "port"}`` or ``"port.key"``."""
-    wired = {}
-    for name, value in arguments.items():
-        if isinstance(value, str) and (match := _WHOLE.match(value)):
-            wired[name] = ".".join(p for p in match.groups() if p)
-    return wired
-
-
 def _fingerprint(value: t.Any) -> t.Any:
     if isinstance(value, nw.LazyFrame):
         raise TypeError("A lazy plan does not identify its data")

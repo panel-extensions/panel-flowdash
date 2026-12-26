@@ -1,11 +1,7 @@
 export function render({ model }) {
   function read() {
     try {
-      const value = window.localStorage.getItem(model.key)
-      if (value != null || !model.legacy_key) { return value }
-      const legacy = window.localStorage.getItem(model.legacy_key)
-      if (legacy != null) { window.localStorage.setItem(model.key, legacy) }
-      return legacy
+      return window.localStorage.getItem(model.key)
     } catch (e) { return null }
   }
   function write() {

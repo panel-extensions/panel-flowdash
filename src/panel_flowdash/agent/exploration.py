@@ -368,13 +368,6 @@ class Exploration:
             if literals != editor.graph.literals(node):
                 editor._set_inputs(node, literals)
 
-    def mirror_of(self, asset_id: str) -> Mirror | None:
-        """Return the live mirror of the dashboard node *asset_id*, if there is one."""
-        return next(
-            (m for m in self.mirrors.values() if m.source == asset_id and m.status == LIVE),
-            None,
-        )
-
     def dispose(self):
         for mirror in self.mirrors.values():
             mirror.unbind()

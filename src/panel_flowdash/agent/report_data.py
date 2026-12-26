@@ -164,11 +164,6 @@ def data_upstream(ops: DashboardOps, name: str, first: str | None = None) -> str
     return _Data(ops).upstream(name, first)
 
 
-def example(ops: DashboardOps, name: str) -> str | None:
-    """Return a placeholder reading node *name*'s data, e.g. ``{{ sales.data.region }}``."""
-    return _Data(ops).example(name)
-
-
 def _cell(value: t.Any) -> str:
     text = " ".join(placeholder_text(value).split())
     return text if len(text) <= _CELL else text[: _CELL - 1] + "…"
@@ -279,4 +274,4 @@ def report_catalogue(ops: DashboardOps) -> str | None:
     return "\n\n".join(sections) or None
 
 
-__all__ = ["MAX_CATALOGUE", "data_outputs", "data_upstream", "example", "report_catalogue"]
+__all__ = ["MAX_CATALOGUE", "data_outputs", "data_upstream", "report_catalogue"]

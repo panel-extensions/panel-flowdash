@@ -201,10 +201,10 @@ class TestAccess:
         assert len(rows[MAP]["used_in"]) == 1
         assert not rows[IMAGE]["enabled"]
         view.filter = "off"
-        assert [r["id"] for r in view.visible_rows()] == [IMAGE]
+        assert [r["id"] for r in view.rows() if view._passes(r)] == [IMAGE]
         view.filter = "all"
         view.query = "media"
-        assert [r["id"] for r in view.visible_rows()] == [IMAGE]
+        assert [r["id"] for r in view.rows() if view._passes(r)] == [IMAGE]
 
 
 class TestNonAdmins:

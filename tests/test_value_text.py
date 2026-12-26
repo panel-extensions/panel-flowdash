@@ -19,7 +19,7 @@ from panel_flowdash.ui.inspect_sheet import python_literal
 from panel_flowdash.ui.inspector import summarize_input_html
 from panel_flowdash.ui.node_preview import format_value, summarize_value
 from panel_flowdash.ui.status_bar import select_on_canvas
-from panel_flowdash.util import ReactiveError, notify
+from panel_flowdash.util import notify
 from panel_flowdash.value_text import (
     held_table_names,
     is_plain,
@@ -322,7 +322,7 @@ def test_card_popout_table_never_shows_secrets(editor, monkeypatch):
 
 def test_failed_output_message_never_shows_secrets(editor):
     node = editor.add_component(NODE)
-    error = ReactiveError(ConnectionError("no route to postgresql://u:hunter2@h/db"))
+    error = param.ReactiveError(ConnectionError("no route to postgresql://u:hunter2@h/db"))
     _assert_no_secrets(_all_text(editor._value_preview(error)))
     report = preview_editor(editor, {node: "secret"})
     _assert_no_secrets(json.dumps(report, default=str))

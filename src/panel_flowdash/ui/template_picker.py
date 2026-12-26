@@ -16,7 +16,6 @@ from panel_flowdash.templates import (
     check_bindings,
     column_fits,
     data_columns,
-    fill_template,
     slot_choices,
     template_model,
 )
@@ -359,10 +358,6 @@ class TemplatePicker(Viewer):
                     f"bindings.{slot.name}", "its columns are still being read; try again."
                 )
         return check_bindings(template, raw, self._choices, self._columns)
-
-    def filled(self) -> dict[str, t.Any]:
-        """Return the dashboard document the chosen template gives with the choices made."""
-        return fill_template(self.template, self.bindings())
 
 
 __all__ = ["BLANK", "TemplateError", "TemplatePicker", "preview_html"]

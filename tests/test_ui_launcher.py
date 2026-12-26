@@ -25,12 +25,12 @@ from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.launcher import (
     Launcher,
+    _role,
     _thumbnail_boxes,
     _tile_boxes,
     chat_meta,
     chat_thumbnail,
     component_icon,
-    component_role,
     copy_dashboard,
     parse_dashboard_file,
     relative_time,
@@ -379,24 +379,24 @@ class TestComponentRole:
     @pytest.mark.parametrize(
         ("metadata", "role", "icon"),
         [
-            ({"provides": ["rows"]}, "Data source", "storage"),
-            ({"provides": ["rows"], "requires": ["query"]}, "Transform", "filter_alt"),
-            ({"requires": ["rows"]}, "View", "insert_chart"),
+            ({"provides": ["rows"]}, "source", "storage"),
+            ({"provides": ["rows"], "requires": ["query"]}, "transform", "filter_alt"),
+            ({"requires": ["rows"]}, "view", "insert_chart"),
             (
                 {"requires": ["query"], "provides": ["rows"], "tags": ["source"]},
-                "Data source",
+                "source",
                 "storage",
             ),
         ],
     )
     def test_declared_ports_and_tags(self, metadata, role, icon):
         entry = _entry(**metadata)
-        assert component_role(entry) == role
+        assert _role(entry) == role
         assert component_icon(entry) == icon
 
     def test_unknown_ports_get_no_label(self):
         entry = _entry()
-        assert component_role(entry) is None
+        assert _role(entry) == "other"
         assert component_icon(entry) is None
         assert component_icon(_entry(icon="map")) == "map"
 

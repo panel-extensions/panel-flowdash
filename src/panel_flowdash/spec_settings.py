@@ -306,9 +306,6 @@ class SpecSetting:
             return enabled or None
         return None if enabled else ""
 
-    def is_enabled(self, spec: dict) -> bool:
-        return self.disabled_reason(spec) is None
-
 
 def as_setting(value: t.Any) -> SpecSetting:
     """Return *value*, a :class:`SpecSetting` or a dict of its fields, as a SpecSetting."""

@@ -61,6 +61,10 @@ for running multiple processes or hosts.
 
 `JSONFolderAssetStore.skipped()` lists the files the last `scan()` left out and the reason for each.
 
+### Removed unused APIs
+
+Before 0.1.0, the following unused public names were removed: `admin.ai.ai_settings`, `admin.assets.assets_admin`, `admin.audit.audit_admin`, `admin.components.components_settings`, `admin.components.ComponentsSettings.visible_rows`, `admin.feedback.feedback_admin`, `admin.kit.Table`, `admin.permissions.permissions_settings`, `admin.schedules.schedules_admin`, `admin.sources.sources_admin`, `admin.sources.SourcesAdmin(registry=)`, `admin.transfer.transfer_admin`, `admin.users.users_admin`, `agent.exploration.ExplorationOps.mirror_of`, `agent.highlight.GRID_CSS`, `agent.report_data.example`, `agent.tools.AgentEditLock.holder`, `app.KIOSK_QUERY`, `auth.path_permission_lookup`, `component_settings.disabled_ids`, `lineage.Dependents.of_kind`, `oauth.session_url_prefix`, `schedules.Schedule.is_alert`, `spec_settings.SpecSetting.is_enabled`, `tool_node.wired_ports`, `ui.add_to_menu.AddToMenu.parts`, `ui.chips.MODEL_PILL_CSS`, `ui.dashboard_bar.DONE_COMPACT_BREAKPOINT`, `ui.data_table.KINDS`, `ui.dialogs.dialog_content`, `ui.health_popover.HealthPopover.visible`, `ui.inspector.INSPECTOR_WIDTH`, `ui.launcher.component_role`, `ui.menus.menu_button`, `ui.node_card.port_offsets`, `ui.pipeline.PipelineStrip.visible`, `ui.split_view.LocalPreference.legacy_key`, `ui.split_view.sizes_for_min_right(min_left=)`, `ui.template_picker.TemplatePicker.filled`, `ui.warning_note.NARROW_TILE_WIDTH`, `util.panel_viewer(step=)`, `util.ReactiveError` (use `param.ReactiveError`), and `views.deckgl.DARK_ATTRIBUTION`.
+
 ### Upgrade policy
 
 See the [upgrade policy](trust/upgrade-policy.md) for version guarantees,

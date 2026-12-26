@@ -111,11 +111,6 @@ class AddToMenu(Viewer):
         """Render the picker, closed until :meth:`offer`."""
         return self.picker
 
-    @property
-    def parts(self) -> list:
-        """What goes beside the button opening it: the popup anchors to that button."""
-        return [self.picker]
-
     def offer(
         self,
         targets: list[AddTarget],

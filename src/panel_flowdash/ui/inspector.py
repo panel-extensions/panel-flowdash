@@ -94,8 +94,6 @@ if t.TYPE_CHECKING:
 
     from panel_flowdash.component_spec import ComponentSpec
 
-INSPECTOR_WIDTH = SIDECAR_WIDTH
-
 SETTINGS, SPEC, DATA, TILE, HISTORY = "Settings", "Spec", "Data", "Tile", "History"
 
 

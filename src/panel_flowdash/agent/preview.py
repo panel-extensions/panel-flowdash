@@ -6,9 +6,11 @@ import json
 import math
 import typing as t
 
+import param
+
 from panel_flowdash.dataflow_engine import exception_text, failure_text
 from panel_flowdash.port_types import convert_value, table_conversion
-from panel_flowdash.util import ReactiveError, is_failure, missing_inputs
+from panel_flowdash.util import is_failure, missing_inputs
 from panel_flowdash.value_text import held_table_names, safe_repr, safe_str
 
 if t.TYPE_CHECKING:
@@ -84,7 +86,7 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
                 for record in head_df.iter_rows(named=True)
             ]
         except Exception as exc:
-            return {"type": "failure", "error": failure_text(ReactiveError(exc))}
+            return {"type": "failure", "error": failure_text(param.ReactiveError(exc))}
         sample = {
             "type": type(value).__name__,
             "columns": {safe_str(c): schema[c].dtype for c in shown_cols},
@@ -131,7 +133,7 @@ def _as_table(value: t.Any, port_type: str | None, node: t.Any) -> t.Any:
     try:
         return convert_value(value, chain, node)
     except Exception as exc:
-        return ReactiveError(exc)
+        return param.ReactiveError(exc)
 
 
 def output_failures(editor: FlowDash, instance_id: str) -> dict[str, str]:

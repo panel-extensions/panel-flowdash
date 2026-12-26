@@ -9,7 +9,7 @@ stylesheet on each menu component rather than as page-wide CSS:
   without an icon line their label up with the rows that have one;
 - groups are separated by a divider (a ``None`` item);
 - a destructive entry goes last, after a divider, in the error colour
-  (``danger_last=True`` on :func:`menu_stylesheets` or :func:`menu_button`);
+  (``danger_last=True`` on :func:`menu_stylesheets`);
 - a keyboard shortcut sits at the right of its row in the muted caption style
   (:data:`SHORTCUT_CLASS`);
 - no entry repeats a button shown next to the menu.
@@ -18,8 +18,6 @@ stylesheet on each menu component rather than as page-wide CSS:
 """
 
 from __future__ import annotations
-
-import panel as pn
 
 from panel_flowdash.ui.compiled import stylesheet
 
@@ -43,16 +41,3 @@ def with_danger_last(items: list) -> list:
     if len(items) > 1 and items[-2] is not None:
         return [*items[:-1], None, items[-1]]
     return list(items)
-
-
-def menu_button(*, danger_last: bool = False, **params) -> pn.ui.MenuButton:
-    """Make a :class:`panel.ui.MenuButton` whose menu follows the shared conventions.
-
-    Not used by the existing menus, which share :func:`menu_stylesheets`; it is the
-    way for new menus (such as move and copy) to adopt the conventions.
-    """
-    params["stylesheets"] = [
-        *menu_stylesheets(danger_last=danger_last),
-        *params.get("stylesheets", []),
-    ]
-    return pn.ui.MenuButton(**params)
