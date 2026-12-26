@@ -17,7 +17,7 @@ from .util import serve_component
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = pytest.mark.ui
 
 SECRET = "sk-wizard-ui-secret-0123456789abcdef"
 

@@ -14,9 +14,7 @@ from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-# The app re-renders the editor as it loads a dashboard, so a click can reach
-# Bokeh as a model it already knows, which only warns; see test_ui.py.
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = pytest.mark.ui
 
 
 @register(page=False, component=True, title="Note", description="A short note")

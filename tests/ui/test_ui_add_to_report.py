@@ -21,7 +21,7 @@ from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, ask_button
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = pytest.mark.ui
 
 
 def _agent():

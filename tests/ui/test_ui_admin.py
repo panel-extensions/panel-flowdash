@@ -18,6 +18,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE, load_project
 from tests._helpers.ui.admin import _serve
+from tests._helpers.ui.phone import PHONE
 
 from ..fake_sources import FakeRegistry
 from .util import brightness, past_right_edge, serve_component
@@ -576,7 +577,6 @@ def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path)
     expect(page.get_by_text("Fleet", exact=True).filter(visible=True).first).to_be_visible()
 
 
-PHONE = 390
 TABLES = ["flowdash-admin-table-body", "fd-table-body"]
 
 
