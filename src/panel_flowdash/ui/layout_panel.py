@@ -165,10 +165,6 @@ class LayoutPanel(Viewer):
             and inspector._shown is None
         )
 
-    # ------------------------------------------------------------------
-    # Screen sizes
-    # ------------------------------------------------------------------
-
     @pn.io.hold()
     def sync_bands(self):
         """Show the bands of the grid's breakpoints, the one arranged for and how each is arranged."""

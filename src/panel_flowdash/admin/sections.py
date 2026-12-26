@@ -621,10 +621,6 @@ class FontLoader(CompiledJSComponent):
     href = param.String(default=None, allow_None=True)
 
 
-# ---------------------------------------------------------------------------
-# The theme preview
-# ---------------------------------------------------------------------------
-
 _BARS = (18, 30, 24, 38, 48, 42, 70, 60, 44, 30, 54, 66)
 
 
@@ -797,11 +793,6 @@ class ThemePreview(Viewer):
         return self._layout
 
 
-# ---------------------------------------------------------------------------
-# The favicon
-# ---------------------------------------------------------------------------
-
-
 class FaviconTools(Viewer):
     """The favicon pages will show, with an upload and a "Generate from logo" action.
 
@@ -954,11 +945,6 @@ class FaviconTools(Viewer):
     def __panel__(self):
         """Render the favicon and its actions."""
         return self._layout
-
-
-# ---------------------------------------------------------------------------
-# Settings views and registration
-# ---------------------------------------------------------------------------
 
 
 def general_settings(project: Project, editable: bool) -> SettingsForm:

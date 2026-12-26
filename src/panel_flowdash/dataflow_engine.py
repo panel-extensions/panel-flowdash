@@ -1050,11 +1050,13 @@ class DataflowGraph:
         # not build can be wired too.
         target.param[target_port].allow_refs = True
         exprs = (e.expr for e in incoming.values())
-        # Without process_failures param skips the call instead of handing the
-        # guard a failure; it is only passed when set, as older param lacks it.
-        options = {"process_failures": True} if self.propagate_failures else {}
+        # Without process_failures param skips the call instead of handing the guard a failure.
         try:
-            setattr(target, target_port, param.bind(_guard, *exprs, **options))
+            setattr(
+                target,
+                target_port,
+                param.bind(_guard, *exprs, process_failures=self.propagate_failures),
+            )
         finally:
             binding.clear()
 

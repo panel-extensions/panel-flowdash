@@ -279,10 +279,6 @@ class SourcesAdmin(Viewer):
         remove = freshness.add_listener(refreshed)
         doc.on_session_destroyed(lambda _context: remove())
 
-    # ------------------------------------------------------------------
-    # Rights, audit and messages
-    # ------------------------------------------------------------------
-
     def _still_admin(self) -> bool:
         if not self.editable:
             return False
@@ -318,10 +314,6 @@ class SourcesAdmin(Viewer):
 
     def _show_problem(self, message: str | None) -> None:
         self._alert.param.update(object=escape_markdown(message or ""), visible=bool(message))
-
-    # ------------------------------------------------------------------
-    # The list
-    # ------------------------------------------------------------------
 
     def kinds(self) -> list[SourceKind]:
         """Return the kinds of source the registry offered when last read."""
@@ -543,10 +535,6 @@ class SourcesAdmin(Viewer):
         await self.reload()
         self._notify("success", f"{name} is refreshed.")
         return True
-
-    # ------------------------------------------------------------------
-    # The Connect a source dialog
-    # ------------------------------------------------------------------
 
     def _build_dialog(self) -> None:
         self._kind = pn.ui.Select(
@@ -874,10 +862,6 @@ class SourcesAdmin(Viewer):
             "success", f"{request.name} is {'saved' if request.replaces else 'connected'}."
         )
         return source
-
-    # ------------------------------------------------------------------
-    # Disconnecting
-    # ------------------------------------------------------------------
 
     def _build_remove_dialog(self) -> None:
         self._remove_text = pn.ui.Typography(

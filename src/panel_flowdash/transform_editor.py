@@ -422,10 +422,6 @@ class TransformEditor(Viewer):
             self.reset()
         return self._body
 
-    # ------------------------------------------------------------------
-    # Loading
-    # ------------------------------------------------------------------
-
     def _stored(self) -> list[dict[str, t.Any]]:
         key = self._key
         return (self._owner.graph.get_edge_transform(*key) if key else None) or []
@@ -534,10 +530,6 @@ class TransformEditor(Viewer):
         component = self._owner._component_id_for_instance(key[2])
         spec = self._owner._component_specs.get(component or "")
         return spec.title if spec else key[2]
-
-    # ------------------------------------------------------------------
-    # Rendering
-    # ------------------------------------------------------------------
 
     @pn.io.hold()
     def _render(self):
@@ -809,10 +801,6 @@ class TransformEditor(Viewer):
             },
             css_classes=["fd-transform-operations"],
         )
-
-    # ------------------------------------------------------------------
-    # Editing
-    # ------------------------------------------------------------------
 
     def _toggle(self, index: int):
         key = id(self._steps[index])

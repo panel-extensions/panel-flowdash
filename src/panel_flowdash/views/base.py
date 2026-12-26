@@ -346,9 +346,7 @@ class SpecView(Viewer):
         """Report placeholder hint pointing to this view's data input."""
         return PlaceholderHint(upstream="data", note=self._placeholder_note)
 
-    # ------------------------------------------------------------------
-    # FilterTarget protocol
-    # ------------------------------------------------------------------
+    # Implements panel_flowdash.global_filters.FilterTarget.
 
     def _input_queryable(self) -> Queryable | None:
         if self.data is None or is_failure(self.data):
@@ -435,9 +433,7 @@ class SpecView(Viewer):
             return
         editor._global_filters.queries.submit(editor, self.node_id(), source, fetch, apply)
 
-    # ------------------------------------------------------------------
-    # Subclass hooks
-    # ------------------------------------------------------------------
+    # Hooks for subclasses to override.
 
     @staticmethod
     def check_spec(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.Any]:
@@ -522,10 +518,6 @@ class SpecView(Viewer):
     ) -> t.Any:
         """Build the Panel viewable for *spec* and materialized *frame*."""
         raise NotImplementedError
-
-    # ------------------------------------------------------------------
-    # Filtering, defaulting, and rendering
-    # ------------------------------------------------------------------
 
     def _effective_predicates(self) -> list[Predicate]:
         filters = list(self._global_filters.values())

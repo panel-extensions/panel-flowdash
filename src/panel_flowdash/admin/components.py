@@ -207,10 +207,6 @@ class ComponentsSettings(Viewer):
         )
         self.refresh()
 
-    # ------------------------------------------------------------------
-    # Data
-    # ------------------------------------------------------------------
-
     def settings(self) -> dict[str, dict[str, t.Any]]:
         """Return the ``components`` section as the file has it now."""
         try:
@@ -350,10 +346,6 @@ class ComponentsSettings(Viewer):
         """
         return [row for row in self.rows() if self._passes(row)]
 
-    # ------------------------------------------------------------------
-    # Rendering
-    # ------------------------------------------------------------------
-
     def _set_filter(self, key: str, *_args):
         self.filter = key
 
@@ -422,10 +414,6 @@ class ComponentsSettings(Viewer):
             "presets": presets_cell,
             "access": access,
         }
-
-    # ------------------------------------------------------------------
-    # Writing the section
-    # ------------------------------------------------------------------
 
     def _write(self, settings: dict[str, dict[str, t.Any]]) -> bool:
         if not self.editable:
@@ -505,10 +493,6 @@ class ComponentsSettings(Viewer):
             return False
         self.refresh()
         return True
-
-    # ------------------------------------------------------------------
-    # The drawer
-    # ------------------------------------------------------------------
 
     def _build_drawer(self):
         self._drawer_icon = cell(

@@ -62,11 +62,6 @@ for _suffix, _unit in _ENERGY_UNITS.items():
     _PA_UNITS.setdefault(_suffix, _unit)
 
 
-# ----------------------------------------------------------------------
-# Words and numbers
-# ----------------------------------------------------------------------
-
-
 def humanize(name: t.Any) -> str:
     """Return a column name in words: ``capacity_mw`` reads "Capacity (MW)", ``tCap`` "T cap"."""
     return _pa_humanize(safe_str(name))
@@ -217,11 +212,6 @@ def card_time(timestamp: float | None) -> str:
     if when.date() == dt.date.today():
         return when.strftime("%H:%M")
     return f"{when.day} {when:%b %Y, %H:%M}"
-
-
-# ----------------------------------------------------------------------
-# FlowDash extensions over panel_agents.AnswerCard
-# ----------------------------------------------------------------------
 
 
 class SlotBridge(CompiledJSComponent):

@@ -239,10 +239,6 @@ class AdminPage(Viewer):
                 alert_pane("No project file section has admin settings.", alert_type="info")
             ]
 
-    # ------------------------------------------------------------------
-    # Navigation
-    # ------------------------------------------------------------------
-
     def _signed_in(self) -> str:
         identity = self._app._identity
         groups = sorted(identity.groups & self._app._admin_groups())
@@ -355,10 +351,6 @@ class AdminPage(Viewer):
         """Return the sections listed, by name."""
         return dict(self._sections)
 
-    # ------------------------------------------------------------------
-    # The section shown
-    # ------------------------------------------------------------------
-
     def _authorized(self) -> bool:
         return self._authorize is None or bool(self._authorize())
 
@@ -467,10 +459,6 @@ class AdminPage(Viewer):
             for name, view in self._views.items()
             if isinstance(view, SettingsForm) and view.dirty
         ]
-
-    # ------------------------------------------------------------------
-    # Save and Discard
-    # ------------------------------------------------------------------
 
     def save(self, name: str | None = None) -> bool:
         """Save section *name* (the one shown by default); False if it was rejected."""
