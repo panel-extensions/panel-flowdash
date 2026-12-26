@@ -1,7 +1,6 @@
 """UI tests of the setup wizard at /admin/setup."""
 
 import getpass
-from urllib.parse import urlparse
 
 import panel as pn
 import pytest
@@ -12,7 +11,7 @@ from panel_flowdash.admin import WizardStep, access
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
 
-from .util import serve_component
+from .util import serve_component, url_path
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -39,10 +38,6 @@ def _serve(page, tmp_path, suffix="/admin/setup", admin=True):
     serve_component(page, routes, suffix=suffix)
 
 
-def _path(page):
-    return urlparse(page.url).path
-
-
 def _footer(page, name):
     return page.locator(".flowdash-wizard-footer").get_by_role("button", name=name)
 
@@ -59,17 +54,17 @@ def test_the_first_admin_lands_in_the_wizard_and_can_skip_and_reopen_it(
     token = access.admin_token()
     try:
         _serve(page, tmp_path, suffix=f"/#token={token}", admin=False)
-        wait_until(lambda: _path(page) == "/admin/setup", page)
+        wait_until(lambda: url_path(page) == "/admin/setup", page)
         expect(_heading(page)).to_contain_text("Found when starting")
         written = (tmp_path / PROJECT_FILE).read_text()
 
         _footer(page, "Skip setup").click()
-        wait_until(lambda: _path(page) == "/admin/general", page)
+        wait_until(lambda: url_path(page) == "/admin/general", page)
         expect(page.locator(".flowdash-setting-admins")).to_contain_text(getpass.getuser())
         assert (tmp_path / PROJECT_FILE).read_text() == written
 
         page.get_by_role("button", name="Setup wizard").click()
-        wait_until(lambda: _path(page) == "/admin/setup", page)
+        wait_until(lambda: url_path(page) == "/admin/setup", page)
         expect(_footer(page, "Start")).to_be_visible()
     finally:
         access.reset_admin_token()
@@ -106,7 +101,7 @@ def test_finish_writes_what_review_showed(page, tmp_path, sections, monkeypatch)
     assert "theme" not in load_project(tmp_path / PROJECT_FILE)
 
     _footer(page, "Finish and open").click()
-    wait_until(lambda: _path(page) == "/", page)
+    wait_until(lambda: url_path(page) == "/", page)
     project = load_project(tmp_path / PROJECT_FILE)
     assert project.get("theme") == {"title": "Wind Energy"}
     assert project.get("permissions") == {"default_allow": False}
@@ -128,7 +123,7 @@ def test_cancel_leaves_the_file_untouched(page, tmp_path, sections):
     expect(page.locator(".flowdash-wizard-diff")).to_contain_text("title: Not kept")
 
     _footer(page, "Cancel setup").click()
-    wait_until(lambda: _path(page) == "/admin/general", page)
+    wait_until(lambda: url_path(page) == "/admin/general", page)
     assert (tmp_path / PROJECT_FILE).read_text() == original
 
 

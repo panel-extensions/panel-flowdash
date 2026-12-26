@@ -14,7 +14,7 @@ from panel_flowdash.routing import trailing_slash_redirect
 from tests._helpers.ui.header import _store
 from tests._helpers.ui.view_header import COMPONENTS
 
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, url_path, wait_for_page
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -38,10 +38,6 @@ def _serve(page, suffix="/", prefix=""):
     return dash, port, responses
 
 
-def _path(page):
-    return urlparse(page.url).path
-
-
 def _expect_home(page):
     expect(page.locator(".flowdash-dashboard-card")).to_have_count(
         1, timeout=DASHBOARD_LOAD_TIMEOUT
@@ -56,7 +52,7 @@ def _expect_dashboard(page):
 
 def _open_from_home(page, dash, prefix=""):
     page.locator(".flowdash-dashboard-card").get_by_text(TITLE, exact=True).click()
-    wait_until(lambda: _path(page) == f"{prefix}/asset/{dash}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"{prefix}/asset/{dash}", page, timeout=10000)
     _expect_dashboard(page)
 
 
@@ -88,11 +84,11 @@ def test_back_and_forward_move_between_the_pages_opened(page):
     _open_from_home(page, dash)
 
     page.go_back()
-    wait_until(lambda: _path(page) == "/", page)
+    wait_until(lambda: url_path(page) == "/", page)
     _expect_home(page)
 
     page.go_forward()
-    wait_until(lambda: _path(page) == f"/asset/{dash}", page)
+    wait_until(lambda: url_path(page) == f"/asset/{dash}", page)
     _expect_dashboard(page)
 
 
@@ -111,7 +107,7 @@ def test_back_leaves_edit_mode_and_forward_returns_to_it(page):
     page.go_forward()
     wait_until(lambda: "edit=true" in urlparse(page.url).query, page)
     expect(page.get_by_role("button", name="Done")).to_be_visible()
-    assert _path(page) == f"/asset/{dash}"
+    assert url_path(page) == f"/asset/{dash}"
 
 
 def test_a_reload_keeps_the_page_navigated_to(page):
@@ -122,7 +118,7 @@ def test_a_reload_keeps_the_page_navigated_to(page):
     page.reload(wait_until="domcontentloaded")
     wait_for_page(page)
 
-    assert _path(page) == f"/asset/{dash}"
+    assert url_path(page) == f"/asset/{dash}"
     _expect_dashboard(page)
 
 
@@ -145,7 +141,7 @@ def test_the_resources_of_a_nested_path_load_from_the_root_after_navigation(page
     _expect_dashboard(page)
 
     _go_home(page)
-    wait_until(lambda: _path(page) == "/", page)
+    wait_until(lambda: url_path(page) == "/", page)
     _expect_home(page)
     _open_from_home(page, dash)
 
@@ -157,12 +153,12 @@ def test_a_prefix_is_kept_in_every_path(page):
     _expect_dashboard(page)
 
     _go_home(page)
-    wait_until(lambda: _path(page) == "/fd", page)
+    wait_until(lambda: url_path(page) == "/fd", page)
     _expect_home(page)
     _open_from_home(page, dash, prefix="/fd")
 
     page.go_back()
-    wait_until(lambda: _path(page) == "/fd", page)
+    wait_until(lambda: url_path(page) == "/fd", page)
     _expect_home(page)
     page.reload(wait_until="domcontentloaded")
     wait_for_page(page)
@@ -175,7 +171,7 @@ def test_a_deep_link_with_a_trailing_slash_renders_its_page(page, prefix):
     dash, _, responses = _serve(page, "/asset/{dash}/", prefix=prefix)
 
     _expect_dashboard(page)
-    assert _path(page) == f"{prefix}/asset/{dash}"
+    assert url_path(page) == f"{prefix}/asset/{dash}"
     assert _resources(responses, prefix=prefix)
 
 
@@ -189,5 +185,5 @@ def test_back_to_a_path_with_a_trailing_slash_keeps_forward(page):
     _expect_home(page)
     assert page.evaluate("history.length") == entries
     page.go_forward()
-    wait_until(lambda: _path(page) == f"/fd/asset/{dash}", page)
+    wait_until(lambda: url_path(page) == f"/fd/asset/{dash}", page)
     _expect_dashboard(page)

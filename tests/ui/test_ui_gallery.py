@@ -1,7 +1,6 @@
 """UI tests for the component gallery at /components."""
 
 import re
-from urllib.parse import urlparse
 
 import pytest
 from panel.tests.util import wait_until
@@ -11,7 +10,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
-from .util import serve_component
+from .util import serve_component, url_path
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -64,10 +63,6 @@ COMPONENTS = {
     "Test/chart": chart,
     "Test/ledger": ledger,
 }
-
-
-def _path(page):
-    return urlparse(page.url).path
 
 
 def _card(page, title):
@@ -178,7 +173,7 @@ def test_used_in_link_opens_the_dashboard(page):
 
     _card(page, "State Filter").click()
     page.locator(".flowdash-gallery-detail").get_by_text("Plant").click()
-    wait_until(lambda: _path(page) == f"/asset/{model.asset_id}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{model.asset_id}", page, timeout=10000)
     wait_until(lambda: apps[0]._current_dashboard is not None, page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the page.
     assert apps[0]._current_dashboard.asset_id == model.asset_id
@@ -194,7 +189,7 @@ def test_add_to_dashboard_places_the_component(page):
     page.get_by_role("button", name="Add to…").click()
     page.get_by_role("menuitem", name="Plant").click()
 
-    wait_until(lambda: _path(page) == f"/asset/{model.asset_id}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{model.asset_id}", page, timeout=10000)
     wait_until(lambda: page.url.endswith("?edit=true"), page, timeout=10000)
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
@@ -214,7 +209,7 @@ def test_add_to_a_new_dashboard(page):
     page.get_by_role("button", name="Add to…").click()
     page.get_by_role("menuitem", name="New dashboard").click()
 
-    wait_until(lambda: _path(page).startswith("/asset/"), page, timeout=10000)
+    wait_until(lambda: url_path(page).startswith("/asset/"), page, timeout=10000)
     page.get_by_role("button", name="Done").wait_for()
     app = apps[0]
     wait_until(lambda: app._current_dashboard is not None, page, timeout=10000)
@@ -233,7 +228,7 @@ def test_add_to_a_new_report(page):
     page.get_by_role("button", name="Add to…").click()
     page.get_by_role("menuitem", name="New report").click()
 
-    wait_until(lambda: _path(page).startswith("/asset/"), page, timeout=10000)
+    wait_until(lambda: url_path(page).startswith("/asset/"), page, timeout=10000)
     page.get_by_role("button", name="Done").wait_for()
     app = apps[0]
     wait_until(
@@ -306,5 +301,5 @@ def test_the_gallery_loads_when_reached_from_a_dashboard(page):
     serve_component(page, routes, suffix=f"/asset/{model.asset_id}")
     page.get_by_role("button", name="Components", exact=True).click()
     expect(_card(page, "State Filter")).to_be_visible()
-    assert _path(page) == "/components"
+    assert url_path(page) == "/components"
     assert not [e for e in errors if "static/extensions" in e]

@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import panel as pn
-import param
 import polars as pl
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.registry import register
 from panel_flowdash.views.vegalite import VEGALITE_ID
+from tests._helpers.ui.sources import data_source
 
 from .util import serve_component
 
@@ -29,19 +26,7 @@ def test_vegalite_kpi_markdown_shared_lazyframe_and_global_filter_opt_out(page):
         }
     ).lazy()
 
-    @register(
-        page=False,
-        component=True,
-        title="Fleet Lazy Source",
-        provides=[{"key": "data", "type": "Queryable"}],
-    )
-    class FleetSource(Viewer):
-        @param.output("data", param.Parameter)
-        def data_out(self):
-            return lazy_data
-
-        def __panel__(self):
-            return pn.pane.Str("fleet")
+    FleetSource = data_source("Fleet Lazy Source", lazy_data, "fleet")
 
     editor = FlowDash({"Test/Fleet": FleetSource}, notifications=False)
     ops = DashboardOps(editor)
@@ -91,19 +76,7 @@ def test_vegalite_kpi_markdown_shared_lazyframe_and_global_filter_opt_out(page):
 def test_vegalite_tile_warns_when_the_row_limit_truncates_the_data(page):
     data = pl.DataFrame({"k": [f"k{i}" for i in range(50)], "v": list(range(50))})
 
-    @register(
-        page=False,
-        component=True,
-        title="Big Source",
-        provides=[{"key": "data", "type": "Queryable"}],
-    )
-    class BigSource(Viewer):
-        @param.output("data", param.Parameter)
-        def data_out(self):
-            return data
-
-        def __panel__(self):
-            return pn.pane.Str("big")
+    BigSource = data_source("Big Source", data, "big")
 
     editor = FlowDash({"Test/Big": BigSource}, notifications=False)
     ops = DashboardOps(editor)

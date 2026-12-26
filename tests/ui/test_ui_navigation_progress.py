@@ -148,14 +148,7 @@ _TIME_THE_NEXT_POPSTATE = f"""() => {{
 
 def test_back_starts_the_loading_state_without_waiting_for_the_server(page, store):
     _serve(page, store)
-    _chats_rail_item(page).click()
-    chat_card = page.locator(".flowdash-chat-card .title").get_by_text(
-        "Which manufacturers built the most?"
-    )
-    expect(chat_card).to_be_visible(timeout=10000)
-    chat_card.click()
-    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
-    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
+    _open_chat(page)
 
     page.evaluate(_TIME_THE_NEXT_POPSTATE)
     page.go_back()

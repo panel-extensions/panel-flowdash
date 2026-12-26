@@ -1,11 +1,9 @@
-from panel_flowdash.editor import FlowDash
-from tests._helpers.layout import CHART, MAP, ChartView, MapView
+from tests._helpers import layout
+from tests._helpers.layout import CHART, MAP
 
 
 def _editor():
-    editor = FlowDash(
-        {MAP: MapView, CHART: ChartView}, notifications=False, include_builtin_components=False
-    )
+    editor = layout._editor()
     ids = [editor.add_component(c) for c in (MAP, CHART)]
     return editor, ids
 

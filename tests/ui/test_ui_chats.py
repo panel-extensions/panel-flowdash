@@ -5,11 +5,12 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import AssetItem, MemoryAssetStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.ui.shell import COMPONENTS
 
 from .util import serve_component
 
@@ -17,14 +18,6 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-
-@register(page=False, component=True, title="Note")
-def note(config):
-    return "note tile"
-
-
-COMPONENTS = {"Test/note": note}
 
 
 def _store():
