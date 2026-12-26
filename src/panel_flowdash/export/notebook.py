@@ -93,7 +93,12 @@ def _outputs(nbformat, block: Block) -> list:
         from panel_flowdash.export.html import _table
 
         data["text/html"] = _table(block)
-        data["text/plain"] = f"Table of {block.total_rows:,} rows"
+        if block.total_rows is None:
+            shown = len(block.rows)
+            unit = "row" if shown == 1 else "rows"
+            data["text/plain"] = f"Table of {shown:,} {unit} shown (total unknown)"
+        else:
+            data["text/plain"] = f"Table of {block.total_rows:,} rows"
     else:
         text = markdown_block(block, 1)
         if not text:

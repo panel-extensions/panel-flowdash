@@ -205,7 +205,7 @@ class TestExport:
         blocks = list(_all_blocks(document.blocks))
         assert not any(isinstance(b, Chart) for b in blocks)
         reasons = [b.reason for b in blocks if isinstance(b, Placeholder)]
-        assert reasons == ["A Image is not a table, so it is not included."]
+        assert reasons == ["An Image is not a table, so it is not included."]
 
     @pytest.mark.parametrize("dynamic", [False, True], ids=["overlay", "dynamic"])
     def test_a_chart_over_map_tiles_is_left_out(self, dynamic):

@@ -282,8 +282,19 @@ def cell_text(value: t.Any, years: bool | None = None) -> str:
     return text if len(text) <= MAX_CELL else text[: MAX_CELL - 1] + "…"
 
 
-def _frame(value: t.Any, rows: int) -> tuple[t.Any, int] | None:
-    """Return the first *rows* rows of a table-like or Queryable *value* as a Narwhals frame, with total length."""
+class _FrameFailed:
+    pass
+
+
+_FRAME_FAILED = _FrameFailed()
+
+
+def _frame(value: t.Any, rows: int) -> tuple[t.Any, int | None] | _FrameFailed | None:
+    """Return the first *rows* rows of a table-like or Queryable *value* as a Narwhals frame, with total length.
+
+    Returns ``None`` when *value* is not a table and ``_FRAME_FAILED`` when
+    reading it raises. A failed row count leaves the total ``None``.
+    """
     import narwhals as nw
 
     from panel_flowdash.queryable import NarwhalsQueryable, queryable_frame, try_as_queryable
@@ -299,9 +310,10 @@ def _frame(value: t.Any, rows: int) -> tuple[t.Any, int] | None:
         return None
     try:
         head = queryable_frame(q, limit=rows)
-    except Exception:
-        return None
-    total = len(head)
+    except Exception as exc:
+        logger.warning("Could not read a table for an export: %s", redact_secrets(str(exc)))
+        return _FRAME_FAILED
+    total: int | None = len(head)
     if isinstance(q, NarwhalsQueryable):
         try:
             frame = q.frame
@@ -310,13 +322,19 @@ def _frame(value: t.Any, rows: int) -> tuple[t.Any, int] | None:
                 total = int(frame.item())
             else:
                 total = len(frame)
-        except Exception:
-            total = len(head)
+        except Exception as exc:
+            logger.warning(
+                "Could not count rows of a table for an export: %s", redact_secrets(str(exc))
+            )
+            total = None
     elif hasattr(value, "__len__"):
         try:
             total = len(value)
-        except Exception:
-            total = len(head)
+        except Exception as exc:
+            logger.warning(
+                "Could not count rows of a table for an export: %s", redact_secrets(str(exc))
+            )
+            total = None
     return head, total
 
 
@@ -325,8 +343,12 @@ def table_block(value: t.Any, max_rows: int = MAX_ROWS, caption: str = "") -> Ta
     if value is None:
         return Placeholder(EMPTY_TEXT)
     frame = _frame(value, max_rows)
+    if isinstance(frame, _FrameFailed):
+        return Placeholder(FAILED_TEXT)
     if frame is None:
-        return Placeholder(f"A {type(value).__name__} is not a table, so it is not included.")
+        name = type(value).__name__
+        article = "An" if name[:1].lower() in "aeiou" else "A"
+        return Placeholder(f"{article} {name} is not a table, so it is not included.")
     head, total = frame
     columns = [safe_str(c) for c in head.columns]
     years = []
@@ -586,10 +608,10 @@ class _ViewReader:
             self.add(self.ctx.table(obj.object))
             return
         if isinstance(obj, pn.pane.Matplotlib):
-            self.add(self._matplotlib(obj.object))
+            self.add(self._matplotlib(obj.object, dpi=self.ctx.dpi or PAGES["html"].dpi))
             return
         if isinstance(obj, pn.pane.HoloViews):
-            self.add(self._holoviews(obj.object))
+            self.add(self._holoviews(obj.object, dpi=self.ctx.dpi or PAGES["html"].dpi))
             return
         if isinstance(obj, pn.pane.image.ImageBase):
             self.add(self._image(obj))
@@ -661,20 +683,20 @@ class _ViewReader:
         return Placeholder("An image is left out: exports read no local files.")
 
     @staticmethod
-    def _matplotlib(figure: t.Any, title: str = "") -> Block:
+    def _matplotlib(figure: t.Any, title: str = "", dpi: int = PAGES["html"].dpi) -> Block:
         import io
 
         if figure is None:
             return Placeholder(EMPTY_TEXT)
         try:
             buffer = io.BytesIO()
-            figure.savefig(buffer, format="png", dpi=144, bbox_inches="tight")
+            figure.savefig(buffer, format="png", dpi=dpi, bbox_inches="tight")
         except Exception:
             return Placeholder(UNDRAWN_TEXT, title=title)
         return Chart(png=buffer.getvalue())
 
     @classmethod
-    def _holoviews(cls, plot: t.Any) -> Block:
+    def _holoviews(cls, plot: t.Any, dpi: int = PAGES["html"].dpi) -> Block:
         """Draw a HoloViews object, e.g. a rasterized image, with matplotlib, as Bokeh needs a browser."""
         from panel_flowdash.ui.node_preview import describe_object, detached_holoviews
 
@@ -700,7 +722,7 @@ class _ViewReader:
             logger.warning("Could not draw a chart for an export: %s", redact_secrets(str(exc)))
             return Placeholder(UNDRAWN_TEXT, title=title)
         try:
-            return cls._matplotlib(figure, title)
+            return cls._matplotlib(figure, title, dpi=dpi)
         finally:
             from matplotlib import pyplot
 
