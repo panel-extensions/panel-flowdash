@@ -32,10 +32,7 @@ class app(pn.viewable.Viewer):
         df = df.head(self.n_rows)
         for expr in self.filters:
             if isinstance(expr, str) and expr:
-                try:
-                    df = df.query(expr)
-                except Exception:
-                    pass
+                df = df.query(expr)
         return df
 
     def __panel__(self):

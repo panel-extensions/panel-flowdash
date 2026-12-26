@@ -20,6 +20,7 @@ from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
 from panel_flowdash.admin.kit import (
     EDGE_BUTTON_SX,
     EDGE_INSET,
+    _text,
     caption,
     cell,
     clear_text,
@@ -127,6 +128,8 @@ def _seen(value: str | None) -> str:
         when = dt.datetime.fromisoformat(value)
     except ValueError:
         return value
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.UTC)
     seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
     if seconds < 120:
         return "now"
@@ -684,7 +687,7 @@ class PermissionsForm(SettingsForm):
         """List *user* (or the name typed) so their groups and assistant can be set."""
         if not self.editable:
             return
-        user = (user or self._new_person.value_input or self._new_person.value or "").strip()
+        user = (user or _text(self._new_person)).strip()
         if not user:
             return
         self._extra["people"].setdefault(user, {})
@@ -701,7 +704,7 @@ class PermissionsForm(SettingsForm):
         """Offer *group* (or the one typed) in everyone's groups, without giving it to anyone yet."""
         if not self.editable:
             return
-        group = (group or self._new_group.value_input or self._new_group.value or "").strip()
+        group = (group or _text(self._new_group)).strip()
         if not group:
             return
         self._added_groups.add(group)
@@ -728,9 +731,7 @@ class PermissionsForm(SettingsForm):
         """Mark the components matching *pattern* (or the one typed) as sensitive."""
         if not self.editable:
             return
-        pattern = (
-            pattern or self._new_pattern.value_input or self._new_pattern.value or ""
-        ).strip()
+        pattern = (pattern or _text(self._new_pattern)).strip()
         if not pattern:
             return
         if pattern not in self._extra["sensitive_components"]:
@@ -753,12 +754,8 @@ class PermissionsForm(SettingsForm):
         """Ask before calls to *tool*, or only those whose argument has a value (``name=value``)."""
         if not self.editable:
             return False
-        tool = (tool or self._new_tool.value_input or self._new_tool.value or "").strip()
-        when = (
-            when
-            if when is not None
-            else (self._new_when.value_input or self._new_when.value or "")
-        ).strip()
+        tool = (tool or _text(self._new_tool)).strip()
+        when = (when if when is not None else _text(self._new_when)).strip()
         rule: dict[str, t.Any] = {"tool": tool}
         if when:
             name, sep, value = when.partition("=")
