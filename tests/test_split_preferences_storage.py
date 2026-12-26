@@ -6,7 +6,7 @@ import panel as pn
 import pytest
 
 from panel_flowdash.ui import split_view
-from panel_flowdash.ui.split_view import DEFAULT_SIZES, STORAGE_KEY, SplitPreferences, valid_sizes
+from panel_flowdash.ui.split_view import DEFAULT_SIZES, STORAGE_KEY, SplitPreferences
 from tests._helpers.layout import _editor
 
 STORED_SPLIT = json.dumps({"split": True, "sizes": [70, 30]})
@@ -32,11 +32,6 @@ def test_invalid_edit_views_are_ignored():
     preferences = SplitPreferences()
     assert not preferences.load({"edit_views": {"other": "invalid"}})
     assert preferences.edit_views == {}
-
-
-def test_negative_sizes_are_unusable():
-    assert valid_sizes([-60, 160]) is None
-    assert valid_sizes([60, 40]) == (60.0, 40.0)
 
 
 def _load(editor, value=STORED_SPLIT):

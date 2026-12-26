@@ -8,7 +8,6 @@ import http.server
 import io
 import json
 import logging
-import socket
 import sys
 import threading
 import urllib.error
@@ -51,6 +50,7 @@ from panel_flowdash.project_archive import apply_import, export_project, plan_im
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
 from tests._helpers.fakes import http_request as _http_request
+from tests._helpers.mcp_oauth import _free_port
 
 
 @pytest.fixture(autouse=True)
@@ -1005,9 +1005,7 @@ class TestRealServerTrustedHeaderGroups:
             seen.append(resolve_identity(cfg, trusted_proxies=["127.0.0.1"]).groups)
             return pn.pane.Markdown("ok")
 
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        port = _free_port()
         server = pn.serve(
             {"app": app},
             port=port,
@@ -1049,9 +1047,7 @@ class TestRealServerTrustedHeaderGroups:
         registry = {"Sec/report": _page_entry("Sec/report", allow_groups=["finance"])}
         cb = make_authorize_callback(registry, cfg, trusted_proxies=["127.0.0.1"])
 
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        port = _free_port()
 
         with pn.config.set(authorize_callback=cb):
             server = pn.serve(
@@ -1081,6 +1077,23 @@ class TestRealServerTrustedHeaderGroups:
                 assert allowed.code == 200
             finally:
                 server.stop()
+
+
+class _SlowGraph:
+    """A Microsoft Graph opener whose group lookups block until released."""
+
+    def __init__(self):
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.calls = 0
+
+    def __call__(self, req, timeout=None):
+        if "login.microsoftonline.com" in req.full_url:
+            return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+        self.calls += 1
+        self.entered.set()
+        assert self.release.wait(timeout=5.0)
+        return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
 
 
 class TestEntraGraphOffIOLoop:
@@ -1155,26 +1168,14 @@ class TestEntraGraphOffIOLoop:
         cb = make_authorize_callback(registry, cfg)
         provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
 
-        entered_graph = threading.Event()
-        release_graph = threading.Event()
-        graph_calls = [0]
+        graph = _SlowGraph()
         seen_groups: list[frozenset[str]] = []
-
-        def slow_graph(req, timeout=None):
-            if "login.microsoftonline.com" in req.full_url:
-                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
-            graph_calls[0] += 1
-            entered_graph.set()
-            assert release_graph.wait(timeout=5.0)
-            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
 
         def report_app():
             seen_groups.append(resolve_identity(cfg).groups)
             return pn.pane.Markdown("secret report")
 
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        port = _free_port()
 
         alice_cookie = self._signed_cookie_header(
             "alice@contoso.com",
@@ -1193,7 +1194,7 @@ class TestEntraGraphOffIOLoop:
         monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
         with (
             pn.config.set(authorize_callback=cb),
-            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph),
         ):
             server = pn.serve(
                 {
@@ -1222,10 +1223,10 @@ class TestEntraGraphOffIOLoop:
 
                 # Wait until Alice's Graph lookup is actively in flight on the thread pool.
                 for _ in range(100):
-                    if entered_graph.is_set():
+                    if graph.entered.is_set():
                         break
                     await asyncio.sleep(0.02)
-                assert entered_graph.is_set(), "Expected Alice's request to enter Microsoft Graph"
+                assert graph.entered.is_set(), "Expected Alice's request to enter Microsoft Graph"
                 assert not slow_req.done()
 
                 # While Alice's lookup is blocked on Graph, Bob's request must complete promptly.
@@ -1243,13 +1244,13 @@ class TestEntraGraphOffIOLoop:
                 assert not slow_req.done()
 
                 # Release Graph; Alice's request should now succeed without a second Graph call.
-                release_graph.set()
+                graph.release.set()
                 alice_resp = await asyncio.wait_for(slow_req, timeout=5.0)
                 assert alice_resp.code == 200
-                assert graph_calls[0] == 1
+                assert graph.calls == 1
                 assert seen_groups == [frozenset({"analysts"})]
             finally:
-                release_graph.set()
+                graph.release.set()
                 server.stop()
 
     async def test_slow_graph_lookup_zero_cache_ttl_still_non_blocking_and_single_call_per_request(
@@ -1266,21 +1267,9 @@ class TestEntraGraphOffIOLoop:
         cb = make_authorize_callback(registry, cfg)
         provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
 
-        entered_graph = threading.Event()
-        release_graph = threading.Event()
-        graph_calls = [0]
+        graph = _SlowGraph()
 
-        def slow_graph(req, timeout=None):
-            if "login.microsoftonline.com" in req.full_url:
-                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
-            graph_calls[0] += 1
-            entered_graph.set()
-            assert release_graph.wait(timeout=5.0)
-            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
-
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        port = _free_port()
 
         alice_cookie = self._signed_cookie_header(
             "alice@contoso.com",
@@ -1294,7 +1283,7 @@ class TestEntraGraphOffIOLoop:
         monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
         with (
             pn.config.set(authorize_callback=cb),
-            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph),
         ):
             server = pn.serve(
                 {
@@ -1324,10 +1313,10 @@ class TestEntraGraphOffIOLoop:
                     )
                 )
                 for _ in range(100):
-                    if entered_graph.is_set():
+                    if graph.entered.is_set():
                         break
                     await asyncio.sleep(0.02)
-                assert entered_graph.is_set()
+                assert graph.entered.is_set()
 
                 bob_resp = await asyncio.wait_for(
                     client.fetch(
@@ -1341,13 +1330,13 @@ class TestEntraGraphOffIOLoop:
                 )
                 assert bob_resp.code == 200
 
-                release_graph.set()
+                graph.release.set()
                 alice_resp = await asyncio.wait_for(slow_req, timeout=5.0)
                 assert alice_resp.code == 200
                 # Prefetch in prepare() was reused by authorize_callback and session init.
-                assert graph_calls[0] == 1
+                assert graph.calls == 1
             finally:
-                release_graph.set()
+                graph.release.set()
                 server.stop()
 
     async def test_slow_graph_lookup_on_websocket_does_not_block_http(self, monkeypatch):
@@ -1363,21 +1352,9 @@ class TestEntraGraphOffIOLoop:
         cb = make_authorize_callback(registry, cfg)
         provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
 
-        entered_graph = threading.Event()
-        release_graph = threading.Event()
-        graph_calls = [0]
+        graph = _SlowGraph()
 
-        def slow_graph(req, timeout=None):
-            if "login.microsoftonline.com" in req.full_url:
-                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
-            graph_calls[0] += 1
-            entered_graph.set()
-            assert release_graph.wait(timeout=5.0)
-            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
-
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        port = _free_port()
 
         alice_cookie = self._signed_cookie_header(
             "alice@contoso.com",
@@ -1391,7 +1368,7 @@ class TestEntraGraphOffIOLoop:
         monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
         with (
             pn.config.set(authorize_callback=cb),
-            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph),
         ):
             server = pn.serve(
                 {
@@ -1420,10 +1397,10 @@ class TestEntraGraphOffIOLoop:
                 )
 
                 for _ in range(100):
-                    if entered_graph.is_set():
+                    if graph.entered.is_set():
                         break
                     await asyncio.sleep(0.02)
-                assert entered_graph.is_set()
+                assert graph.entered.is_set()
 
                 client = AsyncHTTPClient()
                 bob_resp = await asyncio.wait_for(
@@ -1438,13 +1415,13 @@ class TestEntraGraphOffIOLoop:
                 )
                 assert bob_resp.code == 200
 
-                release_graph.set()
+                graph.release.set()
                 conn = await asyncio.wait_for(ws_task, timeout=5.0)
                 await conn.read_message()
                 conn.close()
-                assert graph_calls[0] == 1
+                assert graph.calls == 1
             finally:
-                release_graph.set()
+                graph.release.set()
                 server.stop()
 
     async def test_encrypted_id_token_cookie_and_denied_user(self, monkeypatch):
@@ -1470,9 +1447,7 @@ class TestEntraGraphOffIOLoop:
                 return _FakeHTTPResponse({"value": [{"id": "guid-admin"}]})
             return _FakeHTTPResponse({"value": [{"id": "guid-other"}]})
 
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
+        port = _free_port()
 
         admin_cookie = self._signed_cookie_header(
             "admin@contoso.com",
@@ -1529,32 +1504,22 @@ class TestEntraGraphOffIOLoop:
             "uti": "shared-async",
             "hasgroups": True,
         }
-        entered_graph = threading.Event()
-        release_graph = threading.Event()
-        graph_calls = [0]
-
-        def slow_graph(req, timeout=None):
-            if "login.microsoftonline.com" in req.full_url:
-                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
-            graph_calls[0] += 1
-            entered_graph.set()
-            assert release_graph.wait(timeout=5.0)
-            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+        graph = _SlowGraph()
 
         sync_results: list[frozenset[str]] = []
 
         def sync_follower():
             sync_results.append(auth_module._fetch_entra_groups(claims, graph_cfg))
 
-        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph):
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph):
             tasks = [
                 asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg)) for _ in range(5)
             ]
             for _ in range(100):
-                if entered_graph.is_set():
+                if graph.entered.is_set():
                     break
                 await asyncio.sleep(0.01)
-            assert entered_graph.is_set()
+            assert graph.entered.is_set()
 
             # Let followers register on the in-flight entry, and add a sync thread follower too.
             await asyncio.sleep(0.05)
@@ -1562,11 +1527,11 @@ class TestEntraGraphOffIOLoop:
             sync_thread.start()
             await asyncio.sleep(0.05)
 
-            release_graph.set()
+            graph.release.set()
             async_results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=5.0)
             sync_thread.join(timeout=5.0)
 
-        assert graph_calls[0] == 1
+        assert graph.calls == 1
         assert async_results == [frozenset({"guid-1"})] * 5
         assert sync_results == [frozenset({"guid-1"})]
 
@@ -1581,39 +1546,29 @@ class TestEntraGraphOffIOLoop:
             "uti": "sync-lead-1",
             "hasgroups": True,
         }
-        entered_graph = threading.Event()
-        release_graph = threading.Event()
-        graph_calls = [0]
-
-        def slow_graph(req, timeout=None):
-            if "login.microsoftonline.com" in req.full_url:
-                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
-            graph_calls[0] += 1
-            entered_graph.set()
-            assert release_graph.wait(timeout=5.0)
-            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+        graph = _SlowGraph()
 
         sync_out: list[frozenset[str]] = []
 
         def sync_leader():
             sync_out.append(auth_module._fetch_entra_groups(claims, graph_cfg))
 
-        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph):
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph):
             t = threading.Thread(target=sync_leader)
             t.start()
             for _ in range(100):
-                if entered_graph.is_set():
+                if graph.entered.is_set():
                     break
                 await asyncio.sleep(0.01)
-            assert entered_graph.is_set()
+            assert graph.entered.is_set()
 
             async_task = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
             await asyncio.sleep(0.02)
-            release_graph.set()
+            graph.release.set()
             assert await asyncio.wait_for(async_task, timeout=5.0) == frozenset({"guid-1"})
             t.join(timeout=5.0)
         assert sync_out == [frozenset({"guid-1"})]
-        assert graph_calls[0] == 1
+        assert graph.calls == 1
 
         # 2. An async follower that outwaits a stalled leader times out safely and falls back.
         monkeypatch.setattr(auth_module, "_GRAPH_INFLIGHT_WAIT_GRACE", 0.05)

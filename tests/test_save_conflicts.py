@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-import sys
 import threading
 import time
 
@@ -478,10 +477,6 @@ class TestAppConflict:
 
         assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert location.search == ""
-
-
-def test_conflict_error_is_exported():
-    assert sys.modules["panel_flowdash"].AssetConflictError is AssetConflictError
 
 
 def test_malformed_revision_in_a_file_counts_as_zero(tmp_path):

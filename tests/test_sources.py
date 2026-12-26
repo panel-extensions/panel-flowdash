@@ -257,9 +257,6 @@ class TestAdminSection:
             "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
         )
         assert view._kind.options == {"Warehouse": "warehouse"}
-        assert (
-            "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
-        )
         assert [w for w in view._form] == [
             view._widgets[n] for n in ("host", "port", "auth", "password")
         ]

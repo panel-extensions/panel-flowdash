@@ -117,8 +117,6 @@ def test_the_components_page_keeps_its_endpoints(prefix):
         return next(rule.target for rule in rules if rule.matcher.regex.match(path))
 
     try:
-        if handler(f"{prefix}/components/ws") is not ComponentResourceHandler:
-            pytest.skip("Panel serves /components/ws with the app, the claim is not needed")
         claim_components_endpoints(tornado_app)
         claim_components_endpoints(tornado_app)
 
