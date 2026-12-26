@@ -822,3 +822,61 @@ class TestHandlesFailures:
 
         with pytest.raises(ValueError, match="'limit' of 'test/comp' declares handles_failures"):
             build_component_spec(make_entry(Table))
+
+
+class TestPydanticConfigDefaults:
+    def test_default_factory_and_undefined_defaults(self):
+        pydantic = pytest.importorskip("pydantic")
+
+        def boom() -> str:
+            raise RuntimeError("boom")
+
+        class Config(pydantic.BaseModel):
+            required: str
+            count: int = 3
+            tags: list[str] = pydantic.Field(default_factory=list)
+            meta: dict[str, int] = pydantic.Field(default_factory=lambda: {"a": 1})
+            broken: str = pydantic.Field(default_factory=boom)
+
+        @register(component=True, config_schema=Config)
+        def app(config):
+            pass
+
+        spec = build_component_spec(make_entry(app))
+        defaults = {f.name: f.default for f in spec.config}
+        assert defaults == {
+            "required": None,
+            "count": 3,
+            "tags": [],
+            "meta": {"a": 1},
+            "broken": None,
+        }
+        state = spec.config_state_class()
+        assert state.required is None
+        assert state.count == 3
+        assert state.tags == []
+        assert state.meta == {"a": 1}
+        assert state.broken is None
+        other = spec.config_state_class()
+        state.tags.append("x")
+        assert other.tags == []
+
+    def test_default_factory_taking_data_defaults_to_none(self):
+        pydantic = pytest.importorskip("pydantic")
+        try:
+
+            class Config(pydantic.BaseModel):
+                base: str = "a"
+                derived: str = pydantic.Field(default_factory=lambda data: data["base"] + "b")
+
+        except TypeError:
+            pytest.skip("Pydantic version does not support default_factory with validated data")
+
+        @register(component=True, config_schema=Config)
+        def app(config):
+            pass
+
+        spec = build_component_spec(make_entry(app))
+        defaults = {f.name: f.default for f in spec.config}
+        assert defaults == {"base": "a", "derived": None}
+        assert spec.config_state_class().derived is None
