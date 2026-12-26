@@ -3,9 +3,8 @@
 import importlib
 import logging
 import uuid
-from contextlib import contextmanager
 from typing import ClassVar
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 import panel as pn
 import pytest
@@ -23,6 +22,7 @@ from panel_flowdash.auth import (
 )
 from panel_flowdash.namespaces import forget_directory, register_directory
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry, build_registry
+from tests._helpers.fakes import panel_session
 
 
 def _page_entry(app_id, *, allow_groups=(), deny_users=(), page=True):
@@ -49,17 +49,6 @@ def make_identity(user="alice", *, oauth=None, system=None, groups=()):
         system_user=system,
         groups=frozenset(groups),
     )
-
-
-@contextmanager
-def panel_session(user, user_info):
-    """Patch the read-only pn.state.user / user_info properties."""
-    state_cls = type(pn.state)
-    with (
-        patch.object(state_cls, "user", PropertyMock(return_value=user)),
-        patch.object(state_cls, "user_info", PropertyMock(return_value=user_info)),
-    ):
-        yield
 
 
 class TestPermissionSerialization:

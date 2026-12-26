@@ -32,7 +32,7 @@ from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.ui.states import EmptyState
-from tests._helpers.fakes import http_request as _request
+from tests._helpers.fakes import http_request as _request, session_doc as _doc
 
 ME = getpass.getuser()
 REMOTE = "203.0.113.5"
@@ -45,17 +45,6 @@ def token(monkeypatch):
     access.reset_admin_token()
     yield access.admin_token()
     access.reset_admin_token()
-
-
-def _doc(peer: str | None, headers=None, payload_headers=None):
-    doc = Document()
-    request = _request(peer, headers)
-    if payload_headers is not None:
-        # As Bokeh builds it for a session: headers from the session token's payload.
-        request = _RequestProxy(request, arguments={}, cookies={}, headers=payload_headers)
-    session_context = SimpleNamespace(id="session", request=request, server_context=None)
-    doc._session_context = lambda: session_context
-    return doc
 
 
 def _app(tmp_path, text=None, doc=None, **params):

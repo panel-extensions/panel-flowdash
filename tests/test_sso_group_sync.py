@@ -11,15 +11,12 @@ import logging
 import sys
 import threading
 import urllib.error
-from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 import panel as pn
 import pytest
-from bokeh.document import Document
-from bokeh.server.contexts import _RequestProxy
 from bokeh.util.token import generate_jwt_token
 from panel.command.serve import Serve as PanelServe
 from panel.io.state import set_curdoc
@@ -49,7 +46,7 @@ from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, load_pro
 from panel_flowdash.project_archive import apply_import, export_project, plan_import, strip_secrets
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
-from tests._helpers.fakes import http_request as _http_request
+from tests._helpers.fakes import http_request as _http_request, panel_session, session_doc as _doc
 from tests._helpers.mcp_oauth import _free_port
 
 
@@ -64,17 +61,6 @@ def _clean_graph_cache(monkeypatch):
     auth_module._clear_auth_warnings()
 
 
-@contextmanager
-def panel_session(user, user_info):
-    """Patch Panel's read-only user and user_info session properties."""
-    state_cls = type(pn.state)
-    with (
-        patch.object(state_cls, "user", PropertyMock(return_value=user)),
-        patch.object(state_cls, "user_info", PropertyMock(return_value=user_info)),
-    ):
-        yield
-
-
 def _page_entry(app_id: str, *, allow_groups=()):
     section, name = app_id.split("/")
     return RegistryEntry(
@@ -85,16 +71,6 @@ def _page_entry(app_id: str, *, allow_groups=()):
         module_name=app_id.replace("/", "."),
         metadata=PanelAppMetadata(page=True, component=False, allow_groups=list(allow_groups)),
     )
-
-
-def _doc(peer: str | None, headers=None, payload_headers=None):
-    doc = Document()
-    request = _http_request(peer, headers)
-    if payload_headers is not None:
-        request = _RequestProxy(request, arguments={}, cookies={}, headers=payload_headers)
-    session_context = SimpleNamespace(id="session", request=request, server_context=None)
-    doc._session_context = lambda: session_context
-    return doc
 
 
 class _FakeHTTPResponse:
