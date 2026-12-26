@@ -1143,7 +1143,7 @@ def select_model(
     while current is not None and current not in seen:
         seen.add(current)
         entry = entries.get(current)
-        if entry is None and current != model_id:
+        if entry is None:
             # A fallback that is no longer a model.
             break
         if over(entry) is None:

@@ -234,7 +234,7 @@ class ComponentsSettings(Viewer):
 
     def _usage(self, entries: dict[str, RegistryEntry]) -> dict[str, list[DashboardRef]]:
         """Return the dashboards placing each component, from the app's lineage when it has one."""
-        lineage = getattr(self._app, "lineage", None) if self._app is not None else None
+        lineage = self._app.lineage if self._app is not None else None
         if lineage is None:
             return usage_index(self._dashboards(), entries)
         return {

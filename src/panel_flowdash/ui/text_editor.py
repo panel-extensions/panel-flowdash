@@ -370,7 +370,7 @@ class TextEditor(Viewer):
             self._editor.value_input = ""
 
     def insert(self, text: str):
-        """Insert *text* at the caret, replacing the selection, and commit it."""
+        """Append *text* to the editor's text and commit it."""
         if self.disabled:
             return
         editor = self._editor
