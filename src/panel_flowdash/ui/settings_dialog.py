@@ -222,7 +222,6 @@ class SettingsDialog(param.Parameterized):
         self._opening = False
         self._refresh_began: float | None = None
         self._refresh_duration: float | None = None
-        self._last_refresh: float | None = None
         # Registered before any component subscribes, so the first watcher runs
         # before every component's and the last one after all of them.
         editor.param.watch(self._on_refresh_start, "refresh")
@@ -652,7 +651,6 @@ class SettingsDialog(param.Parameterized):
         if self._refresh_began is not None:
             self._refresh_duration = time.monotonic() - self._refresh_began
             self._refresh_began = None
-        self._last_refresh = time.time()
 
     def _next_refresh(self) -> float | None:
         """Return when the running refresh timer fires next, if it runs."""
@@ -849,9 +847,7 @@ class SettingsDialog(param.Parameterized):
             return False
         if self._entries != self._initial_entries:
             return True
-        if access.default_allow and self._everyone_switch.value != self._initial_everyone:
-            return True
-        return False
+        return access.default_allow and self._everyone_switch.value != self._initial_everyone
 
     # ------------------------------------------------------------------
     # Saving and deleting

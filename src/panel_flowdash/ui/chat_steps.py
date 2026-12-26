@@ -54,12 +54,12 @@ def _status(call: ToolCallState) -> str:
     return call.status if call.status in _STATUSES else "running"
 
 
-def _call_time(call: ToolCallState | ModelCallState, now: float | None = None) -> float | None:
+def _call_time(call: ToolCallState | ModelCallState) -> float | None:
     start, end = call.started_at, call.ended_at
     if start is None:
         return None
     if end is None:
-        return (now or time.time()) - start
+        return time.time() - start
     return end - start
 
 

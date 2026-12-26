@@ -194,13 +194,10 @@ def _highlight_line(line: str, language: str) -> str:
             out.append(f'<span class="fd-hn">{escaped}</span>')
         elif kind == "key":
             out.append(f'<span class="fd-hk">{escaped}</span>')
-        elif kind == "word":
-            if (lang == "sql" and token.upper() in _SQL_KEYWORDS) or (
-                lang in ("python", "py") and token in _PY_KEYWORDS
-            ):
-                out.append(f'<span class="fd-hk">{escaped}</span>')
-            else:
-                out.append(escaped)
+        elif (lang == "sql" and token.upper() in _SQL_KEYWORDS) or (
+            lang in ("python", "py") and token in _PY_KEYWORDS
+        ):
+            out.append(f'<span class="fd-hk">{escaped}</span>')
         else:
             out.append(escaped)
         pos = end
@@ -455,7 +452,7 @@ class CodeField(CompositeWidget):
             },
             css_classes=["fd-code-expand", "fd-code-edit"],
         )
-        self._large = self._make_editor(_EXPANDED_HEIGHT, ["fd-code-field-large"])
+        self._large = self._make_editor()
         self._ace = AceFocus(focus_class="fd-code-field-large")
         done = primary_button("Done")
         # The field's own AceFocus puts the cursor in the editor.
@@ -510,18 +507,18 @@ class CodeField(CompositeWidget):
         self._composite[:] = [self._card, self._dialog, self._ace]
         self._composite.margin = (8, 0, 6, 0)
 
-    def _make_editor(self, height: int, css_classes: list[str]) -> CodeEditor:
+    def _make_editor(self) -> CodeEditor:
         editor = CodeEditor(
             value=self.value or "",
             value_input=self.value or "",
             language=self.language,
-            height=height,
+            height=_EXPANDED_HEIGHT,
             on_keyup=False,
             keyboard_accessible=True,
             soft_wrap=True,
             sizing_mode="stretch_width",
             margin=0,
-            css_classes=css_classes,
+            css_classes=["fd-code-field-large"],
             stylesheets=[stylesheet("ace-theme")],
             styles={
                 "border": "1px solid var(--mui-palette-divider, #ccc)",
@@ -538,10 +535,8 @@ class CodeField(CompositeWidget):
         self._ace.focus += 1
 
     def _open(self):
-        if self.disabled:
-            # A constant field opens read-only, so its whole text can be read.
-            self.open_dialog()
-        elif self.on_edit is not None:
+        # A constant field opens read-only, so its whole text can be read.
+        if self.on_edit is not None and not self.disabled:
             self.on_edit(self)
         else:
             self.open_dialog()

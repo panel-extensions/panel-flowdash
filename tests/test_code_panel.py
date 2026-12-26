@@ -950,7 +950,8 @@ class TestSpecTab:
 
     def test_no_spec_tab_for_viewers(self):
         editor, query = make_editor(editable=False)
-        assert not editor._inspector._has_spec_tab(query, editor._component_specs["D/query"])
+        select_on_canvas(editor._flow, node_id=query)
+        assert "Spec" not in editor._inspector._tab_labels
 
 
 def _texts(panel):

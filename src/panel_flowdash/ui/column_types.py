@@ -166,16 +166,12 @@ def column_type(value: t.Any) -> ColumnType:
     schema property, a :class:`~panel_flowdash.queryable.ColumnMeta` or a
     pandas Series.
     """
-    found = _column_type(value)
+    found = known_type(value)
     return found or "unknown"
 
 
 def known_type(value: t.Any) -> ColumnType | None:
     """Return the column type *value* names, None when it names none, e.g. ``"table"``."""
-    return _column_type(value)
-
-
-def _column_type(value: t.Any) -> ColumnType | None:
     if value is None:
         return None
     if isinstance(value, str):
@@ -195,8 +191,8 @@ def _column_type(value: t.Any) -> ColumnType | None:
         # A Series or column: its dtype describes it, else a sample of its values.
         if getattr(dtype, "kind", None) == "O" and str(dtype) == "object":
             return _sampled(value)
-        return _column_type(dtype)
-    if _is_geometry(value):
+        return known_type(dtype)
+    if type(value).__name__ == "GeometryDtype":
         return "geometry"
     if _is_categorical(value):
         return "categorical"
@@ -246,10 +242,6 @@ def _from_python_type(cls: type) -> ColumnType | None:
 
 def _is_categorical(dtype: t.Any) -> bool:
     return type(dtype).__name__ in ("CategoricalDtype", "Categorical", "Enum")
-
-
-def _is_geometry(dtype: t.Any) -> bool:
-    return type(dtype).__name__ in ("GeometryDtype",)
 
 
 def type_name(kind: ColumnType) -> str:

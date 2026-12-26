@@ -973,11 +973,8 @@ class ReportView(Viewer):
                         next_origin = (
                             resolved.blocks[idx + 1].get("origin") if idx + 1 < total else None
                         )
-                        if (
-                            next_origin != origin
-                            and (turn := self._agent_turn(origin)) is not None
-                        ):
-                            objects.append(self._block_how_made_row(block, turn))
+                        if next_origin != origin and self._agent_turn(origin) is not None:
+                            objects.append(self._block_how_made_row(block))
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
             objects = self._rows(objects, list(self._blocks.objects))
@@ -1671,7 +1668,7 @@ class ReportView(Viewer):
             sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
             css_classes=["fd-report-how-made"],
         )
-        how.on_click(lambda _event, iid=instance_id: self._how_made(iid))
+        how.on_click(lambda _event, iid=instance_id: self.editor.show_how_made(iid))
         return how
 
     def _turn(self, turn_id: str) -> list[Viewable]:
@@ -1751,9 +1748,6 @@ class ReportView(Viewer):
             editor._notify("warning", "The question could not be run.", duration=5000)
             self.schedule()
 
-    def _how_made(self, instance_id: str):
-        self.editor.show_how_made(instance_id)
-
     def _agent_turn(self, turn_id: str | None) -> AssetTurn | None:
         if not self.editor.provenance or not turn_id:
             return None
@@ -1777,7 +1771,7 @@ class ReportView(Viewer):
         if turn is not None:
             self.editor.show_turn_how_made(turn.id, title=self._block_label(block))
 
-    def _block_how_made_row(self, block: dict, turn: AssetTurn) -> Viewable:
+    def _block_how_made_row(self, block: dict) -> Viewable:
         button = pn.ui.Button(
             label="How was this made?",
             icon="auto_awesome",
@@ -2520,7 +2514,6 @@ class ReportView(Viewer):
         elif action == "select" and item.key is not None:
             self._select_on_canvas(item.key)
         elif action in ("move_to", "copy_to"):
-            block = report["blocks"][index]
             nodes = (
                 [block["node"]]
                 if "node" in block
