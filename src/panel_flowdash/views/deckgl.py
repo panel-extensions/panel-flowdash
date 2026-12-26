@@ -175,8 +175,6 @@ MAP_STYLES = frozenset(
 
 WORLD_VIEW = {"longitude": 0, "latitude": 20, "zoom": 1, "pitch": 0, "bearing": 0}
 
-DARK_ATTRIBUTION = AssetSheet("deckgl-dark").text()
-
 EXAMPLE = {
     "layers": [
         {
@@ -1109,7 +1107,6 @@ class DeckGL(ChartView):
 __all__ = [
     "BASEMAPS",
     "COLOR_PROPS",
-    "DARK_ATTRIBUTION",
     "DECKGL_ID",
     "DECKGL_MAX_ROWS",
     "EXAMPLE",

@@ -1324,10 +1324,5 @@ class RevokeDialog:
         return done
 
 
-def users_admin(project: Project, editable: bool) -> UsersAdmin:
-    """Build the Users section of the admin view."""
-    return UsersAdmin(project, editable)
-
-
-USERS_SECTION = replace(sections()[users.USERS_SECTION], settings_view=users_admin)
+USERS_SECTION = replace(sections()[users.USERS_SECTION], settings_view=UsersAdmin)
 register_section(USERS_SECTION)

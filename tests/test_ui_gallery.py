@@ -22,7 +22,6 @@ from panel_flowdash.ui.gallery import (
     gallery_entry,
     usage_index,
 )
-from panel_flowdash.ui.launcher import component_role as launcher_role
 from panel_flowdash.ui.palette import palette_entry
 from panel_flowdash.ui.roles import component_role
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -147,11 +146,14 @@ class TestRoles:
         assert component_role(entry, ["a"], ["b"]) == role
 
     def test_palette_and_launcher_agree(self):
-        names = {"source": "Data source", "transform": "Transform", "view": "View"}
+        from panel_flowdash.ui.launcher import component_icon
+        from panel_flowdash.ui.roles import ROLE_ICONS
+
         for entry in REGISTRY.values():
             role = gallery_entry(entry).role
             assert palette_entry(entry).role == role, entry.app_id
-            assert launcher_role(entry) == names.get(role), entry.app_id
+            expected = None if role == "other" else ROLE_ICONS[role]
+            assert component_icon(entry) == expected, entry.app_id
 
     async def test_builtin_widgets_are_widgets(self, app):
         gallery = _gallery(app)

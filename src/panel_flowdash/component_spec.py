@@ -16,7 +16,7 @@ from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.port_types import conversion, convert_value
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
-from panel_flowdash.util import ReactiveError, is_failure, is_skipped
+from panel_flowdash.util import is_failure, is_skipped
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger("panel_flowdash")
@@ -762,7 +762,7 @@ def _mark_failure_handlers(
         if port.name in names:
             if port.parameter is not None:
                 try:
-                    port.parameter._validate(ReactiveError(Exception()))
+                    port.parameter._validate(param.ReactiveError(Exception()))
                 except Exception as exc:
                     raise ValueError(
                         f"Input '{port.name}' of '{component_id}' declares handles_failures, "

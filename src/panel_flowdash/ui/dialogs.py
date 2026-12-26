@@ -267,11 +267,3 @@ def make_dialog(
     if focuser is not None:
         watch_open(dialog, focuser)
     return dialog
-
-
-def dialog_content(dialog: pn.ui.Dialog) -> pn.Column:
-    """Return the content column of a dialog built by :func:`make_dialog`.
-
-    Meant for tests and for code that extends a dialog after building it.
-    """
-    return dialog.objects[0]

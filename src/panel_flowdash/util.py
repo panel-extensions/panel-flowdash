@@ -42,8 +42,6 @@ _LOG_LEVELS = {
     "error": logging.ERROR,
 }
 
-ReactiveError = param.ReactiveError
-
 
 @dataclass(frozen=True)
 class Skipped:
@@ -73,7 +71,7 @@ def is_skipped(value: t.Any) -> bool:
 
 def is_failure(value: t.Any) -> bool:
     """Whether *value* is a failure carried along an edge as a ``param.ReactiveError``."""
-    return isinstance(value, ReactiveError)
+    return isinstance(value, param.ReactiveError)
 
 
 class ResultCache[K, V]:
@@ -499,7 +497,6 @@ class _SteppedParamMethod(pn.pane.ParamMethod):
 
 def panel_viewer(
     instance,
-    step: Callable[[], AbstractContextManager] | None = None,
     *,
     runs: Callable[[], Callable[[], AbstractContextManager]] | None = None,
 ) -> Viewable:
@@ -509,16 +506,12 @@ def panel_viewer(
 
     ``pn.panel`` calls ``__panel__`` synchronously, so an ``async def __panel__``
     would be wrapped un-awaited. ``ParamMethod`` handles both, and additionally
-    re-renders when the method declares ``param.depends``. With *step*, every
-    run of an async ``__panel__`` executes inside ``step()``, as `stepped`
-    does for async function components. *runs* instead is called as each run
-    starts and returns the step for that run.
+    re-renders when the method declares ``param.depends``. *runs* is called as
+    each run of an async ``__panel__`` starts and returns the step for that run.
     """
     if not isinstance(instance, pn.viewable.Viewer):
         return instance
     if is_async(instance.__panel__):
-        if runs is None and step is not None:
-            runs = lambda: step
         if runs is not None:
             return _SteppedParamMethod(instance.__panel__, run=runs)
         return pn.pane.ParamMethod(instance.__panel__)

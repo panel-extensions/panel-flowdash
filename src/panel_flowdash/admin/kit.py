@@ -1,17 +1,16 @@
-"""Building blocks of the admin sections: headings, chips and a table of Panel components."""
+"""Building blocks of the admin sections: headings, chips and form helpers."""
 
 from __future__ import annotations
 
 import html
 import typing as t
-from collections.abc import Sequence
 
 import panel as pn
 from panel.util import edit_readonly
 
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
+from panel_flowdash.ui.tokens import MUI_SPACING_UNIT
 
 KIT_CSS = AssetSheet("admin-kit")
 
@@ -111,131 +110,6 @@ def field_size(width: int) -> dict[str, t.Any]:
         "max_width": width,
         "styles": {"flex": f"0 1 {width}px", "min-width": "140px"},
     }
-
-
-# The narrowest a share of the table's width gets before the table scrolls inside its box.
-_MIN_FR_WIDTH = 56
-_ROW_GAP = 12
-_ROW_PAD_X = 12
-
-_HEADER_SX = {"fontWeight": 500, "fontSize": "0.875rem", "letterSpacing": "0.15px"}
-
-
-def _sized(obj, width: str):
-    if width.endswith("fr"):
-        flex = f"{width[:-2]} 1 0"
-        styles = {"flex": flex, "min-width": "0"}
-    else:
-        styles = {"flex": f"0 0 {width}", "min-width": "0"}
-    return pn.Column(obj, margin=0, styles={**styles, "align-self": "center"})
-
-
-class Table(pn.viewable.Viewer):
-    """A table of Panel components in an outlined box, with a header row and an optional footer.
-
-    fd's own tables use :class:`panel_flowdash.ui.data_table.DataTable`, which
-    holds its rows as data; this one stays for the tables built on it elsewhere.
-
-    *columns* pairs each title (text, or a component such as a select-all
-    checkbox) with its width: ``"64px"`` or a share of what is left,
-    ``"2fr"``. Each row is a sequence of components, one per column.
-    """
-
-    def __init__(
-        self,
-        columns: Sequence[tuple[t.Any, str]],
-        *,
-        toolbar: t.Any = None,
-        footer: t.Any = None,
-        empty: str = "Nothing here yet.",
-        css_classes: Sequence[str] = (),
-    ):
-        super().__init__()
-        self._columns = list(columns)
-        self._empty = empty
-        header = pn.Row(
-            *(
-                _sized(
-                    text_typography(title, sx=_HEADER_SX, margin=0)
-                    if isinstance(title, str)
-                    else title,
-                    width,
-                )
-                for title, width in self._columns
-            ),
-            margin=0,
-            sizing_mode="stretch_width",
-            styles=self._row_styles(header=True),
-        )
-        self._rows = pn.Column(margin=0, sizing_mode="stretch_width")
-        body = pn.Column(
-            header,
-            self._rows,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={"overflow-x": "auto", "overflow-y": "hidden"},
-            css_classes=["flowdash-admin-table-body"],
-        )
-        parts = [p for p in (toolbar, body, footer) if p is not None]
-        self._layout = pn.ui.Paper(
-            *parts,
-            variant="outlined",
-            margin=0,
-            sizing_mode="stretch_width",
-            css_classes=["flowdash-admin-table", *css_classes],
-            sx={"overflow": "hidden", "bgcolor": SURFACE_CARD},
-        )
-
-    def _min_width(self) -> int:
-        """Return the width the row needs before it scrolls.
-
-        That is its px columns, each fr column at its minimum, the gaps and the
-        padding. Other widths (auto, minmax) add nothing.
-        """
-        widths = [w for _, w in self._columns]
-        fixed = sum(float(w[:-2]) for w in widths if w.endswith("px"))
-        shares = sum(float(w[:-2]) for w in widths if w.endswith("fr"))
-        return round(
-            fixed + shares * _MIN_FR_WIDTH + _ROW_GAP * (len(widths) - 1) + 2 * _ROW_PAD_X
-        )
-
-    def _row_styles(self, header: bool = False) -> dict[str, str]:
-        return {
-            "gap": f"{_ROW_GAP}px",
-            "padding": f"{14 if header else 10}px {_ROW_PAD_X}px",
-            "align-items": "center",
-            "border-bottom": "1px solid var(--mui-palette-divider)",
-            "width": "100%",
-            "min-width": f"{self._min_width()}px",
-            "box-sizing": "border-box",
-        }
-
-    def set_rows(self, rows: Sequence[tuple[str, Sequence[t.Any]]]):
-        """Show *rows*, each a key (its CSS class suffix) and its cells."""
-        if not rows:
-            self._rows[:] = [cell(f'<span class="muted">{esc(self._empty)}</span>', margin=m(4))]
-            return
-        self._rows[:] = [
-            pn.Row(
-                *(
-                    _sized(obj, width)
-                    for obj, (_, width) in zip(cells, self._columns, strict=False)
-                ),
-                margin=0,
-                sizing_mode="stretch_width",
-                styles=self._row_styles(),
-                css_classes=["flowdash-admin-row", f"flowdash-admin-row-{_css(key)}"],
-            )
-            for key, cells in rows
-        ]
-
-    def __panel__(self):
-        """Render the table."""
-        return self._layout
-
-
-def _css(key: str) -> str:
-    return "".join(c if c.isalnum() else "-" for c in key).strip("-").lower()
 
 
 CAPTION_SX = {"color": "text.secondary", "letterSpacing": "0.25px"}

@@ -112,11 +112,6 @@ class AgentEditLock:
         self._holders: dict[str | None, tuple[str | None, str]] = {}
         self._freed: dict[str | None, asyncio.Event] = {}
 
-    def holder(self, dashboard: str | None) -> str | None:
-        """Return the run that holds *dashboard*, if any."""
-        held = self._holders.get(dashboard)
-        return held[0] if held is not None else None
-
     async def acquire(
         self,
         dashboard: str | None,

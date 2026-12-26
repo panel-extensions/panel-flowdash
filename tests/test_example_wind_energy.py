@@ -4,12 +4,12 @@ import json
 from pathlib import Path
 
 import panel as pn
+import param
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
-from panel_flowdash.util import ReactiveError
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "wind_energy"
 SEEDS = sorted(p.stem for p in (EXAMPLE / "_dashboards").glob("*.json"))
@@ -146,7 +146,7 @@ def test_quality_gate_failure_propagates_and_recovers(editor):
 
     picker.state = "CT"
     assert "turbines" in editor.graph.get_failures("timeline").failed
-    assert isinstance(editor.graph.get_state("status").checked, ReactiveError)
+    assert isinstance(editor.graph.get_state("status").checked, param.ReactiveError)
     assert any("Selection blocked" in t for t in texts(tile(editor, "status")))
 
     picker.state = "TX"

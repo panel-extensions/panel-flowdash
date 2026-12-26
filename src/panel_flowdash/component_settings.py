@@ -202,11 +202,6 @@ def placement_refusal(
     return None
 
 
-def disabled_ids(settings: Mapping[str, Mapping[str, t.Any]]) -> list[str]:
-    """Return the ids of the components turned off."""
-    return [cid for cid, entry in settings.items() if (entry or {}).get("enabled", True) is False]
-
-
 def approval_ids(settings: Mapping[str, Mapping[str, t.Any]]) -> list[str]:
     """Return the ids of the components the agent needs approval to place or change."""
     return [cid for cid, entry in settings.items() if (entry or {}).get("approval") is True]

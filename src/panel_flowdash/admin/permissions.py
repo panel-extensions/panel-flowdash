@@ -798,11 +798,6 @@ class PermissionsForm(SettingsForm):
         self._changed()
 
 
-def permissions_settings(project: Project, editable: bool) -> PermissionsForm:
-    """Build the Permissions section of the admin view."""
-    return PermissionsForm(project, editable)
-
-
 PERMISSIONS = ProjectSection(
     "permissions",
     load_permissions,
@@ -811,7 +806,7 @@ PERMISSIONS = ProjectSection(
     description=(
         "Who can use the app, who administers it, and what the agent may do on someone's behalf."
     ),
-    settings_view=permissions_settings,
+    settings_view=PermissionsForm,
     group="App",
     schema=PERMISSIONS_SCHEMA,
 )

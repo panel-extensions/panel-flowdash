@@ -1706,22 +1706,6 @@ def entry_authorized(
     return is_authorized(entry.metadata.permission, identity, default_allow=default_allow)
 
 
-def path_permission_lookup(
-    registry: dict[str, RegistryEntry],
-) -> dict[str, Permission]:
-    """Map each page's URL path to its declared :class:`Permission`.
-
-    A snapshot of the declared rule fields; use :func:`entry_authorized` to
-    evaluate an entry, which also honors ``authorize`` and pending rules.
-    """
-    lookup: dict[str, Permission] = {}
-    for entry in registry.values():
-        if not entry.metadata.page:
-            continue
-        lookup[entry.page_path] = entry.metadata.permission
-    return lookup
-
-
 def make_authorize_callback(
     registry: dict[str, RegistryEntry],
     auth_config: AuthConfig | Callable[[], AuthConfig],

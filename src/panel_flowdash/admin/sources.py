@@ -174,16 +174,13 @@ class SourcesAdmin(Viewer):
         editable: bool = True,
         *,
         app: t.Any = None,
-        registry: SourceRegistry | None = None,
         **params,
     ):
         super().__init__(**params)
         self.project = project
         self.editable = editable
         self._app = app if app is not None else current_app()
-        self._registry = (
-            registry if registry is not None else getattr(self._app, "source_registry", None)
-        )
+        self._registry = getattr(self._app, "source_registry", None)
         self._editing: str | None = None
         self._passed: str | None = None
         self._kinds: list[SourceKind] = []
@@ -973,11 +970,6 @@ class SourcesAdmin(Viewer):
         return self._layout
 
 
-def sources_admin(project: Project, editable: bool) -> SourcesAdmin:
-    """Build the Sources section of the admin view."""
-    return SourcesAdmin(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`data_sources` is not a project file section.")])
 
@@ -993,6 +985,6 @@ SOURCES = ProjectSection(
         "code; their credentials are stored encrypted and never shown again. Sources defined in "
         "code or the project file are listed locked."
     ),
-    settings_view=sources_admin,
+    settings_view=SourcesAdmin,
     group="Data",
 )

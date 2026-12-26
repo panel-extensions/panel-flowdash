@@ -342,14 +342,6 @@ class ComponentsSettings(Viewer):
         haystack = f"{row['id']} {' '.join(row['entry'].metadata.aliases)}".lower()
         return all(word in haystack for word in words) or row["described"].matches(query)
 
-    def visible_rows(self) -> list[dict[str, t.Any]]:
-        """Return the rows passing the search and the filter chip.
-
-        The table searches in the browser, over every cell's text, so this
-        is for tests and API callers and may differ from what it shows.
-        """
-        return [row for row in self.rows() if self._passes(row)]
-
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
@@ -793,11 +785,6 @@ class ComponentsSettings(Viewer):
         return self._layout
 
 
-def components_settings(project: Project, editable: bool) -> ComponentsSettings:
-    """Build the Components section of the admin view."""
-    return ComponentsSettings(project, editable)
-
-
 COMPONENTS = ProjectSection(
     "components",
     load_components,
@@ -808,7 +795,7 @@ COMPONENTS = ProjectSection(
         "and installed libraries."
     ),
     dump=dump_components,
-    settings_view=components_settings,
+    settings_view=ComponentsSettings,
     group="Content",
     schema=COMPONENTS_SCHEMA,
 )

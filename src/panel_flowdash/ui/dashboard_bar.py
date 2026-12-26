@@ -109,10 +109,6 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
 
 ICON_ONLY_WHEN_COMPACT = icon_only_below(COMPACT_BREAKPOINT)
 
-# Done keeps its label longer than the view actions: its eye icon alone does not say
-# it ends editing. Below this width the title and save state need the room.
-DONE_COMPACT_BREAKPOINT = BREAKPOINTS["md"]
-
 # Below this window width Settings leaves the edit actions for the overflow
 # menu, so the title keeps its room. The menu's entries follow Page.breakpoint,
 # so these rules do too.

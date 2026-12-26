@@ -16,7 +16,6 @@ from panel_flowdash.ui.node_card import (
     NodeCard,
     card_height,
     placeholder_card,
-    port_offsets,
     summarize_value,
 )
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas
@@ -41,10 +40,6 @@ def _card(editor, instance_id) -> NodeCard:
 
 
 class TestNodeCard:
-    async def test_rows_are_spread_evenly(self):
-        assert port_offsets(1) == [50.0]
-        assert port_offsets(3) == [25.0, 50.0, 75.0]
-
     @pytest.mark.parametrize("ports", [(0, 0), (1, 0), (1, 1), (2, 1), (3, 5)])
     async def test_rows_clear_header_and_summary(self, ports):
         from panel_flowdash.ui.node_card import port_tops

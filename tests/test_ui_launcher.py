@@ -30,7 +30,6 @@ from panel_flowdash.ui.launcher import (
     chat_meta,
     chat_thumbnail,
     component_icon,
-    component_role,
     copy_dashboard,
     parse_dashboard_file,
     relative_time,
@@ -373,30 +372,27 @@ def _entry(**metadata):
     )
 
 
-class TestComponentRole:
-    """The launcher labels components by the rules the palette and gallery group them by."""
+class TestComponentIcon:
+    """The launcher picks icons using the rules the palette and gallery group components by."""
 
     @pytest.mark.parametrize(
-        ("metadata", "role", "icon"),
+        ("metadata", "icon"),
         [
-            ({"provides": ["rows"]}, "Data source", "storage"),
-            ({"provides": ["rows"], "requires": ["query"]}, "Transform", "filter_alt"),
-            ({"requires": ["rows"]}, "View", "insert_chart"),
+            ({"provides": ["rows"]}, "storage"),
+            ({"provides": ["rows"], "requires": ["query"]}, "filter_alt"),
+            ({"requires": ["rows"]}, "insert_chart"),
             (
                 {"requires": ["query"], "provides": ["rows"], "tags": ["source"]},
-                "Data source",
                 "storage",
             ),
         ],
     )
-    def test_declared_ports_and_tags(self, metadata, role, icon):
+    def test_declared_ports_and_tags(self, metadata, icon):
         entry = _entry(**metadata)
-        assert component_role(entry) == role
         assert component_icon(entry) == icon
 
-    def test_unknown_ports_get_no_label(self):
+    def test_unknown_ports_get_no_icon(self):
         entry = _entry()
-        assert component_role(entry) is None
         assert component_icon(entry) is None
         assert component_icon(_entry(icon="map")) == "map"
 

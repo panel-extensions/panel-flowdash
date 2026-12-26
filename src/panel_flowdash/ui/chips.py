@@ -21,7 +21,6 @@ import typing as t
 
 import panel as pn
 
-from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.tokens import TINT, TYPE, px
 
 Role = t.Literal["filter", "scope", "status", "value"]
@@ -49,14 +48,6 @@ _TONE_TEXT = {
 _TYPE = {"md": TYPE["text-md"], "sm": TYPE["text-sm"]}
 
 _ICON_PX = {"md": 18, "sm": 14}
-
-
-#: Turns panel-agents' ModelPicker pill into a scope chip: tonal neutral rather
-#: than tonal primary. It is the text colour at MUI's selected opacity, which is
-#: ``action.selected`` in both schemes. panel-agents uses the same variables in
-#: the picker's menu, so its selected option's icon and focus outlines take the
-#: text colour too, which keeps the menu neutral like the pill.
-MODEL_PILL_CSS = AssetSheet("model-picker").text()
 
 
 def _tint(palette: str, alpha: float) -> str:

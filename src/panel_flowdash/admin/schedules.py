@@ -917,11 +917,6 @@ class SchedulesAdmin(Viewer):
         return self._layout
 
 
-def schedules_admin(project: Project, editable: bool) -> SchedulesAdmin:
-    """Build the Schedules section of the admin view."""
-    return SchedulesAdmin(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`schedules` is not a project file section.")])
 
@@ -936,6 +931,6 @@ SCHEDULES = ProjectSection(
         "Send dashboards and reports by email or webhook on a schedule, alert when a value "
         "crosses a threshold, and see what was sent to whom."
     ),
-    settings_view=schedules_admin,
+    settings_view=SchedulesAdmin,
     group="Content",
 )
