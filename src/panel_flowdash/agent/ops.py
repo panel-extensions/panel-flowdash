@@ -527,8 +527,6 @@ class DashboardOps:
         # What the config check found on the latest add_node, set_config,
         # connect or disconnect, warnings included.
         self.last_check: CheckResult = CheckResult()
-        # Whether the latest add_node appended a block to a standalone report.
-        self.last_report_block: bool = False
         # Block index of the latest auto-inserted report block, when inserting inline.
         self.last_report_block_index: int | None = None
         # Active insertion context during an inline Ask request in the Report view.
@@ -2791,11 +2789,9 @@ class DashboardOps:
                 tile_layout.move_tile(editor, instance_id, index, record=False)
             if patch:
                 follows = height is not None and editor._follows_content(instance_id)
-                if follows:
-                    # Only stored, so arrange_tiles still sizes it and its row with the rest.
-                    height_held = None
-                else:
-                    height_held = height
+                # Only stored when following content, so arrange_tiles still sizes it and its
+                # row with the rest.
+                height_held = None if follows else height
                 if width is not None or height_held is not None:
                     size = self.sized_tiles.setdefault(instance_id, {})
                     size.update(

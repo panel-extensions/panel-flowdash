@@ -147,10 +147,7 @@ def history_stats(records: t.Sequence[dict[str, t.Any]]) -> tuple[int, int, str 
     if not published:
         return 0, 0, None
     last = published[-1]
-    if last.get("actor") == "agent":
-        by = "the assistant"
-    else:
-        by = last.get("user") or None
+    by = "the assistant" if last.get("actor") == "agent" else last.get("user") or None
     return len(published), sum(map(_size, published)), by
 
 
@@ -367,10 +364,6 @@ class AssetsAdmin(Viewer):
     def _set_filter(self, key: str, *_args):
         self.param.update(filter=key, page=0)
 
-    @param.depends("filter", watch=True)
-    def _redraw(self):
-        self._render()
-
     @param.depends("page", watch=True)
     def _turn_page(self):
         self._table.page = self.page
@@ -382,6 +375,7 @@ class AssetsAdmin(Viewer):
         self.selection &= known
         self._render()
 
+    @param.depends("filter", watch=True)
     def _render(self):
         counts = self.counts()
         visible = self.visible()
@@ -588,9 +582,6 @@ class AssetsAdmin(Viewer):
         """Select nothing."""
         self.selection.clear()
         self._render()
-
-    def _selected_rows(self) -> list[AssetRow]:
-        return [r for r in self._rows if r.id in self.selection]
 
     # ------------------------------------------------------------------
     # Confirmation dialog

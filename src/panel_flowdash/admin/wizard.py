@@ -127,7 +127,6 @@ def _size(size: int) -> str:
         if size < 1024 or unit == "GB":
             return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
         size /= 1024
-    return ""
 
 
 def _model_id(model: t.Any) -> str:
