@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 
 import param
 import pytest
@@ -18,7 +19,7 @@ from panel_flowdash.agent import (
     validate_dashboard,
 )
 from panel_flowdash.agent.snapshot import read_canvas
-from panel_flowdash.agent.yaml_format import MAX_SIZE, load_yaml, node_names
+from panel_flowdash.agent.yaml_format import MAX_SIZE, load_yaml, node_names, read_dashboard_text
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 from tests._helpers.yaml_components import COMPONENTS, _editor, _errors
 
@@ -441,10 +442,6 @@ class TestJsonSpelling:
             editor.import_dashboard('{"flowdash": 1, "settings": {"x": 1, "x": 2}}')
 
     def test_large_json_duplicate_key_check_is_linear(self):
-        import time
-
-        from panel_flowdash.agent.yaml_format import read_dashboard_text
-
         payload = json.dumps({"flowdash": 1, **{f"x{i}": 1 for i in range(20_000)}})
         t0 = time.perf_counter()
         data = read_dashboard_text(payload)

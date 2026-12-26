@@ -658,7 +658,6 @@ class TestArchiveChecks:
         [
             [[]],
             [5],
-            [["ai"]],
             [[1, "x"]],
             [[True, "x"]],
             [["ai", True]],
@@ -673,6 +672,51 @@ class TestArchiveChecks:
             read_archive(bad)
         with pytest.raises(ArchiveError, match="secrets_removed"):
             plan_import(bad, None, None)
+
+    def test_top_level_secrets_removed_round_trips(self, tmp_path):
+        source = Project(data={"title": "token Bearer abcdefghijklmnopqrstuvwxyz0123456789"})
+        data = export_project(source, None)
+        assert read_archive(data).secrets_removed == [("title",)]
+        assert plan_import(data, None, None)
+        existing = _project(tmp_path / "prod", "title: existing\n")
+        assert plan_import(data, existing, None, policy="overwrite")
+
+        # Even if the section is still present in the archive, a length-1 path
+        # must not crash _set_path or overwrite the whole section.
+        with_section = self._replace(data, "flowdash.yaml", b"ai:\n  default: test\n")
+        with_section = self._with_manifest(with_section, secrets_removed=[["ai"]])
+        target = _project(tmp_path / "prod-ai", "ai:\n  default: mine\n")
+        plan = plan_import(
+            with_section, target, None, policy="overwrite", secrets={"ai": "${AI_SECRET}"}
+        )
+        assert any(r.key == "secret:ai" and r.action == "set it" for r in plan.rows)
+
+    @pytest.mark.parametrize(
+        "archive_yaml,secrets_removed,secret_map",
+        [
+            (b"ai: oops\n", [["ai", "api_key"]], {}),
+            (b"ai: oops\n", [["ai", "api_key"]], {"ai.api_key": "${KEY}"}),
+            (b"ai: null\n", [["ai", "api_key"]], {}),
+            (b"ai: 42\n", [["ai", "api_key"]], {}),
+            (b"ai:\n  provider: openai\n", [["ai", "provider", "api_key"]], {}),
+            (b"ai:\n  provider: null\n", [["ai", "provider", "api_key"]], {}),
+            (b"ai:\n  - item\n", [["ai", "api_key"]], {}),
+            (b"ai:\n  provider: openai\n", [["ai", "provider", "deep", "api_key"]], {}),
+        ],
+    )
+    def test_mismatched_secrets_removed_path_does_not_crash(
+        self, tmp_path, archive_yaml, secrets_removed, secret_map
+    ):
+        data = export_project(Project(data={}), None)
+        data = self._replace(data, "flowdash.yaml", archive_yaml)
+        data = self._with_manifest(data, secrets_removed=secrets_removed)
+        target = _project(
+            tmp_path / "prod",
+            "ai:\n  api_key: sk-mine\n  provider:\n    api_key: sk-mine\n",
+        )
+        plan = plan_import(data, target, None, policy="overwrite", secrets=secret_map)
+        expected_key = "secret:" + ".".join(str(p) for p in secrets_removed[0])
+        assert any(r.key == expected_key and r.action == "set it" for r in plan.rows)
 
     def test_only_theme_images_are_imported(self, dev, tmp_path):
         project, store, _ = dev
