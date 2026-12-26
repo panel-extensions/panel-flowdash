@@ -633,3 +633,21 @@ class TestRefreshing:
             return calls
 
         assert asyncio.run(run()) == 1
+
+    def test_a_scheduled_refresh_caps_the_wait_while_a_manual_refresh_is_running(
+        self, monkeypatch
+    ):
+        registry = RefreshingRegistry()
+        slept = []
+
+        async def fake_sleep(delay):
+            slept.append(delay)
+
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+        scheduler = freshness.RefreshScheduler(registry)
+        freshness._RUNNING.add("warehouse")
+        try:
+            assert asyncio.run(scheduler._refresh("warehouse", dt.timedelta(days=1)))
+        finally:
+            freshness._RUNNING.discard("warehouse")
+        assert slept == [60.0]

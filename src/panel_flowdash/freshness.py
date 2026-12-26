@@ -533,20 +533,20 @@ class RefreshScheduler:
         with _LOCK:
             running = name in _RUNNING
         if running:
-            del registry
-            await asyncio.sleep(period.total_seconds())
-            return True
-        try:
-            await refresh_source(registry, name)
-            logger.info("Refreshed the source %r on its schedule.", name)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("The scheduled refresh of the source %r failed", name)
+            delay = min(period.total_seconds(), 60.0)
         else:
-            return True
+            try:
+                await refresh_source(registry, name)
+                logger.info("Refreshed the source %r on its schedule.", name)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("The scheduled refresh of the source %r failed", name)
+            else:
+                return True
+            delay = period.total_seconds()
         del registry
-        await asyncio.sleep(period.total_seconds())
+        await asyncio.sleep(delay)
         return True
 
 

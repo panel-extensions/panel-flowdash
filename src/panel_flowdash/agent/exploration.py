@@ -1135,7 +1135,8 @@ class ExplorationOps(DashboardOps):
 
         When the dashboard shows the answer already, nothing changes. When a
         write fails, the nodes written so far are removed again. Asking for
-        the same answer while it is being added waits for that addition.
+        the same answer while it is being added waits for that addition and
+        adds it itself if that addition is cancelled.
 
         Raises
         ------

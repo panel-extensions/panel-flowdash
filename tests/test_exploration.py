@@ -1613,3 +1613,45 @@ async def test_cancelling_waiter_does_not_cancel_first_add():
         await second
     release.set()
     assert await first == "added_name"
+
+
+async def test_cancelling_first_add_lets_waiter_retry_through_real_add(store, monkeypatch):
+    app, model = _open(store, monkeypatch, explore_agent=_exploring("twice"))
+    session = app._agent_session
+    editor = app._editor
+    await session.explore_runner.run("Double it")
+    run = session.explore_runner.run_id
+    ops = session.explorations
+
+    waiting = asyncio.Event()
+    await session.edit_lock.acquire(model.asset_id, "hold", ADD_LABEL)
+    try:
+        first = asyncio.create_task(
+            ops.add_to_dashboard(
+                run,
+                "twice",
+                question="Double it",
+                edit_lock=session.edit_lock,
+                on_wait=lambda _label: waiting.set(),
+            )
+        )
+        await waiting.wait()
+        second = asyncio.create_task(
+            ops.add_to_dashboard(
+                run,
+                "twice",
+                question="Double it",
+                edit_lock=session.edit_lock,
+            )
+        )
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        session.edit_lock.release("hold")
+
+    assert await second == "twice"
+    assert not second.cancelled()
+    assert _nodes(editor) == ["base", "twice"]
+    assert len(editor.turns) == 1
