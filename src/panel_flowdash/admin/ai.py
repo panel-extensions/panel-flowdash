@@ -32,6 +32,7 @@ from panel_flowdash.admin.kit import (
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
+    _text,
     caption,
     cell,
     chip,
@@ -163,12 +164,6 @@ def offered_summary(entry: ModelEntry) -> str:
         return "No one"
     text = ", ".join(SURFACES[s] for s in entry.offered_to)
     return f"{text} · {', '.join(entry.groups)}" if entry.groups else text
-
-
-def _text(widget) -> str:
-    """Return what a text field holds, including typing the browser has not committed."""
-    value = widget.value_input if widget.value_input is not None else widget.value
-    return (value or "").strip()
 
 
 def _number(text: str, label: str, integer: bool) -> tuple[float | int | None, str | None]:
@@ -982,18 +977,12 @@ class AISettings(Viewer):
         if ":" not in model_id:
             problems.append("The model id names the provider and the model, e.g. openai:gpt-5.")
         data: dict[str, t.Any] = {"id": model_id}
-        label = (
-            self._label.value_input if self._label.value_input is not None else self._label.value
-        ) or ""
-        description = (
-            self._description.value_input
-            if self._description.value_input is not None
-            else self._description.value
-        ) or ""
-        if label.strip():
-            data["label"] = label.strip()
-        if description.strip():
-            data["description"] = description.strip()
+        label = _text(self._label)
+        description = _text(self._description)
+        if label:
+            data["label"] = label
+        if description:
+            data["description"] = description
         offered = [s for s in SURFACES if s in self._offered.value]
         if offered != list(SURFACES):
             data["offered_to"] = offered

@@ -27,7 +27,7 @@ from panel.viewable import Viewer
 from panel_flowdash import users
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, cell, chip, esc, heading, toolbar
+from panel_flowdash.admin.kit import _text, caption, cell, chip, esc, heading, toolbar
 from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.admin.sections import project_admins
 from panel_flowdash.project import Project, register_section, sections
@@ -1161,7 +1161,7 @@ class InviteDialog:
 
     def addresses(self) -> list[str]:
         """Return the addresses typed or pasted, as `users.split_emails` reads them."""
-        return users.split_emails(self.emails.value_input or self.emails.value or "")
+        return users.split_emails(_text(self.emails))
 
     def _update(self, _event=None):
         addresses = self.addresses()
@@ -1272,7 +1272,7 @@ class AccessDialog:
 
     def save(self) -> bool:
         """Save the choices and close."""
-        text = self.domains.value_input or self.domains.value or ""
+        text = _text(self.domains)
         domains = [d for d in (p.strip() for p in text.replace(";", ",").split(",")) if d]
         if self.mode.value == users.DOMAINS and any(not users.is_domain(d) for d in domains):
             self.domains.param.update(error_state=True)
@@ -1281,7 +1281,7 @@ class AccessDialog:
             self.settings,
             self.mode.value,
             domains,
-            self.contact.value_input or self.contact.value or "",
+            _text(self.contact),
         )
         if saved:
             self.section._close()

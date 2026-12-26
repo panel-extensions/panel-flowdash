@@ -4337,7 +4337,7 @@ class FlowDash(Viewer):
 
     def _resolve_handle(self, node_id: str, handle_id: t.Any) -> tuple[str, t.Any] | None:
         if group_id := group_id_of(node_id):
-            # A collapsed group's port stands for the first inner port it represents.
+            # A collapsed group's port resolves to the first inner port it stands for.
             group = self._groups.get(group_id)
             ends = (
                 []

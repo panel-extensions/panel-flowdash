@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import datetime as dt
 import json
 import logging
 import os
@@ -1648,57 +1649,181 @@ def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):
     assert ai_module.model_fingerprint(coded, ai) == coded_first
 
 
-class TestAdminSmallBugs:
-    async def test_emptied_uncommitted_fields_are_read_as_empty(
-        self, sections, tmp_path, monkeypatch
-    ):
-        app = _app(tmp_path, "ai:\n  models:\n    - id: openai:gpt-5\n")
-        view = _section(app, "ai")
+async def test_an_emptied_field_is_read_as_empty_before_the_browser_commits_it(
+    sections, tmp_path, monkeypatch
+):
+    app = _app(tmp_path, "ai:\n  models:\n    - id: openai:gpt-5\n")
+    view = _section(app, "ai")
 
-        # Variable field emptied before commit must not write or resolve the stale name.
-        view.open_key_dialog("openai")
-        view._env_name.value = "CUSTOM_OPENAI_KEY"
-        view._env_name._process_events({"value_input": ""})
-        assert "CUSTOM_OPENAI_KEY" not in view._key_info.object
-        assert "OPENAI_API_KEY" in view._key_info.object
-        with pytest.raises(SecretError):
-            view._dialog_key()
-        assert not view.save_key()
-        assert "providers" not in view.ai()
+    # Variable field emptied before commit must not write or resolve the stale name.
+    view.open_key_dialog("openai")
+    view._env_name.value = "CUSTOM_OPENAI_KEY"
+    view._env_name._process_events({"value_input": ""})
+    assert "CUSTOM_OPENAI_KEY" not in view._key_info.object
+    assert "OPENAI_API_KEY" in view._key_info.object
+    with pytest.raises(SecretError):
+        view._dialog_key()
+    assert not view.save_key()
+    assert "providers" not in view.ai()
 
-        # _typed_key must return empty when emptied before commit.
-        view._use_env.value = False
-        view._key.value = SECRET
-        view._key._process_events({"value_input": ""})
-        assert view._typed_key() == ""
+    # _typed_key must return empty when emptied before commit.
+    view._use_env.value = False
+    view._key.value = SECRET
+    view._key._process_events({"value_input": ""})
+    assert view._typed_key() == ""
 
-        # Server URL emptied before commit must pass None to test and not save the stale URL.
-        seen_urls = []
+    # Server URL emptied before commit must pass None to test and not save the stale URL.
+    seen_urls = []
 
-        async def check(name, key, url):
-            seen_urls.append(url)
-            return ai_module.KeyCheck(True, "ok")
+    async def check(name, key, url):
+        seen_urls.append(url)
+        return ai_module.KeyCheck(True, "ok")
 
-        monkeypatch.setattr("panel_flowdash.admin.ai.check_key", check)
-        view.open_key_dialog("ollama")
-        view._base_url.value = "http://localhost:11331"
-        view._base_url._process_events({"value_input": ""})
-        await view.test_typed()
-        assert seen_urls == [None]
-        assert not view.save_key()
-        assert "ollama" not in view.ai().get("providers", {})
+    monkeypatch.setattr("panel_flowdash.admin.ai.check_key", check)
+    view.open_key_dialog("ollama")
+    view._base_url.value = "http://localhost:11331"
+    view._base_url._process_events({"value_input": ""})
+    await view.test_typed()
+    assert seen_urls == [None]
+    assert not view.save_key()
+    assert "ollama" not in view.ai().get("providers", {})
 
-        # Model id emptied before commit must fail validation instead of using stale id.
-        view._editing = None
-        view._model_id.value = "openai:gpt-5"
-        view._model_id._process_events({"value_input": ""})
-        entry, problems = view._drawer_entry()
-        assert entry is None and problems
+    # Model id emptied before commit must fail validation instead of using stale id.
+    view._editing = None
+    view._model_id.value = "openai:gpt-5"
+    view._model_id._process_events({"value_input": ""})
+    entry, problems = view._drawer_entry()
+    assert entry is None and problems
 
-    def test_permissions_seen_accepts_naive_iso_timestamp(self):
-        import datetime as dt
 
-        from panel_flowdash.admin.permissions import _seen
+@pytest.mark.parametrize(
+    "case",
+    [
+        "wizard_variable",
+        "wizard_key",
+        "wizard_model",
+        "wizard_label",
+        "permissions_person",
+        "permissions_group",
+        "permissions_pattern",
+        "permissions_tool",
+        "permissions_when",
+        "assets_owner",
+        "form_names",
+        "users_emails",
+        "users_domains",
+        "users_contact",
+    ],
+)
+def test_sibling_admin_fields_read_empty_before_commit(sections, tmp_path, case):
+    from panel_flowdash import users
+    from panel_flowdash.admin.form import Group, Setting, SettingsForm
+    from panel_flowdash.admin.users import AccessDialog, InviteDialog
+    from panel_flowdash.admin.wizard import AIStep
 
-        naive = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=2)).replace(tzinfo=None).isoformat()
-        assert _seen(naive) == "2 h ago"
+    app = _app(tmp_path, "")
+    project = load_project(tmp_path / PROJECT_FILE)
+
+    def empty(widget, value):
+        widget.value = value
+        widget._process_events({"value_input": ""})
+
+    if case == "wizard_variable":
+        step = AIStep(project, app)
+        empty(step._env, "CUSTOM_OPENAI_KEY")
+        assert step._variable() == ""
+    elif case == "wizard_key":
+        step = AIStep(project, app)
+        step._source.value = "stored"
+        empty(step._key, SECRET)
+        assert step._resolved_key() is None
+    elif case == "wizard_model":
+        step = AIStep(project, app)
+        empty(step._model, "openai:gpt-5")
+        assert not any(line.startswith("Model:") for line in step.summary())
+    elif case == "wizard_label":
+        step = AIStep(project, app)
+        step._model.value = "openai:gpt-5"
+        empty(step._label, "GPT 5")
+        models = step.changes()["ai"]["models"]
+        assert "label" not in models[0]
+    elif case == "permissions_person":
+        view = _section(app, "permissions")
+        empty(view._new_person, "alice")
+        view.add_person()
+        assert "alice" not in view._extra["people"]
+    elif case == "permissions_group":
+        view = _section(app, "permissions")
+        empty(view._new_group, "analysts")
+        view.add_group()
+        assert "analysts" not in view._added_groups
+    elif case == "permissions_pattern":
+        view = _section(app, "permissions")
+        empty(view._new_pattern, "secret_*")
+        view.add_pattern()
+        assert "secret_*" not in view._extra["sensitive_components"]
+    elif case == "permissions_tool":
+        view = _section(app, "permissions")
+        empty(view._new_tool, "run_command")
+        assert not view.add_rule()
+        assert view._extra["approval_rules"] == []
+    elif case == "permissions_when":
+        view = _section(app, "permissions")
+        view._new_tool.value = "run_command"
+        empty(view._new_when, "command=action:refresh")
+        assert view.add_rule()
+        assert view._extra["approval_rules"] == [{"tool": "run_command"}]
+    elif case == "assets_owner":
+        store = MemoryAssetStore()
+        dash = store.create_asset("alice", "Board")
+        app = _app(tmp_path, store=store)
+        view = _section(app, "assets")
+        view._pending = ("owner", [dash.asset_id])
+        empty(view._owner_input, "bob")
+        assert not view.confirm()
+        assert store.get_owner(dash.asset_id) == "alice"
+    elif case == "form_names":
+        form = SettingsForm(
+            project, "general", (Group("G", (Setting("items", "Items", "", kind="names"),)),)
+        )
+        add = form._widgets["items"]._flowdash_parts[0]
+        empty(add, "alice")
+        add.param.trigger("enter_pressed")
+        assert form._widgets["items"].value == []
+    elif case == "users_emails":
+        dialog = InviteDialog(None, set(), [])
+        empty(dialog.emails, "ada@example.com")
+        assert dialog.addresses() == []
+    elif case in ("users_domains", "users_contact"):
+        saved = []
+
+        class StubSection:
+            def save_access(self, _settings, mode, domains, contact):
+                saved.append((mode, domains, contact))
+                return True
+
+            def _close(self):
+                pass
+
+        settings = users.AccessSettings(
+            mode=users.DOMAINS,
+            domains=["example.com"],
+            contact="ada@example.com",
+            locked=frozenset(),
+        )
+        dialog = AccessDialog(StubSection(), settings)
+        if case == "users_domains":
+            empty(dialog.domains, "example.com")
+            assert dialog.save()
+            assert saved == [(users.DOMAINS, [], "ada@example.com")]
+        else:
+            empty(dialog.contact, "ada@example.com")
+            assert dialog.save()
+            assert saved == [(users.DOMAINS, ["example.com"], "")]
+
+
+def test_last_seen_reads_a_naive_timestamp_as_utc():
+    from panel_flowdash.admin.permissions import _seen
+
+    naive = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=2)).replace(tzinfo=None).isoformat()
+    assert _seen(naive) == "2 h ago"

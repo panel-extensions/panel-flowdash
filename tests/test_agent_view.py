@@ -398,8 +398,19 @@ def test_a_camera_no_browser_shows_takes_no_picture():
 
 @pytest.mark.parametrize("bad_id", [[], {}, 123, None])
 def test_camera_ignores_non_string_or_unhashable_reply_id(bad_id):
-    camera = _camera(None)
-    camera._handle_msg({"id": bad_id})
+    async def run():
+        camera = _camera(None)
+        pending = asyncio.get_running_loop().create_future()
+        camera._waiting["req-1"] = pending
+
+        camera._handle_msg({"id": bad_id})
+        assert not pending.done()
+
+        camera._handle_msg({"id": "req-1", "data": "ok"})
+        assert pending.done()
+        assert pending.result() == {"id": "req-1", "data": "ok"}
+
+    asyncio.run(run())
 
 
 def _data_url(data, kind="png"):

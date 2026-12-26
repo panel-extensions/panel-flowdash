@@ -22,7 +22,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import EDGE_INSET, clear_text, toolbar
+from panel_flowdash.admin.kit import EDGE_INSET, _text, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -836,7 +836,7 @@ class SettingsForm(Viewer):
         app = self._app
 
         def _add(_event):
-            name = (add.value_input or add.value or "").strip()
+            name = _text(add)
             if name and setting.normalize is not None:
                 name = setting.normalize(name, app)
             if name and name not in chosen.value:
