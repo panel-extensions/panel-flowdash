@@ -41,7 +41,7 @@ FRAME_SURFACE = "--fd-frame-surface"
 
 
 def _is_frame(viewable: Viewable) -> bool:
-    return FLUSH_TABLES_CLASS in (getattr(viewable, "css_classes", None) or ())
+    return FLUSH_TABLES_CLASS in viewable.css_classes
 
 
 def flush_table(table: Tabulator, root: Model | None = None) -> None:

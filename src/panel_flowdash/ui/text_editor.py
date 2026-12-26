@@ -377,10 +377,6 @@ class TextEditor(Viewer):
         if editor is None:
             self.value = self.value + text
             return
-        insert = getattr(editor, "insert", None)
-        if callable(insert):
-            insert(text)
-            return
         # The engine cannot reach the caret: the text goes at the end, still keeping the caret.
         current = editor.value_input or ""
         spacer = "" if not current or current.endswith((" ", "\n")) else " "

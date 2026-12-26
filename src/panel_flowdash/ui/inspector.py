@@ -1516,9 +1516,8 @@ class Inspector(Viewer):
             name, n = f"{stem}_{n}", n + 1
         return name
 
-    def _on_node_menu(self, instance_id: str, event):
-        item = getattr(event, "new", event)
-        action = item.get("action") if isinstance(item, dict) else None
+    def _on_node_menu(self, instance_id: str, item: dict):
+        action = item.get("action")
         if action == "duplicate":
             self._duplicate_component(instance_id)
         elif action in ("move", "copy"):
@@ -2056,7 +2055,7 @@ class Inspector(Viewer):
             names = [n for n in names if n not in in_panel]
             return pn.Column(
                 self._spec_caption(instance_id, config_state, in_panel),
-                self._settings_form(instance_id, spec, config_state, names, bool(in_panel)),
+                self._settings_form(instance_id, spec, config_state, names, True),
                 margin=0,
                 sizing_mode="stretch_width",
             )
@@ -2294,8 +2293,7 @@ class Inspector(Viewer):
 
     def _sync_save(self):
         """Offer Save while a code field shown holds unapplied text, and stop once it is gone."""
-        if getattr(self.editor, "_dashboard_bar", None) is not None:
-            self.editor._sync_toolbar_state()
+        self.editor._sync_toolbar_state()
 
     def has_unsent_text(self) -> bool:
         """Whether a code field shown holds typed text it has not applied yet."""

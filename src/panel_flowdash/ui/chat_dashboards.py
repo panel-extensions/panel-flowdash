@@ -316,7 +316,7 @@ class MakeDashboardDialog(_ChatDialog):
         chat = ops.dashboard.editor.dashboard
         self.title.value = chat.title if chat is not None else ""
         noun = _NOUNS[DASHBOARD_KIND] if DASHBOARD_KIND in kinds else _NOUNS[kinds[0]]
-        self.empty.object = f"This chat has no answers to make a {escape_markdown(noun)} from yet."
+        self.empty.object = f"This chat has no answers to make a {noun} from yet."
         self.empty.visible = not answers
         self.picked.visible = self.title.visible = bool(answers)
         # With one kind on there is nothing to pick.

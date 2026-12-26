@@ -153,7 +153,7 @@ class SidecarFold(param.Parameterized):
         return room >= minimum
 
     def _phone(self) -> bool:
-        return bool(getattr(self.editor, "_phone", False))
+        return self.editor._phone
 
     def folded(self) -> bool:
         """Whether the sidecar is folded, from the person's choice, the drawer and the budget.
@@ -181,8 +181,8 @@ class SidecarFold(param.Parameterized):
 
     def sync(self):
         """Fold or open the sidecar as :meth:`folded` decides."""
-        inspector = getattr(self.editor, "_inspector", None)
-        if inspector is None or not inspector.visible:
+        inspector = self.editor._inspector
+        if not inspector.visible:
             return
         collapsed = self.folded()
         if inspector.collapsed == collapsed:

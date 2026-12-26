@@ -154,16 +154,11 @@ class LayoutPanel(Viewer):
     def _shown(self) -> bool:
         """Whether the list is on screen: in the sidecar's summary, or the phone's Layout sheet."""
         editor = self.editor
-        inspector = getattr(editor, "_inspector", None)
-        if getattr(editor, "_phone", False):
+        inspector = editor._inspector
+        if editor._phone:
             sheet = getattr(editor, "_layout_sheet", None)
             return sheet is not None and sheet.open
-        return (
-            inspector is not None
-            and inspector.visible
-            and not inspector.collapsed
-            and inspector._shown is None
-        )
+        return inspector.visible and not inspector.collapsed and inspector._shown is None
 
     # ------------------------------------------------------------------
     # Screen sizes

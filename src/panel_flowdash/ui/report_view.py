@@ -782,10 +782,7 @@ class ReportView(Viewer):
 
     def _unwatch(self):
         for state, watcher in self._watchers:
-            try:
-                state.param.unwatch(watcher)
-            except Exception:  # pragma: no cover - the state went with its node
-                pass
+            state.param.unwatch(watcher)
         self._watchers = []
 
     def _watch_outputs(self, refs: t.Iterable[tuple[str, str]]):

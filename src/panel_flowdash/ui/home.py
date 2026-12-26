@@ -41,7 +41,7 @@ from panel_flowdash.home import (
     read_questions,
     resolve,
 )
-from panel_flowdash.ui.chats import own_chats
+from panel_flowdash.ui.chats import CHATS_ROUTE, own_chats
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.launcher import relative_time
@@ -228,8 +228,6 @@ def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.
     """Return a section's title, with a link to all the person's chats on the right if *all_chats*."""
     objects: list = [text_typography(title, variant="subtitle2", margin=0, align="center")]
     if all_chats:
-        from panel_flowdash.ui.chats import CHATS_ROUTE
-
         button = pn.ui.Button(
             label="All chats",
             variant="text",
@@ -339,7 +337,7 @@ class AskLanding(Viewer):
             )
             view = self.picker.__panel__()
             view.margin = 0
-            view.styles = {**(view.styles or {}), "margin-left": "auto"}
+            view.styles = {**view.styles, "margin-left": "auto"}
             view.stylesheets = [*view.stylesheets, stylesheet("model-picker")]
             if self.picker.choices:
                 footer.append(view)
@@ -568,8 +566,6 @@ class AskLanding(Viewer):
                     overview = await _call_hook(hook, self._app._identity)
                 else:
                     overview = await resolve(found)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("The data overview hook failed")
             overview = None
@@ -738,8 +734,6 @@ class AskLanding(Viewer):
             async with asyncio.timeout(SUGGEST_TIMEOUT):
                 found = await (_call_hook(hook, chips) if found is None else resolve(found))
                 questions = read_questions(found)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("The suggested questions hook failed")
             questions = _FAILED

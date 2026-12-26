@@ -36,7 +36,6 @@ import html
 import logging
 import time
 import typing as t
-import weakref
 from functools import partial
 
 import panel as pn
@@ -270,7 +269,6 @@ class CodePanel(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._editor_ref = weakref.ref(self.editor)
         self._releases: list[t.Callable[[], None]] = []
         self._draft: ConfigDraft | None = None
         self._runs = 0
@@ -761,7 +759,7 @@ class CodePanel(Viewer):
 
     @property
     def _flowdash(self) -> FlowDash | None:
-        return self._editor_ref()
+        return self.editor
 
     def _spec(self) -> ComponentSpec | None:
         editor = self._flowdash
@@ -1962,10 +1960,8 @@ class CodePanel(Viewer):
 
 
 def _is_pandas(value: t.Any) -> bool:
-    try:
-        import pandas as pd
-    except ImportError:
-        return False
+    import pandas as pd
+
     return isinstance(value, pd.DataFrame)
 
 
