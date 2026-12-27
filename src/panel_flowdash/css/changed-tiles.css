@@ -4,6 +4,9 @@
 .muuri-grid-item:has(> * > .fd-agent-changed) {
   --fd-agent-outline: var(--mui-palette-warning-main, #ed6c02);
 }
+/* The ring is drawn on the grid item (the card while arranging, the tile's own box in view mode),
+   so it follows the tile's visible edge and radius. It is a pseudo-element above the content,
+   since a view that fills the tile would cover an inset shadow. */
 .muuri-grid-item:has(> * > :is(.fd-agent-added, .fd-agent-changed))::after {
   border: 2px solid var(--fd-agent-outline);
   border-radius: inherit;

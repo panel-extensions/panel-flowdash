@@ -1102,7 +1102,6 @@ def build_asset_model(
     ] or [("src_0", "data")]
 
     tile_idx = 0
-    views_created: list[str] = []
 
     def _add_tile(iid: str, width: int, height: int | None = None) -> None:
         nonlocal tile_idx
@@ -1118,7 +1117,6 @@ def build_asset_model(
 
     def _add_view(iid, component_id, config, y, width, height=None, feed=None):
         """Add a view at *y*, fed by data feed number *feed*, and its tile."""
-        views_created.append(iid)
         items.append(
             AssetItem(instance_id=iid, component_id=component_id, config=config, x=1040, y=y)
         )
@@ -1223,7 +1221,6 @@ def build_asset_model(
         value_port = "headline" if aggs else ("summary_total" if filters else "data")
         table_port = "summary" if aggs else ("filtered" if filters else "data")
 
-        # Interleave headings, rich template markdown, and node view blocks cleanly.
         idx_c = idx_t = idx_k = 0
         for b_idx in range(with_report_blocks):
             slot = b_idx % 5

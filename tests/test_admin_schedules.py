@@ -172,7 +172,7 @@ def test_someone_no_longer_admin_sees_and_changes_nothing(tmp_path):
         section.save(Schedule(asset_id=app.asset_id, owner="x", channel="capture"))
 
 
-def test_the_email_settings_dialog_writes_the_smtp_section(tmp_path, monkeypatch):
+def test_the_email_settings_dialog_writes_the_smtp_section(tmp_path):
     app = _app(tmp_path, [])
     section = _section(app)
     dialog = section.email_dialog

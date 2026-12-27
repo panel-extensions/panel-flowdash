@@ -100,6 +100,7 @@ from panel_flowdash.model_node import CONTEXT_KEY as MODELS_CONTEXT_KEY, app_ser
 from panel_flowdash.namespaces import ComponentView, as_view
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
+    assistant_allowed,
     auth_code_fields,
     effective_auth_config,
     project_permissions,
@@ -226,10 +227,6 @@ logger = logging.getLogger("panel_flowdash")
 
 if t.TYPE_CHECKING:
     from panel_flowdash.agent.session import AgentSession
-
-    class _DASHBOARD_ACTION_TYPE(t.TypedDict):
-        label: str
-        icon: str
 
 
 ACCESS_DENIED_ROUTE = "/access-denied"
@@ -2753,7 +2750,7 @@ class FlowDashApp(Viewer):
         """Return the process-shared :class:`OAuthTokenManager` for this app, or None."""
         if self.oauth_manager is not None:
             return self.oauth_manager
-        from panel_flowdash.database import database_config, oauth_store
+        from panel_flowdash.database import oauth_store
         from panel_flowdash.oauth import OAuthError, oauth_manager_for
 
         project = self._settings_project()
@@ -3686,8 +3683,6 @@ class FlowDashApp(Viewer):
             except Exception:
                 logger.exception("agent_authorize failed; leaving the agent out")
                 return False
-        from panel_flowdash.permissions import assistant_allowed
-
         return assistant_allowed(self._permissions, self._identity)
 
     def _build_agent_session(self):
@@ -7234,7 +7229,6 @@ class FlowDashApp(Viewer):
         Pass the *mount* and *url_prefix* given to :meth:`build_routes`: the
         routes are served under the mount, e.g. ``/a/oauth/start``.
         """
-        from panel_flowdash.admin.sections import project_admins
         from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
 
         resolved_dir = pathlib.Path(project_dir).resolve()

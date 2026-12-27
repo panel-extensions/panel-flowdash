@@ -76,8 +76,7 @@ _PALETTE_SX = {
     },
     "& .MuiListItemIcon-root:has(.MuiIcon-colorAction)": {"bgcolor": "action.hover"},
     "& .MuiListItemIcon-root .MuiIcon-root": {"fontSize": "1.25rem"},
-    # The drag handle is drawn in CSS, so the item stays one MenuList entry
-    # whose drag payload and click behave exactly as before.
+    # The drag handle is drawn in CSS, so the item stays one MenuList entry.
     "& .MuiListItemButton-root[draggable='true']::after": {
         "content": '"drag_indicator"',
         "fontFamily": "'Material Icons'",

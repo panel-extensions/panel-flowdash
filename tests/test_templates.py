@@ -593,7 +593,7 @@ def test_template_yaml_is_plain_data():
         yaml.safe_dump(template.document)
 
 
-class TestReviewFixes:
+class TestEdgeCases:
     def test_data_binds_its_table_output_and_views_need_a_table_input(self):
         editor = _editor()
         template = _template()

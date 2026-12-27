@@ -299,10 +299,6 @@ class SettingsDialog(param.Parameterized):
         self._sync_inspect()
         self._show_section()
 
-    # ------------------------------------------------------------------
-    # Sections
-    # ------------------------------------------------------------------
-
     def _heading(self, text: str):
         return text_typography(
             text, variant="subtitle1", sx={"fontWeight": 500}, margin=(0, 0, 4, 0)
@@ -485,10 +481,6 @@ class SettingsDialog(param.Parameterized):
             margin=0,
         )
 
-    # ------------------------------------------------------------------
-    # Opening
-    # ------------------------------------------------------------------
-
     def show(self, section: str = "general", asset_id: str | None = None, title: str = ""):
         """Open the dialog on *section* for a dashboard, by default the editor's."""
         self._requested = (section, asset_id, title)
@@ -616,10 +608,6 @@ class SettingsDialog(param.Parameterized):
         self._footer_note.param.update(object=escape_markdown(" ".join(note)), visible=bool(note))
         self._save_button.disabled = not (editable or self._access is not None)
 
-    # ------------------------------------------------------------------
-    # General
-    # ------------------------------------------------------------------
-
     def _on_title_input(self, _event):
         self._title_input.param.update(error_state=False, helper_text="")
 
@@ -628,10 +616,6 @@ class SettingsDialog(param.Parameterized):
         titles = self._extra_form._widgets.get("tile_titles")
         if titles is not None:
             titles.disabled = not (self._settings_editable() and self._draft.tile_cards)
-
-    # ------------------------------------------------------------------
-    # Refresh
-    # ------------------------------------------------------------------
 
     def _on_refresh_choice(self, event):
         custom = event.new == CUSTOM
@@ -684,10 +668,6 @@ class SettingsDialog(param.Parameterized):
         self._refresh_info.param.update(
             object=escape_markdown(" ".join(parts)), visible=bool(parts)
         )
-
-    # ------------------------------------------------------------------
-    # Sharing
-    # ------------------------------------------------------------------
 
     def _load_sharing(self):
         access = self._access
@@ -852,10 +832,6 @@ class SettingsDialog(param.Parameterized):
         if access.default_allow and self._everyone_switch.value != self._initial_everyone:
             return True
         return False
-
-    # ------------------------------------------------------------------
-    # Saving and deleting
-    # ------------------------------------------------------------------
 
     def _can_delete(self) -> bool:
         return self.delete is not None and self._access is not None and self._target_id is not None

@@ -31,12 +31,7 @@ _NODE_STYLES = {
     },
 }
 
-#: The ring for the tile classes, added to the tile grid's stylesheet. It is
-#: drawn on the grid item that holds the tile, which is the card while the
-#: tiles are arranged and the tile's own box in view mode, so it sits on the
-#: tile's visible edge with its radius (the tile's 12px in view mode) and
-#: moves and resizes with it. It is a pseudo-element above the content, since
-#: a view that fills the tile would cover an inset shadow.
+#: The ring for the tile classes, added to the tile grid's stylesheet.
 GRID_CSS = AssetSheet("changed-tiles").text()
 
 

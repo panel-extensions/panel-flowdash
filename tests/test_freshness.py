@@ -499,8 +499,6 @@ class TestRefreshing:
     @pytest.mark.usefixtures("secret_env")
     def test_a_broken_section_or_refresh_schedules_off_leaves_the_schedules_alone(self, tmp_path):
         registry = RefreshingRegistry()
-        broken, off = tmp_path / "broken", tmp_path / "off"
-        broken.mkdir(), off.mkdir()
         text = "freshness:\n  warehouse:\n    refresh_every: {}\n"
 
         async def run():

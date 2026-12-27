@@ -142,11 +142,6 @@ def _all_stores(tmp_path):
     ]
 
 
-# ------------------------------------------------------------------
-# 1. History: changed_nodes + layout/report/settings flags
-# ------------------------------------------------------------------
-
-
 _SECTIONS_UNCHANGED = {
     "changed_nodes": {"added": [], "removed": [], "changed": []},
     "layout_changed": False,
@@ -501,11 +496,6 @@ class TestHistoryChangedNodes:
         editor.dispose()
 
 
-# ------------------------------------------------------------------
-# 2. AssetItem.description
-# ------------------------------------------------------------------
-
-
 class TestNodeDescription:
     def test_asset_item_description_omitted_when_empty_and_normalized(self):
         empty = AssetItem("n1", "T/number")
@@ -675,11 +665,6 @@ class TestNodeDescription:
         assert ops.nodes()[0]["description"] == "Quarterly sales by region"
         assert "description: Quarterly sales by region" in ops.get_dashboard()
         editor.dispose()
-
-
-# ------------------------------------------------------------------
-# 3. AssetItem.output_schema
-# ------------------------------------------------------------------
 
 
 class TestOutputSchema:

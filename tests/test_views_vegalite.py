@@ -88,11 +88,6 @@ def _sample_pandas() -> pd.DataFrame:
     )
 
 
-# ---------------------------------------------------------------------------
-# Queryable projection & aggregation push-down
-# ---------------------------------------------------------------------------
-
-
 class TestQueryablePushdown:
     def test_narwhals_select_and_to_frame_across_backends(self):
         pdf = _sample_pandas()
@@ -168,11 +163,6 @@ class TestQueryablePushdown:
         df = queryable_frame(q, columns=["x", "temp"], limit=2)
         assert list(df.columns) == ["x", "temp"]
         assert len(df) == 2
-
-
-# ---------------------------------------------------------------------------
-# Vega-Lite spec validation, defaults, chart design hooks
-# ---------------------------------------------------------------------------
 
 
 class TestVegaLiteValidationAndDesign:
@@ -286,11 +276,6 @@ class TestVegaLiteValidationAndDesign:
             assert spec["description"] == "5 rows"
         finally:
             unregister_chart_design_hook(add_subtitle)
-
-
-# ---------------------------------------------------------------------------
-# VegaLite built-in view node with Narwhals & Queryable push-down
-# ---------------------------------------------------------------------------
 
 
 def _render_marks(spec):
@@ -1058,11 +1043,6 @@ class TestVegaLiteView:
         assert called == []
 
 
-# ---------------------------------------------------------------------------
-# KPI and Markdown over Narwhals & Queryable
-# ---------------------------------------------------------------------------
-
-
 class TestKPIAndMarkdownQueryable:
     def test_kpi_reads_polars_duckdb_and_pushes_global_filters(self):
         pdf = _sample_pandas()
@@ -1133,11 +1113,6 @@ class TestKPIAndMarkdownQueryable:
         md = Markdown(text="State: {{ table.state }}", table=pl_lf)
         assert "TX" in md._editor.html
         assert md.__export__(ExportContext()).markdown == "State: TX"
-
-
-# ---------------------------------------------------------------------------
-# Review fixes: truncation, expression columns, transform outputs, Perspective
-# ---------------------------------------------------------------------------
 
 
 def _bar_sum_spec() -> dict[str, t.Any]:

@@ -38,11 +38,6 @@ def directory(sql_database):
     return users.UserDirectory(sql_database)
 
 
-# ---------------------------------------------------------------------------
-# The decision
-# ---------------------------------------------------------------------------
-
-
 def _person(**fields):
     return Person(id="u1", email="ada@example.com", **fields)
 
@@ -171,11 +166,6 @@ def test_the_users_section_is_checked(tmp_path):
         load_project(path).get("users")
 
 
-# ---------------------------------------------------------------------------
-# The directory
-# ---------------------------------------------------------------------------
-
-
 def test_an_invite_matches_ignoring_case_and_the_first_sign_in_uses_it(directory):
     (invite,) = directory.invite(
         ["Ada@Example.com"], ADMIN, ["analysts"], note="Hi", invited_by="philipp@example.com"
@@ -274,11 +264,6 @@ def test_seeing_someone_notes_their_visit(directory):
     directory.see("Dee@Example.com", name="Dee")
     person = directory.person("dee@example.com")
     assert person.name == "Dee" and person.last_seen is not None and person.role is None
-
-
-# ---------------------------------------------------------------------------
-# The gate
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -396,11 +381,6 @@ def test_the_gate_keeps_the_hosts_authorize_callback(oauth, directory, monkeypat
     assert installed_gate() is again
     assert pn.config.authorize_callback(_info("eve@example.com"), "/") == (users.NO_ACCESS_ROUTE)
     assert seen == ["ada@example.com", "eve@example.org"]
-
-
-# ---------------------------------------------------------------------------
-# Failing closed, transient access and admission
-# ---------------------------------------------------------------------------
 
 
 class _Broken:
@@ -733,11 +713,6 @@ def test_the_invite_is_used_only_when_the_host_allows_it(oauth, directory):
     assert directory.invites() == []
 
 
-# ---------------------------------------------------------------------------
-# Failing closed and revocation
-# ---------------------------------------------------------------------------
-
-
 def test_a_malformed_project_file_refuses_through_the_route_builder(oauth, tmp_path, monkeypatch):
     from panel_flowdash import app as app_module
     from panel_flowdash.app import FlowDashApp
@@ -970,11 +945,6 @@ def test_serve_withholds_the_admin_link_when_admin_groups_cannot_be_read(tmp_pat
     assert _admins_may_exist(current, path, tmp_path) is True
 
 
-# ---------------------------------------------------------------------------
-# Races, in independent PostgreSQL transactions
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def pg_directories(directory):
     if directory.db.engine.dialect.name != "postgresql":
@@ -1179,11 +1149,6 @@ def test_a_directory_where_the_local_file_belongs_is_unavailable(tmp_path):
         users.directory_for(None, project_dir=tmp_path, create=False)
 
 
-# ---------------------------------------------------------------------------
-# Saved settings that can't be trusted, and one gate per process
-# ---------------------------------------------------------------------------
-
-
 def _corrupt_access(directory, data):
     import sqlalchemy as sa
 
@@ -1331,11 +1296,6 @@ def test_the_no_access_page_names_no_mode_it_cant_read(oauth, directory, monkeyp
     page = no_access_page(gate, Branding(title="App"))
     text = " ".join(str(getattr(o, "object", "")) for o in page.select())
     assert "Sign-in isn't available right now" in text
-
-
-# ---------------------------------------------------------------------------
-# Revocations without an email, broken mounts, first sign-ins and bad rows
-# ---------------------------------------------------------------------------
 
 
 def test_a_revoked_account_signing_in_without_its_email_stays_refused(

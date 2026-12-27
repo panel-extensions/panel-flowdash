@@ -712,7 +712,7 @@ class TestRestricted:
         except ValueError as unsuppressed:
             assert is_restricted(unsuppressed)
 
-    def test_a_permission_error_of_the_os_is_not_restricted(self, tmp_path):
+    def test_a_permission_error_of_the_os_is_not_restricted(self):
         assert not is_restricted(PermissionError(13, "Permission denied", "/etc/secret"))
         try:
             raise ValueError("could not read") from PermissionError(13, "Permission denied")
