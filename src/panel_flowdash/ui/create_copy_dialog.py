@@ -172,8 +172,7 @@ def build_create_copy_dialog(
         on_create(chosen_title, empty)
 
     title_input.param.watch(_validate, ["value_input", "value"])
-    if "enter_pressed" in title_input.param:
-        title_input.param.watch(_submit, "enter_pressed")
+    title_input.param.watch(_submit, "enter_pressed")
     cancel_button.on_click(lambda _event: on_close())
     create_button.on_click(_submit)
     _validate()

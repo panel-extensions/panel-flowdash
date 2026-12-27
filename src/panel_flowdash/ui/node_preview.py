@@ -255,15 +255,7 @@ def _is_series(value: t.Any) -> bool:
 
 
 def _is_kpi_indicator(value: t.Any) -> bool:
-    indicators = getattr(pn, "indicators", None)
-    if indicators is None:
-        return False
-    types = tuple(
-        cls
-        for name in ("Number", "Trend")
-        if isinstance(cls := getattr(indicators, name, None), type)
-    )
-    return bool(types) and isinstance(value, types)
+    return isinstance(value, (pn.indicators.Number, pn.indicators.Trend))
 
 
 def _preview_kind_dict(value: t.Any) -> str | None:

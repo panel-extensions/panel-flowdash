@@ -87,7 +87,7 @@ class TestItems:
         _open(app, components=[SELECTOR])
         editor = app._editor
         instance_id = editor._tile_items[0]["instance_id"]
-        editor._inspect_tiles[instance_id] = SimpleNamespace(expand=lambda: None)
+        editor._inspect_tiles[instance_id] = SimpleNamespace(shown=True, expand=lambda: None)
         groups = list(dict.fromkeys(i["group"] for i in app._command_palette.items()))
         assert groups == ["Dashboards", "Components", "On this dashboard", "Actions"]
 
@@ -199,7 +199,9 @@ class TestItems:
         editor = app._editor
         instance_id = editor._tile_items[0]["instance_id"]
         expanded = []
-        editor._inspect_tiles[instance_id] = SimpleNamespace(expand=lambda: expanded.append(1))
+        editor._inspect_tiles[instance_id] = SimpleNamespace(
+            shown=True, expand=lambda: expanded.append(1)
+        )
         controller = app._command_palette
         assert _ids(controller, "On this dashboard") == [f"expand:{instance_id}"]
         controller.run(f"expand:{instance_id}")
@@ -221,7 +223,7 @@ class TestItems:
         _open(app, edit=True, components=[SELECTOR])
         editor = app._editor
         editor._inspect_tiles[editor._tile_items[0]["instance_id"]] = SimpleNamespace(
-            expand=lambda: None
+            shown=True, expand=lambda: None
         )
         assert not _ids(app._command_palette, "On this dashboard")
 

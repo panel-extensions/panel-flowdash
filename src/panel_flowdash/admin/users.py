@@ -915,7 +915,7 @@ class UsersAdmin(Viewer):
     def _title(self) -> str:
         if self._app is None:
             return "FlowDash"
-        return str(getattr(self._app, "title", None) or "FlowDash")
+        return str(self._app.title or "FlowDash")
 
     def _on_invite_action(self, invite_id: str, action: str):
         if not self._guard():

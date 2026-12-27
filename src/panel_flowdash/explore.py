@@ -471,8 +471,7 @@ class ExploreFeed(Viewer):
         )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
-        if "can_comment" in editor.param:
-            editor.param.watch(self._on_comments_offered, ["can_comment", "on_comments"])
+        editor.param.watch(self._on_comments_offered, ["can_comment", "on_comments"])
         # The editor rebuilds its workspace when its mode changes, dropping the slot below the tiles.
         area = getattr(editor, "_workspace_area", None)
         if area is not None:
@@ -1330,9 +1329,7 @@ class ExploreFeed(Viewer):
         """Share a host-mounted *snackbar* instead of mounting a second one inside the feed."""
         self.snackbar = snackbar
         self._mount_snackbar = False
-        if self._layout is not None and any(
-            isinstance(obj, Snackbar) for obj in self._layout.objects
-        ):
+        if any(isinstance(obj, Snackbar) for obj in self._layout.objects):
             self._layout.objects = [
                 obj for obj in self._layout.objects if not isinstance(obj, Snackbar)
             ]
@@ -1402,7 +1399,7 @@ class ExploreFeed(Viewer):
     def _render(self, artifact: Artifact) -> Viewable:
         value = artifact.value or {}
         if artifact.kind == EARLIER_KIND and "turns" in value:
-            return self._render_history(value.get("turns", []), value.get("nodes", []))
+            return self._render_history(value["turns"], value.get("nodes", []))
         if artifact.kind == EARLIER_KIND:
             return self._render_earlier(value.get("nodes", []))
         if "exploration" in value:
@@ -1543,20 +1540,14 @@ class ExploreFeed(Viewer):
             add=partial(self._add_answer, answer) if may_add else None,
             refine=partial(self.refine, run_id, node) if self.runner is not None else None,
             feedback=feedback,
-            comment=(
-                partial(
-                    self.editor.open_comments,
-                    {"kind": "answer", "id": f"{run_id}:{node}", "label": title},
-                )
-                if "on_comments" in self.editor.param
-                else None
+            comment=partial(
+                self.editor.open_comments,
+                {"kind": "answer", "id": f"{run_id}:{node}", "label": title},
             ),
             may_comment=self._may_comment,
-            phone=lambda: bool(getattr(self.editor, "_phone", False)),
+            phone=lambda: bool(self.editor._phone),
             compact=self.docked,
-            labels=table_labels(
-                spec, self.column_labels or getattr(self.editor, "column_labels", None)
-            ),
+            labels=table_labels(spec, self.column_labels or self.editor.column_labels),
             filename=_file_slug(title),
             key=_card_key(answer),
         )

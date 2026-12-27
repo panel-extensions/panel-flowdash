@@ -257,7 +257,7 @@ class _FlowHandler(_BaseOAuthHandler):
     """Runs ``_flow`` and answers a refusal or failure with Tornado's error page."""
 
     def _arg(self, name: str) -> str:
-        return (self.get_query_argument(name, default="") or "").strip()
+        return self.get_query_argument(name, default="").strip()
 
     def _identity(self, unavailable: str) -> tuple[Identity, bool, bool, bool]:
         identity, signed_in, is_local, is_admin = _resolve_request_identity(self, self.oauth_ctx)
@@ -365,7 +365,7 @@ class OAuthCallbackHandler(_FlowHandler):
         if provider_error := self._arg("error"):
             desc = self._arg("error_description")
             raise _Refused(400, f"{provider_error}: {desc}" if desc else provider_error)
-        identity, signed_in, is_local, _admin = self._identity(
+        identity, signed_in, is_local, is_admin = self._identity(
             "Sign in before completing OAuth authorization."
         )
 
@@ -375,7 +375,7 @@ class OAuthCallbackHandler(_FlowHandler):
                 config
                 and config.enabled
                 and config.auth
-                and mcp_server_authorized(config, identity, is_admin=_admin)
+                and mcp_server_authorized(config, identity, is_admin=is_admin)
             )
 
         _info, return_to = await self.oauth_ctx.get_manager().finish_authorization(
@@ -423,7 +423,6 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
         server_id = (
             self.get_body_argument("server", default="")
             or self.get_query_argument("server", default="")
-            or ""
         ).strip()
         if not server_id:
             self._reply(400, {"ok": False, "error": "Missing `server` parameter."})
@@ -532,10 +531,7 @@ def build_project_oauth_context(
         proj = _load_project()
         if proj is None:
             return None
-        try:
-            return delivery_settings(proj).base_url
-        except Exception:
-            return None
+        return delivery_settings(proj).base_url
 
     return OAuthRouteContext(
         get_manager=get_manager,

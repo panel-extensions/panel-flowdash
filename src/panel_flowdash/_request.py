@@ -14,10 +14,8 @@ def real_request(request: t.Any) -> t.Any:
     which the client can write unless sessions are signed; the underlying
     request is what the server actually received.
     """
-    try:
-        from bokeh.server.contexts import _RequestProxy
-    except ImportError:
-        return request
+    from bokeh.server.contexts import _RequestProxy
+
     # Panel replaces bokeh.server.contexts._RequestProxy with a subclass
     # (panel.io.server.RequestProxy) while generate_session still constructs
     # the original Bokeh class, so unwrap any class in its MRO.

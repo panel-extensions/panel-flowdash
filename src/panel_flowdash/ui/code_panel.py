@@ -36,7 +36,6 @@ import html
 import logging
 import time
 import typing as t
-import weakref
 from functools import partial
 
 import panel as pn
@@ -270,7 +269,6 @@ class CodePanel(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._editor_ref = weakref.ref(self.editor)
         self._releases: list[t.Callable[[], None]] = []
         self._draft: ConfigDraft | None = None
         self._typing = 0
@@ -694,7 +692,7 @@ class CodePanel(Viewer):
 
     def _make_body(self) -> HSplit | VSplit:
         """Lay out the code and the result side by side, or one above the other in the sidecar."""
-        if not self._flowdash._inspector.bottom:
+        if not self.editor._inspector.bottom:
             split, sizes, least = VSplit, STACKED_SIZES, MIN_PANE_HEIGHT
         else:
             split, sizes, least = HSplit, SPLIT_SIZES, MIN_PANE_WIDTH
@@ -714,7 +712,7 @@ class CodePanel(Viewer):
 
     def sync_split(self):
         """Stack code and result on the right, and put them side by side at the bottom."""
-        if isinstance(self._body, HSplit) == self._flowdash._inspector.bottom:
+        if isinstance(self._body, HSplit) == self.editor._inspector.bottom:
             return
         self._keep_text()
         self._body.objects = []
@@ -750,12 +748,8 @@ class CodePanel(Viewer):
     # Opening and closing
     # ------------------------------------------------------------------
 
-    @property
-    def _flowdash(self) -> FlowDash | None:
-        return self._editor_ref()
-
     def _spec(self) -> ComponentSpec | None:
-        editor = self._flowdash
+        editor = self.editor
         if editor is None or self.instance_id is None:
             return None
         item = next((i for i in editor._tile_items if i["instance_id"] == self.instance_id), None)
@@ -763,7 +757,7 @@ class CodePanel(Viewer):
 
     def _kind(self) -> str | None:
         """Return how the field shown is edited: ``"code"``, ``"spec"`` or None without one."""
-        editor = self._flowdash
+        editor = self.editor
         if editor is None or self.instance_id is None or self.field is None:
             return None
         state = editor._dataflow_graph.get_config_state(self.instance_id)
@@ -776,7 +770,7 @@ class CodePanel(Viewer):
 
         Without a *field* it shows the node's result only.
         """
-        editor = self._flowdash
+        editor = self.editor
         if editor is None:
             return False
         item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
@@ -803,7 +797,7 @@ class CodePanel(Viewer):
             return
         self.release()
         self.param.update(instance_id=instance_id, field=field)
-        editor = self._flowdash
+        editor = self.editor
         spec = self._spec()
         state = editor._dataflow_graph.get_config_state(instance_id)
         self._good = {}
@@ -977,7 +971,7 @@ class CodePanel(Viewer):
 
     def _show_definition(self):
         """Show what defines a node without code or a spec, read only, if its component says."""
-        editor = self._flowdash
+        editor = self.editor
         empty = editor is not None and self.instance_id is not None and self._kind() is None
         instance = editor._component_instances.get(self.instance_id) if empty else None
         definition = (
@@ -1067,7 +1061,7 @@ class CodePanel(Viewer):
         return fields
 
     def _sync_field_toggle(self, spec: ComponentSpec | None):
-        editor = self._flowdash
+        editor = self.editor
         fields = spec_fields(spec) if spec is not None and self.field is not None else []
         state = editor._dataflow_graph.get_config_state(self.instance_id) if editor else None
         drafted = set(self.drafted_fields(self.instance_id)) if self.instance_id else set()
@@ -1135,7 +1129,7 @@ class CodePanel(Viewer):
 
     def discard(self):
         """Put the node's spec back in the editor, dropping the draft."""
-        editor = self._flowdash
+        editor = self.editor
         kind = self._kind()
         if editor is None or kind is None:
             return
@@ -1176,7 +1170,7 @@ class CodePanel(Viewer):
 
     def _code_header_html(self, spec: ComponentSpec, parameter: param.Parameter | None) -> str:
         """Name the field and where the node's inputs come from."""
-        editor = self._flowdash
+        editor = self.editor
         sources = []
         for edge in editor._dataflow_graph.edges if editor else []:
             if edge["target"] == self.instance_id:
@@ -1216,7 +1210,7 @@ class CodePanel(Viewer):
 
     def _patch(self) -> dict[str, t.Any]:
         """Return the draft's change to the node's config."""
-        editor = self._flowdash
+        editor = self.editor
         kind = self._kind()
         if editor is None or kind is None:
             return {}
@@ -1237,7 +1231,7 @@ class CodePanel(Viewer):
             draft[_TEXT] = self.spec_editor.editor.value_input
             draft[_SYNTAX] = self.spec_editor.syntax
         if draft:
-            editor = self._flowdash
+            editor = self.editor
             state = editor._dataflow_graph.get_config_state(self.instance_id)
             draft[_BASE] = copy.deepcopy(getattr(state, self.field))
         return draft
@@ -1412,7 +1406,7 @@ class CodePanel(Viewer):
         ahead of what the server has. Spec text that is not a valid spec is
         not run; the problem is shown under it.
         """
-        editor = self._flowdash
+        editor = self.editor
         kind = self._kind()
         if editor is None or kind is None or not editor.editable or editor.read_only:
             return
@@ -1486,7 +1480,7 @@ class CodePanel(Viewer):
             return _format_spec_yaml if self.spec_editor.syntax == "yaml" else _format_spec_text
         if kind != "code":
             return None
-        state = self._flowdash._dataflow_graph.get_config_state(self.instance_id)
+        state = self.editor._dataflow_graph.get_config_state(self.instance_id)
         return code_formatter(state.param[self.field])
 
     def format(self, text: str | None = None):
@@ -1498,7 +1492,7 @@ class CodePanel(Viewer):
         """
         formatter = self._formatter()
         kind = self._kind()
-        editor = self._flowdash
+        editor = self.editor
         if formatter is None or editor is None or not editor.editable:
             return
         source = self.code if kind == "code" else self.spec_editor.editor
@@ -1652,7 +1646,7 @@ class CodePanel(Viewer):
 
     def _complete(self):
         """Offer the words a code field completes, or the choices of a spec form's settings."""
-        editor = self._flowdash
+        editor = self.editor
         instance_id, field, kind = self.instance_id, self.field, self._kind()
         if editor is None or kind is None:
             return
@@ -1688,7 +1682,7 @@ class CodePanel(Viewer):
     # ------------------------------------------------------------------
 
     def _output_value(self) -> tuple[str | None, t.Any]:
-        editor = self._flowdash
+        editor = self.editor
         if editor is None or self.instance_id is None:
             return None, None
         node = editor._dataflow_graph.get_state(self.instance_id)
@@ -1698,7 +1692,7 @@ class CodePanel(Viewer):
         return name, getattr(node, name, None)
 
     def _show_result(self):
-        editor = self._flowdash
+        editor = self.editor
         if editor is None or self.instance_id is None:
             self._result_body[:] = []
             return
@@ -1870,7 +1864,7 @@ class CodePanel(Viewer):
         A KPI gets the number, a table the rows, a query the result as a
         table it can select from; hidden while nothing is connected.
         """
-        editor = self._flowdash
+        editor = self.editor
         name = self.outputs.value
         if editor is None or self.instance_id is None or name in (None, _VIEW):
             self._consumers.param.update(object="", visible=False)
@@ -1949,10 +1943,8 @@ class CodePanel(Viewer):
 
 
 def _is_pandas(value: t.Any) -> bool:
-    try:
-        import pandas as pd
-    except ImportError:
-        return False
+    import pandas as pd
+
     return isinstance(value, pd.DataFrame)
 
 

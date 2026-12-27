@@ -572,18 +572,14 @@ class Tile(CompiledComponent):
             self.menu = items
 
     def _on_menu(self, item):
-        action = item.get("action") if isinstance(item, dict) else None
+        action = item["action"]
         if action == "editor" and self.on_show_in_editor is not None:
             self.on_show_in_editor()
         elif action == "how_made" and self.on_how_made is not None:
             self.on_how_made()
         elif action == "comment" and self.on_comments is not None:
             self.on_comments()
-        elif (
-            isinstance(action, str)
-            and action.startswith("node:")
-            and self.on_node_action is not None
-        ):
+        elif action.startswith("node:") and self.on_node_action is not None:
             self.on_node_action(action.removeprefix("node:"))
 
     def _handle_msg(self, msg: t.Any):
