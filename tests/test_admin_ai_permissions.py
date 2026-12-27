@@ -298,6 +298,15 @@ class TestKeysNeverReachTheBrowserOrTheFile:
         assert SECRET not in result.message and seen["Authorization"] == f"Bearer {SECRET}"
 
 
+def _live_model_sessions(monkeypatch):
+    """Isolate the open model sessions and let every model be picked without a provider key."""
+    pytest.importorskip("pydantic_ai")
+    from panel_agents.adapters.pydantic_ai import AgentRunner
+
+    monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+    monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+
+
 class TestModels:
     def test_zero_limit_shows_a_full_spend_bar(self, sections, tmp_path):
         app = _app(tmp_path, "ai:\n  models: [{id: openai:a, monthly_limit: 0}]\n")
@@ -551,12 +560,7 @@ class TestModels:
     def test_open_sessions_offer_a_saved_model_without_a_reload(
         self, sections, tmp_path, monkeypatch
     ):
-        pytest.importorskip("pydantic_ai")
-        from panel_agents.adapters.pydantic_ai import AgentRunner
-
-        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
-        # Every model can be picked, without a provider key.
-        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        _live_model_sessions(monkeypatch)
         text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: [assistant]\n"
         app = _app(tmp_path, text, home="explore")
         other = _app(tmp_path, text, home="explore")
@@ -591,11 +595,7 @@ class TestModels:
     async def test_a_save_reaches_the_open_sessions_on_the_same_project_file_only(
         self, sections, tmp_path, monkeypatch
     ):
-        pytest.importorskip("pydantic_ai")
-        from panel_agents.adapters.pydantic_ai import AgentRunner
-
-        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
-        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        _live_model_sessions(monkeypatch)
         text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
         elsewhere = tmp_path / "elsewhere"
         elsewhere.mkdir()
@@ -625,11 +625,7 @@ class TestModels:
     def test_a_saved_model_limited_to_a_group_stays_out_of_other_peoples_pickers(
         self, sections, tmp_path, monkeypatch
     ):
-        pytest.importorskip("pydantic_ai")
-        from panel_agents.adapters.pydantic_ai import AgentRunner
-
-        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
-        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        _live_model_sessions(monkeypatch)
         text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
         from panel_flowdash.app import resolve_identity
 
@@ -660,11 +656,7 @@ class TestModels:
     def test_an_open_session_left_with_no_model_refuses_requests(
         self, sections, tmp_path, monkeypatch
     ):
-        pytest.importorskip("pydantic_ai")
-        from panel_agents.adapters.pydantic_ai import AgentRunner
-
-        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
-        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        _live_model_sessions(monkeypatch)
         text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
         app, doc = _app(tmp_path, text), Document()
         watch_models(doc, tmp_path / PROJECT_FILE, app._refresh_models)
@@ -694,11 +686,7 @@ class TestModels:
         self, tmp_path, monkeypatch, models="    - id: openai:a\n    - id: openai:b\n", **params
     ):
         """Return an app on *models*, openai:a and openai:b, keyed by ``$FD_KEY_OLD``, and its watched doc."""
-        pytest.importorskip("pydantic_ai")
-        from panel_agents.adapters.pydantic_ai import AgentRunner
-
-        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
-        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        _live_model_sessions(monkeypatch)
         monkeypatch.setenv("FLOWDASH_AI_ENV_VARS", "FD_KEY_OLD,FD_KEY_NEW")
         monkeypatch.setenv("FD_KEY_OLD", "sk-old")
         monkeypatch.setenv("FD_KEY_NEW", "sk-new")
@@ -853,6 +841,41 @@ def _entries(*entries):
     return {entry.id: entry for entry in entries}
 
 
+def _fallback_app(tmp_path, monkeypatch, text, settings=None):
+    """Return an app on *text* whose models fn:main and fn:cheap record each run, signed in as ME.
+
+    Returns the app, the main model, the names of the models that ran and the notes shown.
+    *settings*, when given, collects each run's model settings.
+    """
+    pytest.importorskip("pydantic_ai")
+    from panel_agents import ModelChoice
+    from pydantic_ai.models.function import FunctionModel
+
+    from panel_flowdash.agent.assistant import create_agent
+
+    calls, notes = [], []
+
+    def model(name):
+        async def stream(messages, info):
+            calls.append(name)
+            if settings is not None:
+                settings.append(dict(info.model_settings or {}))
+            yield "ok"
+
+        return FunctionModel(stream_function=stream)
+
+    main, cheap = model("main"), model("cheap")
+    monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _c: Identity(user=ME))
+    app = _app(
+        tmp_path,
+        text,
+        agent=create_agent(main),
+        agent_models=[ModelChoice("fn:main", model=main), ModelChoice("fn:cheap", model=cheap)],
+    )
+    monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
+    return app, main, calls, notes
+
+
 class TestFallback:
     LUNA = ModelEntry("openai:luna", "Luna", monthly_limit=50, fallback="openai:mini")
     MINI = ModelEntry("openai:mini", "Mini", monthly_limit=10)
@@ -883,40 +906,12 @@ class TestFallback:
     async def test_a_request_over_the_limit_runs_on_the_fallback_and_counts_there(
         self, sections, tmp_path, monkeypatch
     ):
-        pytest.importorskip("pydantic_ai")
-        from panel_agents import ModelChoice
-        from pydantic_ai.models.function import FunctionModel
-
-        from panel_flowdash.agent.assistant import create_agent
-
-        calls = []
-
-        def model(name, settings):
-            async def stream(messages, info):
-                calls.append(name)
-                settings.append(dict(info.model_settings or {}))
-                yield "ok"
-
-            return FunctionModel(stream_function=stream)
-
         seen: list = []
-        main, cheap = model("main", seen), model("cheap", seen)
         text = (
             "ai:\n  models:\n    - id: fn:main\n      monthly_limit: 5\n      fallback: fn:cheap\n"
             "    - id: fn:cheap\n      settings: {temperature: 0.5}\n"
         )
-        monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _c: Identity(user=ME))
-        app = _app(
-            tmp_path,
-            text,
-            agent=create_agent(main),
-            agent_models=[
-                ModelChoice("fn:main", model=main),
-                ModelChoice("fn:cheap", model=cheap),
-            ],
-        )
-        notes = []
-        monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
+        app, main, calls, notes = _fallback_app(tmp_path, monkeypatch, text, settings=seen)
         ledger = ledger_for(tmp_path)
         ledger.add("fn:main", 5.0)
         runner = app._agent_session.runner
@@ -999,38 +994,11 @@ class TestPersonLimit:
     async def test_a_person_over_their_limit_runs_on_the_fallback(
         self, sections, tmp_path, monkeypatch
     ):
-        pytest.importorskip("pydantic_ai")
-        from panel_agents import ModelChoice
-        from pydantic_ai.models.function import FunctionModel
-
-        from panel_flowdash.agent.assistant import create_agent
-
-        calls = []
-
-        def model(name):
-            async def stream(messages, info):
-                calls.append(name)
-                yield "ok"
-
-            return FunctionModel(stream_function=stream)
-
-        main, cheap = model("main"), model("cheap")
         text = (
             "ai:\n  models:\n    - id: fn:main\n      person_limit: 2\n      fallback: fn:cheap\n"
             "    - id: fn:cheap\n"
         )
-        monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _c: Identity(user=ME))
-        app = _app(
-            tmp_path,
-            text,
-            agent=create_agent(main),
-            agent_models=[
-                ModelChoice("fn:main", model=main),
-                ModelChoice("fn:cheap", model=cheap),
-            ],
-        )
-        notes = []
-        monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
+        app, main, calls, notes = _fallback_app(tmp_path, monkeypatch, text)
         ledger = ledger_for(tmp_path)
         ledger.add("fn:main", 2.0, user="someone-else")
         runner = app._agent_session.runner
@@ -1406,34 +1374,11 @@ async def test_taking_the_assistant_away_applies_to_an_open_session(
 
 
 async def test_a_caller_passed_model_does_not_skip_the_fallback(sections, tmp_path, monkeypatch):
-    pytest.importorskip("pydantic_ai")
-    from panel_agents import ModelChoice
-    from pydantic_ai.models.function import FunctionModel
-
-    from panel_flowdash.agent.assistant import create_agent
-
-    calls = []
-
-    def model(name):
-        async def stream(messages, info):
-            calls.append(name)
-            yield "ok"
-
-        return FunctionModel(stream_function=stream)
-
-    main, cheap = model("main"), model("cheap")
     text = (
         "ai:\n  models:\n    - id: fn:main\n      monthly_limit: 1\n      fallback: fn:cheap\n"
         "    - id: fn:cheap\n"
     )
-    monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _c: Identity(user=ME))
-    app = _app(
-        tmp_path,
-        text,
-        agent=create_agent(main),
-        agent_models=[ModelChoice("fn:main", model=main), ModelChoice("fn:cheap", model=cheap)],
-    )
-    monkeypatch.setattr(app, "_notify", lambda *_a, **_kw: None)
+    app, main, calls, _notes = _fallback_app(tmp_path, monkeypatch, text)
     ledger_for(tmp_path).add("fn:main", 2.0)
     await app._agent_session.runner.run("Hi", model=main)
     assert calls == ["cheap"]

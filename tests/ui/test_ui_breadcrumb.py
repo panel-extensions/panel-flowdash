@@ -2,7 +2,6 @@
 
 import getpass
 import re
-from urllib.parse import urlparse
 
 import pytest
 from panel.tests.util import wait_until
@@ -14,7 +13,7 @@ from tests._helpers.ui.breadcrumb import (
     _store,
 )
 
-from .util import DASHBOARD_LOAD_TIMEOUT, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, stable_box, url_path
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -29,10 +28,6 @@ pytestmark = [
 
 LONG_SOURCE = "owid_energy_and_emissions_by_country"
 LONG_TABLE = "generation_by_source_1990_to_2024"
-
-
-def _path(page):
-    return urlparse(page.url).path
 
 
 def _trail(page):
@@ -95,7 +90,7 @@ def test_top_level_menu_switches_between_destinations(page):
     )
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Dashboards")
     menu.get_by_role("menuitem", name=re.compile("Reports$")).click()
-    wait_until(lambda: _path(page) == "/reports", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/reports", page, timeout=10000)
     expect(_current(page)).to_have_text("Reports")
 
     # From a nested asset route, the first segment's chevron switches top-level destinations.
@@ -106,7 +101,7 @@ def test_top_level_menu_switches_between_destinations(page):
     expect(menu).to_be_visible()
     expect(menu.locator('[aria-current="true"]')).to_contain_text("Dashboards")
     menu.get_by_role("menuitem", name=re.compile("Components$")).click()
-    wait_until(lambda: _path(page) == "/components", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/components", page, timeout=10000)
     expect(_current(page)).to_have_text("Components")
 
 
@@ -131,7 +126,7 @@ def test_project_pages_group_siblings_and_navigate_up_on_a_phone(page):
     expect(menu.locator(".MuiListSubheader-root")).to_have_text(["Analytics", "Operations"])
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Overview")
     menu.get_by_role("menuitem", name=re.compile("Forecast")).click()
-    wait_until(lambda: _path(page) == "/Operations/forecast", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/Operations/forecast", page, timeout=10000)
     expect(trail.get_by_role("button", name="Forecast")).to_be_visible()
 
     # On a phone, the up arrow falls back to Home (Pages has no landing route).
@@ -145,7 +140,7 @@ def test_project_pages_group_siblings_and_navigate_up_on_a_phone(page):
     page.keyboard.press("Escape")
     expect(menu).to_have_count(0)
     up.click()
-    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/", page, timeout=10000)
 
 
 def test_a_chat_sits_under_chats_and_lists_only_chats(page):
@@ -166,7 +161,7 @@ def test_a_chat_sits_under_chats_and_lists_only_chats(page):
     expect(rows.nth(1)).to_contain_text("Solar Q&A")
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Solar Q&A")
     rows.first.click()
-    wait_until(lambda: _path(page) == f"/asset/{wind_chat}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{wind_chat}", page, timeout=10000)
     expect(_trail(page).get_by_role("button", name="Wind Q&A")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
@@ -189,7 +184,7 @@ def test_admin_route_lists_sections_by_group(page, tmp_path):
     expect(menu.locator(".MuiListSubheader-root")).to_contain_text(["App"])
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Theme")
     menu.get_by_role("menuitem", name=re.compile("General")).click()
-    wait_until(lambda: _path(page) == "/admin/general", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/admin/general", page, timeout=10000)
     expect(trail.get_by_role("button", name="General")).to_be_visible()
 
 
@@ -202,7 +197,7 @@ def test_a_report_sits_under_reports_whose_label_goes_there(page):
     reports = _trail(page).get_by_role("link", name="Reports", exact=True)
     expect(reports).to_have_attribute("href", re.compile(r"/reports$"))
     reports.click()
-    wait_until(lambda: _path(page) == "/reports", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/reports", page, timeout=10000)
     expect(_current(page)).to_have_text("Reports")
 
 
@@ -227,7 +222,7 @@ def test_the_current_segment_lists_its_siblings_newest_first(page):
     # Each row is a link, so it opens in a new tab with a modifier.
     expect(rows.first).to_have_attribute("href", re.compile(f"/asset/{depot}$"))
     rows.first.click()
-    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{depot}", page, timeout=10000)
     expect(_trail(page).get_by_role("button", name="Depot")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
@@ -268,7 +263,7 @@ def test_the_keyboard_moves_along_the_trail_and_through_a_menu(page):
     page.keyboard.press("Home")
     expect(menu.get_by_role("menuitem", name=re.compile("Depot"))).to_be_focused()
     page.keyboard.press("Enter")
-    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{depot}", page, timeout=10000)
 
 
 def test_left_and_right_move_between_menus_like_a_menubar(page):
@@ -304,7 +299,7 @@ def test_a_long_menu_opens_with_search(page):
     expect(page.get_by_text("1 of 10")).to_be_visible()
     expect(menu.locator("b")).to_have_text("Dashboard C")
     page.keyboard.press("Enter")
-    wait_until(lambda: _path(page) == f"/asset/{ids[2]}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{ids[2]}", page, timeout=10000)
 
 
 def test_edit_mode_keeps_the_trail_compact_and_marks_the_editing_row(page):
@@ -320,7 +315,7 @@ def test_edit_mode_keeps_the_trail_compact_and_marks_the_editing_row(page):
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Editing")
     # Another dashboard opens in view mode: autosave has kept this one.
     menu.get_by_role("menuitem", name=re.compile("Depot")).click()
-    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{depot}", page, timeout=10000)
     expect(page.get_by_role("button", name="Edit")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     assert "edit=true" not in page.url
 
@@ -349,10 +344,10 @@ def test_a_phone_shows_the_parent_and_opens_the_menu(page):
     expect(menu).to_be_visible()
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Plant")
     menu.get_by_role("menuitem", name=re.compile("Depot")).click()
-    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{depot}", page, timeout=10000)
 
     _trail(page).get_by_role("link", name="Up to Dashboards").click()
-    wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/dashboards", page, timeout=10000)
     # On the top-level page itself, there is no back arrow; the segment opens the top-level menu.
     expect(_trail(page).locator(".nb-up")).to_have_count(0)
     expect(_trail(page).get_by_role("button", name="Dashboards")).to_be_visible()
@@ -367,14 +362,14 @@ def test_a_phone_back_arrow_goes_to_kind_page_for_reports_and_chats(page):
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
     _trail(page).get_by_role("link", name="Up to Reports").click()
-    wait_until(lambda: _path(page) == "/reports", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/reports", page, timeout=10000)
 
     _serve(page, store, f"/asset/{solar}", width=390, chats=True)
     expect(_trail(page).get_by_role("button", name="Solar Q&A")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
     _trail(page).get_by_role("link", name="Up to Chats").click()
-    wait_until(lambda: _path(page) == "/chats", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/chats", page, timeout=10000)
 
 
 def test_a_long_trail_gives_way_in_steps(page):
@@ -394,7 +389,7 @@ def test_a_long_trail_gives_way_in_steps(page):
     path = page.get_by_role("menu").get_by_role("menuitem")
     expect(path.locator("p")).to_have_text(["Tables", LONG_SOURCE])
     path.nth(0).click()
-    wait_until(lambda: _path(page) == "/data", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/data", page, timeout=10000)
 
     page.set_viewport_size({"width": 1440, "height": 900})
     expect(_current(page)).to_have_text("Tables")

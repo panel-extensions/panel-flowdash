@@ -96,6 +96,13 @@ class SelectionSink(Viewer):
         return pn.pane.Str(self.param.selection)
 
 
+def _plot_box(page):
+    canvas = page.locator(".vega-embed canvas, .vega-embed svg").first
+    canvas.wait_for(state="visible", timeout=15000)
+    page.wait_for_timeout(500)
+    return canvas.bounding_box()
+
+
 def _open(page, chart=SelectionChart, sink=SelectionSink):
     editor = FlowDash(
         {CHART: chart, SINK: sink},
@@ -108,10 +115,7 @@ def _open(page, chart=SelectionChart, sink=SelectionSink):
     assert editor.connect(chart_id, "selection", sink_id, "selection") is True
     page.set_viewport_size({"width": 1400, "height": 900})
     serve_component(page, editor)
-    canvas = page.locator(".vega-embed canvas, .vega-embed svg").first
-    canvas.wait_for(state="visible", timeout=15000)
-    page.wait_for_timeout(500)
-    plot = canvas.bounding_box()
+    plot = _plot_box(page)
     return (
         editor,
         editor._component_instances[chart_id],
@@ -470,10 +474,7 @@ def test_brushing_filters_a_kpi_and_clearing_restores_it(page):
 
     page.set_viewport_size({"width": 1400, "height": 900})
     serve_component(page, editor)
-    canvas = page.locator(".vega-embed canvas, .vega-embed svg").first
-    canvas.wait_for(state="visible", timeout=15000)
-    page.wait_for_timeout(500)
-    plot = canvas.bounding_box()
+    plot = _plot_box(page)
 
     left, y = _drag(page, plot, 0.05, 0.45)
     wait_until(lambda: not chart.selection.empty, page, timeout=8000)

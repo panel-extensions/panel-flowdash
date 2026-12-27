@@ -484,7 +484,12 @@ class TestSqliteSettingsMigration:
 
     async def test_reopening_a_migrated_database_is_harmless(self, legacy_db):
         AssetStore(legacy_db)
-        assert AssetStore(legacy_db).load_asset("user1", "old") is not None
+        loaded = AssetStore(legacy_db).load_asset("user1", "old")
+        assert (loaded.title, [i.component_id for i in loaded.items], loaded.settings) == (
+            "Old",
+            ["Comp/a"],
+            {},
+        )
 
     @pytest.mark.parametrize("raw", ["{broken", '"oops"', "[1, 2]", "null"])
     async def test_malformed_settings_column_loads_without_settings(self, legacy_db, raw, caplog):

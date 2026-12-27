@@ -19,6 +19,14 @@ from tests._helpers.command_palette import _open
 from tests._helpers.layout import CHART, MAP
 
 
+@pytest.fixture
+def fits(filtered_editor, monkeypatch):
+    """The canvas's fit_view calls, recorded instead of sent."""
+    fits = []
+    monkeypatch.setattr(filtered_editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
+    return fits
+
+
 def _selected_tile(editor):
     return editor._selected_tile_id()
 
@@ -153,9 +161,7 @@ class TestSplitTab:
         assert filtered_editor._inspector._shown == ("node", chart_id)
         assert _selected_tile(filtered_editor) == chart_id
 
-    async def test_canvas_fits_its_view_when_shown_and_resized(self, filtered_editor, monkeypatch):
-        fits = []
-        monkeypatch.setattr(filtered_editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
+    async def test_canvas_fits_its_view_when_shown_and_resized(self, filtered_editor, fits):
         filtered_editor.param.update(mode="dashboard", split=True)
         filtered_editor._split_view.events._handle_msg({"type": "resize"})
         fit = ((), {"max_zoom": 1})
@@ -165,12 +171,6 @@ class TestSplitTab:
 
 
 class TestFittingAfterAnAgentRequest:
-    @pytest.fixture
-    def fits(self, filtered_editor, monkeypatch):
-        fits = []
-        monkeypatch.setattr(filtered_editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
-        return fits
-
     async def test_a_request_that_adds_nodes_fits_the_canvas_never_past_100_percent(
         self, filtered_editor, fits
     ):
@@ -216,12 +216,6 @@ class TestFittingAfterAnAgentRequest:
 
 
 class TestRevealingTheNodeOfAClickedTile:
-    @pytest.fixture
-    def fits(self, filtered_editor, monkeypatch):
-        fits = []
-        monkeypatch.setattr(filtered_editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
-        return fits
-
     def _click(self, editor, instance_id):
         _click_tile(editor, instance_id)
 
@@ -473,7 +467,7 @@ class TestSplitAcrossSurfaces:
         assert (filtered_editor.surface, filtered_editor.split) == ("explore", False)
         assert filtered_editor._ask_row[1] is filtered_editor.explore_feed.__panel__()
 
-    async def test_report_canvas_selection_linking(self, filtered_editor, monkeypatch):
+    async def test_report_canvas_selection_linking(self, filtered_editor, fits):
         map_id = filtered_editor.add_component(MAP, position=(2000, 1500))
         chart_id = filtered_editor.add_component(CHART, position=(0, 0))
         filtered_editor.set_report(
@@ -495,8 +489,6 @@ class TestSplitAcrossSurfaces:
         assert report_view._selection.scroll_target["key"] == report_view._node_key(chart_id)
 
         # Clicking a report block selects its node on the canvas and pans when off-screen.
-        fits = []
-        monkeypatch.setattr(filtered_editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
         filtered_editor._split_view.events.pane_size = [500, 600]
         filtered_editor._flow.viewport = {"x": 0, "y": 0, "zoom": 1}
         report_view._selection._handle_msg(

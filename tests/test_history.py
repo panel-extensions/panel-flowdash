@@ -1412,7 +1412,6 @@ def test_opening_a_dashboard_keeps_only_the_newest_versions(store, make_store):
     assert len(reopened.edit_history.versions) == 5
     stored = _published(store, model.asset_id)
     assert [r["metadata"]["args"].get("name") for r in stored] == [f"n{i}" for i in range(3, 8)]
-    assert len(reopened.edit_history.versions) == 5
     assert reopened.undo() and "n7" not in _names(reopened)
 
 
@@ -1668,7 +1667,6 @@ def test_config_keys_of_a_node_the_user_may_not_use_are_hidden(finance_dashboard
 
 
 def test_previews_and_checks_record_no_history(editor):
-    editor.add_component("T/number", instance_id="base")
     scratch = DashboardOps(editor)._scratch_editor()
     assert scratch.history is False
 
@@ -1689,7 +1687,6 @@ async def test_an_artifact_view_stays_in_step_with_a_long_session():
         editor._apply_config_patch("n", {"factor": factor})
     assert history.artifact is artifact
     editor.history_limit = 3
-    editor.history_coalesce = 0
     for k in range(20):
         editor._apply_config_patch("n", {"factor": k % 9 + 2})
     assert len(artifact.versions) == 30
@@ -1819,29 +1816,26 @@ def test_undo_and_redo_land_exactly_on_each_version(seed):
     ids = []
     for step in range(25):
         r = rnd.random()
-        try:
-            if r < 0.3 or len(ids) < 2:
-                iid = f"n{step}"
-                editor.add_component(
-                    rnd.choice(["T/number", "T/doubler", "T/scaled"]),
-                    instance_id=iid,
-                    position={"x": rnd.randint(0, 500), "y": rnd.randint(0, 500)},
-                )
-                ids.append(iid)
-            elif r < 0.45:
-                iid = rnd.choice(ids)
-                editor.remove_component(iid)
-                ids.remove(iid)
-            elif r < 0.65:
-                editor.connect(*_pair(rnd, ids, "value"))
-            elif r < 0.75:
-                editor.disconnect(*_pair(rnd, ids, "value"))
-            elif r < 0.9:
-                editor._apply_config_patch(rnd.choice(ids), {"value": rnd.randint(0, 9)})
-            else:
-                editor.settings.refresh_period = rnd.randint(1, 60)
-        except Exception:
-            pass
+        if r < 0.3 or len(ids) < 2:
+            iid = f"n{step}"
+            editor.add_component(
+                rnd.choice(["T/number", "T/doubler", "T/scaled"]),
+                instance_id=iid,
+                position={"x": rnd.randint(0, 500), "y": rnd.randint(0, 500)},
+            )
+            ids.append(iid)
+        elif r < 0.45:
+            iid = rnd.choice(ids)
+            editor.remove_component(iid)
+            ids.remove(iid)
+        elif r < 0.65:
+            editor.connect(*_pair(rnd, ids, "value"))
+        elif r < 0.75:
+            editor.disconnect(*_pair(rnd, ids, "value"))
+        elif r < 0.9:
+            editor._apply_config_patch(rnd.choice(ids), {"value": rnd.randint(0, 9)})
+        else:
+            editor.settings.refresh_period = rnd.randint(1, 60)
     history = editor.edit_history
     for step in (editor.undo, editor.redo):
         while step(**({"whole_runs": False} if step == editor.undo else {})):

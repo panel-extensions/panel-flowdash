@@ -103,18 +103,28 @@ def test_the_sidecars_history_tab_shows_how_a_node_the_agent_added_was_made(page
     expect(page.locator(".span-view")).to_be_hidden()
 
 
-def test_the_tile_menu_shows_it_and_a_viewer_sees_their_own_request_in_full(page):
-    apps = []
-    editor, _added = _ask_for_a_note(page, apps)
+def _leave_edit(page, editor):
+    """Close Ask, then leave edit mode saving the changes."""
     ask_button(page).click()
     page.get_by_role("button", name="Done").click()
     page.get_by_role("button", name="Save and leave").click()
     wait_until(lambda: not editor.editable, page, timeout=8000)
 
-    page.locator(".flowdash-tile").last.hover()
-    page.locator(".flowdash-tile").last.get_by_role("button", name=re.compile("^More for")).click()
+
+def _how_was_this_made(page):
+    """Open "How was this made?" from the last tile's menu and return the side sheet."""
+    tile = page.locator(".flowdash-tile").last
+    tile.hover()
+    tile.get_by_role("button", name=re.compile("^More for")).click()
     page.get_by_role("menuitem", name="How was this made?").click()
-    sheet = page.locator(".flowdash-inspect-sheet")
+    return page.locator(".flowdash-inspect-sheet")
+
+
+def test_the_tile_menu_shows_it_and_a_viewer_sees_their_own_request_in_full(page):
+    apps = []
+    editor, _added = _ask_for_a_note(page, apps)
+    _leave_edit(page, editor)
+    sheet = _how_was_this_made(page)
     expect(sheet.locator(".sv-question")).to_have_text("Add another note")
 
     # Viewing only, the person who asked still sees their own request.
@@ -134,14 +144,8 @@ def test_the_tile_menu_shows_it_and_a_viewer_sees_their_own_request_in_full(page
 
 def test_the_side_sheet_closes_when_editing_starts(page):
     editor, _added = _ask_for_a_note(page)
-    ask_button(page).click()
-    page.get_by_role("button", name="Done").click()
-    page.get_by_role("button", name="Save and leave").click()
-    wait_until(lambda: not editor.editable, page, timeout=8000)
-    page.locator(".flowdash-tile").last.hover()
-    page.locator(".flowdash-tile").last.get_by_role("button", name=re.compile("^More for")).click()
-    page.get_by_role("menuitem", name="How was this made?").click()
-    sheet = page.locator(".flowdash-inspect-sheet")
+    _leave_edit(page, editor)
+    sheet = _how_was_this_made(page)
     expect(sheet.locator(".sv-question")).to_have_text("Add another note")
 
     page.get_by_role("button", name="Edit").click()
@@ -218,16 +222,10 @@ def test_the_caption_lines_up_with_the_request_in_the_history_tab(page, width):
 @pytest.mark.parametrize("width", [1280, 420])
 def test_the_title_lines_up_with_the_request_in_the_side_sheet(page, width):
     editor, added = _ask_for_a_note(page)
-    ask_button(page).click()
-    page.get_by_role("button", name="Done").click()
-    page.get_by_role("button", name="Save and leave").click()
-    wait_until(lambda: not editor.editable, page, timeout=8000)
+    _leave_edit(page, editor)
     page.set_viewport_size({"width": width, "height": 900})
 
-    page.locator(".flowdash-tile").last.hover()
-    page.locator(".flowdash-tile").last.get_by_role("button", name=re.compile("^More for")).click()
-    page.get_by_role("menuitem", name="How was this made?").click()
-    sheet = page.locator(".flowdash-inspect-sheet")
+    sheet = _how_was_this_made(page)
     header = sheet.locator(".flowdash-inspect-header")
     title = header.get_by_text(editor._instance_title(added), exact=True)
     caption = header.get_by_text("How this was made", exact=True)
@@ -397,10 +395,7 @@ def test_how_was_this_made_works_from_explore_and_dashboard_surfaces(page):
     paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
 
     # Dashboard surface via the tile menu.
-    tile = page.locator(".flowdash-tile").last
-    tile.hover()
-    tile.get_by_role("button", name=re.compile("^More for")).click()
-    page.get_by_role("menuitem", name="How was this made?").click()
+    _how_was_this_made(page)
     expect(paper).to_be_visible(timeout=8000)
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
     paper.get_by_role("button", name="Close inspector").click()

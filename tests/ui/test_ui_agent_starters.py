@@ -1,6 +1,5 @@
 """UI tests of a new dashboard: it opens in edit mode with Ask on and questions to start from."""
 
-import os
 import re
 
 import param
@@ -23,7 +22,7 @@ from tests._helpers.agent import scripted
 from tests._helpers.ui.phone import PHONE
 from tests._helpers.ui.shell import COMPONENTS as SHELL_COMPONENTS
 
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, SHOTS, _shot, contrast, serve_component, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -55,9 +54,6 @@ STARTERS = [
     "Add a table of State Population",
     "Chart the key numbers in Wind Turbines",
 ]
-
-# Where the screenshots of these tests go, if anywhere.
-SHOTS = os.environ.get("FLOWDASH_STARTER_SHOTS")
 
 
 def _serve(page, width, scheme, **params):
@@ -103,38 +99,6 @@ def _starters(page):
     return page.locator(f".{STARTERS_CLASS}").filter(visible=True)
 
 
-# The contrast of a starter's label with what is behind it, as WCAG computes it.
-_CONTRAST = """(el) => {
-  const parse = (c) => {
-    const v = c.match(/[0-9.]+/g).map(Number)
-    return [v[0], v[1], v[2], v.length > 3 ? v[3] : 1]
-  }
-  const over = ([r, g, b, a], [R, G, B]) => [r * a + R * (1 - a), g * a + G * (1 - a), b * a + B * (1 - a)]
-  const lum = (rgb) => {
-    const [r, g, b] = rgb.map((v) => {
-      v /= 255
-      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
-    })
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
-  const button = el.querySelector("button") || el.shadowRoot.querySelector("button")
-  // The backgrounds from the button out, until an opaque one, laid over each other.
-  const layers = []
-  let node = button
-  while (node) {
-    const color = parse(getComputedStyle(node).backgroundColor)
-    if (color[3] > 0) layers.push(color)
-    if (color[3] === 1) break
-    node = node.parentElement || (node.getRootNode && node.getRootNode().host)
-  }
-  let background = [255, 255, 255]
-  for (const layer of layers.reverse()) background = over(layer, background)
-  const text = over(parse(getComputedStyle(button).color), background)
-  const [a, b] = [lum(text), lum(background)].sort((x, y) => y - x)
-  return (a + 0.05) / (b + 0.05)
-}"""
-
-
 def _open_assistant_on_phone(page):
     page.get_by_role("button", name="More actions").filter(visible=True).first.click()
     page.get_by_role("menuitem", name="Ask").click()
@@ -173,14 +137,14 @@ def test_a_new_dashboard_opens_with_ask_and_starter_questions(page, width, schem
             drawer_box["x"] + drawer_box["width"] + 0.5
         )
         assert box["height"] >= 44 if width == PHONE else box["height"] < 40
-        assert button.evaluate(_CONTRAST) >= 4.5
+        assert contrast(button.locator("button").first) >= 4.5
 
     if SHOTS:
         # The drawer's icon font may still be loading on a page opened from the launcher.
         expect(page.get_by_role("button", name="New conversation")).to_be_visible()
         page.evaluate("() => document.fonts.ready.then(() => true)")
         page.wait_for_timeout(2000)
-        page.screenshot(path=os.path.join(SHOTS, f"t222-{width}-{scheme}.png"))
+        _shot(page, f"starters-{width}-{scheme}")
 
     buttons.first.click()
     expect(starters).to_have_count(0)

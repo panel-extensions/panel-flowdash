@@ -265,7 +265,6 @@ def test_a_refused_step_keeps_its_retry_note_when_the_feed_is_rebuilt(editor):
 
     runner = _Runner()
     feed = _feed(editor, runner)
-    assert feed.chat is not None
     runner.state.apply_many(
         [
             ev.RunStarted(run_id="run-2", agent_name="Assistant"),
@@ -313,7 +312,6 @@ def test_read_only_viewers_do_not_see_questions_or_summaries(editor):
     feed = _feed(editor)
     double = _turn(editor, "double")
     assert _messages(feed, f"turn-{double}") == [("assistant", "Changed the dashboard.")]
-    assert feed.chat._feed.__class__.__name__ == "ChatFeed"
     assert feed._placement(_cells(feed)["node:double"]) is None
 
 
@@ -563,7 +561,7 @@ def test_a_manual_edit_while_shown_updates_the_feed_in_place(editor):
     assert message.content == "- Added second\n- Added third"
     assert _cells(feed)["node:second"] is cells["node:second"]
     assert "node:third" in _cells(feed)
-    assert all(len(e.new) >= len(e.old) for e in resets)
+    assert not resets
 
 
 def test_add_to_dashboard_is_not_a_later_change_of_the_card(editor):

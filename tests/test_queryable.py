@@ -1345,7 +1345,10 @@ def test_one_delivery_kind_answers_every_delivery_question(name, port_type, kind
     assert delivery_kind(parameter, port_type) == kind
     assert _port_adapts_queryable(_DeliveryPorts(), name, spec) is (kind is not None)
     delivered = deliver_inputs(_DeliveryPorts(), {name: value}, spec)[name]
-    assert delivered is deliver_for_port(value, parameter, port_type) or kind == "nw_lazy"
+    if kind == "nw_lazy":
+        assert isinstance(delivered, nw.LazyFrame)
+    else:
+        assert delivered is deliver_for_port(value, parameter, port_type)
     assert (delivered is value) is (kind in (None, "queryable"))
     accepted = kind is not None or name == "untyped"
     assert accepts_queryable_delivery(parameter, port_type) is accepted

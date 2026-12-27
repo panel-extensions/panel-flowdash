@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import socket
+from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import panel as pn
 import param
 import pytest
 from bokeh.document import Document
+from bokeh.server.contexts import _RequestProxy
 
 from panel_flowdash import users
 
@@ -44,6 +46,29 @@ def http_request(peer: str | None, headers=None, family=socket.AF_INET):
         path="/",
         uri="/",
     )
+
+
+def session_doc(peer: str | None, headers=None, payload_headers=None):
+    """A Document whose session request comes from *peer* with *headers*."""
+    doc = Document()
+    request = http_request(peer, headers)
+    if payload_headers is not None:
+        # As Bokeh builds it for a session: headers from the session token's payload.
+        request = _RequestProxy(request, arguments={}, cookies={}, headers=payload_headers)
+    session_context = SimpleNamespace(id="session", request=request, server_context=None)
+    doc._session_context = lambda: session_context
+    return doc
+
+
+@contextmanager
+def panel_session(user, user_info):
+    """Patch the read-only pn.state.user / user_info properties."""
+    state_cls = type(pn.state)
+    with (
+        patch.object(state_cls, "user", PropertyMock(return_value=user)),
+        patch.object(state_cls, "user_info", PropertyMock(return_value=user_info)),
+    ):
+        yield
 
 
 @pytest.fixture

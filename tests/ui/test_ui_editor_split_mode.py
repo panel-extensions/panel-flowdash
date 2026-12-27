@@ -145,16 +145,20 @@ def test_split_shows_canvas_beside_grid(page):
     expect(page.get_by_role("button", name="Show inspector")).to_be_visible()
 
 
+def _drag_gutter(page, dx):
+    x, y = center(stable_box(page.locator(".gutter"), page))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx, y, steps=10)
+    page.mouse.up()
+
+
 def test_dataflow_refits_after_dragging_a_node_in_split(page):
     """The remounted canvas centers the graph in the full pane, not the old split."""
     page.set_viewport_size({"width": 1600, "height": 900})
     editor, ids = _editor()
     _open_split(page, editor)
-    x, y = center(stable_box(page.locator(".gutter"), page))
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.mouse.move(x + 100, y, steps=10)
-    page.mouse.up()
+    _drag_gutter(page, 100)
     wait_until(lambda: editor._split_view.preferences.sizes[0] > 55, page)
 
     nodes = page.locator(".react-flow__node")
@@ -184,11 +188,7 @@ def test_dragging_the_gutter_resizes_and_remembers_the_sizes(page):
     _open_split(page, editor)
 
     before = page.locator(".react-flow__pane").bounding_box()["width"]
-    x, y = center(stable_box(page.locator(".gutter")))
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.mouse.move(x + 120, y, steps=10)
-    page.mouse.up()
+    _drag_gutter(page, 120)
 
     wait_until(lambda: editor._split_view.preferences.sizes[0] > 60, page, timeout=8000)
     wait_until(
@@ -281,7 +281,7 @@ def test_adding_and_removing_shows_on_both_sides(page):
     expect(page.locator(".muuri-grid-item")).to_have_count(2)
 
     _tile(page, editor, map_id).click()
-    page.locator(".fd-inspector-menu button, button.fd-inspector-menu").first.click()
+    page.locator(".fd-inspector-menu button").first.click()
     page.get_by_role("menuitem", name="Remove from dashboard").click()
     wait_until(lambda: len(editor._tile_items) == 1, page, timeout=8000)
     expect(page.locator(".muuri-grid-item")).to_have_count(1)
@@ -378,11 +378,7 @@ def test_split_on_report_shows_canvas_resizes_and_collapses(page):
     # Dragging the gutter resizes canvas beside report and remembers sizes.
     before = canvas["width"]
     before_pct = editor._split_view.split.sizes[0]
-    x, y = center(stable_box(page.locator(".gutter")))
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.mouse.move(x + 120, y, steps=10)
-    page.mouse.up()
+    _drag_gutter(page, 120)
     wait_until(
         lambda: editor._split_view.preferences.sizes[0] > before_pct + 8, page, timeout=8000
     )

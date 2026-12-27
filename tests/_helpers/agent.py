@@ -155,6 +155,25 @@ def _results(messages):
     ]
 
 
+def _streaming(model):
+    """A FunctionModel for *model* that also streams its parts."""
+
+    async def stream(messages, info):
+        for i, part in enumerate(model(messages, info).parts):
+            if isinstance(part, TextPart):
+                yield part.content
+            else:
+                yield {
+                    i: DeltaToolCall(
+                        name=part.tool_name,
+                        json_args=part.args_as_json_str(),
+                        tool_call_id=part.tool_call_id,
+                    )
+                }
+
+    return FunctionModel(model, stream_function=stream)
+
+
 def responses(*steps):
     """A model making each step's calls in one response, then reporting the tool results."""
 
@@ -173,20 +192,7 @@ def responses(*steps):
         ]
         return ModelResponse(parts=[TextPart("Done: " + " | ".join(map(str, contents)))])
 
-    async def stream(messages, info):
-        for i, part in enumerate(model(messages, info).parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            else:
-                yield {
-                    i: DeltaToolCall(
-                        name=part.tool_name,
-                        json_args=part.args_as_json_str(),
-                        tool_call_id=part.tool_call_id,
-                    )
-                }
-
-    return FunctionModel(model, stream_function=stream)
+    return _streaming(model)
 
 
 def scripted(*calls):
@@ -209,20 +215,7 @@ def scripted(*calls):
         content = last.content if isinstance(last, ToolReturnPart) else last.model_response()
         return ModelResponse(parts=[TextPart(f"Done: {content}")])
 
-    async def stream(messages, info):
-        for i, part in enumerate(model(messages, info).parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            else:
-                yield {
-                    i: DeltaToolCall(
-                        name=part.tool_name,
-                        json_args=part.args_as_json_str(),
-                        tool_call_id=part.tool_call_id,
-                    )
-                }
-
-    return FunctionModel(model, stream_function=stream)
+    return _streaming(model)
 
 
 def _runner(ops, *calls):

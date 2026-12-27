@@ -50,6 +50,16 @@ def _shot(page, name):
         page.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
 
 
+# A JS helper for page.evaluate bodies: all(root, selector) collects the matches
+# of *selector* under *root*, through every shadow root.
+SHADOW_ALL = """  const all = (root, selector, acc = []) => {
+    root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) all(el.shadowRoot, selector, acc); });
+    root.querySelectorAll(selector).forEach(el => acc.push(el));
+    return acc;
+  };
+"""
+
+
 # The number of inert elements on the page, across shadow roots.
 INERT_COUNT = """() => {
   const found = []
@@ -110,6 +120,15 @@ def open_assistant(page):
         ask.click()
         # Off Ask, whose tooltip would otherwise stay over the edit actions beside it.
         page.mouse.move(0, 0)
+
+
+def ask_agent(page, text):
+    """Open the assistant's drawer, send *text* and return the chat box."""
+    open_assistant(page)
+    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
+    chat.fill(text)
+    chat.press("Enter")
+    return chat
 
 
 def choose_dataflow(page, timeout=DASHBOARD_LOAD_TIMEOUT):
@@ -224,6 +243,33 @@ def wait_for_page(page):
     wait_for_stylesheets(page)
 
 
+def url_path(page):
+    """Return the path of the page's URL."""
+    return urlsplit(page.url).path
+
+
+def goto_path(page, path):
+    """Go to *path* (with any query) on the server the page is on and wait for it."""
+    route, _, query = path.partition("?")
+    page.goto(urlsplit(page.url)._replace(path=route or "/", query=query).geturl())
+    wait_for_page(page)
+
+
+def rail_button(page, label):
+    """The navigation rail's button or link *label*.
+
+    Within the rail: the admin section list repeats some labels, e.g. Components.
+    """
+    rail = page.get_by_role("navigation").filter(
+        has=page.get_by_role("button", name="Home", exact=True)
+    )
+    return (
+        rail.get_by_role("button", name=label, exact=True)
+        .or_(rail.get_by_role("link", name=label, exact=True))
+        .first
+    )
+
+
 def wait_for_stylesheets(page):
     """Wait until every stylesheet linked into a shadow root has loaded.
 
@@ -296,6 +342,46 @@ def stable_boxes(locators, page=None, timeout=8000):
 
     wait_until(settled, page, timeout=timeout, interval=100)
     return snapshots[-1]
+
+
+def grid_item(page, editor, instance_id):
+    """Return the grid item holding the tile of *instance_id*."""
+    key = next(c for c in editor._inspect_tiles[instance_id].css_classes if "-key-" in c)
+    return page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}"))
+
+
+def visual_nth(locator, index):
+    """Return the element of *locator* at visual position *index* (top to bottom)."""
+    dom_index = locator.evaluate_all(
+        """(els, idx) => {
+          const ordered = els
+            .map((el, i) => [el.getBoundingClientRect().top, i])
+            .sort((a, b) => a[0] - b[0]);
+          return ordered[idx]?.[1] ?? idx;
+        }""",
+        index,
+    )
+    return locator.nth(dom_index)
+
+
+def pick_menu_item(page, menu, label):
+    """Open *menu* and pick *label* from it, once the menu lists it."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    item = page.get_by_role("menuitem", name=label)
+
+    def picked():
+        # The menu closes if its entries change as it opens, e.g. just after a move.
+        menu.scroll_into_view_if_needed()
+        menu.click()
+        try:
+            item.click(timeout=1500)
+        except PlaywrightError:
+            page.keyboard.press("Escape")
+            return False
+        return True
+
+    wait_until(picked, page, timeout=15000)
 
 
 def center(box):
@@ -506,6 +592,44 @@ class HeldSocket:
             held, self._held[source] = self._held[source], []
             for message in held:
                 self._target(source).send(message)
+
+
+# The contrast of an element's text against the background it is drawn on, as
+# WCAG computes it, compositing translucent text and backgrounds up through shadow roots.
+_CONTRAST = """el => {
+  const rgba = (c) => {
+    const [r, g, b, a = 1] = c.match(/[\\d.]+/g).map(Number)
+    return [r, g, b, a]
+  }
+  const over = ([r, g, b, a], [R, G, B]) => [r * a + R * (1 - a), g * a + G * (1 - a), b * a + B * (1 - a)]
+  const layers = []
+  let node = el
+  while (node) {
+    if (node.nodeType === 1) {
+      const bg = rgba(getComputedStyle(node).backgroundColor)
+      if (bg[3] > 0) { layers.push(bg) }
+      if (bg[3] === 1) { break }
+    }
+    node = node.parentNode || node.host
+  }
+  let bg = [255, 255, 255]
+  for (const layer of layers.reverse()) { bg = over(layer, bg) }
+  const fg = over(rgba(getComputedStyle(el).color), bg)
+  const lum = (c) => {
+    const [r, g, b] = c.map((v) => {
+      v /= 255
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}"""
+
+
+def contrast(locator) -> float:
+    """Return the WCAG contrast ratio of *locator*'s text against what is behind it."""
+    return locator.evaluate(_CONTRAST)
 
 
 def model_ids(*objects) -> set[str]:
