@@ -24,6 +24,19 @@ def _mentions(session):
     return [m.label for m in session.drawer.chat.mentions]
 
 
+def _notice(session):
+    """The handover's row in the drawer's notice stack, or None."""
+    return next((i for i in session.drawer.notices.items if i["id"] == "handover"), None)
+
+
+def _actions(session):
+    return [a["label"] for a in (_notice(session) or {}).get("actions", [])]
+
+
+def _waiting(feed):
+    return "waiting" in feed.notices
+
+
 async def _ask(app, **view):
     """Ask the Explore agent in view mode, with *view* set on the editor, and return the answer's card."""
     session, editor = app._agent_session, app._editor
@@ -61,12 +74,11 @@ async def test_an_answer_added_from_the_dock_is_handed_to_the_assistant_beside_i
     assert editor.editable and editor.surface == "workspace" and editor.mode == "dashboard"
     assert session.highlighter.marked == {"explored": "add"}
     assert editor.ask and session.drawer.open and session.drawer.tab == "chat"
-    assert handover.notice.visible and handover.name == "explored"
-    assert handover._text.object == "Added explored to the dashboard"
-    assert handover.undo_button.visible and not handover.assistant_button.visible
+    assert _notice(session)["title"] == "Added explored to the dashboard"
+    assert handover.name == "explored" and _actions(session) == ["Undo"]
     # Done brings the docked feed back, where the card says where the answer went.
     app._on_dashboard_bar_mode("view")
-    assert editor.ask_docked and not session.drawer.open and not handover.notice.visible
+    assert editor.ask_docked and not session.drawer.open and _notice(session) is None
     feed = editor.explore_feed
     assert feed._placed(card) == "On dashboard as explored" and feed._placement(card) is None
     # Docked beside the report, Show switches to the dashboard to point the tile out.
@@ -109,7 +121,7 @@ async def test_undo_takes_the_add_back_and_returns_to_the_docked_feed(store, mon
     session.handover.undo()
     assert _nodes(editor) == ["base"] and not editor.dirty
     assert not editor.editable and editor.ask_docked and not session.drawer.open
-    assert not session.handover.notice.visible and _mentions(session) == []
+    assert _notice(session) is None and _mentions(session) == []
     feed = editor.explore_feed
     assert feed._placed(card) is None and feed._placement(card) is not None
 
@@ -121,8 +133,9 @@ async def test_without_the_edit_history_no_undo_is_offered(store, monkeypatch):
     editor = app._editor
     editor.history = False
     await _add(app, await _ask(app, ask=True))
-    handover = app._agent_session.handover
-    assert handover.notice.visible and not handover.undo_button.visible
+    session = app._agent_session
+    handover = session.handover
+    assert _notice(session) is not None and _actions(session) == []
     handover.undo()
     assert "explored" in _nodes(editor) and editor.editable
 
@@ -132,7 +145,7 @@ async def test_another_edit_withdraws_the_undo_and_keeps_the_mention(store, monk
     session, editor = app._agent_session, app._editor
     handover = session.handover
     editor.add_component("T/number", instance_id="other")
-    assert not handover.notice.visible and handover.name is None
+    assert _notice(session) is None and handover.name is None
     handover.undo()
     assert "explored" in _nodes(editor) and editor.editable
     assert _mentions(session) == ["explored"]
@@ -149,7 +162,7 @@ async def test_closing_the_assistant_after_a_handover_leaves_view_mode_its_own_a
     session.drawer.open = False
     assert not editor.ask
     # The tile and its Undo stay until the next edit.
-    assert session.handover.notice.visible
+    assert _notice(session) is not None
     app._on_dashboard_bar_mode("view")
     assert editor.ask_docked and not session.drawer.open
 
@@ -186,10 +199,10 @@ async def test_on_a_phone_the_tile_stays_in_sight_until_the_assistant_is_asked_f
     handover = session.handover
     assert editor.editable and editor.surface == "workspace" and editor.mode == "dashboard"
     assert not editor.ask and not session.drawer.open
-    assert handover.notice.visible and handover.assistant_button.visible
-    # The drawer covers the page, its input included, so the notice makes way for it.
+    assert _actions(session) == ["Undo", "Ask"]
+    # Opened, the drawer shows the notice on its input, which needs no way to open it.
     handover.open_assistant()
-    assert editor.ask and session.drawer.open and not handover.notice.visible
+    assert editor.ask and session.drawer.open and _actions(session) == ["Undo"]
     session.drawer.open = False
     # Done goes back to the Explore view the answer was added from.
     app._on_dashboard_bar_mode("view")
@@ -227,18 +240,22 @@ async def test_an_add_in_edit_mode_hands_nothing_over(store, monkeypatch):
     card = await _ask(app, surface="explore")
     editor.editable = True
     await _add(app, card)
-    assert editor.surface == "explore" and not session.handover.notice.visible
+    assert editor.surface == "explore" and _notice(session) is None
     assert _mentions(session) == []
 
 
-async def test_the_notice_is_centred_over_the_page_beside_the_drawer(store, monkeypatch):
+async def test_the_notice_is_in_the_drawers_stack_and_its_actions_act(store, monkeypatch):
     app, _ = await _add_from_the_dock(store, monkeypatch)
-    session = app._agent_session
-    notice = session.handover.notice
-    width = session.drawer.width
-    assert notice.styles["left"] == f"calc((100vw - {width}px) / 2)"
+    session, editor = app._agent_session, app._editor
+    notices = session.drawer.notices
+    assert _notice(session)["group"] == "needs_you"
+    # Closed, the drawer floats the same notice at the foot of the page.
     session.drawer.open = False
-    assert notice.styles["left"] == "calc((100vw - 0px) / 2)"
+    assert notices.items and session.drawer._detached_notices.visible
+    notices._handle_msg(
+        {"type": "action", "id": "handover", "action": 0, "rev": _notice(session)["rev"]}
+    )
+    assert "explored" not in _nodes(editor) and _notice(session) is None
 
 
 async def test_the_added_tile_is_scrolled_into_view(store, monkeypatch):
@@ -275,7 +292,7 @@ async def test_a_failed_add_stays_where_it_was_asked(store, monkeypatch):
     with pytest.raises(PermissionError):
         await _add(app, card)
     assert not editor.editable and editor.surface == "explore" and editor.mode == "wiring"
-    assert not session.handover.notice.visible
+    assert _notice(session) is None
 
 
 def _scaling(name, factor):
@@ -321,7 +338,7 @@ async def test_undo_keeps_the_unsaved_flag_of_another_add_made_meanwhile(store, 
     first = asyncio.ensure_future(_add(app, cards["qa"]))
     await _until(lambda: len(checks) == 1, first)
     second = asyncio.ensure_future(_add(app, cards["qb"]))
-    await _until(lambda: feed._waiting.visible or len(checks) == 2, second)
+    await _until(lambda: _waiting(feed) or len(checks) == 2, second)
     gate.set()
     await first
     await second
@@ -351,7 +368,7 @@ async def test_undo_keeps_the_unsaved_flag_of_an_assistant_edit_the_add_waited_f
     assert not editor.editable and not editor.dirty
     editor.ask = True
     adding = asyncio.ensure_future(_add(app, card))
-    await _until(lambda: editor.explore_feed._waiting.visible, adding)
+    await _until(lambda: _waiting(editor.explore_feed), adding)
     a2.set()
     await _until(lambda: "a2" in _nodes(editor), drawer)
     a_end.set()
@@ -386,13 +403,13 @@ async def test_undo_waits_for_the_assistants_request(store, monkeypatch):
     handover = session.handover
     run = asyncio.ensure_future(session.drawer.chat.submit("make it a bar chart"))
     await _until(lambda: session.runner.state.running, run)
-    assert handover.undo_button.disabled and handover.undo_button.description == UNDO_BUSY
+    assert _actions(session) == [] and _notice(session)["text"] == UNDO_BUSY
     handover.undo()
     assert notes == [("info", UNDO_BUSY)] and "explored" in _nodes(editor)
-    assert handover.notice.visible
+    assert _notice(session) is not None
     gate.set()
     await run
-    assert not handover.undo_button.disabled
+    assert _actions(session) == ["Undo"]
 
 
 async def test_saving_keeps_the_mention(store, monkeypatch):
@@ -423,14 +440,15 @@ async def test_a_wait_after_leaving_the_explore_view_shows_on_the_notice(store, 
     editor.surface = "explore"
     adding = asyncio.ensure_future(_add(app, card))
     handover = session.handover
-    await _until(lambda: handover.notice.visible, adding)
+    await _until(lambda: _notice(session) is not None, adding)
     # The tiles are on screen, so the notice says what the add waits for.
-    assert editor.surface == "workspace" and handover._text.object.startswith("Waiting for")
-    assert not handover.undo_button.visible
+    assert editor.surface == "workspace" and _notice(session)["title"].startswith("Waiting for")
+    assert _actions(session) == []
     a_end.set()
     await drawer
     await adding
-    assert handover.name == "explored" and handover.undo_button.visible
+    # On a phone the notice also offers to open the drawer.
+    assert handover.name == "explored" and _actions(session) == ["Undo", "Ask"]
 
 
 async def test_undo_after_saving_leaves_the_add_unsaved_in_edit_mode(store, monkeypatch):
@@ -439,7 +457,7 @@ async def test_undo_after_saving_leaves_the_add_unsaved_in_edit_mode(store, monk
     asset_id = editor.dashboard.asset_id
     assert editor._on_save_clicked()
     stored = [i.instance_id for i in store._load_any(asset_id).items]
-    assert "explored" in stored and session.handover.notice.visible
+    assert "explored" in stored and _notice(session) is not None
     session.handover.undo()
     # The store still holds the add, so taking it back is a change to save or discard.
     assert "explored" not in _nodes(editor) and editor.dirty and editor.editable
@@ -451,6 +469,6 @@ async def test_discarding_ends_the_handover(store, monkeypatch):
     session, editor = app._agent_session, app._editor
     editor._dashboard_bar.discard()
     handover = session.handover
-    assert not handover.notice.visible and handover.name is None and _mentions(session) == []
+    assert _notice(session) is None and handover.name is None and _mentions(session) == []
     handover.undo()
     assert "explored" not in _nodes(editor)

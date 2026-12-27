@@ -51,11 +51,13 @@ from panel_agents import (
     AgentChat,
     ArtifactAction,
     Mention,
+    NoticeStack,
     RunState,
     Snackbar,
     events as ev,
 )
 
+from panel_flowdash.agent.step_text import ChatNotice
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.feedback import feedback_of, rate
 from panel_flowdash.port_types import convert_value, port_types_compatible, table_conversion
@@ -82,7 +84,7 @@ from panel_flowdash.ui.chat_page import (
     ScopeChip,
     answers_meta,
 )
-from panel_flowdash.ui.chat_steps import AnswerChat
+from panel_flowdash.ui.chat_steps import AnswerChat, ChatNotices
 from panel_flowdash.ui.compiled import (
     AssetSheet,
     CompiledJSComponent,
@@ -249,6 +251,9 @@ def _answer_value(value: t.Any) -> bool:
 
 _UNSET = object()
 
+#: The id of the notice saying that a question waits for the other surface's edits.
+WAITING_NOTICE = "waiting"
+
 
 class _FeedChat(AnswerChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
@@ -336,6 +341,14 @@ class ExploreFeed(Viewer):
         self._last_target: AddTarget | None | object = _UNSET
         self.snackbar = Snackbar()
         self._mount_snackbar = True
+        # The composer's notices live here, so they outlast the chat, which is built anew
+        # when the person's rights or the dashboard change; its docked stack shows them.
+        self._notice_stack = NoticeStack()
+        #: The notices above the composer, see :class:`~panel_flowdash.ui.chat_steps.ChatNotices`.
+        #: A host shows a notice that isn't about one answer with
+        #: ``feed.notices.show(id, ChatNotice(...), group="environment")`` and takes it
+        #: away with ``feed.notices.clear(id)``, e.g. while documents are indexed.
+        self.notices = ChatNotices(self._notice_stack, self._act_on_notice)
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: DropSlot | None = None
         self._dock_bar: pn.ui.Row | None = None
@@ -386,15 +399,6 @@ class ExploreFeed(Viewer):
         self._model_watchers: list = []
         self._chat_key: tuple | None = None
         self._foreign: t.Callable[[str], bool] | None = None
-        # Says that a question waits for the assistant's request to finish its edits.
-        self._waiting = pn.ui.Typography(
-            "",
-            variant="body2",
-            visible=False,
-            margin=m(2, 4),
-            sx={"color": "text.secondary", "textAlign": "center"},
-            css_classes=["explore-waiting"],
-        )
         self._empty = pn.ui.Typography(
             "Ask a question to start. Each answer and the outputs it adds show here.",
             variant="body2",
@@ -575,6 +579,11 @@ class ExploreFeed(Viewer):
         )
         if self._chat is None or self._chat_key != key:
             self._chat_key = key
+            if isinstance(self._chat, AnswerChat):
+                # The old chat's question and answer no longer show.
+                self._chat.cancel_queued()
+                for nid in self._chat._answer_ids:
+                    self.notices.clear(nid)
             # Shown by the next sync, once it holds the feed's runs and cards: added to a chat
             # already on the page, each card is a patch of its own, and under load the
             # browser can miss some of them.
@@ -764,6 +773,7 @@ class ExploreFeed(Viewer):
             **params,
         )
         if composer:
+            chat.notices.source = self._notice_stack
             self._follow_model(chat)
             widget = chat.feed.active_widget
             widget.stylesheets = [*widget.stylesheets, stylesheet("composer")]
@@ -824,9 +834,20 @@ class ExploreFeed(Viewer):
 
     def show_waiting(self, waiting: str | None):
         """Say that the question asked waits for *waiting*, e.g. "the assistant's edit", or stop saying it."""
-        if waiting is not None:
-            self._waiting.object = f"Waiting for {escape_markdown(waiting)} to finish…"
-        self._waiting.visible = waiting is not None
+        if waiting is None:
+            self.notices.clear(WAITING_NOTICE)
+            return
+        self.notices.show(
+            WAITING_NOTICE,
+            ChatNotice("info", f"Waiting for {waiting} to finish…", icon="hourglass_empty"),
+            dismissible=False,
+        )
+
+    def _act_on_notice(self, action, run_id: str | None, picked=None):
+        if isinstance(self._chat, AnswerChat):
+            self._chat.notice_action(action, run_id, picked)
+        else:
+            self._notice_action(action, run_id, picked)
 
     def _approval(self, request, state, read_only: bool = False):
         """Decide a forwarded approval on the runner's own request, so the runner hears of it.
@@ -1290,11 +1311,7 @@ class ExploreFeed(Viewer):
             visible=bool(hidden),
             label=f"Show earlier requests ({hidden} more)" if hidden else "Show earlier requests",
         )
-        content = (
-            [self._earlier, self.chat, self._waiting]
-            if (timeline or self._chat_key[0])
-            else [self._empty]
-        )
+        content = [self._earlier, self.chat] if (timeline or self._chat_key[0]) else [self._empty]
         if self.chat_turns is not None:
             content.insert(0, self.chat_turns.slots["explore"])
         if self._in_chat():
@@ -1302,7 +1319,7 @@ class ExploreFeed(Viewer):
                 self._load_protected(exploration)
             if self._protected.objects:
                 content.insert(0, self._protected)
-            column = [*content, self.chat.queue_note]
+            column = list(content)
             if list(self._chat_column.objects) != column:
                 self._chat_column.objects = column
             content = [

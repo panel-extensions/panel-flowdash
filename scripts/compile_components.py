@@ -116,7 +116,6 @@ STYLESHEETS = (
     "grid-content.css",
     "grid-drag.css",
     "grid-edit.css",
-    "handover.css",
     "hidden-bridge.css",
     "hide-above-md.css",
     "hide-below-lg.css",

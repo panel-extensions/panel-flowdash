@@ -21,6 +21,13 @@ from tests._helpers.agent import _app
 from tests._helpers.exploration import _exploring, _open as _seeded
 from tests._helpers.explore_runner import _adding, _gated, _open
 
+
+def _approval(session):
+    """The row of an approval waiting out of sight, in the drawer's or the Explore feed's stack, or None."""
+    stacks = [session.drawer.notices, session.app._editor.explore_feed.notices.stack]
+    return next((i for s in stacks for i in s.items if i["id"] == "approval"), None)
+
+
 HISTORY_RUN = "dashboard-earlier"
 HISTORY_CELL = f"{HISTORY_RUN}:nodes"
 
@@ -305,10 +312,10 @@ async def test_an_assistant_approval_waiting_behind_explore_shows_a_notice(store
     editor.explore = True
     _ask_approval(session.runner.state, "run-a", "c1")
     assert not session.drawer.open
-    assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
+    assert _approval(session) is not None
+    assert _approval(session)["title"].startswith("Ask is waiting for your approval")
     chrome.review()
-    assert not editor.explore and session.drawer.open and not chrome.notice.visible
+    assert not editor.explore and session.drawer.open and _approval(session) is None
 
 
 async def test_an_explore_approval_left_behind_shows_a_notice(store, monkeypatch):
@@ -318,17 +325,17 @@ async def test_an_explore_approval_left_behind_shows_a_notice(store, monkeypatch
     editor.explore = True
     _ask_approval(session.explore_runner.state, "explore-a", "c2")
     # Answered in the feed while Explore is shown.
-    assert not chrome.notice.visible
+    assert _approval(session) is None
     editor.explore = False
-    assert chrome.notice.visible and not session.drawer.open
-    assert chrome._notice_text.object.startswith("Explore is waiting for your approval")
+    assert _approval(session) is not None and not session.drawer.open
+    assert _approval(session)["title"].startswith("Explore is waiting for your approval")
     chrome.review()
     # In view mode the feed comes back docked in Ask, beside the dashboard.
-    assert editor.feed_shown and not chrome.notice.visible
+    assert editor.feed_shown and _approval(session) is None
     assert editor.ask_docked
     session.explore_runner.state.resolve_approval("c2", False)
     editor.param.update(explore=False, ask=False)
-    assert not chrome.notice.visible
+    assert _approval(session) is None
 
 
 async def test_a_run_id_given_to_the_explore_runner_still_marks_it_as_explores(store, monkeypatch):
@@ -349,16 +356,16 @@ async def test_a_dismissed_approval_notice_stays_dismissed_and_counts_the_rest(s
     editor.explore = True
     _ask_approval(session.runner.state, "run-a", "c1")
     chrome.dismiss()
-    assert not chrome.notice.visible
+    assert _approval(session) is None
     editor.explore = False
     editor.explore = True
-    assert not chrome.notice.visible
+    assert _approval(session) is None
     # Another approval shows the notice again, counting the waiting ones it has not told of.
     _ask_approval(session.runner.state, "run-b", "c2")
-    assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
+    assert _approval(session) is not None
+    assert _approval(session)["title"].startswith("Ask is waiting for your approval")
     _ask_approval(session.runner.state, "run-c", "c3")
-    assert chrome._notice_text.object.startswith("Ask is waiting for 2 approvals")
+    assert _approval(session)["title"].startswith("Ask is waiting for 2 approvals")
 
 
 async def test_the_earlier_entry_stays_at_the_top_while_older_pages_are_hidden(store, monkeypatch):
@@ -486,9 +493,11 @@ async def test_review_opens_the_drawer_in_place_of_the_docked_feed(store, monkey
     chrome = session.chrome
     editor.param.update(editable=False, ask=True)
     _ask_approval(session.runner.state, "run-a", "c1")
-    assert editor.ask_docked and not session.drawer.open and chrome.notice.visible
+    assert editor.ask_docked and not session.drawer.open and _approval(session) is not None
+    # It is on the docked feed's composer, the one on screen, rather than floating.
+    assert "approval" in editor.explore_feed.notices and "approval" not in session.drawer.notices
     chrome.review()
-    assert session.drawer.open and not chrome.notice.visible
+    assert session.drawer.open and _approval(session) is None
     assert not editor.ask and not editor.ask_docked
 
 
@@ -554,3 +563,56 @@ async def test_an_explore_agent_passed_in_shows_the_configured_label_for_its_own
     )
     (shown,) = app._editor.explore_feed._chat_params["models"]
     assert shown.id == "function:other" and shown.label != "Luna"
+
+
+async def test_a_host_shows_and_clears_a_notice_above_the_explore_composer(store, monkeypatch):
+    from panel_flowdash.agent.step_text import NOTICE_ACTIONS, ChatNotice, NoticeAction
+
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    opened = []
+    # As register_notice_action("open_data", ...) does, undone after the test.
+    monkeypatch.setitem(
+        NOTICE_ACTIONS, "open_data", lambda arguments, **kw: opened.append((arguments, kw))
+    )
+    feed.notices.show(
+        "indexing",
+        ChatNotice(
+            "info",
+            "Indexing 3 of 5 PDFs",
+            actions=(NoticeAction("Open in Data", "open_data", {"source": "docs"}),),
+        ),
+    )
+    chat = feed.chat
+    (row,) = chat.notices.items
+    assert row["id"] == "indexing" and row["group"] == "environment"
+    chat.notices._handle_msg({"type": "action", "id": "indexing", "action": 0, "rev": row["rev"]})
+    assert opened == [({"source": "docs"}, {"picked": None, "run_id": None, "feed": feed})]
+    # Built anew, e.g. for a viewer turned editor, the chat shows the feed's notices still.
+    feed._chat_key = None
+    assert feed.chat is not chat and [i["id"] for i in feed.chat.notices.items] == ["indexing"]
+    feed.notices.clear("indexing")
+    assert not feed.chat.notices.items
+
+
+@pytest.mark.parametrize("surface", ["assistant", "explore"])
+async def test_an_mcp_server_to_sign_in_to_shows_above_the_composer_while_it_lasts(
+    store, monkeypatch, surface
+):
+    from types import SimpleNamespace
+
+    import panel_flowdash.agent.mcp as mcp
+
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    session = app._agent_session
+    toolsets = [SimpleNamespace(config=SimpleNamespace(name="Drive"), needs_oauth=True)]
+    monkeypatch.setattr(app, "_mcp_configs", lambda: [SimpleNamespace(is_oauth=False)])
+    monkeypatch.setattr(mcp, "build_mcp_toolsets", lambda configs, **kw: list(toolsets))
+    stack = session.surface_notices(surface).stack
+    session._mcp_toolsets(surface)
+    (row,) = stack.items
+    assert row["id"] == "mcp-sign-in" and row["title"] == "Connect Drive to use its tools"
+    toolsets[0].needs_oauth = False
+    session._mcp_toolsets(surface)
+    assert not stack.items

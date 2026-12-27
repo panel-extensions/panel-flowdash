@@ -10,9 +10,11 @@ calls and the trace one click further. It opens itself while the answer is
 made and when a step failed. Tokens and cost are never shown under an answer.
 
 A step can raise a notice (:class:`~panel_flowdash.agent.step_text.ChatNotice`),
-shown under the block with its actions, e.g. data outside the chat's scope;
-a run that stopped with an error shows one with Retry, Retry with another
-model and Show details.
+e.g. data outside the chat's scope, and a run that stopped with an error
+raises one with Retry, Retry with another model and Show details. The latest
+answer's notices show with their actions in the stack above the input
+(:class:`ChatNotices`) until the next question is asked; the answer keeps a
+one-line marker of each, without buttons.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import typing as t
 
 import panel as pn
 import param
-from panel_agents import AgentChat, StepList
+from panel_agents import AgentChat, Notice as StackNotice, NoticeStack, StepList
 from panel_agents.artifacts.model import root_run_id
 from panel_agents.components.model_picker import ModelChoice
 from panel_agents.state import MessageState, ModelCallState, ToolCallState
@@ -37,7 +39,6 @@ from panel_flowdash.agent.step_text import (
 )
 from panel_flowdash.agent.steps import RETRIED
 from panel_flowdash.ui.compiled import stylesheet
-from panel_flowdash.ui.text import escape_markdown
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
 
@@ -147,7 +148,7 @@ def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
         "title": notice.title,
         "text": notice.text,
         "details": notice.details,
-        "icon": _NOTICE_ICONS.get(notice.severity, ""),
+        "icon": notice.icon or _NOTICE_ICONS.get(notice.severity, ""),
         "actions": actions,
     }
     if key is not None:
@@ -155,11 +156,98 @@ def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
     return data
 
 
-class Notice(pn.viewable.Viewer):
-    """A notice under an answer: what happened, and what to do about it.
+def marker_data(notice: ChatNotice) -> dict:
+    """Return the one-line marker an answer keeps of *notice*, without its text or buttons."""
+    return {
+        "severity": notice.severity,
+        "title": notice.title,
+        "icon": notice.icon or _NOTICE_ICONS.get(notice.severity, ""),
+    }
 
-    Under a run it is shown by the run's :class:`WhatIDid`; on its own, e.g.
-    for a failed run, it renders as a :class:`StepList` holding only it.
+
+#: The ids of an answer's notices in the stack start with this.
+ANSWER_NOTICE = "answer:"
+
+
+class ChatNotices:
+    """The notices above a chat's input, shown as :class:`~panel_flowdash.agent.step_text.ChatNotice`.
+
+    It wraps the chat's panel-agents ``NoticeStack``: :meth:`show` puts a
+    notice under an id in a group, ``"environment"`` (what the chat runs on:
+    the model, a connection, data still loading) or ``"needs_you"``, and
+    :meth:`clear` takes it away. An action click calls *on_action* given to
+    :meth:`show` with the :class:`~panel_flowdash.agent.step_text.NoticeAction`
+    and the menu item picked, or else the chat's own handler, which carries
+    out the actions an answer's notices may have (see ``NoticeAction``).
+    Notices that say why sending is held should pass ``dismissible=False``
+    and be cleared when that ends.
+    """
+
+    def __init__(
+        self,
+        stack: NoticeStack,
+        act: t.Callable[[NoticeAction, str | None, t.Any], t.Any] | None = None,
+    ):
+        self.stack = stack
+        self._act = act
+
+    def show(
+        self,
+        id: str,
+        notice: ChatNotice,
+        *,
+        group: str = "environment",
+        dismissible: bool = True,
+        on_action: t.Callable[[NoticeAction, t.Any], t.Any] | None = None,
+        on_dismiss: t.Callable[[], t.Any] | None = None,
+        run_id: str | None = None,
+    ) -> None:
+        """Show *notice* under *id* in *group*, replacing the one shown under *id*.
+
+        *run_id* is handed to the chat's handler with an action, as for an
+        answer's notice. *on_dismiss* is called when the person dismisses it.
+        """
+
+        def clicked(payload: dict):
+            index, item = payload.get("action"), payload.get("item")
+            if not _valid_index(index, len(notice.actions)):
+                return
+            action = notice.actions[index]
+            picked = (
+                dict(action.menu[item])
+                if action.menu and _valid_index(item, len(action.menu))
+                else None
+            )
+            if on_action is not None:
+                on_action(action, picked)
+            elif self._act is not None:
+                self._act(action, run_id, picked)
+
+        shown = StackNotice.coerce(notice_data(notice))
+        self.stack.show(
+            id,
+            shown,
+            group=group,
+            dismissible=dismissible,
+            on_action=clicked,
+            on_dismiss=(lambda _payload: on_dismiss()) if on_dismiss is not None else None,
+        )
+
+    def clear(self, id: str | None = None, *, group: str | None = None) -> None:
+        """Remove the notice under *id*, every notice of *group*, or with neither, every notice."""
+        self.stack.clear(id, group=group)
+
+    def __contains__(self, id: object) -> bool:
+        """Whether a notice is shown under *id*, dismissed or not."""
+        return id in self.stack
+
+
+class Notice(pn.viewable.Viewer):
+    """A notice of an answer: what happened, and what to do about it.
+
+    Its actions are shown in the stack above the input; under a run the
+    run's :class:`WhatIDid` shows its marker, and on its own, e.g. for a
+    failed run, it renders its marker as a :class:`StepList` holding only it.
     """
 
     def __init__(
@@ -189,13 +277,13 @@ class Notice(pn.viewable.Viewer):
     def __panel__(self):
         """Render it."""
         if self._view is None:
-            self._view = StepList(notices=[notice_data(self.notice)], show_steps=False)
-            self._view.on_action(self._on_view_action)
+            self._view = StepList(notices=[marker_data(self.notice)], show_steps=False)
         return self._view
 
-    def _on_view_action(self, kind: str, msg: dict):
-        if kind == "notice" and _valid_index(msg.get("notice"), 1):
-            self.act(msg.get("action"), msg.get("item"))
+    def on_stack_action(self, action: NoticeAction, picked: t.Any):
+        """Carry out *action* clicked in the stack, as :meth:`act` does by index."""
+        if self._on_action is not None:
+            self._on_action(action, picked)
 
 
 def _valid_index(value: t.Any, length: int) -> bool:
@@ -285,13 +373,6 @@ class WhatIDid:
             call = next((c for c in self.tool_calls if c.tool_call_id == step), None)
             if call is not None:
                 self.chat.on_show_sql(self.run_id, call)
-        elif kind == "notice":
-            index = msg.get("notice")
-            if (
-                _valid_index(index, len(self.notice_views))
-                and msg.get("key") == self._notice_keys[index][0]
-            ):
-                self.notice_views[index].act(msg.get("action"), msg.get("item"))
 
     def _run(self):
         run_id = self.run_id
@@ -388,10 +469,7 @@ class WhatIDid:
             model_label=" · ".join([*names[:2], calls]) if models else "",
             model_calls=[_model_line(c) for c in models],
             show_trace=self.chat.can_trace(self.run_id),
-            notices=[
-                notice_data(view.notice, key)
-                for view, (key, _) in zip(self.notice_views, self._notice_keys, strict=True)
-            ],
+            notices=[marker_data(view.notice) for view in self.notice_views],
             placeholder=running,
         )
 
@@ -411,7 +489,7 @@ class WhatIDid:
             )
             for _, n in found
         ]
-        self.chat._sync_scope_notice()
+        self.chat._sync_answer_notices()
 
 
 def _folds_into_what_i_did(item) -> bool:
@@ -460,12 +538,6 @@ class AnswerChat(AgentChat):
         doc="Shown first in the composer's footer, before the model picker, e.g. the chat's scope chip.",
     )
 
-    queued = param.String(
-        default=None,
-        allow_None=True,
-        doc="The question typed while an answer was being made, asked once it is done.",
-    )
-
     waiting_placeholder = param.String(
         default="Type your next question; it waits until this answer is done",
         doc="The composer's placeholder while an answer is being made.",
@@ -483,6 +555,14 @@ class AnswerChat(AgentChat):
         (``ChatNotice.highlight_scope``), until the next question is asked.""",
     )
 
+    answer_notices = param.ClassSelector(
+        class_=ChatNotices,
+        default=None,
+        doc="""
+        The stack above the input that the latest answer's notices go to, see
+        :class:`ChatNotices`. By default the chat's own ``notices``.""",
+    )
+
     column_width = param.Integer(
         default=None,
         allow_None=True,
@@ -493,27 +573,28 @@ class AnswerChat(AgentChat):
         params.setdefault("show_usage", False)
         params.setdefault("show_model_calls", False)
         params.setdefault("step_group", WhatIDid)
+        # A question asked while an answer is made waits as the stack's "Next: …" row.
+        params.setdefault("queue_while_running", True)
+        # The notices shown for the latest answer, by id, and the run whose notices left on asking again.
+        self._answer_ids: set[str] = set()
+        self._asked_after: str | None = None
+        # The notice of each failed run, by root run id, with what its actions do.
+        self._failed: dict[str, tuple[ChatNotice, t.Callable[[NoticeAction, t.Any], None]]] = {}
         super().__init__(state, **params)
+        if self.answer_notices is None:
+            self.answer_notices = ChatNotices(self.notices, self.notice_action)
+        # The answers rendered while the chat was built raised their notices before it had a stack.
+        self._sync_answer_notices()
         if self.column_width and not self.readonly:
             widget = self._feed._widget
             widget.param.update(
                 max_width=self.column_width,
-                stylesheets=[
-                    *widget.stylesheets,
-                    stylesheet("queued-question"),
-                ],
+                stylesheets=[*widget.stylesheets, stylesheet("queued-question")],
             )
+            # The stack docked on the input is as wide as the input.
+            for composer in self._feed._input_container.objects:
+                composer.max_width = self.column_width
         self._idle_placeholder = self.placeholder
-        self.queue_note = pn.ui.Typography(
-            "",
-            disable_math=True,
-            variant="caption",
-            visible=False,
-            margin=(0, 0, 4, 0),
-            sx={"color": "text.secondary", "textAlign": "center", "display": "block"},
-            sizing_mode="stretch_width",
-            css_classes=["fd-queued-question"],
-        )
         if not self.readonly:
             self.param.watch(lambda _event: self._sync_footer(), "footer_lead")
             self._sync_footer()
@@ -547,49 +628,52 @@ class AnswerChat(AgentChat):
         else:
             placeholder = getattr(self, "_idle_placeholder", self.placeholder)
         # Enter stays on, so a question typed meanwhile waits for the answer; the send button stops it.
-        widget = self._feed._widget
-        widget.param.update(disabled_enter=False, loading=running, placeholder=placeholder)
-        if not running and getattr(self, "queue_note", None) is not None and self.queued:
-            question, self.queued = self.queued, None
-            self._sync_queue()
-
-            async def ask():
-                await self.submit(question)
-
-            pn.state.execute(ask, schedule=True)
+        self._feed._widget.param.update(loading=running, placeholder=placeholder)
+        super()._update_running()
 
     async def submit(self, text: str):
-        text = (text or "").strip()
-        if text and self.readonly:
+        if (text or "").strip() and self.readonly:
             return
-        if text and self.state.running:
-            self.queued = text
-            self._sync_queue()
-            return
-        if text:
-            self.scope_notice = False
         await super().submit(text)
 
-    def _sync_scope_notice(self):
+    async def _dispatch(self, text: str):
+        # Asking again ends the latest answer's notices; its markers stay.
+        self.scope_notice = False
+        self._asked_after = self._latest_run()
+        self._sync_answer_notices()
+        await super()._dispatch(text)
+
+    def _latest_run(self) -> str | None:
         roots = [run for run in self.state.runs.values() if run.parent_run_id is None]
-        if not roots:
+        return roots[-1].run_id if roots else None
+
+    def _sync_answer_notices(self):
+        """Show the latest answer's notices in the stack, until the next question is asked."""
+        latest = self._latest_run()
+        if latest is None:
             return
-        latest = roots[-1].run_id
-        self.scope_notice = any(
-            notice.highlight_scope
+        groups = [
+            group
             for group in self._groups.values()
             if isinstance(group, WhatIDid) and group.run_id == latest
-            for _, notice in group._notice_keys
+        ]
+        self.scope_notice = latest != self._asked_after and any(
+            notice.highlight_scope for group in groups for _, notice in group._notice_keys
         )
-
-    def _sync_queue(self):
-        queued = self.queued
-        self.queue_note.param.update(
-            object=f"Next: “{escape_markdown(queued)}”, asked when this answer is done"
-            if queued
-            else "",
-            visible=bool(queued),
-        )
+        if self.answer_notices is None or self.readonly:
+            return
+        shown: dict[str, tuple[ChatNotice, t.Callable[[NoticeAction, t.Any], None]]] = {}
+        if latest != self._asked_after:
+            for group in groups:
+                for view, (key, _) in zip(group.notice_views, group._notice_keys, strict=True):
+                    shown[f"{ANSWER_NOTICE}{key}"] = (view.notice, view.on_stack_action)
+            if latest in self._failed:
+                shown[f"{ANSWER_NOTICE}failed:{latest}"] = self._failed[latest]
+        for gone in self._answer_ids - shown.keys():
+            self.answer_notices.clear(gone)
+        for nid, (notice, act) in shown.items():
+            self.answer_notices.show(nid, notice, group="needs_you", on_action=act, run_id=latest)
+        self._answer_ids = set(shown)
 
     # ------------------------------------------------------------------
     # Folding every step of a run into its block
@@ -650,6 +734,10 @@ class AnswerChat(AgentChat):
                 lambda action, picked, i=item: self._retry(action, i, picked),
             )
             self._views[id(item)] = notice
+            run_id = root_run_id(self.state.runs, item.run_id)
+            if run_id is not None:
+                self._failed[run_id] = (notice.notice, notice.on_stack_action)
+                self._sync_answer_notices()
             return pn.ui.ChatMessage(
                 notice,
                 **self._message_params(
@@ -756,4 +844,12 @@ class AnswerChat(AgentChat):
             self.on_trace(run_id)
 
 
-__all__ = ["AnswerChat", "Notice", "WhatIDid"]
+__all__ = [
+    "ANSWER_NOTICE",
+    "AnswerChat",
+    "ChatNotices",
+    "Notice",
+    "WhatIDid",
+    "marker_data",
+    "notice_data",
+]

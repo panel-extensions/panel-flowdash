@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import panel as pn
 import pytest
 from panel.tests.util import async_wait_until
-from panel_agents import RunState, events as ev
+from panel_agents import NoticeStack, RunState, events as ev
 from panel_agents.components import step_list as pa_step_list
 
 from panel_flowdash.agent.chrome import TOOL_LABELS
@@ -117,6 +117,18 @@ def _chat(events, **params):
 
 def _groups(chat):
     return [g for g in chat._groups.values() if isinstance(g, WhatIDid)]
+
+
+def _row(chat, nid):
+    """The row *nid* of the notice stack above the chat's input, or None."""
+    return next((i for i in chat.notices.items if i["id"] == nid), None)
+
+
+def _click(chat, nid, action, item=None, **msg):
+    row = _row(chat, nid)
+    chat.notices._handle_msg(
+        {"type": "action", "id": nid, "action": action, "item": item, "rev": row["rev"], **msg}
+    )
 
 
 # ----------------------------------------------------------------------
@@ -417,9 +429,11 @@ async def test_a_question_asked_while_answering_waits_and_is_asked_after():
     asked = []
     state, chat = _chat(_run(finished=False), callback=lambda text: asked.append(text))
     await chat.submit("And by state?")
-    assert chat.queued == "And by state?" and chat.queue_note.visible and asked == []
+    assert chat.queued == "And by state?" and asked == []
+    # It waits as the stack's "Next: …" row, whose dismiss button would cancel it.
+    assert [i["title"] for i in chat.notices.items] == ["Next: And by state?"]
     state.apply_many([*_answer("r1", "Done."), ev.RunFinished(run_id="r1", timestamp=2.0)])
-    assert chat.queued is None and not chat.queue_note.visible
+    assert chat.queued is None and not chat.notices.items
     await async_wait_until(lambda: bool(asked))
     assert asked == ["And by state?"]
 
@@ -462,29 +476,36 @@ def test_a_step_raises_a_notice_with_actions_handed_to_the_host():
     (group,) = _groups(chat)
     (notice,) = group.notice_views
     assert isinstance(notice, Notice) and notice.notice.title.startswith("That needs a table")
-    (shown,) = group.view.notices
-    assert shown["title"] == notice.notice.title
-    assert shown["actions"] == [
-        {"label": "Add windfarm to this chat", "icon": "", "variant": "outlined"}
-    ]
-    assert shown["key"] == "c1"
-    group.view._handle_msg({"type": "notice", "notice": 0, "key": "c1", "action": 0, "item": None})
+    # The answer keeps a one-line marker, without the text or the buttons.
+    (marker,) = group.view.notices
+    assert marker == {"severity": "info", "title": notice.notice.title, "icon": "filter_alt"}
+    # The notice itself, with its actions, is in the stack above the input.
+    row = _row(chat, "answer:c1")
+    assert row["group"] == "needs_you" and row["text"] == notice.notice.text
+    assert row["actions"] == [{"label": "Add windfarm to this chat", "variant": "outlined"}]
+    _click(chat, "answer:c1", 0)
     assert handled == [("add_to_scope", "r1")]
 
     for forged in [
-        {"notice": 1, "key": "c1", "action": 0},
-        {"notice": -1, "key": "c1", "action": 0},
-        {"notice": "0", "key": "c1", "action": 0},
-        {"notice": True, "key": "c1", "action": 0},
-        {"notice": 0, "action": 0},
-        {"notice": 0, "key": "c2", "action": 0},
-        {"notice": 0, "key": "c1", "action": 1},
-        {"notice": 0, "key": "c1", "action": -1},
-        {"notice": 0, "key": "c1", "action": "0"},
-        {"notice": 0, "key": "c1", "action": False},
+        {"action": 1},
+        {"action": -1},
+        {"action": "0"},
+        {"action": False},
+        {"action": 0, "rev": "stale"},
+        {"action": 0, "id": "answer:c2"},
     ]:
-        group.view._handle_msg({"type": "notice", "item": None, **forged})
+        _click(chat, "answer:c1", **forged)
     assert handled == [("add_to_scope", "r1")]
+
+
+async def test_an_answers_notices_leave_the_stack_when_the_next_question_is_asked():
+    register_chat_notice("list_tables", lambda args, result: ChatNotice("info", "Outside"))
+    _, chat = _chat(_run(calls=[_call("r1", "c1", "list_tables", {})]), callback=lambda text: None)
+    assert _row(chat, "answer:c1")["title"] == "Outside"
+    await chat.submit("And by state?")
+    assert _row(chat, "answer:c1") is None
+    (group,) = _groups(chat)
+    assert [m["title"] for m in group.view.notices] == ["Outside"]
 
 
 def test_a_notice_hook_gets_the_call_id_run_id_and_feed():
@@ -573,7 +594,12 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     assert notice.notice.severity == "error"
     assert notice.notice.title == "The model didn't answer in time"
     assert notice.notice.text.endswith("Nothing in this chat was changed.")
-    (shown,) = notice.__panel__().notices
+    # The feed keeps a marker; the actions are in the stack above the input.
+    (marker,) = notice.__panel__().notices
+    assert marker["title"] == notice.notice.title and "actions" not in marker
+    nid = "answer:failed:r1"
+    shown = _row(chat, nid)
+    assert shown["severity"] == "error" and shown["group"] == "needs_you"
     assert [a["label"] for a in shown["actions"]] == [
         "Retry",
         "Retry with another model",
@@ -585,22 +611,20 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     (group,) = _groups(chat)
     assert group._label.startswith("Stopped after 1 step") and group.view.status == "stopped"
 
-    view = notice.__panel__()
     for forged in [
-        {"notice": 1, "action": 0},
-        {"notice": True, "action": 0},
-        {"notice": 0, "action": 3},
-        {"notice": 0, "action": True},
-        {"notice": 0, "action": 1},
-        {"notice": 0, "action": 1, "item": 1},
-        {"notice": 0, "action": 1, "item": -1},
-        {"notice": 0, "action": 1, "item": "0"},
-        {"notice": 0, "action": 1, "item": False},
+        {"action": 3},
+        {"action": True},
+        {"action": 1},
+        {"action": 2},
+        {"action": 1, "item": 1},
+        {"action": 1, "item": -1},
+        {"action": 1, "item": "0"},
+        {"action": 1, "item": False},
     ]:
-        view._handle_msg({"type": "notice", **forged})
+        _click(chat, nid, **forged)
     assert asked == [] and chat.model_id == "gpt-test"
 
-    view._handle_msg({"type": "notice", "notice": 0, "action": 1, "item": 0})
+    _click(chat, nid, 1, 0)
     assert chat.model_id == "gpt-other"
     chat.model_id = "gpt-test"
     chat._retry(
@@ -686,19 +710,19 @@ def test_model_host_and_user_text_render_as_text():
     (step,) = group.view.steps
     assert step["label"] == _HOSTILE and step["detail"] == _HOSTILE
     (notice,) = group.view.notices
-    assert notice["title"] == notice["text"] == _HOSTILE
+    assert notice["title"] == _HOSTILE
     (failed,) = [v for v in chat._views.values() if isinstance(v, Notice)]
-    assert failed.__panel__().notices[0]["details"] == _HOSTILE
+    assert failed.__panel__().notices[0]["title"] == "The answer stopped with an error"
+    assert _row(chat, "answer:failed:r2")["details"] == _HOSTILE
     assert "dangerouslySetInnerHTML" not in pa_step_list.StepList._bundle.read_text(
         encoding="utf-8"
     )
+    # The stack above the input, the queued question's row included, renders text as text too.
+    assert "dangerouslySetInnerHTML" not in NoticeStack._bundle.read_text(encoding="utf-8")
     if STEP_LIST_SOURCE.exists():
         assert "dangerouslySetInnerHTML" not in STEP_LIST_SOURCE.read_text(encoding="utf-8")
     answer = chat._messages[id(state.messages["r1-a"])].object
     _assert_inert(answer._transform_object(answer.object)["object"].replace("&amp;", "&"))
-    chat.queued = _HOSTILE
-    chat._sync_queue()
-    _assert_inert(chat.queue_note.object)
     bar = ChatBar(make=pn.ui.Button(label="Make"), title=_HOSTILE)
     _assert_inert(bar.heading.object)
 

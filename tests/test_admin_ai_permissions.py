@@ -844,7 +844,8 @@ def _entries(*entries):
 def _fallback_app(tmp_path, monkeypatch, text, settings=None):
     """Return an app on *text* whose models fn:main and fn:cheap record each run, signed in as ME.
 
-    Returns the app, the main model, the names of the models that ran and the notes shown.
+    Returns the app, the main model, the names of the models that ran and a function returning
+    the titles of the notices above the drawer's input.
     *settings*, when given, collects each run's model settings.
     """
     pytest.importorskip("pydantic_ai")
@@ -853,7 +854,7 @@ def _fallback_app(tmp_path, monkeypatch, text, settings=None):
 
     from panel_flowdash.agent.assistant import create_agent
 
-    calls, notes = [], []
+    calls = []
 
     def model(name):
         async def stream(messages, info):
@@ -872,7 +873,10 @@ def _fallback_app(tmp_path, monkeypatch, text, settings=None):
         agent=create_agent(main),
         agent_models=[ModelChoice("fn:main", model=main), ModelChoice("fn:cheap", model=cheap)],
     )
-    monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
+
+    def notes():
+        return [i["title"] for i in app._agent_session.drawer.notices.items]
+
     return app, main, calls, notes
 
 
@@ -919,7 +923,7 @@ class TestFallback:
         await runner.run("Hi")
         assert calls == ["cheap"] and seen[-1]["temperature"] == 0.5
         assert ledger.month("fn:cheap")[1] == 1 and ledger.month("fn:main")[1] == 1
-        assert "reached its monthly limit" in notes[0]
+        assert "reached its monthly limit" in notes()[0]
 
 
 class TestPersonLimit:
@@ -1004,10 +1008,10 @@ class TestPersonLimit:
         runner = app._agent_session.runner
         runner.model = main
         await runner.run("Hi")
-        assert calls == ["main"] and not notes
+        assert calls == ["main"] and not notes()
         ledger.add("fn:main", 2.0, user=ME)
         await runner.run("Again")
-        assert calls == ["main", "cheap"] and "your monthly limit" in notes[0]
+        assert calls == ["main", "cheap"] and "your monthly limit" in notes()[0]
         assert ME in ledger.people_spent("fn:cheap")
 
 
@@ -1361,16 +1365,17 @@ async def test_taking_the_assistant_away_applies_to_an_open_session(
 
     monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _c: Identity(user="cy"))
     app = _app(tmp_path, agent=create_agent(FunctionModel(stream_function=stream)))
-    notes = []
-    monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
     runner = app._agent_session.runner
     await runner.run("Hi")
     assert calls == [1]
+    notices = app._agent_session.drawer.notices
     path = tmp_path / PROJECT_FILE
     path.write_text(path.read_text() + "permissions:\n  people:\n    cy: {assistant: false}\n")
     os.utime(path, ns=(10**18, 10**18))
     assert await runner.run("Again") is None
-    assert calls == [1] and "no longer have access" in notes[-1]
+    # Said above the drawer's input while it lasts, rather than in a snackbar.
+    row = next(i for i in notices.items if i["id"] == "access")
+    assert calls == [1] and "no longer have access" in row["title"]
 
 
 async def test_a_caller_passed_model_does_not_skip_the_fallback(sections, tmp_path, monkeypatch):

@@ -17,6 +17,12 @@ from panel_flowdash.ui.chat_steps import AnswerChat
 from tests._helpers.agent import _app, scripted
 
 
+def _approval(session):
+    """The row of an approval waiting out of sight, in the drawer's or the Explore feed's stack, or None."""
+    stacks = [session.drawer.notices, session.app._editor.explore_feed.notices.stack]
+    return next((i for s in stacks for i in s.items if i["id"] == "approval"), None)
+
+
 @pytest.fixture
 async def session(monkeypatch):
     store = MemoryAssetStore()
@@ -90,18 +96,22 @@ async def test_an_approval_in_full_screen_shows_a_notice_that_leads_to_the_drawe
     assert editor.fullscreen
     request(session.runner.state)
     chrome = session.chrome
-    assert chrome.notice.visible
-    assert (
-        chrome._notice_text.object == r"Ask is waiting for your approval\: Save the open dashboard"
-    )
+    row = _approval(session)
+    assert row["title"] == "Ask is waiting for your approval"
+    assert row["text"] == "Save the open dashboard" and row["group"] == "needs_you"
+    # Only what is inside the editor can be clicked in full screen, so it floats the notices.
+    assert chrome.detached.visible and not session.drawer._detached_notices.visible
+    # So it does while the drawer is open but out of sight.
+    session.drawer.open = True
+    assert chrome.detached.visible and chrome.detached.items == session.drawer.notices.items
     chrome.review()
-    assert not editor.fullscreen and not chrome.notice.visible
+    assert not editor.fullscreen and _approval(session) is None and not chrome.detached.visible
     assert session.drawer.open and session.drawer.tab == "chat"
 
 
 async def test_no_notice_outside_full_screen(session):
     request(session.runner.state)
-    assert not session.chrome.notice.visible
+    assert _approval(session) is None
 
 
 async def test_the_palette_offers_to_ask_the_assistant(session, monkeypatch):
@@ -174,18 +184,17 @@ async def test_asking_opens_the_drawer_and_sends_the_question(session):
 async def test_the_notice_shows_a_tools_description_as_text(session):
     session.app._editor.fullscreen = True
     request(session.runner.state, description='<img src=x onerror="alert(1)"> Fetch. More.')
-    text = session.chrome._notice_text
-    assert "<img" not in text.object and "&lt;img" in text.object
-    assert text.disable_math
+    # The stack renders its text as text, so it is passed on as it is.
+    assert _approval(session)["text"] == '<img src=x onerror="alert(1)"> Fetch'
 
 
 async def test_an_approval_pending_when_entering_full_screen_shows_the_notice(session):
     request(session.runner.state)
-    assert not session.chrome.notice.visible
+    assert _approval(session) is None
     session.app._editor.fullscreen = True
-    assert session.chrome.notice.visible
+    assert _approval(session) is not None
     session.app._editor.fullscreen = False
-    assert not session.chrome.notice.visible
+    assert _approval(session) is None
 
 
 async def test_a_question_asked_while_the_assistant_is_busy_is_sent_after(session):
