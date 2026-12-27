@@ -60,13 +60,13 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     question = page.locator(".fd-question", has_text="Write me a note")
     expect(question.locator(".chat-message-meta")).to_have_css("opacity", "1")
 
-    # One sentence for the steps, opening to a row per step in plain words.
-    summary = page.locator(".pa-step-list-summary button")
-    expect(summary).to_contain_text("Added note")
+    # One line for the steps, opening to a row per step in plain words.
+    summary = page.locator(".pa-log-head")
+    expect(summary).to_contain_text("1 step · added note")
     expect(page.get_by_text("Model", exact=True)).to_have_count(0)
     summary.click()
-    steps = page.locator(".pa-step-list [role='list']")
-    expect(steps.get_by_role("listitem", name="Added note. as memo")).to_be_visible()
+    steps = page.locator(".pa-log [role='list']")
+    expect(steps.get_by_role("button", name="Added note. as memo")).to_be_visible()
     expect(page.get_by_role("button", name="Show model calls")).to_be_visible()
     page.get_by_role("button", name="Show model calls").click()
     expect(page.locator(".pa-model-call-list")).to_contain_text("in ·")
@@ -77,7 +77,7 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     page.keyboard.press("Escape")
 
     # The reading column and the composer share one centred width.
-    box = page.locator(".pa-step-list").bounding_box()
+    box = page.locator(".pa-log").bounding_box()
     composer = explore.locator(".chat-interface-input-container textarea").first.bounding_box()
     assert box["width"] <= READING_WIDTH + 1
     assert abs((box["x"] + box["width"] / 2) - (composer["x"] + composer["width"] / 2)) < 40
@@ -95,10 +95,11 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     )
     explore, apps = _serve_chat(page, agent)
     _ask(page, explore, apps, "Write me notes")
-    summary = page.locator(".pa-step-list-summary button")
-    expect(summary).to_contain_text("Added note")
+    summary = page.locator(".pa-log-head")
+    expect(summary).to_contain_text("added note")
     summary.click()
-    expect(page.locator(".pa-step-list [role='list']")).to_be_attached()
+    expect(page.locator(".pa-log [role='list']")).to_be_attached()
+    page.get_by_role("button", name="4 earlier steps").click()
     calls = page.get_by_role("button", name="Show model calls")
     calls.scroll_into_view_if_needed()
     calls.click()
@@ -185,7 +186,7 @@ def test_a_follow_up_stacks_as_a_turn_and_the_outline_lists_the_answers(page):
     expect(outline.get_by_text("note_2", exact=True)).to_be_visible()
 
     # The outline sits beside the reading column, clear of it.
-    column = page.locator(".pa-step-list").first.bounding_box()
+    column = page.locator(".pa-log").first.bounding_box()
     composer = explore.locator(".chat-interface-input-container textarea").first.bounding_box()
     left = outline.bounding_box()["x"]
     assert column["x"] + column["width"] <= left
@@ -425,7 +426,7 @@ def test_below_the_outline_breakpoint_the_column_keeps_its_width(page, width):
     _ask(page, explore, apps, "And another one")
     expect(page.locator(".fd-follow-up", has_text="And another one")).to_be_visible()
     expect(page.locator(".fd-chat-outline")).to_be_hidden()
-    column = page.locator(".pa-step-list").first.bounding_box()
+    column = page.locator(".pa-log").first.bounding_box()
     assert column["width"] > READING_WIDTH - 40
     assert column["x"] + column["width"] <= width
 
@@ -465,7 +466,7 @@ def test_on_a_phone_the_chat_bar_has_back_title_and_menu(page):
     expect(bar.get_by_text("Notes", exact=True)).to_be_visible()
     expect(bar.get_by_role("button", name="Make a dashboard")).to_be_hidden()
     _ask(page, explore, apps, "Write me a note")
-    expect(page.locator(".pa-step-list-summary button")).to_be_visible()
+    expect(page.locator(".pa-log-head")).to_be_visible()
     width = page.evaluate("() => document.documentElement.scrollWidth")
     assert width <= 390
     bar.locator(".fd-chat-menu button").click()

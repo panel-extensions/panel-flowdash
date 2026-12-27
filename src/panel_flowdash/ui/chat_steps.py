@@ -2,12 +2,15 @@
 
 :class:`AnswerChat` is panel-agents' ``AgentChat`` in its document layout,
 with each run's tool and model calls folded into one :class:`WhatIDid` block
-instead of a row per call. Collapsed, the block is one sentence built from the
-steps ("Looked at turbines · drew a chart · 3.6 s"); open, it lists each step
-in plain words (see :mod:`panel_flowdash.agent.step_text`) with what it
-touched and its time, and the model and call count at its foot, with the model
-calls and the trace one click further. It opens itself while the answer is
-made and when a step failed. Tokens and cost are never shown under an answer.
+instead of a row per call. The block is panel-agents' compact ``StepList``:
+collapsed, one line ("Worked for 3.6 s · 2 steps · looked at turbines, drew a
+chart") with any failed step pinned under it with its reason; open, a row per
+step in plain words (see :mod:`panel_flowdash.agent.step_text`) with what it
+touched and its time, each opening to the tool's arguments, SQL and reason,
+and the model and call count at its foot, with the model calls and the trace
+one click further. It opens itself while the answer is made. Tokens and cost
+are never shown under an answer. :func:`use_what_i_did` gives another chat,
+e.g. the dashboard drawer's, the same block.
 
 A step can raise a notice (:class:`~panel_flowdash.agent.step_text.ChatNotice`),
 shown under the block with its actions, e.g. data outside the chat's scope;
@@ -17,6 +20,7 @@ model and Show details.
 
 from __future__ import annotations
 
+import json
 import time
 import typing as t
 
@@ -28,6 +32,7 @@ from panel_agents.components.model_picker import ModelChoice
 from panel_agents.state import MessageState, ModelCallState, ToolCallState
 
 from panel_flowdash.agent.step_text import (
+    NOTICE_ACTIONS,
     ChatNotice,
     NoticeAction,
     describe,
@@ -35,9 +40,10 @@ from panel_flowdash.agent.step_text import (
     notice_for,
     summary_parts,
 )
-from panel_flowdash.agent.steps import RETRIED
+from panel_flowdash.agent.steps import RETRIED, RETRY_FAILED, RETRYING
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.value_text import redact_secrets
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
 
@@ -45,6 +51,11 @@ _STEP_TYPES = (ToolCallState, ModelCallState)
 _EDITING_TOOLS = frozenset(
     {"add_node", "set_config", "connect", "disconnect", "remove_node", "set_transform"}
 )
+
+_RETRY_NOTES = (RETRYING, RETRIED, RETRY_FAILED)
+
+#: The longest tool arguments a step opens to, in characters.
+MAX_DETAILS = 2000
 
 _STATUSES = frozenset({"success", "failed", "denied", "running", "pending", "stopped"})
 _NOTICE_ICONS = {"info": "filter_alt", "warning": "lock", "error": "error_outline"}
@@ -79,6 +90,23 @@ def approval_text(call: ToolCallState) -> str | None:
     return text
 
 
+def _details(call: ToolCallState) -> str:
+    """Return the tool and its arguments, as a step's row opens to them."""
+    args = call.args or {}
+    if not args:
+        return call.tool_name
+    text = redact_secrets(json.dumps(args, indent=2, default=str, ensure_ascii=False))
+    if len(text) > MAX_DETAILS:
+        text = text[: MAX_DETAILS - 1].rstrip() + "…"
+    return f"{call.tool_name}\n{text}"
+
+
+def _split_note(error: str) -> tuple[str, str]:
+    """Split the note on a retry that :func:`~panel_flowdash.agent.steps.mark_refusals` adds off *error*."""
+    head, _, last = error.rpartition("\n")
+    return (head, last) if head and last in _RETRY_NOTES else (error, "")
+
+
 def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) -> dict:
     """Return what :class:`StepList` shows for the step *call*; *live* while its run runs."""
     text = describe(call)
@@ -93,18 +121,25 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         title = text.failed
     else:
         title = text.title
-    step: dict[str, t.Any] = {"id": call.tool_call_id, "status": status, "label": title}
+    step: dict[str, t.Any] = {
+        "id": call.tool_call_id,
+        "status": status,
+        "label": title,
+        "details": _details(call),
+    }
     if text.detail:
         step["detail"] = text.detail
     if status in ("failed", "denied") and call.error:
-        step["error"] = call.error
+        step["error"], note = _split_note(call.error)
+        if note:
+            step["note"] = note
     if (decision := approval_text(call)) is not None:
         step["approval"] = decision
     if call.started_at is not None and call.ended_at is not None:
         step["duration"] = call.ended_at - call.started_at
     elif running and call.started_at is not None:
         step["started"] = call.started_at
-    if running and text.sql:
+    if text.sql:
         step["code"] = text.sql
         step["code_label"] = "Copy the SQL"
     if sql_link:
@@ -212,8 +247,10 @@ class WhatIDid:
     open. Elapsed times count up in the browser.
     """
 
-    def __init__(self, chat: AnswerChat, user: str):
+    def __init__(self, chat: AgentChat, user: str):
         self.chat = chat
+        # A plain AgentChat, e.g. the dashboard drawer's, has no SQL link, trace or chat scope.
+        self._answers = isinstance(chat, AnswerChat)
         self.calls: list = []
         self.expanded = False
         self.open = False
@@ -243,10 +280,19 @@ class WhatIDid:
 
     @property
     def _label(self) -> str:
-        """The sentence the block reads with its time as of now, as the browser shows it (for tests)."""
+        """The line the block reads as of now, as the browser shows it, without a running clock (for tests)."""
         summary, _ = self._summary()
+        n = len(self.tool_calls)
+        if self._running():
+            return f"Working · step {n}" if n else "Working"
+        run = self._run()
+        stopped = run is not None and run.status in ("error", "cancelled")
         duration = format_duration(self._seconds(time.time()))
-        return f"{summary} · {duration}" if duration else summary
+        lead = f"{'Stopped after' if stopped else 'Worked for'} {duration}" if duration else ""
+        rest = [f"{n} step{'s' * (n != 1)}"] if n else []
+        if summary:
+            rest.append(summary[:1].lower() + summary[1:] if lead or rest else summary)
+        return " · ".join([lead, *rest] if lead else rest)
 
     @property
     def _note(self) -> str:
@@ -280,7 +326,7 @@ class WhatIDid:
     def _on_action(self, kind: str, msg: dict):
         if kind == "trace":
             self.chat.open_trace(self.run_id)
-        elif kind == "step_action" and self.chat.on_show_sql is not None:
+        elif kind == "step_action" and self._answers and self.chat.on_show_sql is not None:
             step = msg.get("step")
             call = next((c for c in self.tool_calls if c.tool_call_id == step), None)
             if call is not None:
@@ -321,31 +367,21 @@ class WhatIDid:
         return max(ends) - min(starts) if starts and ends else None
 
     def _summary(self) -> tuple[str, str]:
-        """Return the sentence the block reads, without its time, and the failure note."""
-        run = self._run()
-        tools = self.tool_calls
+        """Return what the steps did, e.g. "drew a chart, adjusted it", and the failure note.
+
+        The ``StepList`` reads it after the run's time and step count; while
+        the run runs it shows the step it is on instead.
+        """
         failed = self._failed()
         running = self._running()
-        if running:
-            n = len(tools)
-            parts = ["Working", f"step {n}" if n else "thinking"]
-        elif run is not None and run.status in ("error", "cancelled"):
-            n = len(tools)
-            parts = [f"Stopped after {n} step{'s' * (n != 1)}"]
-        else:
-            done = [c for c in tools if c.status == "success"]
+        summary = ""
+        if not running:
+            done = [c for c in self.tool_calls if c.status == "success"]
             parts = summary_parts(done)
             if not parts and done:
                 # No step said what it adds to the summary: the first one's title stands for them.
-                more = len(done) - 1
-                parts = [
-                    describe(done[0]).title
-                    + (f" and {more} more step{'s' * (more != 1)}" if more else "")
-                ]
-            elif not parts:
-                n = len(tools)
-                parts = [f"{n} step{'s' * (n != 1)}"]
-            parts[0] = parts[0][:1].upper() + parts[0][1:]
+                parts = [describe(done[0]).title]
+            summary = ", ".join(parts)
         note = ""
         if failed and not running:
             retried = [c for c in failed if RETRIED in (c.error or "")]
@@ -354,19 +390,20 @@ class WhatIDid:
                 note = f"{n} failed and {'was' if n == 1 else 'were'} fixed"
             else:
                 note = f"{n} failed"
-        return " · ".join(parts), note
+        return summary, note
 
     def _sync(self):
         running = self._running()
         failed = bool(self._failed())
-        expanded = self._chosen if self._chosen is not None else (running or failed)
+        # Failed steps stay in sight with their reason on the closed block.
+        expanded = self._chosen if self._chosen is not None else running
         self.open = expanded
         summary, note = self._summary()
         run = self._run()
         status = "running" if running else ("failed" if failed else "success")
         if run is not None and run.status in ("error", "cancelled"):
             status = "stopped"
-        sql = self.chat.on_show_sql is not None
+        sql = self._answers and self.chat.on_show_sql is not None
         models = self.model_calls_of
         names = sorted({c.model for c in models if c.model})
         calls = f"{len(models)} model call{'s' * (len(models) != 1)}"
@@ -387,7 +424,7 @@ class WhatIDid:
             ],
             model_label=" · ".join([*names[:2], calls]) if models else "",
             model_calls=[_model_line(c) for c in models],
-            show_trace=self.chat.can_trace(self.run_id),
+            show_trace=self._answers and self.chat.can_trace(self.run_id),
             notices=[
                 notice_data(view.notice, key)
                 for view, (key, _) in zip(self.notice_views, self._notice_keys, strict=True)
@@ -396,7 +433,8 @@ class WhatIDid:
         )
 
     def _sync_notices(self):
-        run_id, feed = self.run_id, self.chat.notice_feed
+        run_id = self.run_id
+        feed = self.chat.notice_feed if self._answers else None
         found = [
             (c.tool_call_id, n)
             for c in self.tool_calls
@@ -406,12 +444,26 @@ class WhatIDid:
             return
         self._notice_keys = found
         self.notice_views = [
-            Notice(
-                n, lambda action, item, run=self.run_id: self.chat.notice_action(action, run, item)
-            )
+            Notice(n, lambda action, item, run=self.run_id: self._notice_action(action, run, item))
             for _, n in found
         ]
-        self.chat._sync_scope_notice()
+        if self._answers:
+            self.chat._sync_scope_notice()
+
+    def _notice_action(self, action: NoticeAction, run_id: str | None, picked: t.Any = None):
+        if self._answers:
+            self.chat.notice_action(action, run_id, picked)
+        elif action.action == "ask" and action.arguments.get("question"):
+            question = str(action.arguments["question"])
+
+            async def ask():
+                await self.chat.submit(question)
+
+            pn.state.execute(ask, schedule=True)
+        elif action.action in NOTICE_ACTIONS:
+            NOTICE_ACTIONS[action.action](
+                dict(action.arguments), picked=picked, run_id=run_id, feed=None
+            )
 
 
 def _folds_into_what_i_did(item) -> bool:
@@ -419,6 +471,28 @@ def _folds_into_what_i_did(item) -> bool:
         # An approval waits on its own card; once decided it is a step like the others.
         return item.approval.status != "pending"
     return True
+
+
+def _fold_runs(chat: AgentChat, items: list) -> list[list]:
+    runs: dict[str, list] = {}
+    for item in items:
+        if isinstance(item, _STEP_TYPES) and _folds_into_what_i_did(item):
+            runs.setdefault(root_run_id(chat.state.runs, item.run_id), []).append(item)
+    return [calls for calls in runs.values() if any(isinstance(c, ToolCallState) for c in calls)]
+
+
+def use_what_i_did(chat: AgentChat) -> None:
+    """Fold each run of *chat* into one :class:`WhatIDid` block, as :class:`AnswerChat` does.
+
+    For a chat built elsewhere, e.g. by ``AgentDrawer``, created with
+    ``step_group=WhatIDid``. A refused or failed step is then a row of the
+    block with its reason, rather than a card of its own.
+    """
+    if chat.step_group is not WhatIDid:
+        raise ValueError("use_what_i_did needs a chat created with step_group=WhatIDid.")
+    # AgentDrawer builds a plain AgentChat and takes no chat class, so its folding is set here.
+    chat.fold_steps = lambda items: _fold_runs(chat, items)
+    chat._regroup()
 
 
 class AnswerChat(AgentChat):
@@ -597,13 +671,7 @@ class AnswerChat(AgentChat):
 
     def fold_steps(self, items: list) -> list[list]:
         """Fold every step of a run, its sub-runs' too, into the run's block once it has a tool call."""
-        runs: dict[str, list] = {}
-        for item in items:
-            if isinstance(item, _STEP_TYPES) and _folds_into_what_i_did(item):
-                runs.setdefault(root_run_id(self.state.runs, item.run_id), []).append(item)
-        return [
-            calls for calls in runs.values() if any(isinstance(c, ToolCallState) for c in calls)
-        ]
+        return _fold_runs(self, items)
 
     def _scroll(self):
         # The question stays where it is while its answer streams in below it.
@@ -756,4 +824,4 @@ class AnswerChat(AgentChat):
             self.on_trace(run_id)
 
 
-__all__ = ["AnswerChat", "Notice", "WhatIDid"]
+__all__ = ["AnswerChat", "Notice", "WhatIDid", "use_what_i_did"]

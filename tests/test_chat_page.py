@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import panel as pn
 import pytest
 from panel.tests.util import async_wait_until
-from panel_agents import RunState, events as ev
+from panel_agents import AgentChat, RunState, events as ev
 from panel_agents.components import step_list as pa_step_list
 
 from panel_flowdash.agent.chrome import TOOL_LABELS
@@ -31,7 +31,7 @@ from panel_flowdash.ui.chat_page import (
     ScopeChip,
     answers_meta,
 )
-from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid, step_data
+from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid, step_data, use_what_i_did
 
 STEP_LIST_SOURCE = pathlib.Path(pa_step_list.__file__).with_suffix(".jsx")
 
@@ -283,9 +283,9 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
     )
     (group,) = _groups(chat)
     view = group.view
-    assert group._label == "Looked at turbines · drew a chart · 3.6 s"
+    assert group._label == "Worked for 3.6 s · 2 steps · looked at turbines, drew a chart"
     assert (view.summary, view.duration, view.status) == (
-        "Looked at turbines · drew a chart",
+        "looked at turbines, drew a chart",
         3.6,
         "success",
     )
@@ -355,7 +355,7 @@ def test_a_runs_steps_fold_into_one_block_across_its_messages_and_stay_out_of_th
     assert len(lone.tool_calls) == 1
 
 
-def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
+def test_a_failed_step_stays_in_sight_and_says_it_was_fixed():
     from panel_flowdash.agent.steps import mark_refusals
 
     events = _run(
@@ -371,11 +371,53 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     state.apply_many(events)
     chat = AnswerChat(state, layout="document")
     (group,) = _groups(chat)
-    assert group.open
+    # The closed block keeps the failed step in sight with its reason.
+    assert not group.open
     assert group.view.note == "1 failed and was fixed" and group.view.status == "failed"
     failed = group.view.steps[0]
     assert failed["label"] == "Couldn't connect a to b"
-    assert failed["error"].startswith("Refused: no port x.")
+    assert failed["error"] == "Refused: no port x."
+    assert failed["note"] == "Retried in a later step, which succeeded."
+    assert failed["details"].startswith("connect\n") and '"source": "a.x"' in failed["details"]
+
+
+def test_a_steps_details_show_its_arguments_with_secrets_masked():
+    state = RunState(flush_interval=0)
+    state.apply_many(
+        _call(
+            "r1",
+            "c1",
+            "add_node",
+            {"component": "Sources/api", "name": "s", "config": {"api_key": "sk-live-123"}},
+        )
+    )
+    details = step_data(state.tool_calls["c1"])["details"]
+    assert details.startswith("add_node\n") and '"name": "s"' in details
+    assert "sk-live-123" not in details
+
+
+def test_a_plain_chat_folds_a_refused_step_into_what_i_did_with_its_reason():
+    # The dashboard drawer's AgentChat: a refused call is a row of the block, not a card of its own.
+    from panel_flowdash.agent.steps import mark_refusals
+
+    state = RunState(flush_interval=0)
+    mark_refusals(state)
+    state.apply_many(
+        _run(
+            calls=[
+                _call("r1", "c1", "remove_node", {"name": "t"}, "Refused: t is locked."),
+                _call("r1", "c2", "add_node", {"component": "Views/kpi", "name": "k"}),
+            ]
+        )
+    )
+    chat = AgentChat(state, step_group=WhatIDid)
+    use_what_i_did(chat)
+    (group,) = _groups(chat)
+    assert [c.tool_call_id for c in group.tool_calls] == ["c1", "c2"]
+    assert not any(chat._messages[id(c)].visible for c in group.calls if id(c) in chat._messages)
+    refused = group.view.steps[0]
+    assert (refused["status"], refused["error"]) == ("failed", "Refused: t is locked.")
+    assert group.view.note == "1 failed" and not group.view.show_trace
 
 
 def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
@@ -389,7 +431,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     state, chat = _chat(events)
     (group,) = _groups(chat)
     view = group.view
-    assert view.summary == "Working · step 2" and group._label.startswith("Working · step 2 · ")
+    assert view.summary == "" and group._label == "Working · step 2"
     assert group.open and view.placeholder and view.status == "running"
     # The browser counts the time up from when the run started.
     assert view.started == 0.0 and view.duration is None
@@ -408,7 +450,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
         ]
     )
     assert not view.placeholder and not group.open
-    assert group._label == "Looked at turbines · drew a chart · 2.0 s"
+    assert group._label == "Worked for 2.0 s · 2 steps · looked at turbines, drew a chart"
     assert view.started is None and view.duration == 2.0
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
@@ -583,7 +625,9 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     # Show details opens in the browser, without a round trip.
     assert shown["actions"][2]["details"] and "60 s" in shown["details"]
     (group,) = _groups(chat)
-    assert group._label.startswith("Stopped after 1 step") and group.view.status == "stopped"
+    assert (
+        group._label.startswith("Stopped after 3.0 s · 1 step") and group.view.status == "stopped"
+    )
 
     view = notice.__panel__()
     for forged in [

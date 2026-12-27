@@ -80,7 +80,7 @@ def test_only_the_verified_answer_reaches_the_browser(page, monkeypatch, surface
     try:
         expect(slot).to_contain_text("Checking the sources", timeout=AGENT_RUN_TIMEOUT)
         expect(slot.get_by_role("button", name="Cancel")).to_be_visible()
-        expect(page.locator(".pa-step-list-summary")).to_have_count(0)
+        expect(page.locator(".pa-log")).to_have_count(0)
     finally:
         release.set()
     footer = slot.get_by_text("Verified against the May report")

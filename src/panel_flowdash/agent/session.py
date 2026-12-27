@@ -30,6 +30,7 @@ from panel_flowdash.ai import (
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
 from panel_flowdash.secret_store import SecretError
 from panel_flowdash.ui.ask_mode import ask_mode_bar
+from panel_flowdash.ui.chat_steps import WhatIDid, use_what_i_did
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
@@ -296,6 +297,8 @@ class AgentSession:
             chat_params["remember_model"] = MODEL_KEY
         # The agent's Move to… and Copy to… proposals are confirmed in a card of their own.
         chat_params["approval_factory"] = move_approvals(editor)
+        # Each run's steps fold into FlowDash's "What I did" block, as in Explore.
+        chat_params["step_group"] = WhatIDid
         preferences = editor._split_view.preferences
         # Resized within the same bounds as Ask's panel in view mode.
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
@@ -311,6 +314,7 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
+        use_what_i_did(self.drawer.chat)
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
