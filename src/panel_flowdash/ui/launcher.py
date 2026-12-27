@@ -212,19 +212,6 @@ def send_download(
     downloader.transfer(download=True)
 
 
-_ROLE_NAMES = {"source": "Data source", "transform": "Transform", "view": "View"}
-
-
-def component_role(entry: RegistryEntry) -> str | None:
-    """Return "Data source", "Transform" or "View", by the rules the palette and gallery use.
-
-    Widgets and components whose ports are unknown get no label: ports are
-    only known once the component was imported or declared on ``@register``,
-    and the launcher never imports components just to label them.
-    """
-    return _ROLE_NAMES.get(_role(entry))
-
-
 def _role(entry: RegistryEntry) -> str:
     meta = entry.metadata
     spec = entry.spec

@@ -176,9 +176,6 @@ class Dependents:
         """How many assets use it."""
         return len(self.uses)
 
-    def of_kind(self, kind: str) -> list[AssetUse]:
-        return [use for use in self.uses if use.kind == kind]
-
     def visible_to(
         self,
         identity: Identity | None,

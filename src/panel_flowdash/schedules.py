@@ -174,11 +174,6 @@ class Schedule:
         """Return the schedule as the store keeps it."""
         return asdict(self)
 
-    @property
-    def is_alert(self) -> bool:
-        """Whether this is a KPI alert, delivered only when its threshold is crossed."""
-        return bool(self.alert)
-
     def check(self) -> Schedule:
         """Raise :class:`ScheduleError` if the settings are not valid; return the schedule."""
         if self.frequency not in FREQUENCIES:

@@ -565,7 +565,7 @@ def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path)
     expect(page.get_by_text("Fleet", exact=True).filter(visible=True).first).to_be_visible()
 
 
-TABLES = ["flowdash-admin-table-body", "fd-table-body"]
+TABLES = ["fd-table-body"]
 
 
 def _fits(page):

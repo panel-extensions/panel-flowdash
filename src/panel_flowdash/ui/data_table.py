@@ -13,9 +13,7 @@ import typing as t
 
 import panel as pn
 
-from panel_flowdash.ui._material import KINDS
-
-__all__ = ["KINDS", "DataTable"]
+__all__ = ["DataTable"]
 
 
 class DataTable(pn.ui.Table):

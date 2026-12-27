@@ -6,9 +6,6 @@ import param
 
 from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent
 
-#: Below this tile width the note shows only its icon.
-NARROW_TILE_WIDTH = 240
-
 #: The widest the note's label gets, in pixels, and as a share of the tile's width.
 LABEL_MAX_WIDTH = 220
 LABEL_MAX_SHARE = 50
@@ -22,8 +19,7 @@ class WarningNote(CompiledJSComponent):
     a second click, Escape or a click elsewhere. One note is open at a
     time, and an Escape that closes one goes no further, so it does not
     also leave edit mode. Its label is ellipsised at
-    half the tile's width and hidden on a tile narrower than
-    :data:`NARROW_TILE_WIDTH`, which the tile's container query tells.
+    half the tile's width and hidden on a narrow tile by the tile's container query.
     """
 
     label = param.String(default="", doc="The short label, e.g. 'First 100,000 rows'.")
@@ -41,4 +37,4 @@ class WarningNote(CompiledJSComponent):
         return f"calc(29px + min({text}px, {LABEL_MAX_SHARE}cqi, {LABEL_MAX_WIDTH}px))"
 
 
-__all__ = ["NARROW_TILE_WIDTH", "WarningNote"]
+__all__ = ["WarningNote"]

@@ -30,7 +30,6 @@ from panel_flowdash.config_check import (
 from panel_flowdash.registry import PanelAppMetadata
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.status_bar import select_on_canvas
-from panel_flowdash.util import ReactiveError
 from tests._helpers.config_check import (
     ASYNC,
     CALLS,
@@ -238,7 +237,7 @@ class TestNodeInputs:
 
     async def test_failures_are_left_out(self, editor):
         query = editor.add_component(QUERY)
-        editor.graph.get_state(query).limit = ReactiveError(ValueError("upstream"))
+        editor.graph.get_state(query).limit = param.ReactiveError(ValueError("upstream"))
         assert node_inputs(editor, query, _spec(editor, QUERY)) == {}
 
     async def test_the_check_sees_the_live_inputs(self, editor):
@@ -259,7 +258,7 @@ class TestNodeInputs:
         limit = editor.add_component(LIMIT)
         editor.connect(limit, "limit", query, "limit")
         assert planned_inputs(editor, query, spec, {"limit": 12}) == {"limit": 5}
-        editor.graph.get_state(query).limit = ReactiveError(ValueError("upstream"))
+        editor.graph.get_state(query).limit = param.ReactiveError(ValueError("upstream"))
         assert planned_inputs(editor, query, spec, {"limit": 12}) == {}
 
 

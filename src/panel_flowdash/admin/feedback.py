@@ -301,11 +301,6 @@ class FeedbackAdmin(Viewer):
         return self._layout
 
 
-def feedback_admin(project: Project, editable: bool) -> FeedbackAdmin:
-    """Build the Feedback section of the admin view."""
-    return FeedbackAdmin(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`feedback` is not a project file section.")])
 
@@ -320,6 +315,6 @@ FEEDBACK = ProjectSection(
         "Ratings people gave their chats' answers, with their notes: review them, "
         "and export the reviewed ones as eval cases."
     ),
-    settings_view=feedback_admin,
+    settings_view=FeedbackAdmin,
     group="Content",
 )

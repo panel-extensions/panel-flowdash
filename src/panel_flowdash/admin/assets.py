@@ -1062,11 +1062,6 @@ class AssetsAdmin(Viewer):
         return self._layout
 
 
-def assets_admin(project: Project, editable: bool) -> AssetsAdmin:
-    """Build the Assets section of the admin view."""
-    return AssetsAdmin(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`assets` is not a project file section.")])
 
@@ -1081,6 +1076,6 @@ ASSETS = ProjectSection(
     title="Assets",
     icon="dashboard",
     description="Every dashboard and chat in the store, whoever owns it.",
-    settings_view=assets_admin,
+    settings_view=AssetsAdmin,
     group="Content",
 )

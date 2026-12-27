@@ -1329,11 +1329,6 @@ class AISettings(Viewer):
         return self._layout
 
 
-def ai_settings(project: Project, editable: bool) -> AISettings:
-    """Build the AI section of the admin view."""
-    return AISettings(project, editable)
-
-
 def dump_ai(value: t.Any) -> t.Any:
     """Return the ``ai`` section as plain data, without empty parts."""
     if not isinstance(value, dict):
@@ -1350,7 +1345,7 @@ AI = ProjectSection(
         "Model providers, the models people can pick in Ask and Explore, and what they may spend."
     ),
     dump=dump_ai,
-    settings_view=ai_settings,
+    settings_view=AISettings,
     group="App",
     schema=AI_SCHEMA,
 )

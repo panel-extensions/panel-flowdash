@@ -12,7 +12,8 @@ from panel_flowdash.admin.users import (
     INVITE_COLUMNS,
     PEOPLE_COLUMNS as USERS_PEOPLE_COLUMNS,
 )
-from panel_flowdash.ui.data_table import KINDS, DataTable
+from panel_flowdash.ui._material import KINDS
+from panel_flowdash.ui.data_table import DataTable
 
 
 @pytest.fixture

@@ -149,16 +149,6 @@ def build_client_metadata(
     }
 
 
-def session_url_prefix() -> str:
-    """Return the URL prefix the current Panel session is served under (``'/app'``), or ``''``."""
-    try:
-        from panel_flowdash.routing import url_prefix
-
-        return url_prefix()
-    except Exception:
-        return ""
-
-
 def _is_loopback_host(host: str) -> bool:
     host = host.strip().strip("[]").rstrip(".").lower()
     if host == "localhost" or host.endswith(".localhost"):
@@ -475,6 +465,5 @@ __all__ = [
     "oauth_storage_blocked",
     "oauth_user_key",
     "safe_return_to",
-    "session_url_prefix",
     "single_flight",
 ]

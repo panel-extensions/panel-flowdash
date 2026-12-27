@@ -17,7 +17,7 @@ from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.ui.dialogs import DialogFocus, cancel_button, make_dialog, primary_button
-from panel_flowdash.ui.menus import menu_button, with_danger_last
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
@@ -242,7 +242,7 @@ def test_a_dialog_keeps_its_actions_at_the_bottom_right_and_its_content_under_th
 
 
 def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
-    menu = menu_button(
+    menu = pn.ui.MenuButton(
         label="Actions",
         items=with_danger_last(
             [
@@ -252,7 +252,7 @@ def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
                 {"label": "Delete", "icon": "delete"},
             ]
         ),
-        danger_last=True,
+        stylesheets=menu_stylesheets(danger_last=True),
     )
     serve_component(page, pn.Column(menu))
 
