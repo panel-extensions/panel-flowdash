@@ -68,7 +68,7 @@ def test_clearing_and_undo(page):
     field.press("Enter")
     wait_until(lambda: editor.input_values(show) == {"value": 7}, timeout=8000)
 
-    row.locator(".fd-literal-clear button, button.fd-literal-clear").first.click()
+    row.get_by_role("button", name="Remove the value set here").click()
     wait_until(lambda: editor.input_values(show) == {}, timeout=8000)
     expect(field).to_have_value("", timeout=8000)
 

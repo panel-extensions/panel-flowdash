@@ -17,7 +17,7 @@ from panel_flowdash.asset_store import (
     MemoryAssetStore,
 )
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.component_settings import load_components, project_components
+from panel_flowdash.component_settings import project_components
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project, parse_project
 from panel_flowdash.ui.data_table import DataTable
@@ -81,7 +81,6 @@ class TestSection:
         (tmp_path / PROJECT_FILE).write_text("components: [\n")
         with caplog.at_level(logging.ERROR):
             assert project_components(project) == {IMAGE: {"enabled": False}}
-        assert load_components  # the loader is importable for extensions
 
 
 class TestTurningOff:

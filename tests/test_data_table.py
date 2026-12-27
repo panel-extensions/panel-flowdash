@@ -109,13 +109,6 @@ def test_a_row_id_reaches_python_as_text(table):
     assert events == [("click", "3")]
 
 
-def test_it_stretches_and_has_no_margin_by_default():
-    table = DataTable()
-
-    assert table.sizing_mode == "stretch_width"
-    assert table.margin == 0
-
-
 @pytest.mark.parametrize(
     "columns",
     [

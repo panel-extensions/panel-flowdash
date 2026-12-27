@@ -6,6 +6,7 @@ import asyncio
 import sys
 import time
 import uuid
+from dataclasses import replace
 
 import pandas as pd
 import param
@@ -141,6 +142,20 @@ def _all_stores(tmp_path):
     ]
 
 
+_SECTIONS_UNCHANGED = {
+    "changed_nodes": {"added": [], "removed": [], "changed": []},
+    "layout_changed": False,
+    "report_changed": False,
+    "settings_changed": False,
+}
+
+
+def _with_src(model, **changes):
+    """*model* with its ``src`` node changed."""
+    items = [replace(i, **changes) if i.instance_id == "src" else i for i in model.items]
+    return replace(model, items=items)
+
+
 class TestDiffModels:
     def test_before_none_is_empty(self):
         """Missing before/after model returns {} so callers omit diff keys instead of recording a no-op."""
@@ -148,7 +163,69 @@ class TestDiffModels:
         assert diff_models(None, model) == {}
         assert diff_models(model, None) == {}
 
-    def test_add_remove_change_edges_and_sections(self):
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            pytest.param(
+                lambda m: replace(
+                    m,
+                    items=[
+                        replace(m.items[0], config={"value": 2}),
+                        m.items[1],
+                        AssetItem("fresh", "T/label", x=400, y=0),
+                    ],
+                ),
+                {
+                    "changed_nodes": {"added": ["fresh"], "removed": ["old"], "changed": ["src"]},
+                    "layout_changed": False,
+                    "report_changed": False,
+                    "settings_changed": False,
+                },
+                id="add-remove-and-config",
+            ),
+            pytest.param(
+                lambda m: replace(
+                    m,
+                    edges=[
+                        AssetEdge(
+                            "src", "value", "dst", "value", transform=[{"op": "head", "n": 5}]
+                        )
+                    ],
+                ),
+                {"changed_nodes": {"added": [], "removed": [], "changed": ["dst"]}},
+                id="incoming-edge-transform-marks-target",
+            ),
+            pytest.param(
+                lambda m: replace(
+                    _with_src(m, x=50, y=75),
+                    tile_layout=[{"instance_id": "dst", "index": 0, "width": 100, "height": 300}],
+                ),
+                {**_SECTIONS_UNCHANGED, "layout_changed": True},
+                id="canvas-move-and-tile-resize",
+            ),
+            pytest.param(
+                lambda m: replace(m, report={"blocks": [{"text": "Updated"}]}),
+                {**_SECTIONS_UNCHANGED, "report_changed": True},
+                id="report",
+            ),
+            pytest.param(
+                lambda m: replace(m, settings={"description": "v2"}),
+                {**_SECTIONS_UNCHANGED, "settings_changed": True},
+                id="settings",
+            ),
+            pytest.param(
+                lambda m: _with_src(m, preview_output="value"),
+                {**_SECTIONS_UNCHANGED, "layout_changed": True},
+                id="preview-output-is-layout",
+            ),
+            pytest.param(
+                lambda m: _with_src(m, output_schema={"data": [{"name": "a", "type": "Int64"}]}),
+                _SECTIONS_UNCHANGED,
+                id="output-schema-is-ignored",
+            ),
+        ],
+    )
+    def test_add_remove_change_edges_and_sections(self, change, expected):
         before = AssetModel(
             "a",
             "alice",
@@ -163,156 +240,8 @@ class TestDiffModels:
             report={"blocks": [{"text": "Intro"}]},
             settings={"description": "v1"},
         )
-
-        # Add + remove + config change
-        after_nodes = AssetModel(
-            "a",
-            "alice",
-            "Dash",
-            items=[
-                AssetItem("src", "T/number", x=0, y=0, config={"value": 2}),
-                AssetItem("dst", "T/doubler", x=200, y=0),
-                AssetItem("fresh", "T/label", x=400, y=0),
-            ],
-            edges=[AssetEdge("src", "value", "dst", "value")],
-            tile_layout=[{"instance_id": "dst", "index": 0, "width": 50, "height": 200}],
-            report={"blocks": [{"text": "Intro"}]},
-            settings={"description": "v1"},
-        )
-        assert diff_models(before, after_nodes) == {
-            "changed_nodes": {"added": ["fresh"], "removed": ["old"], "changed": ["src"]},
-            "layout_changed": False,
-            "report_changed": False,
-            "settings_changed": False,
-        }
-
-        # Incoming edge transform change marks target node
-        after_edge = AssetModel(
-            "a",
-            "alice",
-            "Dash",
-            items=list(before.items),
-            edges=[AssetEdge("src", "value", "dst", "value", transform=[{"op": "head", "n": 5}])],
-            tile_layout=list(before.tile_layout),
-            report=before.report,
-            settings=dict(before.settings),
-        )
-        assert diff_models(before, after_edge)["changed_nodes"] == {
-            "added": [],
-            "removed": [],
-            "changed": ["dst"],
-        }
-
-        # Layout-only edit (canvas move + tile resize)
-        after_layout = AssetModel(
-            "a",
-            "alice",
-            "Dash",
-            items=[
-                AssetItem("src", "T/number", x=50, y=75, config={"value": 1}),
-                AssetItem("dst", "T/doubler", x=200, y=0),
-                AssetItem("old", "T/label", x=400, y=0),
-            ],
-            edges=list(before.edges),
-            tile_layout=[{"instance_id": "dst", "index": 0, "width": 100, "height": 300}],
-            report=before.report,
-            settings=dict(before.settings),
-        )
-        assert diff_models(before, after_layout) == {
-            "changed_nodes": {"added": [], "removed": [], "changed": []},
-            "layout_changed": True,
-            "report_changed": False,
-            "settings_changed": False,
-        }
-
-        # Report-only edit
-        after_report = AssetModel(
-            "a",
-            "alice",
-            "Dash",
-            items=list(before.items),
-            edges=list(before.edges),
-            tile_layout=list(before.tile_layout),
-            report={"blocks": [{"text": "Updated"}]},
-            settings=dict(before.settings),
-        )
-        assert diff_models(before, after_report) == {
-            "changed_nodes": {"added": [], "removed": [], "changed": []},
-            "layout_changed": False,
-            "report_changed": True,
-            "settings_changed": False,
-        }
-
-        # Settings-only edit
-        after_settings = AssetModel(
-            "a",
-            "alice",
-            "Dash",
-            items=list(before.items),
-            edges=list(before.edges),
-            tile_layout=list(before.tile_layout),
-            report=before.report,
-            settings={"description": "v2"},
-        )
-        assert diff_models(before, after_settings) == {
-            "changed_nodes": {"added": [], "removed": [], "changed": []},
-            "layout_changed": False,
-            "report_changed": False,
-            "settings_changed": True,
-        }
-
-        # preview_output change counts as layout_changed, not a node edit
-        after_preview = AssetModel(
-            "a",
-            "alice",
-            "Dash",
-            items=[
-                AssetItem(
-                    "src", "T/number", x=0, y=0, config={"value": 1}, preview_output="value"
-                ),
-                AssetItem("dst", "T/doubler", x=200, y=0),
-                AssetItem("old", "T/label", x=400, y=0),
-            ],
-            edges=list(before.edges),
-            tile_layout=list(before.tile_layout),
-            report=before.report,
-            settings=dict(before.settings),
-        )
-        assert diff_models(before, after_preview) == {
-            "changed_nodes": {"added": [], "removed": [], "changed": []},
-            "layout_changed": True,
-            "report_changed": False,
-            "settings_changed": False,
-        }
-
-        # output_schema change alone does not count as a node edit
-        after_schema = AssetModel(
-            "a",
-            "alice",
-            "Dash",
-            items=[
-                AssetItem(
-                    "src",
-                    "T/number",
-                    x=0,
-                    y=0,
-                    config={"value": 1},
-                    output_schema={"data": [{"name": "a", "type": "Int64"}]},
-                ),
-                AssetItem("dst", "T/doubler", x=200, y=0),
-                AssetItem("old", "T/label", x=400, y=0),
-            ],
-            edges=list(before.edges),
-            tile_layout=list(before.tile_layout),
-            report=before.report,
-            settings=dict(before.settings),
-        )
-        assert diff_models(before, after_schema) == {
-            "changed_nodes": {"added": [], "removed": [], "changed": []},
-            "layout_changed": False,
-            "report_changed": False,
-            "settings_changed": False,
-        }
+        diff = diff_models(before, change(before))
+        assert {key: diff[key] for key in expected} == expected
 
 
 class TestHistoryChangedNodes:
@@ -323,7 +252,7 @@ class TestHistoryChangedNodes:
         editor.save()
         asset_id = editor.dashboard.asset_id
 
-        # Add with a generated instance_id, so the instance_id is recorded, not the YAML slug.
+        # 1. Add node (with generated instance_id to ensure instance_id is recorded, not YAML slug)
         iid = editor.add_component("T/number", {"value": 1})
         v_add = editor.edit_history.versions[-1]
         assert v_add.metadata["changed_nodes"] == {
@@ -332,6 +261,7 @@ class TestHistoryChangedNodes:
             "changed": [],
         }
 
+        # 2. Config change
         editor._apply_config_patch(iid, {"value": 7})
         v_cfg = editor.edit_history.versions[-1]
         assert v_cfg.metadata["changed_nodes"] == {
@@ -343,6 +273,7 @@ class TestHistoryChangedNodes:
         assert v_cfg.metadata["report_changed"] is False
         assert v_cfg.metadata["settings_changed"] is False
 
+        # 3. Description change
         editor.set_node_description(iid, "Primary counter")
         v_desc = editor.edit_history.versions[-1]
         assert v_desc.metadata["changed_nodes"] == {
@@ -351,7 +282,7 @@ class TestHistoryChangedNodes:
             "changed": [iid],
         }
 
-        # A layout-only edit: move the node on the canvas.
+        # 4. Layout-only edit (canvas move)
         editor._flow.nodes = [
             {**n, "position": {"x": 320, "y": 140}} if n["id"] == iid else n
             for n in editor._flow.nodes
@@ -367,6 +298,7 @@ class TestHistoryChangedNodes:
         assert v_layout.metadata["report_changed"] is False
         assert v_layout.metadata["settings_changed"] is False
 
+        # 5. Report-only edit
         editor.set_report({"blocks": [{"text": "Summary"}]})
         v_report = editor.edit_history.versions[-1]
         assert v_report.metadata["changed_nodes"] == {
@@ -376,6 +308,7 @@ class TestHistoryChangedNodes:
         }
         assert v_report.metadata["report_changed"] is True
 
+        # 6. Settings-only edit
         ops = DashboardOps(editor)
         ops.set_settings({"description": "Executive summary"})
         v_settings = editor.edit_history.versions[-1]
@@ -386,6 +319,7 @@ class TestHistoryChangedNodes:
         }
         assert v_settings.metadata["settings_changed"] is True
 
+        # 7. Remove node
         editor.remove_component(iid)
         v_remove = editor.edit_history.versions[-1]
         assert v_remove.metadata["changed_nodes"] == {
@@ -1180,7 +1114,7 @@ class TestOutputSchema:
         editor.dispose()
 
     def test_copy_nodes_preserves_description_with_uid_and_provenance(self):
-        from panel_flowdash.asset_store import default_node_uid
+        from panel_flowdash.asset_store import AssetModel, default_node_uid
         from panel_flowdash.graph_ops import copy_nodes
 
         src = AssetModel(

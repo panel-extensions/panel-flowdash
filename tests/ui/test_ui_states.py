@@ -1,17 +1,16 @@
 """UI tests for the empty, error and system states."""
 
-from urllib.parse import urlparse
+from functools import partial
 
 import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
-from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.auth import Permission, resolve_identity
-from panel_flowdash.component_library import normalize_components
+from tests._helpers.ui import shell
 
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, url_path
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -32,10 +31,6 @@ def note(config):
 COMPONENTS = {"Test/feed": feed, "Test/note": note}
 
 
-def _path(page):
-    return urlparse(page.url).path
-
-
 def _store():
     store = MemoryAssetStore()
     user = resolve_identity().user
@@ -49,17 +44,7 @@ def _store():
     return store, wind.asset_id, empty.asset_id, private.asset_id
 
 
-def _serve_app(page, store, suffix, apps=None, **kwargs):
-    def factory():
-        app = FlowDashApp(
-            registry=normalize_components(COMPONENTS), store=store, notifications=False
-        )
-        if apps is not None:
-            apps.append(app)
-        return app
-
-    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
-    serve_component(page, routes, suffix=suffix, **kwargs)
+_serve_app = partial(shell._serve_app, components=COMPONENTS, include_builtin_components=True)
 
 
 def test_denied_dashboard_is_not_reported_as_missing(page):
@@ -73,7 +58,7 @@ def test_denied_dashboard_is_not_reported_as_missing(page):
     expect(page.get_by_text("Ask the owner, maya, to add you.", exact=False)).to_be_visible()
     expect(page.get_by_text("Fleet Budget")).to_have_count(0)
     page.get_by_role("button", name="Go home").click()
-    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/", page, timeout=10000)
 
 
 def test_missing_dashboard_suggests_a_similar_one(page):
@@ -86,7 +71,7 @@ def test_missing_dashboard_suggests_a_similar_one(page):
     )
     expect(page.get_by_text("Similar dashboards")).to_be_visible()
     page.get_by_text("US Wind Turbines").click()
-    wait_until(lambda: _path(page) == f"/asset/{wind}", page, timeout=10000)
+    wait_until(lambda: url_path(page) == f"/asset/{wind}", page, timeout=10000)
     page.get_by_text("note tile").wait_for()
 
 
@@ -97,7 +82,7 @@ def test_unknown_url_renders_the_in_app_404(page):
     expect(page.get_by_text("This page does not exist")).to_be_visible()
     expect(page.get_by_text("Nothing is at /reports/missing-page.", exact=False)).to_be_visible()
     page.get_by_role("button", name="Go home").click()
-    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    wait_until(lambda: url_path(page) == "/", page, timeout=10000)
 
 
 def test_empty_canvas_adds_the_first_data_source(page):

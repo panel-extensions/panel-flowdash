@@ -10,7 +10,10 @@ import sys
 import narwhals as nw
 import numpy as np
 import pandas as pd
+import panel as pn
+import param
 import pytest
+from panel.viewable import Viewer
 
 from panel_flowdash.queryable import (
     Polygon,
@@ -24,6 +27,7 @@ from panel_flowdash.queryable import (
     queryable_span,
     try_as_queryable,
 )
+from panel_flowdash.registry import register
 
 xr = pytest.importorskip("xarray")
 
@@ -33,6 +37,40 @@ try:
     HAS_DASK = True
 except ImportError:
     HAS_DASK = False
+
+
+@register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
+class GridSource(Viewer):
+    data = param.Parameter(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("grid source")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "data", "type": "xarray.Dataset"}],
+)
+class GridView(Viewer):
+    data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("grid view")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "table", "type": "DataFrame"}],
+)
+class PandasView(Viewer):
+    table = param.DataFrame(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("pandas view")
 
 
 def _make_dataset() -> xr.Dataset:
@@ -699,7 +737,7 @@ def test_coordinate_only_work_never_loads_lazy_backend_data_vars():
     assert q.is_lazy
 
     # Schema, distinct_values, and column_span on coordinates load nothing
-    q.schema()
+    _ = q.schema()
     assert q.distinct_values("time") == [
         dt.datetime(2024, 1, 1),
         dt.datetime(2024, 1, 2),
@@ -902,45 +940,9 @@ def test_port_types_columns_and_delivery_for_xarray():
 
 
 def test_global_filter_bar_on_xarray_data_ports():
-    import panel as pn
-    import param
-    from panel.viewable import Viewer
-
     from panel_flowdash.agent import DashboardOps
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.registry import register
     from panel_flowdash.ui.global_filters import FilterBar
-
-    @register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
-    class GridSource(Viewer):
-        data = param.Parameter(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid source")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "data", "type": "xarray.Dataset"}],
-    )
-    class GridView(Viewer):
-        data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid view")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "table", "type": "DataFrame"}],
-    )
-    class PandasView(Viewer):
-        table = param.DataFrame(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("pandas view")
 
     components = {
         "Grid/Source": GridSource,
@@ -1013,52 +1015,16 @@ def test_global_filter_bar_on_xarray_data_ports():
 
 
 def test_global_filter_non_rectangular_mask_preserved_for_tabular_views():
-    """Non-rectangular 2D coord filter omits masked corners in DataFrame views."""
-    import panel as pn
-    import param
-    from panel.viewable import Viewer
-
+    """Blocking #3: non-rectangular 2D coord filter omits masked corners in DataFrame views."""
     from panel_flowdash.agent import DashboardOps
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.registry import register
-
-    @register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
-    class GridSource(Viewer):
-        data = param.Parameter(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid source")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "data", "type": "xarray.Dataset"}],
-    )
-    class GridView(Viewer):
-        data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid view")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "table", "type": "DataFrame"}],
-    )
-    class PandasView(Viewer):
-        table = param.DataFrame(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("pandas view")
 
     @register(component=True, page=False, tags=["view"])
     class UntypedGridView(Viewer):
         data = param.Parameter(default=None, allow_None=True)
 
         def __panel__(self):
-            return pn.pane.Markdown("untyped grid view")
+            return pn.ui.Markdown("untyped grid view")
 
     components = {
         "Grid/Source": GridSource,
@@ -1104,7 +1070,7 @@ def test_global_filter_non_rectangular_mask_preserved_for_tabular_views():
 
 
 def test_apply_filters_fails_closed_and_hides_raw_exception_text(monkeypatch):
-    """Non-comparison errors propagate; TypeError/ValueError uses static reason."""
+    """Blocking #2: non-comparison errors propagate; TypeError/ValueError uses static reason."""
     ds = _make_dataset()
     q = XarrayQueryable(ds)
 
@@ -1127,7 +1093,7 @@ def test_apply_filters_fails_closed_and_hides_raw_exception_text(monkeypatch):
 
 
 def test_extension_dtypes_categorical_and_tz_aware_datetime():
-    """CategoricalIndex (str/int) and tz-aware DatetimeIndex."""
+    """Blocking #4 & Should-fix #2: CategoricalIndex (str/int) and tz-aware DatetimeIndex."""
     # String CategoricalIndex
     ds_cat_str = xr.Dataset(
         {"v": ("cat", [10, 20, 30])},
@@ -1209,7 +1175,7 @@ def test_extension_dtypes_categorical_and_tz_aware_datetime():
 
 
 def test_in_null_semantics_match_narwhals():
-    """`in` containing None matches NaN/None entries."""
+    """Should-fix #1: `in` containing None matches NaN/None entries."""
     ds = xr.Dataset({"v": ("x", [10, 20, 30])}, coords={"x": [1.0, np.nan, 3.0]})
     q = XarrayQueryable(ds)
 
@@ -1227,7 +1193,7 @@ def test_in_null_semantics_match_narwhals():
 
 
 def test_multiindex_distinct_values_and_duplicate_monotonic_nearest():
-    """MultiIndex deduplication and nearest on duplicate monotonic coords."""
+    """Should-fix #3 & #4: MultiIndex deduplication and nearest on duplicate monotonic coords."""
     mi = pd.MultiIndex.from_tuples([("a", 1), ("a", 2), ("b", 1)], names=["k1", "k2"])
     ds_mi = xr.Dataset(
         {"v": ("m", [10, 20, 30])}, coords=xr.Coordinates.from_pandas_multiindex(mi, "m")
@@ -1249,7 +1215,7 @@ def test_multiindex_distinct_values_and_duplicate_monotonic_nearest():
 
 
 def test_object_dtype_with_none_ordering_and_byte_string_coords():
-    """Ordering on object arrays with None, and fixed-length |S coords."""
+    """Should-fix #5 & #7: ordering on object arrays with None, and fixed-length |S coords."""
     ds_obj = xr.Dataset(
         {"v": ("s", [1, 2, 3])},
         coords={"s": ("s", np.array(["a", None, "c"], dtype=object))},
@@ -1294,10 +1260,10 @@ def test_object_dtype_with_none_ordering_and_byte_string_coords():
 
 
 def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
-    """Cell-masked distinct/span, empty-dim checks, lazy 0D limit=0, object var."""
+    """Nits #1, #2, #3, #5: cell-masked distinct/span, empty-dim checks, lazy 0D limit=0, object var."""
     from xarray.core import indexing
 
-    # distinct_values and column_span respect _cell_mask
+    # Nit #1: distinct_values and column_span respect _cell_mask
     ds = _make_dataset()
     q_zone, unapplied = XarrayQueryable(ds).apply_filters([Predicate("zone", "eq", "A")])
     assert unapplied == []
@@ -1305,7 +1271,7 @@ def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
     frame_temp = q_zone.to_frame()["temp"].to_list()
     assert queryable_span(q_zone, "temp") == (min(frame_temp), max(frame_temp))
 
-    # Empty-dimension validation runs before empty short-circuit
+    # Nit #2: empty-dimension validation runs before empty short-circuit
     ds_empty = xr.Dataset(
         {"v": ("station", np.array([], dtype=float))},
         coords={"station": np.array([], dtype="U10")},
@@ -1324,7 +1290,7 @@ def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
     assert same_rng is q_empty
     assert u_rng == []
 
-    # Lazy 0D Dataset to_frame(limit=0) performs 0 reads
+    # Nit #3: lazy 0D Dataset to_frame(limit=0) performs 0 reads
     scalar_backend = _CountingBackendArray(np.array(42.0))
     ds_0d_lazy = xr.Dataset(
         {"val": xr.Variable((), indexing.LazilyIndexedArray(scalar_backend))},
@@ -1336,7 +1302,7 @@ def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
     assert list(empty_0d.columns) == ["tag", "val"]
     assert scalar_backend.reads == []
 
-    # Eager object-dtype data variable supports contains and temporal filters
+    # Nit #5: eager object-dtype data variable supports contains and temporal filters
     ds_obj_var = xr.Dataset(
         {
             "note": ("x", np.array(["wind_fast", "solar_peak", "wind_calm"], dtype=object)),

@@ -4,7 +4,6 @@ import importlib.util
 import pathlib
 
 import pytest
-from packaging.version import Version
 
 SCRIPT = pathlib.Path(__file__).parents[1] / "scripts" / "check_gil.py"
 
@@ -58,11 +57,7 @@ def test_lxml_7_or_missing_is_not_in_known(check_gil, version):
 
 
 def test_known_matches_installed_lxml_version(check_gil):
-    version = check_gil._installed_version("lxml")
-    if version is None or Version(version).major >= 7:
-        assert "lxml.etree" not in check_gil.KNOWN
-    else:
-        assert "lxml.etree" in check_gil.KNOWN
+    assert check_gil.KNOWN == check_gil.known_extensions(check_gil._installed_version("lxml"))
 
 
 def test_probe_that_dies_fails_the_check(check_gil, tmp_path, monkeypatch):

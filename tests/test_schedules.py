@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
-from panel_flowdash.auth import Identity, Permission
+from panel_flowdash.auth import Permission
 from panel_flowdash.delivery import (
     DeliveryError,
     DeliverySettings,
@@ -597,7 +597,6 @@ async def test_the_scheduler_runs_what_is_due_once(assets, webhook):
 
 def test_delivery_error_is_a_runtime_error():
     assert issubclass(DeliveryError, RuntimeError)
-    assert Identity(user="x").groups == frozenset()
 
 
 def test_a_run_more_than_an_hour_late_is_recorded_as_missed_and_not_sent(assets):

@@ -12,6 +12,7 @@ from panel_agents import ApprovalRule
 
 from panel_flowdash import tool_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.model_node import ModelService
@@ -142,13 +143,10 @@ def test_arrow_chunk_boundaries_do_not_change_the_stored_key():
 
 @pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
 async def test_frame_contents_determine_staleness_in_one_node(backend):
-    module = pytest.importorskip(backend)
+    pytest.importorskip(backend)
 
     def frame(values):
-        data = {"n": values}
-        if backend == "narwhals":
-            return module.from_native(pd.DataFrame(data))
-        return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+        return _in_memory_table(backend, {"n": values})
 
     def rows(data):
         return len(data)
@@ -729,8 +727,6 @@ def _mcp_app(store, monkeypatch, **mcp):
 
 
 async def test_an_mcp_tool_runs_on_the_apps_connection_and_waits_for_approval(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Shortlist")
     app, posted = _mcp_app(store, monkeypatch, auto_approve=("list_*",))
@@ -775,8 +771,6 @@ async def test_an_mcp_tool_runs_on_the_apps_connection_and_waits_for_approval(mo
 
 
 async def test_the_apps_tool_authorize_hides_an_mcp_tool(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     store = MemoryAssetStore()
     app, _posted = _mcp_app(store, monkeypatch)
     app.tool_authorize = lambda identity, name: not name.endswith("post_message")
@@ -788,8 +782,6 @@ async def test_the_apps_tool_authorize_hides_an_mcp_tool(monkeypatch):
 
 
 async def test_an_mcp_tool_not_listed_yet_is_listed_before_its_first_call(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Channels")
     app, _posted = _mcp_app(store, monkeypatch, auto_approve=("list_*",))
@@ -975,8 +967,6 @@ def test_an_argument_cannot_read_a_private_attribute():
 
 
 async def test_an_mcp_server_withdrawn_from_nodes_is_not_offered(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     app, _posted = _mcp_app(MemoryAssetStore(), monkeypatch, offered_to=("assistant",))
     service = app._editor.context[CONTEXT_KEY]
     assert await service.discover() == {}
@@ -1045,7 +1035,6 @@ async def test_a_host_tools_cached_result_is_not_reused_for_someone_else(calls):
 
 
 async def test_discovery_does_not_connect_to_an_mcp_server_the_person_may_not_use(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.auth import Permission
 
     app, _posted = _mcp_app(

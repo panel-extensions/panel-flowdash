@@ -5,7 +5,7 @@ import param
 from bokeh.document import Document
 from panel.viewable import Viewer
 
-from panel_flowdash import ComponentSpec, register
+from panel_flowdash import ComponentSpec, PanelAppMetadata, RegistryEntry, register
 
 
 @register(page=False, component=True, title="Ticker", provides=[{"key": "ticker", "type": "str"}])
@@ -186,6 +186,19 @@ FAILING_COMPONENTS = {
     "Demo/list": ticker_list,
     "Demo/frame": Frame,
 }
+
+
+def make_entry(app, *, component_id="test/comp"):
+    metadata = PanelAppMetadata.from_app(app)
+    return RegistryEntry(
+        app_id=component_id,
+        section="test",
+        name="comp",
+        page_path="/test/comp",
+        module_name="test.comp",
+        app=app,
+        metadata=metadata,
+    )
 
 
 def make_spec(component_id, inputs=None, outputs=None):

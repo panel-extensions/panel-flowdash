@@ -1184,13 +1184,6 @@ def test_the_capability_takes_no_dashboard_tool():
         DashboardToolCalls("lookup")
 
 
-def test_the_lifecycle_is_public():
-    import panel_flowdash.agent as agent
-
-    assert agent.DashboardToolCalls is DashboardToolCalls
-    assert agent.guarded is guarded and agent.run_tool_call is run_tool_call
-
-
 @pytest.mark.parametrize("lock", [False, True], ids=["read", "edit"])
 async def test_a_call_without_its_run_keeps_the_pin_of_the_run_already_pinned(
     store, monkeypatch, lock

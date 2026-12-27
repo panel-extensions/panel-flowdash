@@ -8,15 +8,12 @@ from pydantic_ai import Agent
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-from tests._helpers.agent import _app, _results, scripted
+from tests._helpers.agent import _app, _results
+from tests._helpers.exploration import _agent
 
 
 def _adding(name):
-    return Agent(
-        scripted(("add_node", {"component": "T/number", "name": name})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
+    return _agent(("add_node", {"component": "T/number", "name": name}))
 
 
 def _open(store, monkeypatch, **params):

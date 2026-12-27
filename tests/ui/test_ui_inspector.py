@@ -10,7 +10,7 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS, _editor
-from tests.ui.util import center, serve_component, stable_box
+from tests.ui.util import SHADOW_ALL, center, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -25,13 +25,10 @@ pytestmark = [
 ]
 
 # Pairs each port label on a card with the ReactFlow handle of the same port.
-_ALIGNMENT = """() => {
-  const all = (root, selector, acc = []) => {
-    root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) all(el.shadowRoot, selector, acc); });
-    root.querySelectorAll(selector).forEach(el => acc.push(el));
-    return acc;
-  };
-  const centre = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+_ALIGNMENT = (
+    "() => {\n"
+    + SHADOW_ALL
+    + """  const centre = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
   const pairs = [];
   for (const node of all(document, '.react-flow__node')) {
     const labels = {};
@@ -45,6 +42,7 @@ _ALIGNMENT = """() => {
   }
   return pairs;
 }"""
+)
 
 
 def _node(page, instance_id):
@@ -188,7 +186,7 @@ def test_remove_from_dashboard(page):
     wait_until(lambda: editor._inspector._shown == ("node", table), timeout=8000)
     # Remove lives only in the overflow menu, not as a separate button.
     expect(page.get_by_role("button", name="Remove from dashboard")).to_have_count(0)
-    page.locator(".fd-inspector-menu button, button.fd-inspector-menu").first.click()
+    page.locator(".fd-inspector-menu button").first.click()
     page.get_by_role("menuitem", name="Remove from dashboard").click()
     wait_until(lambda: [i["instance_id"] for i in editor._tile_items] == [_src], timeout=8000)
     expect(_node(page, table)).to_have_count(0)
@@ -288,7 +286,7 @@ def test_a_config_its_check_refuses_is_held_back_with_an_alert(page):
     expect(alert).to_contain_text("Only SELECT statements are allowed.")
     expect(sql).to_have_value("DROP t")
     assert editor._component_instances[query].sql == "SELECT 1"
-    assert "config" not in editor._tile_items[0] or not editor._tile_items[0]["config"]
+    assert not editor._tile_items[0].get("config")
 
     sql.fill("SELECT 2")
     sql.press("Enter")

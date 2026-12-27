@@ -159,7 +159,7 @@ class TestTemplate:
             assert format_value(big).endswith(" more")
         nested = []
         nested.append(nested)
-        assert format_value(nested)
+        assert format_value(nested) == "1 item"
         assert len(fill_template("{{ value }}", [["x" * 5000] * 100] * 100)) == 1000
         assert len(fill_template("{{ value }}" * 100, "x" * 5000)) == 20_000
         assert len(render_markdown("{{ value }}" * 100, "x" * 5000)) < 20_100

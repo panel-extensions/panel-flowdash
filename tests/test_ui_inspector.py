@@ -36,6 +36,15 @@ def editor():
     return FlowDash(TABLE_COMPONENTS, notifications=False)
 
 
+def _menu(body):
+    """The inspector's overflow menu inside *body*."""
+    return next(
+        b
+        for b in body.select(pn.viewable.Viewable)
+        if "fd-inspector-menu" in getattr(b, "css_classes", [])
+    )
+
+
 def _card(editor, instance_id) -> NodeCard:
     return next(n["view"] for n in editor._flow.nodes if n["id"] == instance_id)
 
@@ -286,11 +295,7 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if getattr(b, "label", None) == "Remove from dashboard"
         ]
-        menu = next(
-            b
-            for b in body.select(pn.viewable.Viewable)
-            if "fd-inspector-menu" in getattr(b, "css_classes", [])
-        )
+        menu = _menu(body)
         labels = [item["label"] for item in menu.items if item]
         assert labels == ["Duplicate", "Remove from dashboard"]
         editor._inspector._on_node_menu(table, menu.items[-1])
@@ -301,11 +306,7 @@ class TestInspector:
     async def test_duplicate_from_menu(self, editor):
         table = editor.add_component(TABLE, config={"title": "Original"})
         select_on_canvas(editor._flow, node_id=table)
-        menu = next(
-            b
-            for b in pn.Column(*editor._inspector._body).select(pn.viewable.Viewable)
-            if "fd-inspector-menu" in getattr(b, "css_classes", [])
-        )
+        menu = _menu(pn.ui.Column(*editor._inspector._body))
         dup_item = next(item for item in menu.items if item["action"] == "duplicate")
         editor._inspector._on_node_menu(table, dup_item)
         assert len(editor._tile_items) == 2
@@ -337,11 +338,7 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if getattr(b, "label", None) == "How was this made?"
         ]
-        menu = next(
-            b
-            for b in body.select(pn.viewable.Viewable)
-            if "fd-inspector-menu" in getattr(b, "css_classes", [])
-        )
+        menu = _menu(body)
         assert [item["label"] for item in menu.items if item] == [
             "Duplicate",
             "Remove from dashboard",
@@ -486,11 +483,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id="gone")
         texts = _texts(editor._inspector._body)
         assert "Gone/widget" in texts
-        menu = next(
-            b
-            for b in pn.Column(*editor._inspector._body).select(pn.viewable.Viewable)
-            if "fd-inspector-menu" in getattr(b, "css_classes", [])
-        )
+        menu = _menu(pn.ui.Column(*editor._inspector._body))
         assert [item["label"] for item in menu.items if item] == ["Remove from dashboard"]
 
     @pytest.mark.parametrize("component_id", ["Gone/widget", SELECTOR])

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import getpass
 import json
-import socket
 import sys
 import threading
 import time
@@ -47,6 +46,7 @@ from panel_flowdash.mcp import (
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
 from tests._helpers.agent_mcp import _CustomToolset
+from tests._helpers.mcp_oauth import _free_port
 
 ME = getpass.getuser()
 
@@ -111,12 +111,6 @@ class _FailingToolset(AbstractToolset):
 
     async def call_tool(self, name, tool_args, ctx, tool):
         raise RuntimeError("call_tool exploded")
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 class TestMCPApprovalRules:
@@ -566,6 +560,11 @@ class TestAgentSessionDynamicHooksAndApprovals:
             return "deleted"
 
         (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}]\n")
+        servers = {
+            "demo": MCPServerConfig(
+                name="demo", transport="http", toolset=server, auto_approve=("add",)
+            )
+        }
 
         async def stream_delete(messages: list[ModelMessage], info: AgentInfo):
             if len(messages) == 1:
@@ -588,14 +587,7 @@ class TestAgentSessionDynamicHooksAndApprovals:
             agent=Agent(FunctionModel(stream_function=stream_delete), name="Test"),
             explore_agent=False,
             agent_palette=False,
-            mcp_servers={
-                "demo": MCPServerConfig(
-                    name="demo",
-                    transport="http",
-                    toolset=server,
-                    auto_approve=("add",),
-                )
-            },
+            mcp_servers=servers,
         )
         session = app._agent_session
         assert session is not None
@@ -647,14 +639,7 @@ class TestAgentSessionDynamicHooksAndApprovals:
             agent=Agent(FunctionModel(stream_function=stream_add), name="Test"),
             explore_agent=False,
             agent_palette=False,
-            mcp_servers={
-                "demo": MCPServerConfig(
-                    name="demo",
-                    transport="http",
-                    toolset=server,
-                    auto_approve=("add",),
-                )
-            },
+            mcp_servers=servers,
         )
         session2 = app2._agent_session
         assert session2 is not None

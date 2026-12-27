@@ -37,7 +37,7 @@ from panel_flowdash import (
 )
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.export.build import ExportContext, _inline_frames, table_block
-from panel_flowdash.registry import register
+from panel_flowdash.export.document import Chart
 from panel_flowdash.text_components import Markdown, check_text, fill_template
 from panel_flowdash.views.chart_design import (
     OTHER,
@@ -52,6 +52,7 @@ from panel_flowdash.views.vegalite import (
     vegalite_fields,
 )
 from panel_flowdash.widgets import KPI
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import SpyQueryable
 
 
@@ -326,25 +327,10 @@ class TestVegaLiteView:
         assert len(view._rendered.object["data"]["values"]) == 3
 
     def test_shared_upstream_queryable_global_filters_opt_out_and_unapplied_hint(self):
-        import param
-        from panel.viewable import Viewer
-
         pdf = _sample_pandas()
         spy = SpyQueryable(nw.from_native(pdf), reject_columns={"year"})
 
-        @register(
-            page=False,
-            component=True,
-            title="Spy Source",
-            provides=[{"key": "data", "type": "Queryable"}],
-        )
-        class SpySource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return spy
-
-            def __panel__(self):
-                return pn.pane.Str("spy")
+        SpySource = source_of(spy, "Spy Source")
 
         editor = FlowDash({"Test/SpySource": SpySource}, notifications=False)
         ops = DashboardOps(editor)
@@ -374,11 +360,13 @@ class TestVegaLiteView:
         )
         editor.exclude_from_filter("state", o_iid)
 
+        # Filtered chart sees only TX rows; opted-out chart still sees all 5 rows; upstream unchanged.
         assert {r["state"] for r in f_view._rendered.object["data"]["values"]} == {"TX"}
         assert len(f_view._rendered.object["data"]["values"]) == 2
         assert len(o_view._rendered.object["data"]["values"]) == 5
         assert len(spy.to_frame()) == 5
 
+        # UnappliedFilter on `year` surfaces in tile notes!
         _, f_hint, f_detail = editor._global_filters.notes(f_iid)
         assert "Year" in f_hint
         assert "rejected by backend" in f_detail
@@ -1000,15 +988,17 @@ class TestVegaLiteView:
         view = VegaLite(data=pl_df.lazy(), spec=spec)
         ctx = ExportContext(format="html", node="chart")
         block = view.__export__(ctx)
-        assert block is not None
-        assert getattr(block, "svg", None) or getattr(block, "text", None)
+        assert isinstance(block, Chart) and block.title == "State Capacity"
+        assert block.svg.startswith("<svg")
 
+        # _inline_frames handles Polars LazyFrame & Queryable directly without pandas
         inlined = _inline_frames({"data": {"values": pl_df.lazy()}})
         assert inlined["data"]["values"] == [
             {"state": "TX", "capacity": 100.0},
             {"state": "CA", "capacity": 80.0},
         ]
 
+        # table_block handles Polars LazyFrame & Queryable directly
         tbl = table_block(pl_df.lazy(), max_rows=1)
         assert tbl.columns == ["state", "capacity"]
         assert len(tbl.rows) == 1
@@ -1067,22 +1057,8 @@ class TestKPIAndMarkdownQueryable:
         kpi_duck = KPI(label="Max MW", data=duck_rel, column="capacity", aggregation="max")
         assert "150" in kpi_duck._pane.object
 
-        import param
-        from panel.viewable import Viewer
-
-        @register(
-            page=False,
-            component=True,
-            title="Polars Source",
-            provides=[{"key": "data", "type": "Queryable"}],
-        )
-        class PolarsSource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return pl_lf
-
-            def __panel__(self):
-                return pn.pane.Str("polars")
+        # Global filter push-down on KPI wired to Queryable
+        PolarsSource = source_of(pl_lf, "Polars Source")
 
         editor = FlowDash({"Test/Polars": PolarsSource}, notifications=False)
         ops = DashboardOps(editor)
@@ -1132,6 +1108,7 @@ class TestKPIAndMarkdownQueryable:
         assert len(problems) == 1
         assert not any(op == "to_frame" for op, _ in spy3.log)
 
+        # Markdown component wired to Polars LazyFrame + global filter push-down
         pl_lf = pl.from_pandas(_sample_pandas()).lazy()
         md = Markdown(text="State: {{ table.state }}", table=pl_lf)
         assert "TX" in md._editor.html
