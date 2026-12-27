@@ -309,7 +309,7 @@ layout:
         editor.settings.tile_titles = True
         tile = _view_tiles(editor)[editor._tile_objects[0]]
         assert tile.title == "Top projects"
-        assert tile.label == "Inspect data for Top projects"[len("Inspect data for ") :]
+        assert tile.label == "Top projects"
 
         editor.graph.get_config_state(instance_id).title = ""
 
@@ -712,7 +712,7 @@ class TestRestricted:
         except ValueError as unsuppressed:
             assert is_restricted(unsuppressed)
 
-    def test_a_permission_error_of_the_os_is_not_restricted(self, tmp_path):
+    def test_a_permission_error_of_the_os_is_not_restricted(self):
         assert not is_restricted(PermissionError(13, "Permission denied", "/etc/secret"))
         try:
             raise ValueError("could not read") from PermissionError(13, "Permission denied")
@@ -738,7 +738,9 @@ class TestRestricted:
         assert exception_text(group) == RESTRICTED_ERROR_TEXT
 
     def test_overlay_says_restricted_without_names_or_details(self):
-        failures = self._failure(PermissionError("You do not have permission to access 'x'."))
+        failures = self._failure(
+            PermissionError("You do not have permission to access 'secret_table'.")
+        )
         described = []
         overlay = with_failure_overlay(
             pn.pane.Markdown("chart"),
@@ -752,7 +754,8 @@ class TestRestricted:
         texts = " ".join(_texts(scrim))
         assert "Restricted" in texts
         assert overlay.summary.object == RESTRICTED_TEXT
-        assert "Secret metric" not in texts and "permission" not in texts and "x" not in texts
+        assert "Secret metric" not in texts and "permission" not in texts
+        assert "secret_table" not in texts
         assert not overlay.details_toggle.visible and not overlay.actions.visible
         assert described == []
 
@@ -966,6 +969,19 @@ class TestInspectSheet:
         exec(python_literal(frame), namespace)
 
         pd.testing.assert_frame_equal(namespace["df"], frame, check_dtype=False)
+
+    def test_duplicate_columns_preview_and_copy_as_python(self):
+        frame = pd.DataFrame([[1, 2], [3, 4]], columns=["a", "a"])
+        preview = dataframe_preview(frame, "dup")
+        assert preview is not None
+        namespace = {}
+        exec(python_literal(frame), namespace)
+        pd.testing.assert_frame_equal(namespace["df"], frame, check_dtype=False)
+
+        empty = pd.DataFrame(columns=["a", "a"])
+        namespace_empty = {}
+        exec(python_literal(empty), namespace_empty)
+        assert list(namespace_empty["df"].columns) == ["a", "a"]
 
     def test_copy_of_a_long_frame_is_truncated_and_says_so(self):
         source = python_literal(pd.DataFrame({"x": range(500)}))

@@ -54,7 +54,7 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
     """Say in a few words what an entry records, e.g. "approved by ada" or "warehouse · orders"."""
     kind = entry.get("kind")
     if kind == "approval":
-        text = f"{entry.get('decision') or 'decided'}"
+        text = str(entry.get("decision") or "decided")
         if entry.get("edited"):
             text += " with edits"
         if entry.get("decided_by"):
@@ -339,11 +339,6 @@ class AuditAdmin(Viewer):
         return self._layout
 
 
-def audit_admin(project: Project, editable: bool) -> AuditAdmin:
-    """Build the Audit section of the admin view."""
-    return AuditAdmin(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`audit` is not a project file section.")])
 
@@ -358,6 +353,6 @@ AUDIT = ProjectSection(
         "Every approval decision, tool call, model call and data access, with who, "
         "on which asset and when. Arguments are kept with their credentials masked, never results or rows."
     ),
-    settings_view=audit_admin,
+    settings_view=AuditAdmin,
     group="Content",
 )

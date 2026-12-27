@@ -219,12 +219,7 @@ def test_saving_the_access_mode_keeps_what_the_project_file_sets(section, tmp_pa
     "data", ["{not json", json.dumps({"mode": None}), json.dumps({"mode": ""})]
 )
 def test_unreadable_saved_settings_show_no_mode_and_cannot_be_edited(section, data):
-    import sqlalchemy as sa
-
-    directory = section.directory(create=True)
-    directory.set_access(mode=users.INVITED)
-    table = directory._access
-    directory.db.run(lambda conn: conn.execute(sa.update(table).values(data_json=data)))
+    _corrupt(section.directory(create=True), data)
     assert section.settings() is None
     section.refresh()
     summary = section._summary.object
@@ -417,7 +412,7 @@ def test_a_deleted_project_file_grants_no_admin(tmp_path, monkeypatch):
         "      groups: [ops]\n"
     )
     project = load_project(path, lazy=True)
-    gate, _, _ = FlowDashApp._access_gate({"project": project}, None)
+    gate, *_ = FlowDashApp._access_gate({"project": project}, None)
     users.directory_for(project, create=True).set_access(mode=users.INVITED)
     info = {"email": "alice@example.com", "email_verified": True}
     monkeypatch.setattr(type(pn.state), "user", property(lambda s: "alice@example.com"))

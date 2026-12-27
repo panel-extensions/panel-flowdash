@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import html
-import logging
 import re
 import typing as t
 from collections.abc import Callable, Mapping, Sequence
@@ -22,7 +21,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import EDGE_INSET, clear_text, toolbar
+from panel_flowdash.admin.kit import EDGE_INSET, _text, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -38,8 +37,6 @@ from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
-
-logger = logging.getLogger(__name__)
 
 NOT_ADMIN = "You are no longer an admin of this project, so this was not saved."
 
@@ -382,10 +379,6 @@ class SettingsForm(Viewer):
         self._layout = self._build(aside)
         self._sync_dirty()
 
-    # ------------------------------------------------------------------
-    # Values
-    # ------------------------------------------------------------------
-
     def _read(self) -> dict[str, t.Any]:
         try:
             return dict(self._to_form(self.project.get(self.section)))
@@ -466,10 +459,6 @@ class SettingsForm(Viewer):
             widget.options = list(dict.fromkeys([*value, *widget.value]))
         widget.value = value
 
-    # ------------------------------------------------------------------
-    # Actions
-    # ------------------------------------------------------------------
-
     def save(self) -> bool:
         """Write the form's value to the project file; show the problems if it is rejected."""
         if not self.editable:
@@ -524,16 +513,12 @@ class SettingsForm(Viewer):
             self._render_text(setting)
         self._alert.param.update(object="\n\n".join(general), visible=bool(general))
 
-    # ------------------------------------------------------------------
-    # Locks
-    # ------------------------------------------------------------------
-
     def _find_locks(self) -> dict[str, str]:
         locks: dict[str, str] = {}
         self._locked_values: dict[str, t.Any] = {}
         context = getattr(self.project, "context", None) or {}
         extra = (context.get("locked_settings") or {}).get(self.section) or {}
-        app = current_app()
+        app = self._app
         for key, leaf in self._leaves.items():
             if key in extra:
                 locks[key] = str(extra[key])
@@ -556,10 +541,6 @@ class SettingsForm(Viewer):
         for setting in self._settings.values():
             self._sync_disabled(setting)
             self._render_text(setting)
-
-    # ------------------------------------------------------------------
-    # Layout
-    # ------------------------------------------------------------------
 
     def _build(self, aside):
         columns: list[list] = [[] for _ in range(max(self._columns, 1))]
@@ -836,7 +817,7 @@ class SettingsForm(Viewer):
         app = self._app
 
         def _add(_event):
-            name = (add.value_input or add.value or "").strip()
+            name = _text(add)
             if name and setting.normalize is not None:
                 name = setting.normalize(name, app)
             if name and name not in chosen.value:

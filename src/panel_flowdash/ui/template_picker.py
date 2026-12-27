@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import typing as t
 
 import panel as pn
@@ -16,7 +15,6 @@ from panel_flowdash.templates import (
     check_bindings,
     column_fits,
     data_columns,
-    fill_template,
     slot_choices,
     template_model,
 )
@@ -24,8 +22,6 @@ from panel_flowdash.ui.column_types import column_label
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.launcher import control_ids, thumbnail_html
 from panel_flowdash.ui.text import escape_markdown
-
-logger = logging.getLogger(__name__)
 
 BLANK = ""
 
@@ -185,10 +181,6 @@ class TemplatePicker(Viewer):
             control_ids(self._editor._component_entries),
             self._editor.controls_position,
         )
-
-    # ------------------------------------------------------------------
-    # Binding
-    # ------------------------------------------------------------------
 
     async def start_binding(self):
         """Show the chosen template's slots, offering what the user may bind them to."""
@@ -359,10 +351,6 @@ class TemplatePicker(Viewer):
                     f"bindings.{slot.name}", "its columns are still being read; try again."
                 )
         return check_bindings(template, raw, self._choices, self._columns)
-
-    def filled(self) -> dict[str, t.Any]:
-        """Return the dashboard document the chosen template gives with the choices made."""
-        return fill_template(self.template, self.bindings())
 
 
 __all__ = ["BLANK", "TemplateError", "TemplatePicker", "preview_html"]

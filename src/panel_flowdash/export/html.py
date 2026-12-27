@@ -21,7 +21,9 @@ from panel_flowdash.export.document import (
     Section,
     Table,
     Text,
+    table_rows_note,
 )
+from panel_flowdash.export.markdown import safe_url
 from panel_flowdash.report import CompactGroup
 from panel_flowdash.ui.tokens import GUTTER, RADIUS, TYPE, WIDTH
 
@@ -119,13 +121,6 @@ pre { background: var(--fd-panel); padding: 12px; border-radius: ${radius_sm}px;
 )
 
 
-def safe_url(url: str | None) -> str | None:
-    """Return *url* when it is an http(s) URL or a base64 image data URL, else None."""
-    from panel_flowdash.export.markdown import safe_url
-
-    return safe_url(url)
-
-
 def markdown_html(text: str) -> str:
     """Render Markdown as HTML, raw HTML shown as text and unsafe link targets dropped."""
     from panel_flowdash.text_components import _MARKDOWN
@@ -164,8 +159,8 @@ def _table(block: Table) -> str:
     notes = []
     if block.caption:
         notes.append(_e(block.caption))
-    if block.total_rows > len(block.rows):
-        notes.append(f"First {len(block.rows):,} of {block.total_rows:,} rows.")
+    if row_note := table_rows_note(block):
+        notes.append(row_note)
     note = f'<div class="fd-caption">{" ".join(notes)}</div>' if notes else ""
     return (
         f'<div class="fd-block fd-table"><table><thead><tr>{head}</tr></thead>'

@@ -22,7 +22,6 @@ def test_inspector_edits_node_description(page):
     ops.add_node("Test/picker", name="picker", description="Initial summary")
     serve_component(page, editor)
 
-    # Select the node via the browser
     node = page.locator('.react-flow__node[data-id="picker"]')
     expect(node).to_be_visible(timeout=10000)
     node.click()

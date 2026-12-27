@@ -31,11 +31,6 @@ def _from_browser(component, **props):
     component._process_events(props)
 
 
-# ----------------------------------------------------------------------
-# SpecEditor
-# ----------------------------------------------------------------------
-
-
 class TestSpecEditor:
     async def test_a_disabled_editor_ignores_edits_from_the_browser(self):
         field = SpecEditor(value=dict(SPEC), settings=SETTINGS, live=True, disabled=True)
@@ -55,11 +50,6 @@ class TestSpecEditor:
         _from_browser(field.editor, value_input=json.dumps({"mark": "point"}))
         await asyncio.sleep(APPLY_DELAY + 0.3)
         assert field.value == {"mark": "point"}
-
-
-# ----------------------------------------------------------------------
-# Tile
-# ----------------------------------------------------------------------
 
 
 def _tile():
@@ -118,11 +108,6 @@ class TestTile:
         _send_every_action(tile)
         assert calls == ["inspect", "comments", "editor", "how_made", "comments", "node:test.save"]
         assert tile.expanded
-
-
-# ----------------------------------------------------------------------
-# TileDrag, BlockDrag, BlockResize
-# ----------------------------------------------------------------------
 
 
 def _tile_drag():
@@ -188,11 +173,6 @@ class TestBlockDragAndResize:
         assert calls == [("move", 0, 1), ("resize", 0, 300, False)]
 
 
-# ----------------------------------------------------------------------
-# InsertBar
-# ----------------------------------------------------------------------
-
-
 class TestInsertBar:
     def test_ask_is_refused_while_it_is_not_enabled(self):
         asked = []
@@ -208,11 +188,6 @@ class TestInsertBar:
         bar.ask_enabled = True
         bar.question.param.trigger("enter_pressed")
         assert asked == [("Add a chart", None)]
-
-
-# ----------------------------------------------------------------------
-# TextEditor and TextBlockEditor
-# ----------------------------------------------------------------------
 
 
 class TestTextEditor:
@@ -262,11 +237,6 @@ class TestTextBlockEditor:
         assert committed == ([] if disabled else ["Hello{{ n1.val }}"])
 
 
-# ----------------------------------------------------------------------
-# ChatBar
-# ----------------------------------------------------------------------
-
-
 class TestChatBar:
     def test_a_read_only_title_is_not_renamed(self):
         renamed = []
@@ -285,11 +255,6 @@ class TestChatBar:
         _from_browser(bar.field, value_input="New")
         bar.save_title.clicks += 1
         assert renamed == ["New"]
-
-
-# ----------------------------------------------------------------------
-# SettingsDialog
-# ----------------------------------------------------------------------
 
 
 def _settings(access):

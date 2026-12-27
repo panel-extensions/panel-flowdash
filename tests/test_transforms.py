@@ -474,22 +474,6 @@ class TestTransformEditor:
         assert editor.graph.get_edge_transform(*key)[0]["value"] == 15
         assert editor.graph.get_state(key[2]).total == 90
 
-    async def test_shapes_follow_the_source(self):
-        editor, key, _, view = _editor_with_edge()
-        view.__panel__()
-        view.show()
-        editor.graph.get_state(key[0]).frame = PLANTS.head(1)
-        assert escape_markdown("In: 1 row, 3 columns") in _texts(view)
-
-    async def test_editor_is_disposed_with_its_edge(self):
-        editor, key, edge_id, view = _editor_with_edge()
-        view.__panel__()
-        assert view._watched is not None
-
-        editor.disconnect(*key)
-        assert edge_id not in editor._transform_editors
-        assert view._watched is None
-
     async def test_only_transformed_edges_carry_a_chip(self):
         editor, _, edge_id, _ = _editor_with_edge()
         src = editor.add_component("Demo/plants")

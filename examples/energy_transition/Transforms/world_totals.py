@@ -3,9 +3,10 @@
 import pandas as pd
 import panel as pn
 import param
-from _energy import MIX, heading
 
 from panel_flowdash import register
+
+from .._energy import MIX, heading
 
 SUMMED = [
     "population",

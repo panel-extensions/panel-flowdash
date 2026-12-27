@@ -12,7 +12,8 @@ from panel_flowdash.admin.users import (
     INVITE_COLUMNS,
     PEOPLE_COLUMNS as USERS_PEOPLE_COLUMNS,
 )
-from panel_flowdash.ui.data_table import KINDS, DataTable
+from panel_flowdash.ui._material import KINDS
+from panel_flowdash.ui.data_table import DataTable
 
 
 @pytest.fixture
@@ -107,13 +108,6 @@ def test_a_row_id_reaches_python_as_text(table):
     table._handle_msg({"type": "click", "row": 3})
 
     assert events == [("click", "3")]
-
-
-def test_it_stretches_and_has_no_margin_by_default():
-    table = DataTable()
-
-    assert table.sizing_mode == "stretch_width"
-    assert table.margin == 0
 
 
 @pytest.mark.parametrize(

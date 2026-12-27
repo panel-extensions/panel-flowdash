@@ -230,7 +230,7 @@ def _default_limits() -> t.Any:
 
 
 @functools.cache
-def _httpx2_types() -> tuple[type, type]:
+def _httpx2_types() -> type:
     import anyio
     import httpcore2
     import httpx2
@@ -328,14 +328,14 @@ def _httpx2_types() -> tuple[type, type]:
                 extensions=response.extensions,
             )
 
-    return GuardedTransport, LimitedStream
+    return GuardedTransport
 
 
 def async_transport(
     *, max_bytes: int | None = None, verify: t.Any = True, limits: t.Any = None
 ) -> t.Any:
     """Return an ``httpx2.AsyncBaseTransport`` that connects only to allowed addresses."""
-    transport, _ = _httpx2_types()
+    transport = _httpx2_types()
     return transport(verify=verify, max_bytes=max_bytes, limits=limits)
 
 

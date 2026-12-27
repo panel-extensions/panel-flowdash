@@ -23,6 +23,7 @@ from bokeh.models import BoxAnnotation, ColumnDataSource
 from panel_flowdash.queryable import ColumnMeta, Queryable, queryable_dataset
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
+from panel_flowdash.value_text import is_finite_number
 from panel_flowdash.views._resident import selection_callback
 from panel_flowdash.views.base import ChartView, register_view, spec_param
 
@@ -105,10 +106,7 @@ def check_grid(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, t
         if (
             not isinstance(clim, (list, tuple))
             or len(clim) != 2
-            or not all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                for v in clim
-            )
+            or not all(map(is_finite_number, clim))
             or clim[0] >= clim[1]
         ):
             raise ValueError("clim must be a [low, high] pair of finite numbers with low < high.")
@@ -522,7 +520,7 @@ class Grid(ChartView):
             return None
         from panel_flowdash.export.build import _ViewReader
 
-        block = _ViewReader._holoviews(self._hv_obj)
+        block = _ViewReader._holoviews(self._hv_obj, dpi=ctx.dpi)
         block.node = ctx.node
         return block
 

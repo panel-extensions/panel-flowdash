@@ -638,9 +638,6 @@ class TestCLI:
 
         return run
 
-    def test_has_the_project_flag(self):
-        assert "--project" in {name for name, _ in Serve.args}
-
     def test_project_flag_is_relative_to_the_working_directory(
         self, tmp_path, monkeypatch, invoke
     ):

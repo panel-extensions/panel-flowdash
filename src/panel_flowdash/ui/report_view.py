@@ -687,10 +687,6 @@ class ReportView(Viewer):
         """Render the view."""
         return self._layout
 
-    # ------------------------------------------------------------------
-    # Keeping up with the dashboard
-    # ------------------------------------------------------------------
-
     @param.depends("shown", watch=True)
     def _on_shown(self):
         if self.shown:
@@ -782,10 +778,7 @@ class ReportView(Viewer):
 
     def _unwatch(self):
         for state, watcher in self._watchers:
-            try:
-                state.param.unwatch(watcher)
-            except Exception:  # pragma: no cover - the state went with its node
-                pass
+            state.param.unwatch(watcher)
         self._watchers = []
 
     def _watch_outputs(self, refs: t.Iterable[tuple[str, str]]):
@@ -800,10 +793,6 @@ class ReportView(Viewer):
             state = graph.get_state(instance_id)
             if state is not None and port in state.param:
                 self._watchers.append((state, state.param.watch(self._schedule_values, port)))
-
-    # ------------------------------------------------------------------
-    # Building the document
-    # ------------------------------------------------------------------
 
     @pn.io.hold()
     def show_loading(self, model: AssetModel, items: dict[str, dict]):
@@ -973,11 +962,8 @@ class ReportView(Viewer):
                         next_origin = (
                             resolved.blocks[idx + 1].get("origin") if idx + 1 < total else None
                         )
-                        if (
-                            next_origin != origin
-                            and (turn := self._agent_turn(origin)) is not None
-                        ):
-                            objects.append(self._block_how_made_row(block, turn))
+                        if next_origin != origin and self._agent_turn(origin) is not None:
+                            objects.append(self._block_how_made_row(block))
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
             objects = self._rows(objects, list(self._blocks.objects))
@@ -1671,7 +1657,7 @@ class ReportView(Viewer):
             sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
             css_classes=["fd-report-how-made"],
         )
-        how.on_click(lambda _event, iid=instance_id: self._how_made(iid))
+        how.on_click(lambda _event, iid=instance_id: self.editor.show_how_made(iid))
         return how
 
     def _turn(self, turn_id: str) -> list[Viewable]:
@@ -1751,9 +1737,6 @@ class ReportView(Viewer):
             editor._notify("warning", "The question could not be run.", duration=5000)
             self.schedule()
 
-    def _how_made(self, instance_id: str):
-        self.editor.show_how_made(instance_id)
-
     def _agent_turn(self, turn_id: str | None) -> AssetTurn | None:
         if not self.editor.provenance or not turn_id:
             return None
@@ -1777,7 +1760,7 @@ class ReportView(Viewer):
         if turn is not None:
             self.editor.show_turn_how_made(turn.id, title=self._block_label(block))
 
-    def _block_how_made_row(self, block: dict, turn: AssetTurn) -> Viewable:
+    def _block_how_made_row(self, block: dict) -> Viewable:
         button = pn.ui.Button(
             label="How was this made?",
             icon="auto_awesome",
@@ -1858,10 +1841,6 @@ class ReportView(Viewer):
             },
             css_classes=["fd-report-pending", anchor],
         )
-
-    # ------------------------------------------------------------------
-    # Authoring
-    # ------------------------------------------------------------------
 
     def _editing(self) -> bool:
         """Whether the report can be edited here: in edit mode, by someone who may edit the dashboard."""
@@ -2520,7 +2499,6 @@ class ReportView(Viewer):
         elif action == "select" and item.key is not None:
             self._select_on_canvas(item.key)
         elif action in ("move_to", "copy_to"):
-            block = report["blocks"][index]
             nodes = (
                 [block["node"]]
                 if "node" in block
@@ -2638,8 +2616,6 @@ class ReportView(Viewer):
                 "Edited a caption",
                 coalesce=True,
             )
-
-    # The insert bar
 
     def _open_insert(self, index: int):
         if not self._editing() or self._ask_running:

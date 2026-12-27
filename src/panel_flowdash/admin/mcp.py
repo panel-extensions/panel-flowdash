@@ -37,6 +37,7 @@ from panel_flowdash.admin.kit import (
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
+    _text,
     caption,
     cell,
     chip,
@@ -122,11 +123,6 @@ _TRANSPORT_COLORS = {"http": "#0072B5", "stdio": "#455a64"}
 
 def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
     type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
-
-
-def _text(widget) -> str:
-    value = widget.value_input if widget.value_input is not None else widget.value
-    return (value or "").strip()
 
 
 def _ago(when: dt.datetime) -> str:
@@ -365,9 +361,7 @@ class MCPSettings(Viewer):
         if self._app is not None and hasattr(self._app, "_allowed_secret_env_vars"):
             return tuple(self._app._allowed_secret_env_vars())
         ctx = getattr(self.project, "context", None) or {}
-        if "mcp_secret_env_vars" in ctx and ctx["mcp_secret_env_vars"] is not None:
-            return allowed_secret_env_vars(ctx["mcp_secret_env_vars"])
-        return allowed_secret_env_vars(None)
+        return allowed_secret_env_vars(ctx.get("mcp_secret_env_vars"))
 
     def _project_directory(self) -> Path | None:
         if self.project.directory is not None:
@@ -412,8 +406,8 @@ class MCPSettings(Viewer):
 
     def _oauth_connect_url(self, server_name: str) -> str:
         prefix = url_prefix()
-        loc = getattr(pn.state, "location", None)
-        pathname = getattr(loc, "pathname", None) if loc is not None else None
+        loc = pn.state.location
+        pathname = loc.pathname if loc is not None else None
         next_path = safe_return_to(pathname, route_url("/admin/mcp"))
         return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
 
@@ -575,7 +569,7 @@ class MCPSettings(Viewer):
         allowed_env: frozenset[str],
         allowed_secret_env: tuple[str, ...],
     ):
-        oauth_info = self._oauth_connection_info(server) if server.is_oauth else None
+        oauth_info = self._oauth_connection_info(server)
         oauth_blocked = self._oauth_storage_blocked() if server.is_oauth else None
         status = server_status(
             server,
@@ -693,7 +687,7 @@ class MCPSettings(Viewer):
                         css_classes=["flowdash-mcp-oauth-connect"],
                     )
                 )
-            if not needs_connect:
+            else:
                 disconnect = pn.ui.Button(
                     label="Disconnect",
                     icon="link_off",
@@ -1090,7 +1084,6 @@ class MCPSettings(Viewer):
             styles={"gap": "12px"},
         )
 
-        # Timeouts
         self._init_timeout = pn.ui.TextInput(
             label="Connect timeout (s)",
             placeholder=str(int(DEFAULT_INIT_TIMEOUT)),
@@ -1106,7 +1099,6 @@ class MCPSettings(Viewer):
             size="small",
         )
 
-        # Auto-approve
         self._auto_approve = ChipsMultiChoice(
             label="Auto-approved tools",
             placeholder="None (all tools require approval)",
@@ -1758,13 +1750,13 @@ class MCPSettings(Viewer):
         )
         if err:
             problems.append(err)
-        elif init_t is not None and init_t != DEFAULT_INIT_TIMEOUT:
+        elif init_t != DEFAULT_INIT_TIMEOUT:
             entry["init_timeout"] = init_t
 
         call_t, err = _positive_float(_text(self._timeout), "Call timeout", DEFAULT_TIMEOUT)
         if err:
             problems.append(err)
-        elif call_t is not None and call_t != DEFAULT_TIMEOUT:
+        elif call_t != DEFAULT_TIMEOUT:
             entry["timeout"] = call_t
 
         if self._auto_approve.value:

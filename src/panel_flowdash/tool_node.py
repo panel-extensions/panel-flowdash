@@ -404,15 +404,6 @@ def bind_arguments(
     return bound, tuple(dict.fromkeys(missing))
 
 
-def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
-    """Return the arguments bound to an input, as ``{argument: "port"}`` or ``"port.key"``."""
-    wired = {}
-    for name, value in arguments.items():
-        if isinstance(value, str) and (match := _WHOLE.match(value)):
-            wired[name] = ".".join(p for p in match.groups() if p)
-    return wired
-
-
 def _fingerprint(value: t.Any) -> t.Any:
     if isinstance(value, nw.LazyFrame):
         raise TypeError("A lazy plan does not identify its data")
@@ -1339,7 +1330,16 @@ class Tool(_AutoRefresh, Viewer):
     @param.depends("output", watch=True)
     def _on_output(self):
         stored = ToolResult.from_data(self.output)
-        if stored is None or stored == self._result:
+        if stored is None:
+            return
+        # ToolResult uses identity equality, so the JSON copy echoed by _use
+        # would otherwise replace the live value (and drop large ones or dtypes).
+        if (
+            self._result is not None
+            and stored.tool == self._result.tool
+            and stored.key == self._result.key
+            and stored.at == self._result.at
+        ):
             return
         if self._result is not None and stored.key != self._key:
             return

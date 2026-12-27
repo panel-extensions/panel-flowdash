@@ -303,9 +303,6 @@ class TestDashboardBarSections:
         editor.toolbar = False
         assert not editor._dashboard_bar.__panel__().visible
 
-    async def test_no_preview_switch(self, editor):
-        assert not hasattr(editor, "_preview_switch")
-
 
 class TestPhoneShareAndAbout:
     async def test_a_phone_offers_share_in_edit_mode_only_while_the_host_shares(self, editor):

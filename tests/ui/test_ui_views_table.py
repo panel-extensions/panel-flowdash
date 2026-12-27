@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import panel as pn
-import param
 import polars as pl
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.registry import register
 from panel_flowdash.views.table import TABLE_ID
+from tests._helpers.view_sources import source_of
 
 from .util import serve_component
 
@@ -31,19 +28,7 @@ def test_table_view_renders_typed_formatters_titles_and_filters_lazyframe(page):
         }
     ).lazy()
 
-    @register(
-        page=False,
-        component=True,
-        title="Fleet Lazy Source",
-        provides=[{"key": "data", "type": "Queryable"}],
-    )
-    class FleetSource(Viewer):
-        @param.output("data", param.Parameter)
-        def data_out(self):
-            return lazy_data
-
-        def __panel__(self):
-            return pn.pane.Str("fleet")
+    FleetSource = source_of(lazy_data, "Fleet Lazy Source", label="fleet")
 
     editor = FlowDash({"Test/Fleet": FleetSource}, notifications=False)
     ops = DashboardOps(editor)

@@ -84,7 +84,7 @@ export function render({ model, el }) {
     if (!el.isConnected) { return }
     attach()
     const root = scroller || document
-    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(key) : key
+    const escaped = CSS.escape(key)
     const target = find(root, `.${escaped}`)
     if (!target) { return }
     if (scroller) {

@@ -24,7 +24,7 @@ from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from tests._helpers.ui.shell import _serve_app, _store_with
 
-from .util import AGENT_RUN_TIMEOUT, open_assistant
+from .util import AGENT_RUN_TIMEOUT, ask_agent
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -65,13 +65,6 @@ def _looking_agent(args, returned):
     )
 
 
-def _ask(page, text):
-    open_assistant(page)
-    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
-    chat.fill(text)
-    chat.press("Enter")
-
-
 def test_the_agent_gets_a_picture_of_the_dashboard_and_the_user_keeps_their_view(page):
     store, (dash,) = _store_with("Plant")
     returned = []
@@ -82,7 +75,7 @@ def test_the_agent_gets_a_picture_of_the_dashboard_and_the_user_keeps_their_view
     page.get_by_text("note tile").first.wait_for()
     page.get_by_role("button", name="Edit", exact=True).click()
     page.get_by_role("button", name="Dataflow", exact=True).click()
-    _ask(page, "How does the dashboard look?")
+    ask_agent(page, "How does the dashboard look?")
 
     wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)
     (content,) = returned
@@ -112,7 +105,7 @@ def test_a_tile_is_pictured_on_its_own(page):
     returned = []
     _serve_app(page, store, f"/asset/{dash}", [], agent=_looking_agent({"node": "n1"}, returned))
     page.get_by_text("note tile").first.wait_for()
-    _ask(page, "Look at the note")
+    ask_agent(page, "Look at the note")
 
     wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)
     caption, image = returned[0]
@@ -133,7 +126,7 @@ def test_with_its_bundle_the_camera_shows_the_dashboard_and_needs_no_cdn(page):
     returned = []
     _serve_app(page, store, f"/asset/{dash}", [], agent=_looking_agent({"node": "n1"}, returned))
     page.get_by_text("note tile").first.wait_for()
-    _ask(page, "Look at the note")
+    ask_agent(page, "Look at the note")
 
     wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)
     caption, image = returned[0]

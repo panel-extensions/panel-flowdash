@@ -8,7 +8,7 @@ from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui._material import Reveal
 
-from .util import serve_component
+from .util import serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -75,7 +75,7 @@ def test_left_panel_stacks_its_controls(page):
     serve_component(page, editor)
     expect(page.locator(".fd-controls-panel")).to_be_visible()
     expect(page.get_by_role("combobox")).to_have_count(2)
-    # Each control is about 40 px tall; spread out, they sat about 340 px apart.
+    # Each control is about 40 px tall; spread over the panel they would sit about 340 px apart.
     wait_until(lambda: 0 <= _control_gap(page) < 80, page, timeout=8000)
 
     editor.fullscreen = True
@@ -278,7 +278,7 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     expect(target).to_be_attached()
     # From the end of the grid, so the tile scrolls up to the top of the pane.
     page.locator(".plain").last.scroll_into_view_if_needed()
-    page.wait_for_timeout(500)
+    stable_box(page.locator(".plain").last, page)
     scroll.scroll_to("target", highlight=False, block="nearest")
 
     def below_bar():

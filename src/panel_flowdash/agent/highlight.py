@@ -6,7 +6,7 @@ import typing as t
 
 import panel as pn
 
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import stylesheet
 
 from .diff import DashboardChange, dashboard_changes
 
@@ -30,14 +30,6 @@ _NODE_STYLES = {
         "boxShadow": "0 0 0 2px var(--mui-palette-warning-main, #ed6c02)",
     },
 }
-
-#: The ring for the tile classes, added to the tile grid's stylesheet. It is
-#: drawn on the grid item that holds the tile, which is the card while the
-#: tiles are arranged and the tile's own box in view mode, so it sits on the
-#: tile's visible edge with its radius (the tile's 12px in view mode) and
-#: moves and resizes with it. It is a pseudo-element above the content, since
-#: a view that fills the tile would cover an inset shadow.
-GRID_CSS = AssetSheet("changed-tiles").text()
 
 
 def changed_nodes(changes: t.Iterable[DashboardChange]) -> dict[str, str]:

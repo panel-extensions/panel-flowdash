@@ -196,6 +196,6 @@ def test_admin_audit_lists_filters_and_exports_the_log(page, tmp_path):
 def test_admin_audit_is_not_offered_to_someone_not_an_admin(page, tmp_path):
     _write_log(tmp_path)
     _serve_admin(page, tmp_path, suffix="/admin/audit", admin=False)
-    page.wait_for_timeout(2000)
+    expect(page.get_by_text("You don't have access to Admin")).to_be_visible()
     expect(page.locator(".flowdash-admin-audit")).to_have_count(0)
     expect(page.get_by_text("Fleet Overview")).to_have_count(0)

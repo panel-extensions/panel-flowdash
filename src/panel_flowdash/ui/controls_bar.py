@@ -11,16 +11,10 @@ from panel.ui.base import MaterialWidget
 from panel.viewable import Viewer
 
 from panel_flowdash.auto_layout import TILE_GUTTER
-from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
 from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_EDGE, m, px, space
 
-# The report view also uses these rules for its controls and content wrappers.
-_FIT_CONTENT = AssetSheet("control-fit").text()
-_INLINE = AssetSheet("controls-inline").text()
-_ON_LINE = AssetSheet("control-row").text()
-
-# Controls in the row are about this wide. The panel leaves its controls the
-# width of the sidebar they were laid out for before there was a controls row.
+# Controls in the row are about this wide, the width of the sidebar.
 _CONTROL_WIDTH = 240
 _PANEL_WIDTH = 320
 
@@ -551,7 +545,7 @@ class ControlsBar(Viewer):
 
         editor = self.editor
         shown = editor.controls_bar or editor.fullscreen
-        areas = getattr(editor, "_area_views", {}) if shown else {}
+        areas = editor._area_views if shown else {}
         top_views, side_views = list(areas.get(TOP, ())), list(areas.get(SIDEBAR, ()))
         if self.beside_canvas:
             top_views, side_views = top_views + side_views, []

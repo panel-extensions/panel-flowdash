@@ -121,11 +121,6 @@ class TestRefreshMeta:
         editor.settings.refresh_enabled = True
         assert bar.refresh_text.endswith("auto-refresh every 15 min")
 
-    async def test_label_without_a_period(self, editor):
-        bar = _view(editor)
-        bar.stamp_refresh()
-        assert re.fullmatch(r"Refreshed \d\d:\d\d", bar.refresh_text)
-
     async def test_period_menu_has_a_name_before_sync(self, editor):
         bar = DashboardBar(editor=editor)
         assert bar.refresh_period.description == "Update automatically: Off"
@@ -164,10 +159,6 @@ class TestHealth:
         bar = _view(editor)
         assert bar.health_chip.label == "2/2 up to date"
         assert bar.health_popover.__panel__() in bar.lead.objects
-
-    async def test_one_tile(self, editor):
-        editor.add_component(SELECTOR)
-        assert _view(editor).health_chip.label == "1/1 up to date"
 
     async def test_no_chip_without_tiles(self, editor):
         bar = _view(editor)

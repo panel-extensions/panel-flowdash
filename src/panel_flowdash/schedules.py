@@ -55,7 +55,7 @@ from panel_flowdash.delivery import (
     is_personal,
     send,
 )
-from panel_flowdash.project import file_lock
+from panel_flowdash.project import _retry_sharing, file_lock
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel, BaseAssetStore
@@ -173,11 +173,6 @@ class Schedule:
     def to_dict(self) -> dict[str, t.Any]:
         """Return the schedule as the store keeps it."""
         return asdict(self)
-
-    @property
-    def is_alert(self) -> bool:
-        """Whether this is a KPI alert, delivered only when its threshold is crossed."""
-        return bool(self.alert)
 
     def check(self) -> Schedule:
         """Raise :class:`ScheduleError` if the settings are not valid; return the schedule."""
@@ -346,7 +341,9 @@ class ScheduleStore:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=1, sort_keys=True)
-            os.replace(temporary, self.path)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _retry_sharing(lambda: os.replace(temporary, self.path))
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise

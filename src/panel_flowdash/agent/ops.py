@@ -56,6 +56,7 @@ from panel_flowdash.global_filters import (
     filter_label,
 )
 from panel_flowdash.input_literals import check_literal, port_literal
+from panel_flowdash.namespaces import ComponentView
 from panel_flowdash.parameters import ContractError, ParameterError
 from panel_flowdash.port_types import ANY, normalize_port_type, port_types_compatible
 from panel_flowdash.report import (
@@ -533,8 +534,6 @@ class DashboardOps:
         # What the config check found on the latest add_node, set_config,
         # connect or disconnect, warnings included.
         self.last_check: CheckResult = CheckResult()
-        # Whether the latest add_node appended a block to a standalone report.
-        self.last_report_block: bool = False
         # Block index of the latest auto-inserted report block, when inserting inline.
         self.last_report_block_index: int | None = None
         # Active insertion context during an inline Ask request in the Report view.
@@ -740,14 +739,24 @@ class DashboardOps:
         placed = editor._placed_singletons()
         words = query.lower().split()
         matches = []
+        if components:
+            components = {editor._resolve_component_id(cid) for cid in components}
         for cid, spec in editor.component_specs.items():
             if components and cid not in components:
                 continue
             if cid in placed or not editor._component_offered(cid):
                 continue
             if words:
+                namespace = getattr(editor._component_entries.get(cid), "namespace", None)
                 text = " ".join(
-                    [cid, spec.title, spec.description or "", spec.summary or "", *spec.tags]
+                    [
+                        cid,
+                        spec.title,
+                        spec.description or "",
+                        spec.summary or "",
+                        namespace or "",
+                        *spec.tags,
+                    ]
                 ).lower()
                 if not all(word in text for word in words):
                     continue
@@ -756,7 +765,21 @@ class DashboardOps:
 
     def _component_schema(self, spec: ComponentSpec) -> dict[str, t.Any]:
         entry = self.editor._component_entries[spec.component_id]
-        return component_schema(spec, control=entry.metadata.sidebar)
+        schema = component_schema(spec, control=entry.metadata.sidebar)
+        if note := self._namespace_note(spec.component_id):
+            schema["note"] = note
+        return schema
+
+    def _namespace_note(self, component_id: str) -> str | None:
+        """Say whose a component offered under a qualified id is, and whose its plain id is."""
+        view = self.editor._component_entries
+        if not isinstance(view, ComponentView) or not view.is_shadowed(component_id):
+            return None
+        entry = view[component_id]
+        winner = view.get(entry.app_id)
+        if winner is None:
+            return None
+        return f"{entry.namespace}'s; {entry.app_id} is {winner.namespace}'s"
 
     def list_components(self, query: str = "") -> list[dict[str, t.Any]]:
         """List the components the user may place, with their ports and config fields.
@@ -1381,8 +1404,6 @@ class DashboardOps:
 
     def _provenance_issues(self, doc: dict, canvas: DashboardSnapshot) -> list[Issue]:
         """Warn that turns and node origins *doc* changes are ignored, see :func:`without_provenance`."""
-        if not isinstance(doc, dict):
-            return []
         current = canvas.document
         nodes = doc.get("nodes") if isinstance(doc.get("nodes"), dict) else {}
         current_nodes = current.get("nodes") or {}
@@ -2150,8 +2171,6 @@ class DashboardOps:
         sources and transforms, whose tiles start hidden, stay on the
         Dataflow canvas.
         """
-        from panel_flowdash.ui import tile_layout
-
         self.last_report_block = False
         self.last_report_block_index = None
         editor = self.editor
@@ -2785,11 +2804,9 @@ class DashboardOps:
                 tile_layout.move_tile(editor, instance_id, index, record=False)
             if patch:
                 follows = height is not None and editor._follows_content(instance_id)
-                if follows:
-                    # Only stored, so arrange_tiles still sizes it and its row with the rest.
-                    height_held = None
-                else:
-                    height_held = height
+                # Only stored when following content, so arrange_tiles still sizes it and its
+                # row with the rest.
+                height_held = None if follows else height
                 if width is not None or height_held is not None:
                     size = self.sized_tiles.setdefault(instance_id, {})
                     size.update(

@@ -89,7 +89,7 @@ export function render({ el, model }) {
   model.on("handles", scheduleSync);
 
   const locate = (ev) => {
-    const path = ev.composedPath ? ev.composedPath() : [ev.target];
+    const path = ev.composedPath();
     let actionEl = null;
     let flowNode = null;
     let inCanvas = !model.canvas_class;

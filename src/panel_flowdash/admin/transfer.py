@@ -498,11 +498,6 @@ class ProjectTransfer(Viewer):
         return self._layout
 
 
-def transfer_admin(project: Project, editable: bool) -> ProjectTransfer:
-    """Build the Export and import section of the admin view."""
-    return ProjectTransfer(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`transfer` is not a project file section.")])
 
@@ -517,6 +512,6 @@ TRANSFER = ProjectSection(
         "Move this project to another environment, e.g. from dev to prod: export it as one "
         "archive, and import an archive with a dry run first."
     ),
-    settings_view=transfer_admin,
+    settings_view=ProjectTransfer,
     group="Content",
 )

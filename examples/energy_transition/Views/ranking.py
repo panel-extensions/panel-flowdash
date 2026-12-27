@@ -2,10 +2,11 @@
 
 import panel as pn
 import param
-from _energy import CONTINENTS, export_spec, has_rows, heading, is_empty, message, metric, vega
 
 from panel_flowdash import SELECTION_TYPE, Selection, link_selection, register
 from panel_flowdash.selection import EMPTY
+
+from .._energy import CONTINENTS, export_spec, has_rows, heading, is_empty, message, metric, vega
 
 
 @register(

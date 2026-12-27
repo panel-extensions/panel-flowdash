@@ -35,7 +35,7 @@ from panel_flowdash.users import (
     _subject,
     decide,
     email_unverified,
-    installed_gate,
+    request_gate,
     signed_in_email,
 )
 
@@ -162,9 +162,10 @@ class RequestIdentityResolver:
     def _login(self, request: HTTPServerRequest) -> tuple[str, dict[str, Any]] | None:
         gate = self._gate
         # Custom gates and host callbacks can impose extra page-only checks.
-        if type(gate) is not AccessGate or gate is not installed_gate() or gate.conflict:
+        if type(gate) is not AccessGate or gate.conflict:
             return None
-        if getattr(pn.config.authorize_callback, "_flowdash_inner", None) is not None:
+        installed, host = request_gate(request.path)
+        if gate is not installed or host is not None:
             return None
         if gate.url_prefix and gate.route(request.path) == request.path:
             return None
@@ -225,7 +226,7 @@ class RequestIdentityResolver:
                 provider = provider._inner
             if type(provider) is not OAuthProvider:
                 return None
-            if getattr(handler.application, "prefix", "").rstrip("/") != gate.url_prefix:
+            if getattr(handler.application, "prefix", "").rstrip("/") != gate.server_prefix:
                 return None
             if handler.settings.get("cookie_secret") != pn.config.cookie_secret:
                 return None

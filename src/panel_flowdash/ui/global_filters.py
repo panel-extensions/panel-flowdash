@@ -1192,7 +1192,7 @@ class FilterBar(Viewer):
         label = column_label(filter_label(entry), dtype)
         if kind == "range":
             span = self.filters.span(column)
-            dates = span is not None and isinstance(span[0], (dt.date, pd.Timestamp))
+            dates = span is not None and isinstance(span[0], dt.date)
             cls = pn.ui.DateRangeSlider if dates else pn.ui.RangeSlider
             # A date slider needs its bounds from the start.
             bounds = {"start": span[0], "end": span[1], "value": span} if dates else {}

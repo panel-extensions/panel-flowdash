@@ -708,10 +708,6 @@ def tile_kind(
     return "chart"
 
 
-def _percent(pixels: float, width: float) -> float:
-    return round(min(100.0, pixels * 100 / width), 2)
-
-
 def _width(columns: int) -> float:
     return round(columns * 100 / GRID_COLUMNS, 2)
 

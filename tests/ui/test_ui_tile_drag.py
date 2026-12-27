@@ -96,7 +96,6 @@ def _drag_control(page, handle, end, **kwargs):
     _drag(page, center(stable_box(handle, page)), end, **kwargs)
 
 
-# The role of the element with the keyboard focus, across shadow roots.
 def _grid_box(page):
     return stable_box(page.locator(".muuri-grid").first, page)
 

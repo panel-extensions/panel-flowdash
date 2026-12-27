@@ -204,8 +204,14 @@ def no_access_page(
     *,
     contact: str | None = None,
     url_prefix: str = "",
+    server_prefix: str | None = None,
 ) -> pn.viewable.Viewable:
-    """Build the page someone the gate refuses sees: why, whom to ask and how to switch accounts."""
+    """Build the page someone the gate refuses sees: why, whom to ask and how to switch accounts.
+
+    *url_prefix* is where the app is served; *server_prefix* is the
+    server's own prefix, under which Panel serves ``/logout`` (the same as
+    *url_prefix* unless the app is served on a mount).
+    """
     info = pn.state.user_info or {}
     email = users.signed_in_email(info, pn.state.user, gate.oauth_provider() if gate else None)
     if gate is None or not pn.config.oauth_provider:
@@ -218,6 +224,7 @@ def no_access_page(
         except Exception:
             settings = users.AccessSettings(mode=users.INVITED)
     prefix = url_prefix.rstrip("/")
+    logout = f"{(url_prefix if server_prefix is None else server_prefix).rstrip('/')}/logout"
     if decision.allowed:
         body = (
             f"{_brand(branding)}<h1>You're in</h1>"
@@ -237,8 +244,8 @@ def no_access_page(
             "invited at another address, sign in with that account.</p>"
         )
     buttons = [
-        _button("Use another account", f"{prefix}/logout", icon="switch_account"),
-        _button("Sign out", f"{prefix}/logout", primary=False),
+        _button("Use another account", logout, icon="switch_account"),
+        _button("Sign out", logout, primary=False),
     ]
     return _page(body, buttons, branding, f"fd-access-{decision.reason}")
 
@@ -250,6 +257,7 @@ def invite_page(
     *,
     contact: str | None = None,
     url_prefix: str = "",
+    server_prefix: str | None = None,
 ) -> pn.viewable.Viewable:
     """Build the page an invite link opens.
 
@@ -260,6 +268,7 @@ def invite_page(
     # The same verified address the gate goes by.
     email = users.signed_in_email(info, pn.state.user, gate.oauth_provider() if gate else None)
     prefix = url_prefix.rstrip("/")
+    logout = f"{(url_prefix if server_prefix is None else server_prefix).rstrip('/')}/logout"
     try:
         directory = gate.directory() if gate is not None else None
     except Exception:
@@ -283,12 +292,14 @@ def invite_page(
             f"with another account.</p>{_who(info, email)}"
             '<p class="ask">Sign in with the address the invite was sent to.</p>'
         )
-        buttons = [_button("Use another account", f"{prefix}/logout", icon="switch_account")]
+        buttons = [_button("Use another account", logout, icon="switch_account")]
         if decision.allowed:
             buttons.append(_button(f"Open {branding.title}", f"{prefix}/", primary=False))
         return _page(body, buttons, branding, "fd-access-other-address")
     if not decision.allowed:
-        return no_access_page(gate, branding, contact=contact, url_prefix=url_prefix)
+        return no_access_page(
+            gate, branding, contact=contact, url_prefix=url_prefix, server_prefix=server_prefix
+        )
     welcome = f"<p>Welcome to {title}.</p>"
     if invite is not None:
         by = html.escape(invite.invited_by or "An admin")

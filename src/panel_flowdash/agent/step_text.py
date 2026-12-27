@@ -203,7 +203,6 @@ def describe(call: ToolCallState) -> StepText:
             text = described(dict(call.args or {}), result)
         except Exception:
             _log_failure("step text", call.tool_name)
-            text = None
     else:
         text = described
     if isinstance(text, str):

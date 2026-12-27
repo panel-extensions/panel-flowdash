@@ -27,10 +27,12 @@ from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.tools import ToolDefinition
 
 from panel_flowdash import web_tables
-from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, AssetModel, AssetStoreError
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
 from panel_flowdash.home import DataChip, chat_scope
+from panel_flowdash.namespaces import matches_pattern
+from panel_flowdash.report import fill_report_text
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.value_text import error_text
 
@@ -48,10 +50,8 @@ from .ops import (
 from .snapshot import DashboardSnapshot
 from .steps import NOT_AVAILABLE, REFUSED
 from .tool_calls import guarded, text_of as _text
+from .validation import _in_other_namespaces
 from .yaml_format import dashboard_to_dict
-
-if t.TYPE_CHECKING:
-    from panel_flowdash.asset_store import AssetModel
 
 logger = logging.getLogger(__name__)
 
@@ -109,11 +109,6 @@ class AgentEditLock:
         self.timeout = timeout
         self._holders: dict[str | None, tuple[str | None, str]] = {}
         self._freed: dict[str | None, asyncio.Event] = {}
-
-    def holder(self, dashboard: str | None) -> str | None:
-        """Return the run that holds *dashboard*, if any."""
-        held = self._holders.get(dashboard)
-        return held[0] if held is not None else None
 
     async def acquire(
         self,
@@ -592,11 +587,8 @@ def _sensitive_matcher(patterns: t.Sequence[str], ops: DashboardOps) -> t.Callab
 
     def matches(component_id: str) -> bool:
         current = ops.editor._resolve_component_id(component_id)
-        return any(
-            fnmatch.fnmatchcase(candidate, pattern)
-            for candidate in {component_id, current}
-            for pattern in patterns
-        )
+        entry = ops.editor._component_entries.get(current)
+        return matches_pattern((component_id, current), patterns, entry=entry)
 
     return matches
 
@@ -717,8 +709,13 @@ def list_components(
     for component in listed:
         del component["summary"]  # The catalogue has the short form.
     text = json.dumps(listed, default=str, separators=(",", ":"))
-    missing = sorted(requested - {spec.component_id for spec in specs})
-    return text + (f"\nNo component {', '.join(missing)} you may place." if missing else "")
+    found = {spec.component_id for spec in specs}
+    missing = sorted(c for c in requested if ops.editor._resolve_component_id(c) not in found)
+    if not missing:
+        return text
+    offered = [spec.component_id for spec in ops._placeable_specs()]
+    hints = "".join(_in_other_namespaces(cid, offered) for cid in missing)
+    return text + f"\nNo component {', '.join(missing)} you may place.{hints}"
 
 
 def list_dashboards(ctx: RunContext[FlowDashDeps]) -> str:
@@ -865,11 +862,8 @@ async def _offer_view(
     if camera is None or not camera.connected:
         return None
     profile = getattr(ctx.model, "profile", None)
-    # A model profile is a mapping in newer pydantic-ai versions, an object in older ones.
     reads_images = (
-        profile.get("supports_image_input", True)
-        if isinstance(profile, t.Mapping)
-        else getattr(profile, "supports_image_input", True)
+        profile.get("supports_image_input", True) if isinstance(profile, t.Mapping) else True
     )
     return tool_def if reads_images else None
 
@@ -907,7 +901,7 @@ def render_picture(value: t.Any, **options) -> t.Any:
         pane(
             image.data,
             width=thumbnail,
-            height=max(1, round(height * thumbnail / max(width, 1))),
+            height=max(1, round(height * thumbnail / width)),
             margin=0,
             styles={"border": "1px solid var(--mui-palette-divider)"},
         ),
@@ -965,7 +959,8 @@ async def add_node(
     and reuse the node.
 
     Args:
-        component: A component id from the catalogue or list_components.
+        component: A component id from the catalogue or list_components, plain or
+            qualified with its namespace (e.g. "sales:Charts/trend").
         config: Values for some of its config fields.
         name: A short descriptive name for the node, e.g. "paid_by_region":
             letters, digits, "_" and "-", starting with a letter or "_", no "__",
@@ -977,7 +972,12 @@ async def add_node(
     ops = ctx.deps.ops
     name = await ops.add_node_async(component, config, name=name, description=description)
     checked = ops.last_check
-    message = _checked(f"Added node '{name}'.", name, checked)
+    # The id the dashboard stores, when it is not the one given, e.g. a qualified id's plain form.
+    written = ops.editor._resolve_component_id(component)
+    added = f"Added node '{name}'" + (
+        f" of component '{written}'." if written != component else "."
+    )
+    message = _checked(added, name, checked)
     if getattr(ops, "last_report_block", False):
         if not message.endswith((".", "!", "?")):
             message += "."
@@ -1553,8 +1553,6 @@ def _report_texts(ops: DashboardOps) -> list[str]:
 
 
 def _report_result(ops: DashboardOps, message: str, issues, before: list[str]) -> t.Any:
-    from panel_flowdash.report import fill_report_text
-
     if issues:
         message += " Warnings:\n" + "\n".join(f"- {i}" for i in issues)
     text = f"{message}\n{_fenced('The report now', ops.get_report())}"
@@ -1680,8 +1678,6 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
             "The dashboard changed after the user was shown what saving stores. Call "
             "save_dashboard again, on its own, so the user approves what is saved now."
         )
-    from panel_flowdash.asset_store import AssetStoreError
-
     try:
         saved = deps.ops.save()
     except AssetStoreError as exc:
@@ -2202,18 +2198,18 @@ _OTHER_ASSETS = (
     "new_dashboard_from_template",
 )
 
-#: The dashboard tools each profile may offer, by profile; see ``FlowDashDeps.profile``.
-#: An agent offers those of its own tools its run's profile has: the Explore view and
-#: chats read the asset and add, change and remove nodes of their own, editing a dashboard has every tool,
-#: editing a report all but those of tiles, the filter bar and other assets, and
-#: inserting at a place in a report only what writes there. On a dashboard the
-#: ``REPORT_TOOLS`` are offered only while it has a report of its own or it is on screen.
 # An exploration keeps the asset's own nodes and earlier answers, so removing and
 # disconnecting there change only the run's own nodes.
 _EXPLORING = tuple(
     name for name in _TOOL_NAMES if name in (*ASKING_TOOLS, "remove_node", "disconnect")
 )
 
+#: The dashboard tools each profile may offer, by profile; see ``FlowDashDeps.profile``.
+#: An agent offers those of its own tools its run's profile has: the Explore view and
+#: chats read the asset and add, change and remove nodes of their own, editing a dashboard has every tool,
+#: editing a report all but those of tiles, the filter bar and other assets, and
+#: inserting at a place in a report only what writes there. On a dashboard the
+#: ``REPORT_TOOLS`` are offered only while it has a report of its own or it is on screen.
 PROFILE_TOOLS: dict[str, tuple[str, ...]] = {
     "chat": _EXPLORING,
     "explore": _EXPLORING,

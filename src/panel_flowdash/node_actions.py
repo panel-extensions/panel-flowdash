@@ -153,7 +153,6 @@ class NodeActionOps:
             "add_filter",
             "add_node",
             "arrange_canvas",
-            "arrange_layout",
             "arrange_tiles",
             "bind_parameters",
             "connect",

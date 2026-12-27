@@ -9,7 +9,7 @@ from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import tile_entry, update_tile
 
-from .util import serve_component, stable_box
+from .util import grid_item, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -47,15 +47,10 @@ def _editor():
     return editor, ids
 
 
-def _tile(page, editor, instance_id):
-    key = next(c for c in editor._inspect_tiles[instance_id].css_classes if "-key-" in c)
-    return page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}"))
-
-
 def _assert_side_by_side(page, editor, heading_id, kpi_id):
     grid = stable_box(page.locator(".muuri-grid").filter(visible=True).first, page)
-    heading = stable_box(_tile(page, editor, heading_id), page)
-    kpi = stable_box(_tile(page, editor, kpi_id), page)
+    heading = stable_box(grid_item(page, editor, heading_id), page)
+    kpi = stable_box(grid_item(page, editor, kpi_id), page)
     assert abs(kpi["y"] - heading["y"]) < 1
     assert kpi["x"] >= heading["x"] + heading["width"] - 1
     assert kpi["x"] + kpi["width"] <= grid["x"] + grid["width"] + 0.5
@@ -98,15 +93,15 @@ def test_split_scales_desktop_and_reflows_only_in_preview(page):
     # The pane is too narrow for the KPI's 300px beside the heading, so the
     # generated layout puts each on a line of its own, as the dashboard would.
     def stacked():
-        heading = _tile(page, editor, heading_id).bounding_box()
-        kpi = _tile(page, editor, kpi_id).bounding_box()
+        heading = grid_item(page, editor, heading_id).bounding_box()
+        kpi = grid_item(page, editor, kpi_id).bounding_box()
         return heading and kpi and kpi["y"] >= heading["y"] + heading["height"] - 1
 
     wait_until(stacked, page, timeout=8000)
     grid = stable_box(page.locator(".muuri-grid").filter(visible=True).first, page)
     assert grid["width"] < 600
     for instance_id in (heading_id, kpi_id):
-        tile = _tile(page, editor, instance_id)
+        tile = grid_item(page, editor, instance_id)
         box = stable_box(tile, page)
         assert box["x"] >= grid["x"] - 0.5
         assert box["x"] + box["width"] <= grid["x"] + grid["width"] + 0.5

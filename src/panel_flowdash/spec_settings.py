@@ -30,8 +30,13 @@ import copy
 import datetime as dt
 import io
 import json
+import logging
 import typing as t
 from dataclasses import dataclass, field
+
+from panel_flowdash._threads import import_without_extensions
+
+import_without_extensions("ruamel.yaml", ("_ruamel_yaml", "_ruamel_yaml_clibz"))
 
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
@@ -48,6 +53,8 @@ from panel_flowdash.project import (
     int_digits,
     tag_problem,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The most entries a spec's merge keys may merge, counting each merging mapping's own
 #: entries and those it merges once for every mapping it merges.
@@ -298,9 +305,6 @@ class SpecSetting:
         if isinstance(enabled, str):
             return enabled or None
         return None if enabled else ""
-
-    def is_enabled(self, spec: dict) -> bool:
-        return self.disabled_reason(spec) is None
 
 
 def as_setting(value: t.Any) -> SpecSetting:
@@ -626,6 +630,11 @@ def _same(a: t.Any, b: t.Any) -> bool:
         return False
 
 
+_YAML_SCALAR_ERRORS = (ValueError, AssertionError, KeyError, IndexError)
+# Kept in sync with parse_spec_yaml's except clauses below.
+_YAML_LOAD_ERRORS = (YAMLError, RecursionError, TypeError, SpecTextError, *_YAML_SCALAR_ERRORS)
+
+
 def parse_spec_yaml(text: str) -> tuple[dict, t.Any]:
     """Return the spec YAML 1.2 *text* holds, ``{}`` for blank text, and the document it was read from.
 
@@ -652,7 +661,7 @@ def parse_spec_yaml(text: str) -> tuple[dict, t.Any]:
         raise SpecTextError("The spec's keys must be text.") from None
     except SpecTextError:
         raise
-    except (ValueError, AssertionError, KeyError, IndexError) as exc:
+    except _YAML_SCALAR_ERRORS as exc:
         # A scalar its tag cannot read, e.g. ``!!bool maybe``, ``!!int ''`` or an integer of
         # more than MAX_INT_DIGITS digits.
         raise SpecTextError(f"Not valid YAML: {exc or type(exc).__name__}.") from None
@@ -758,7 +767,7 @@ def text_spans(text: str) -> dict[Path, tuple[int, int]]:
     """
     try:
         doc = _yaml().load(text) if text.strip() else None
-    except YAMLError:
+    except _YAML_LOAD_ERRORS:
         return {}
     spans: dict[Path, tuple[int, int]] = {}
     lines = text.splitlines()
@@ -779,11 +788,14 @@ def text_spans(text: str) -> dict[Path, tuple[int, int]]:
             # Closing brackets and blank lines after a value are not its own.
             while stop > start and lines[stop].strip().rstrip(",") in ("", "}", "]"):
                 stop -= 1
+            # Same-line flow/JSON entries share their line with the next entry.
+            stop = max(start, stop)
             spans[path] = (start, stop)
             walk(value, path, stop)
 
     try:
         walk(doc, (), last)
     except Exception:
+        logger.debug("Could not compute spec text spans", exc_info=True)
         return {}
     return spans

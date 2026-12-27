@@ -82,3 +82,14 @@ def shared_server(page, _module_server):
     """Opt a module into server reuse together with its xdist_group mark."""
     with _module_server.for_page(page):
         yield
+
+
+@pytest.fixture
+def ledger(monkeypatch):
+    """Give every app in the test one usage ledger, returned for the test to read."""
+    from panel_flowdash.ai import UsageLedger
+    from panel_flowdash.app import FlowDashApp
+
+    ledger = UsageLedger()
+    monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
+    return ledger

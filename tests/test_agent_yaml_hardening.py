@@ -2,6 +2,7 @@
 
 import json
 import re
+from types import SimpleNamespace
 
 import param
 import pytest
@@ -17,7 +18,8 @@ from panel_flowdash.agent import (
     dashboard_to_yaml,
     validate_dashboard,
 )
-from panel_flowdash.agent.yaml_format import MAX_SIZE, editor_restricted, load_yaml, node_names
+from panel_flowdash.agent.snapshot import read_canvas
+from panel_flowdash.agent.yaml_format import MAX_SIZE, load_yaml, node_names, read_dashboard_text
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 from tests._helpers.yaml_components import COMPONENTS, _editor, _errors
 
@@ -224,12 +226,32 @@ def secret_editor():
 
 class TestRestrictedConnections:
     def _check(self, editor, doc):
-        nodes, edges = editor_restricted(editor)
+        canvas = read_canvas(editor)
         return _errors(
             validate_dashboard(
-                doc, editor.component_specs, restricted_nodes=nodes, restricted_edges=edges
+                doc,
+                editor.component_specs,
+                restricted_nodes=canvas.restricted,
+                restricted_edges=canvas.restricted_edges(),
             )
         )
+
+    def test_component_refused_after_load_is_restricted(self):
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "Revoked")
+        model.items = [AssetItem("n1", "T/number"), AssetItem("l1", "T/label")]
+        model.edges = [AssetEdge("n1", "value", "l1", "value")]
+        store.save_asset(model)
+        editor = _editor(store=store)
+        editor.load(model.asset_id)
+        editor.authorize_component = lambda entry: entry.app_id != "T/number"
+        canvas = read_canvas(editor)
+        assert canvas.restricted == {"n1"}
+        assert canvas.restricted_edges() == [{"from": "n1", "to": "l1.value"}]
+        doc = yaml.safe_load(dashboard_to_yaml(editor))
+        doc["edges"] = []
+        errors = self._check(editor, doc)
+        assert any("keep {from: n1, to: l1.value}" in e for e in errors)
 
     def test_dropping_the_bare_edge_is_refused_and_the_input_stays_taken(self, secret_editor):
         doc = yaml.safe_load(dashboard_to_yaml(secret_editor))
@@ -416,6 +438,49 @@ class TestJsonSpelling:
         editor.new_dashboard("mine")
         with pytest.raises(ValueError, match="'title' is defined twice"):
             editor.import_dashboard('{"flowdash": 1, "title": "a", "title": "b"}')
+        with pytest.raises(ValueError, match="'x' is defined twice"):
+            editor.import_dashboard('{"flowdash": 1, "settings": {"x": 1, "x": 2}}')
+
+    def test_large_json_duplicate_key_check_is_linear(self, monkeypatch):
+        from panel_flowdash.agent import yaml_format
+
+        n = 1_000
+        comparisons = 0
+
+        class CountingKey(str):
+            def __eq__(self, other):
+                nonlocal comparisons
+                comparisons += 1
+                return super().__eq__(other)
+
+            __hash__ = str.__hash__
+
+        def counting_loads(s, *args, object_pairs_hook=None, **kwargs):
+            if object_pairs_hook is None:
+                return json.loads(s, *args, **kwargs)
+            return json.loads(
+                s,
+                *args,
+                object_pairs_hook=lambda pairs: object_pairs_hook(
+                    [(CountingKey(k), v) for k, v in pairs]
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr(
+            yaml_format,
+            "json",
+            SimpleNamespace(loads=counting_loads, JSONDecodeError=json.JSONDecodeError),
+        )
+        payload = json.dumps({"flowdash": 1, **{f"x{i}": 1 for i in range(n)}})
+        data = read_dashboard_text(payload)
+        assert len(data) == n + 1
+        assert all(type(k) is CountingKey for k in data), (
+            "keys were not decoded through the patched json.loads"
+        )
+        assert comparisons <= n, (
+            f"duplicate-key check made {comparisons} key comparisons for {n} keys"
+        )
 
     def test_flow_style_yaml_is_read_as_yaml(self):
         editor = _editor()
@@ -432,8 +497,6 @@ class TestUnicode:
     def test_json_with_escaped_emoji_keeps_it(self):
         editor = _editor()
         text = json.dumps({"flowdash": 1, "title": "Wind 🌬", "settings": {"description": "🌬"}})
-        from panel_flowdash.agent.yaml_format import read_dashboard_text
-
         assert read_dashboard_text(text)["title"] == "Wind 🌬"
         editor.new_dashboard("mine")
         editor.import_dashboard(text)

@@ -578,10 +578,6 @@ class Markdown(_FilledText, _TextTile):
 
         return Text(fill_text(self.text, self._tables(), markdown_text, markdown=True))
 
-    def __flowdash_preview__(self) -> str:
-        """Return the text of the Markdown with its placeholders filled in, without markup."""
-        return html_to_text(self._render())
-
 
 _HEADING_VARIANTS = {"Title": "h3", "Heading": "h4", "Subheading": "h5", "Section": "h6"}
 

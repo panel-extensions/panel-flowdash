@@ -63,6 +63,7 @@ from panel_flowdash.auth import (
     Identity,
     Permission,
     entry_authorized,
+    make_authorize_callback,
     regroup,
     resolve_identity,
 )
@@ -96,8 +97,10 @@ from panel_flowdash.home import (
 )
 from panel_flowdash.lineage import LineageIndex, lineage_index
 from panel_flowdash.model_node import CONTEXT_KEY as MODELS_CONTEXT_KEY, app_service
+from panel_flowdash.namespaces import ComponentView, as_view
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
+    assistant_allowed,
     auth_code_fields,
     effective_auth_config,
     project_permissions,
@@ -219,16 +222,11 @@ from panel_flowdash.value_text import (
     is_restricted,
     redact_secrets,
 )
-from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 logger = logging.getLogger("panel_flowdash")
 
 if t.TYPE_CHECKING:
     from panel_flowdash.agent.session import AgentSession
-
-    class _DASHBOARD_ACTION_TYPE(t.TypedDict):
-        label: str
-        icon: str
 
 
 ACCESS_DENIED_ROUTE = "/access-denied"
@@ -251,8 +249,6 @@ _ROUTE_LABELS = {
 }
 #: What the notice on opening a kind of asset Admin turned off calls the kind.
 _KIND_PLURALS = {CHAT_KIND: "Chats", DASHBOARD_KIND: "Dashboards", REPORT_KIND: "Reports"}
-#: Opens a dashboard in the full screen layout, e.g. for a wall display.
-KIOSK_QUERY = "kiosk=1"
 
 
 def _merged(base: dict | None, update: dict | None) -> dict:
@@ -944,12 +940,19 @@ class FlowDashApp(Viewer):
         Installed libraries whose components the editor offers next to the
         project's own: module names, e.g. ``"my_library"``, or
         ``"module:attribute"`` naming a mapping of component id to
-        component, a list of components or a single one. A module offers
-        its ``__flowdash_components__``, or else every object it exports
-        that ``@register`` marks as a component. Their permissions and
-        `authorize_component` apply as for the project's components. An id
-        that the project, the built-in components or another library
-        already uses raises a ``ComponentLibraryError``.""",
+        component, a list of components or a single one, optionally
+        prefixed with the namespace the components are in, e.g.
+        ``"mine=my_library"``. A module offers its
+        ``__flowdash_components__``, or else every object it exports that
+        ``@register`` marks as a component. Their permissions and
+        `authorize_component` apply as for the project's components. A
+        library's components are in its namespace (its
+        ``__flowdash_namespace__``, else its top-level package), so it may
+        offer an id the project or another library offers too: the plain id
+        resolves to the project's, then to the first library's in this
+        order, then to a built-in one, and the others are named
+        ``<namespace>:<Section>/<name>``. An id taken twice in one namespace
+        raises a ``ComponentLibraryError``.""",
     )
 
     configure_layout = param.Callable(
@@ -1207,6 +1210,8 @@ class FlowDashApp(Viewer):
 
     def __init__(self, registry: dict[str, RegistryEntry] | None = None, **params):
         self._settings_path: pathlib.Path | None = None
+        # The mount `build_routes` served this session's app on, whose gate decides for it.
+        self._mount = user_directory.session_mount()
         super().__init__(**params)
         self._configure(registry, params)
         if self.home == "explore":
@@ -1220,7 +1225,6 @@ class FlowDashApp(Viewer):
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
         session_state_class = build_session_state_class(registry)
-        self._registry = registry
         self._page_entries = page_entries
         # Pages hidden from this session's menus until their rules are resolved.
         self._pending_pages = [e for e in page_entries.values() if e.metadata.auth_pending]
@@ -1243,7 +1247,7 @@ class FlowDashApp(Viewer):
         self._admin_possible = signed_in or session_is_local(pn.state.curdoc, self.trusted_proxies)
         first_visit = self._first_visit()
         self._note_visit()
-        self._user_id = self._resolve_user_id()
+        self._user_id = self._identity.user
         self._access_ended = self._access_watched = False
         self._watch_access()
         # Components log the queries they run on sources with `audit.record_data_access`.
@@ -1590,9 +1594,7 @@ class FlowDashApp(Viewer):
             self.auth_config = AuthConfig()
         if registry is None:
             registry = build_registry(pathlib.Path(self.project_dir), package=self.package)
-        registry = self._with_libraries(
-            registry, self.component_libraries, self.include_builtin_components
-        )
+        registry = self._with_libraries(registry, self.component_libraries)
         if self.project is not None:
             self.project = self._load_project(self.project, registry, self.project_dir)
         self._registry = registry
@@ -2056,9 +2058,6 @@ class FlowDashApp(Viewer):
             person = person or next((p for p in directory.everyone() if p.login == user), None)
             return person.email if person and person.email else None
 
-        def default_allow():
-            return app._default_allow()
-
         def make_editor(identity):
             options = {
                 k: v
@@ -2092,15 +2091,13 @@ class FlowDashApp(Viewer):
             assets=self.store,
             schedules=self._schedule_store(),
             make_editor=make_editor,
-            channels=lambda: delivery_channels(
-                delivery_settings(app._settings_project()), app.deliveries
-            ),
+            channels=app._delivery_channels,
             people=ledger.people,
             groups_of=self.user_groups_of,
             workspace_groups=workspace_groups,
             email_of=email_of,
             audit=trail.record,
-            default_allow=default_allow,
+            default_allow=app._default_allow,
             base_url=lambda: delivery_settings(app._settings_project()).base_url,
             refresh=refresh if follow_settings else None,
         )
@@ -2190,10 +2187,6 @@ class FlowDashApp(Viewer):
             return False
         return is_admin(identity, config.admin_groups, ())
 
-    def _manages_users(self) -> bool:
-        """Whether this session may change who has access: whether it is still an admin."""
-        return self._still_admin()
-
     def _fresh_auth_config(self) -> AuthConfig:
         """Return the `AuthConfig` as the code and the permissions, read strictly, give it now.
 
@@ -2208,6 +2201,12 @@ class FlowDashApp(Viewer):
         """Return the admin groups as the code and the permissions have them now; raises like `_fresh_auth_config`."""
         return self._fresh_auth_config().admin_groups
 
+    def _session_gate(self) -> user_directory.AccessGate | None:
+        """Return the sign-in gate of the mount this session's app is served on."""
+        if self._mount is not None:
+            return user_directory.mount_gate(self._mount)
+        return user_directory.installed_gate()
+
     def _fresh_identity(self, config: AuthConfig) -> Identity:
         """Return this session's identity with its groups built again under *config*.
 
@@ -2215,7 +2214,7 @@ class FlowDashApp(Viewer):
         `~panel_flowdash.users.DirectoryUnavailable` when they can't be.
         """
         identity = self._identity
-        gate = user_directory.installed_gate()
+        gate = self._session_gate()
         directory = None
         if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
             directory = gate.groups_for(identity.user_info, identity.oauth_user, strict=True)
@@ -2587,7 +2586,7 @@ class FlowDashApp(Viewer):
         if self._access_ended:
             return False
         identity = self._identity
-        gate = user_directory.installed_gate()
+        gate = self._session_gate()
         if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
             decision = gate.check(identity.user_info, identity.oauth_user)
             if not decision.allowed:
@@ -2706,9 +2705,8 @@ class FlowDashApp(Viewer):
         if finished and wizard is not None:
             for section in wizard.written:
                 self._on_admin_saved(section)
-            if self._admin_page is not None:
-                # Its forms show what the file had before setup.
-                self._admin_page = None
+            # Its forms show what the file had before setup.
+            self._admin_page = None
             self._navigate_to("/")
         else:
             self._navigate_to(f"{ADMIN_ROUTE}/general")
@@ -2746,7 +2744,7 @@ class FlowDashApp(Viewer):
         """Return the process-shared :class:`OAuthTokenManager` for this app, or None."""
         if self.oauth_manager is not None:
             return self.oauth_manager
-        from panel_flowdash.database import database_config, oauth_store
+        from panel_flowdash.database import oauth_store
         from panel_flowdash.oauth import OAuthError, oauth_manager_for
 
         project = self._settings_project()
@@ -3178,9 +3176,6 @@ class FlowDashApp(Viewer):
         groups = self._fresh_identity(self._fresh_auth_config()).groups
         return groups | {"admins"} if self._still_admin() else groups
 
-    def _resolve_user_id(self) -> str:
-        return self._identity.user
-
     @staticmethod
     @cache
     def _accepted_injected_params(app):
@@ -3215,11 +3210,15 @@ class FlowDashApp(Viewer):
 
     @staticmethod
     def _with_libraries(
-        registry: dict[str, RegistryEntry], libraries: t.Sequence[str], builtins: bool = True
-    ) -> dict[str, RegistryEntry]:
-        """Add the components of *libraries* to *registry*, refusing ids already taken."""
-        reserved = BUILTIN_COMPONENTS if builtins else ()
-        return merge_libraries(registry, libraries, reserved=reserved)
+        registry: t.Mapping[str, RegistryEntry], libraries: t.Sequence[str]
+    ) -> ComponentView:
+        """Return *registry* and the components of *libraries* as the app's view, in that order.
+
+        Each library's components are in its own namespace, so an id is only
+        refused when it is taken in that namespace. The built-in components,
+        in ``core``, are added by the editor, after them.
+        """
+        return as_view(merge_libraries(registry, libraries))
 
     def _entry_from_key(self, key):
         app_id = "/".join(key)
@@ -3256,9 +3255,14 @@ class FlowDashApp(Viewer):
         as refusing every component rather than offering every one.
         """
         try:
-            return project_components(self._settings_project())
+            settings = project_components(self._settings_project())
         except ComponentSettingsUnavailable:
             return None
+        # A component may be named by its plain or its qualified id.
+        entries = getattr(getattr(self, "_editor", None), "_component_entries", None)
+        if isinstance(entries, ComponentView):
+            settings = {entries.canonical(cid) or cid: value for cid, value in settings.items()}
+        return settings
 
     def _placement_refusal(self, component_id: str) -> str | None:
         """Return why the current identity may not add *component_id* to a dashboard, or None."""
@@ -3472,7 +3476,7 @@ class FlowDashApp(Viewer):
             on_open=lambda did: self._request_navigation(f"{ASSET_ROUTE_PREFIX}{did}"),
             on_all=partial(
                 self._navigate_url,
-                f"/{DASHBOARDS_ROUTE}" if self._kind_on(DASHBOARD_KIND) else self._launcher_path(),
+                f"/{DASHBOARDS_ROUTE}" if self._kind_on(DASHBOARD_KIND) else HOME_BROWSE_URL,
             ),
         )
 
@@ -3670,8 +3674,6 @@ class FlowDashApp(Viewer):
             except Exception:
                 logger.exception("agent_authorize failed; leaving the agent out")
                 return False
-        from panel_flowdash.permissions import assistant_allowed
-
         return assistant_allowed(self._permissions, self._identity)
 
     def _build_agent_session(self):
@@ -3953,7 +3955,7 @@ class FlowDashApp(Viewer):
         self._refresh_sidebar_dashboards()
         navigate(path, "?edit=true")
         self._sync_menu_active(path)
-        self._apply_layout_config(self._component_view, path)
+        self._apply_layout_config(self._editor, path)
 
     def _notify(self, severity: str, message: str, duration: int = 3000):
         """Surface a message to the user, or log it when notifications are unavailable."""
@@ -3980,11 +3982,6 @@ class FlowDashApp(Viewer):
     def _component_entries(self) -> dict[str, RegistryEntry]:
         """Component entries offered by the editor."""
         return self._editor._component_entries
-
-    @property
-    def _component_view(self):
-        """The editor view, mounted into `_page.main` for editor routes."""
-        return self._editor
 
     @property
     def _current_dashboard(self) -> AssetModel | None:
@@ -4017,10 +4014,7 @@ class FlowDashApp(Viewer):
         return path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
 
     def _on_page_breakpoint(self, *_events):
-        page = getattr(self, "_page", None)
-        if page is None:
-            return
-        self._editor._dashboard_bar.breakpoint = page.breakpoint
+        self._editor._dashboard_bar.breakpoint = self._page.breakpoint
         if self._command_palette is not None and RAIL_TOGGLE:
             self._command_palette._sync_shortcuts()
 
@@ -4197,9 +4191,9 @@ class FlowDashApp(Viewer):
             route = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
             # The top bar seats the dashboard bar, with the breadcrumb titled for *model*.
             self._sync_menu_active(route)
-            self._apply_layout_config(self._component_view, route)
+            self._apply_layout_config(self._editor, route)
             self._page.main = [
-                self._nav_content(self._component_view),
+                self._nav_content(self._editor),
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
@@ -4295,9 +4289,9 @@ class FlowDashApp(Viewer):
             location.search = _without_query(search, "edit")
             self._editor.fullscreen = True
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{asset_id}")
-        self._apply_layout_config(self._component_view, f"{ASSET_ROUTE_PREFIX}{asset_id}")
+        self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{asset_id}")
         self._page.main = [
-            self._nav_content(self._component_view),
+            self._nav_content(self._editor),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
@@ -4357,11 +4351,9 @@ class FlowDashApp(Viewer):
         self._refresh_sidebar_dashboards()
         self._show_edit_mode()
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
-        self._apply_layout_config(
-            self._component_view, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}"
-        )
+        self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
         self._page.main = [
-            self._nav_content(self._component_view),
+            self._nav_content(self._editor),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
@@ -4625,10 +4617,8 @@ class FlowDashApp(Viewer):
             return None
         resolved = report_blocks(self._editor)
         blocks = [] if empty else resolved.blocks
-        chosen = (
-            title.strip()
-            if isinstance(title, str) and title.strip()
-            else unique_title(self.store, self._user_id, f"{source.title} report", REPORT_KIND)
+        chosen = (title or "").strip() or unique_title(
+            self.store, self._user_id, f"{source.title} report", REPORT_KIND
         )
         return self._finish_created_copy(
             source,
@@ -4655,12 +4645,8 @@ class FlowDashApp(Viewer):
         source = self._copyable_dashboard(current.asset_id)
         if source is None:
             return None
-        chosen = (
-            title.strip()
-            if isinstance(title, str) and title.strip()
-            else unique_title(
-                self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
-            )
+        chosen = (title or "").strip() or unique_title(
+            self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
         )
         tile_boxes = {
             item["instance_id"]: self._editor._tile_box(item) for item in self._editor._tile_items
@@ -4736,7 +4722,6 @@ class FlowDashApp(Viewer):
                 return self._editor.save()
             except Exception:
                 if report_cleared:
-                    undone = False
                     try:
                         undone = self._editor.undo(whole_runs=False)
                     except Exception:
@@ -4780,7 +4765,7 @@ class FlowDashApp(Viewer):
         """Return accessible dashboards and reports linked to *model* by source/copied_from."""
         from panel_flowdash.standalone_report import related_assets
 
-        if model is None or model.kind not in (DASHBOARD_KIND, REPORT_KIND):
+        if model.kind not in (DASHBOARD_KIND, REPORT_KIND):
             return []
         candidates: list[AssetModel] = []
         default_allow = self._default_allow()
@@ -4802,8 +4787,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.standalone_report import format_short_date
 
         if (
-            report is None
-            or report.kind != REPORT_KIND
+            report.kind != REPORT_KIND
             or report.source is None
             or not self._kind_on(DASHBOARD_KIND)
         ):
@@ -4972,10 +4956,6 @@ class FlowDashApp(Viewer):
         if self._home_page is not None and self._home_page.ask is not None:
             self._home_page.ask.refresh_chats()
 
-    def _launcher_path(self) -> str:
-        """Return where Browse opens: ``/?view=browse``."""
-        return HOME_BROWSE_URL
-
     def _on_launcher(self) -> bool:
         """Whether the launcher is the page shown now."""
         return (
@@ -5112,9 +5092,6 @@ class FlowDashApp(Viewer):
         if model_id and "model_id" in chat.param:
             chat.model_id = model_id
         pn.state.execute(partial(chat.submit, question), schedule=True)
-
-    def _launcher_navigate(self, path, *_args):
-        self._request_navigation(path)
 
     def _apply_layout_config(self, content, route):
         """Run the ``configure_layout`` hook for the current navigation, if any."""
@@ -5310,7 +5287,6 @@ class FlowDashApp(Viewer):
         if pathname.startswith(ASSET_ROUTE_PREFIX):
             asset_id = pathname[len(ASSET_ROUTE_PREFIX) :].strip("/")
             if asset_id:
-                search = pn.state.location.search or ""
                 edit_requested = "edit=true" in search
                 await self._run_navigation_task(
                     self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
@@ -5844,9 +5820,7 @@ class FlowDashApp(Viewer):
         if name.strip() and (previous is None or name != previous.name):
             return
         template = picker.template
-        title = template.name if template is not None else ""
-        if template is not None:
-            title = unique_title(self.store, self._user_id, template.name)
+        title = "" if template is None else unique_title(self.store, self._user_id, template.name)
         self._dialog_name_input.value = title
 
     def _sync_dialog_step(self, *_):
@@ -5897,9 +5871,6 @@ class FlowDashApp(Viewer):
         if done:
             self._dialog.open = False
             self._dialog_context = {}
-
-    async def _start_template_binding(self):
-        await self._template_picker.start_binding()
 
     def _create_from_template(self, title: str) -> bool:
         """Create a dashboard from the chosen template with the slots bound and open it to edit."""
@@ -6033,7 +6004,7 @@ class FlowDashApp(Viewer):
                 if error:
                     self._show_dialog_name_error(error)
                     return
-                pn.state.execute(self._start_template_binding)
+                pn.state.execute(picker.start_binding)
                 return
             if not picker.valid:
                 return
@@ -6391,11 +6362,8 @@ class FlowDashApp(Viewer):
             if pending:
                 pending()
 
-        def _on_stay():
-            _take_pending()
-
         self._unsaved_view = UnsavedChangesDialog(
-            on_leave=_on_leave, on_save=_on_save, on_stay=_on_stay
+            on_leave=_on_leave, on_save=_on_save, on_stay=_take_pending
         )
         self._unsaved_dialog = self._unsaved_view.dialog
         return self._unsaved_dialog
@@ -6816,7 +6784,7 @@ class FlowDashApp(Viewer):
                 self._served_title = title
                 self._apply_title()
             doc = server_doc(doc, self._page.title, location)
-            if getattr(self, "_access_watched", False):
+            if self._access_watched:
                 # Rendering replaced the document's handler of what the browser sends.
                 self._guard_document(doc)
             return doc
@@ -6848,7 +6816,7 @@ class FlowDashApp(Viewer):
         ):
             # Until an asset has loaded, and been found readable, only the app is named.
             return []
-        shell = getattr(self, "_shell", None)
+        shell = self._shell
         if crumbs is None and shell is not None:
             crumbs = shell.crumbs()
         if crumbs is not None:
@@ -6889,7 +6857,7 @@ class FlowDashApp(Viewer):
         registry: dict[str, RegistryEntry] | None = None,
         **params,
     ) -> dict[str, t.Any]:
-        """Generate the route mapping for ``pn.serve``: the app on ``/``.
+        """Generate the route mapping for ``pn.serve``: the app on ``/``, or on ``mount``.
 
         Serve it on every path below its root, so that a page's URL can be
         reloaded and shared::
@@ -6913,6 +6881,11 @@ class FlowDashApp(Viewer):
         defined on ``cls.param.sections.default`` are checked for clashes
         here; sections added later with :meth:`add_section` load on reload
         too, once the session added them.
+
+        ``mount`` serves the app on a path of its own, e.g. ``/a``, so one
+        ``pn.serve`` can serve several apps: their sign-in gates, page rules
+        and links each apply to their own path. ``url_prefix`` is the
+        server's ``--prefix``, if any.
         """
         try:
             # Define the point map's Bokeh models before the first page loads. Defined
@@ -6930,11 +6903,7 @@ class FlowDashApp(Viewer):
                 raise ValueError("build_routes requires either project_dir or registry.")
             registry = build_registry(project_dir, package=params.get("package"))
         # Merged once here, so every session shares the libraries' entries.
-        registry = cls._with_libraries(
-            registry,
-            params.get("component_libraries", ()),
-            params.get("include_builtin_components", True),
-        )
+        registry = cls._with_libraries(registry, params.get("component_libraries", ()))
         # Loaded once, after the libraries had their chance to register sections.
         project = params.get("project")
         if project is not None:
@@ -6962,10 +6931,20 @@ class FlowDashApp(Viewer):
             section_list.append(reports_section())
         cls._validate_section_routes(section_list, page_entries)
 
-        # A routing option for the sign-in gate, not a parameter of the app.
-        url_prefix = str(params.pop("url_prefix", None) or "")
+        # Routing options for the sign-in gate, not parameters of the app.
+        url_prefix = str(params.pop("url_prefix", None) or "").rstrip("/")
+        mount = user_directory.check_mount(params.pop("mount", None) or "")
 
-        gate, branding, contact = cls._access_gate(params, project_dir, url_prefix)
+        gate, branding, contact, auth_config = cls._access_gate(
+            params, project_dir, url_prefix + mount
+        )
+        pages = make_authorize_callback(
+            registry,
+            auth_config,
+            denied_route=ACCESS_DENIED_ROUTE,
+            url_prefix=gate.url_prefix,
+            trusted_proxies=params.get("trusted_proxies") or (),
+        )
         if params.get("store") is not None:
             cls._migrate_aliases(
                 params["store"], registry, params.get("include_builtin_components", True)
@@ -6975,8 +6954,17 @@ class FlowDashApp(Viewer):
             # Never build the app for a route the gate admits without checking membership.
             doc = pn.state.curdoc
             route = None
+            if doc is not None:
+                # Every route and link of the session follows it (`routing.url_prefix`).
+                user_directory.set_session_mount(doc, mount)
             if doc is not None and doc.session_context is not None:
                 request = doc.session_context.request
+                if mount and gate.route(request.path) == request.path:
+                    # The gate and page rules never saw this path: the app was given the wrong prefix.
+                    raise RuntimeError(
+                        f"{request.path} is not under {gate.url_prefix}: pass the server's "
+                        "prefix to build_routes as url_prefix."
+                    )
                 # app_path omits the endpoint suffix (e.g. /autoload.js). Also check
                 # the exact path the gate saw, even if the host set a different prefix.
                 route = user_directory.sign_in_route(
@@ -6986,15 +6974,24 @@ class FlowDashApp(Viewer):
                 return cls(registry=registry, **params)
             if route == user_directory.NO_ACCESS_ROUTE:
                 return no_access_page(
-                    gate, branding(), contact=contact(), url_prefix=gate.url_prefix
+                    gate,
+                    branding(),
+                    contact=contact(),
+                    url_prefix=gate.url_prefix,
+                    server_prefix=url_prefix,
                 )
             invite_id = route.removeprefix(user_directory.INVITE_ROUTE).lstrip("/")
             return invite_page(
-                gate, branding(), invite_id or None, contact=contact(), url_prefix=gate.url_prefix
+                gate,
+                branding(),
+                invite_id or None,
+                contact=contact(),
+                url_prefix=gate.url_prefix,
+                server_prefix=url_prefix,
             )
 
-        user_directory.install_gate(gate)
-        return {"/": factory}
+        user_directory.install_gate(gate, mount, pages=pages)
+        return {mount or "/": factory}
 
     @classmethod
     def _access_gate(
@@ -7002,11 +6999,20 @@ class FlowDashApp(Viewer):
         params: dict[str, t.Any],
         project_dir: str | pathlib.Path | None,
         url_prefix: str = "",
-    ) -> tuple[user_directory.AccessGate, t.Callable[[], Branding], t.Callable[[], str | None]]:
-        """Return the sign-in gate of the app *params* describe, its branding and its contact.
+    ) -> tuple[
+        user_directory.AccessGate,
+        t.Callable[[], Branding],
+        t.Callable[[], str | None],
+        t.Callable[[], AuthConfig],
+    ]:
+        """Return the sign-in gate of the app *params* describe, its branding, contact and permissions.
 
         The gate reads the project file, the user directory and the admins
         on every request, so changes made in Admin apply to the next one.
+        The permissions are the code's ``auth_config`` with the project
+        file's ``permissions`` under it, as the page rules apply them: a file
+        that can't be read keeps what was last read from it (see
+        `project_permissions`).
         """
         fixed = params.get("project") if isinstance(params.get("project"), Project) else None
         base = params.get("project_dir", project_dir)
@@ -7061,6 +7067,14 @@ class FlowDashApp(Viewer):
                     raise PermissionsUnavailable(f"The project file {project.path} is gone")
             elif project is not None:
                 permissions = dict(current_section(project, "permissions") or {})
+            return effective_auth_config(code_auth, permissions, in_code)
+
+        def auth_config() -> AuthConfig:
+            file = path if path is not None else (fixed.path if fixed is not None else None)
+            if file:
+                permissions = project_permissions(file)
+            else:
+                permissions = dict(current_section(fixed, "permissions") or {})
             return effective_auth_config(code_auth, permissions, in_code)
 
         def admins(strict: bool = False) -> list[str]:
@@ -7150,7 +7164,7 @@ class FlowDashApp(Viewer):
                 f"|{database_url or ''}|{url_prefix}|{_group_policy(code_auth, in_code, proxies)!r}"
             ),
         )
-        return gate, branding, contact
+        return gate, branding, contact, auth_config
 
     @classmethod
     def oauth_patterns(
@@ -7165,9 +7179,13 @@ class FlowDashApp(Viewer):
         url_prefix: str = "",
         client_name: str = "FlowDash",
         oauth_manager: t.Any = None,
+        mount: str = "",
     ) -> list[tuple]:
-        """Return Tornado ``extra_patterns`` serving FlowDash's OAuth 2.1 MCP routes."""
-        from panel_flowdash.admin.sections import project_admins
+        """Return Tornado ``extra_patterns`` serving FlowDash's OAuth 2.1 MCP routes.
+
+        Pass the *mount* and *url_prefix* given to :meth:`build_routes`: the
+        routes are served under the mount, e.g. ``/a/oauth/start``.
+        """
         from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
 
         resolved_dir = pathlib.Path(project_dir).resolve()
@@ -7204,5 +7222,6 @@ class FlowDashApp(Viewer):
             url_prefix=url_prefix,
             client_name=client_name,
             oauth_manager=oauth_manager,
+            mount=mount,
         )
         return oauth_extra_patterns(ctx)

@@ -310,6 +310,34 @@ def test_its_bar_is_on_screen_with_its_outputs_loading_on_a_slow_machine(page, r
     assert len({tuple(frame["bar"]) for frame in frames[settled:]}) == 1
 
 
+# Stops drawing a control, leaving its wrapper as it is before its widget has drawn.
+HIDE_WIDGET = """
+(wrapper) => [...wrapper.shadowRoot.children]
+  .filter((child) => !["STYLE", "LINK"].includes(child.tagName))
+  .forEach((child) => { child.style.display = "none"; })
+"""
+
+
+def test_a_control_has_its_room_before_its_widget_has_drawn(page):
+    """A slow machine paints a control's wrapper before its widget: the tiles below may not move."""
+    RENDER.set()
+    _open(page)
+    wrapper = page.locator(".fd-control-row")
+    below = page.locator(".flowdash-tile").first
+    expect(page.get_by_text("slow chart in kW")).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(wrapper.get_by_text("picker control").first).to_be_visible()
+    drawn = []
+
+    def settled():
+        drawn.append(below.bounding_box()["y"])
+        return len(drawn) >= 3 and len(set(drawn[-3:])) == 1
+
+    wait_until(settled, page)
+    wrapper.evaluate(HIDE_WIDGET)
+    expect(wrapper.get_by_text("picker control").first).to_be_hidden()
+    assert abs(below.bounding_box()["y"] - drawn[-1]) <= 1
+
+
 # The box of each chart drawn in a tile and of the tile it is in.
 CHART_BOXES = """
 () => {

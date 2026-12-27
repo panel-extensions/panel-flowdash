@@ -14,7 +14,7 @@ from panel_flowdash import FlowDash, register
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.turns import agent_edits
 
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, pick_menu_item, serve_component, stable_box, visual_nth
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -94,36 +94,36 @@ def _table_view(config):
     )
 
 
-def _visual_nth(locator, index):
-    dom_index = locator.evaluate_all(
-        """(els, idx) => {
-          const ordered = els
-            .map((el, i) => [el.getBoundingClientRect().top, i])
-            .sort((a, b) => a[0] - b[0]);
-          return ordered[idx]?.[1] ?? idx;
-        }""",
-        index,
-    )
-    return locator.nth(dom_index)
-
-
 def _pick_menu(page, report, index, label):
-    """Pick *label* from the menu of block *index* (visual order), retrying if entries update."""
-    menu = _visual_nth(report.locator(".fd-report-block-menu"), index)
-    item = page.get_by_role("menuitem", name=label)
+    pick_menu_item(page, visual_nth(report.locator(".fd-report-block-menu"), index), label)
 
-    def picked():
-        # The menu closes if its entries change as it opens, e.g. right after a move.
-        menu.scroll_into_view_if_needed()
-        menu.click()
-        try:
-            item.click(timeout=1500)
-        except Exception:
-            page.keyboard.press("Escape")
-            return False
-        return True
 
-    wait_until(picked, page, timeout=15000)
+# Run *body* in the page with walkViews, every Bokeh view in ``all``, and the
+# canvas or SVG a plot (plotCanvas) or Vega view (vegaSurface) draws on.
+_VIEWS = """
+  function walkViews(v, out = []) {
+    if (!v) return out;
+    out.push(v);
+    if (typeof v.children === 'function') for (const c of v.children()) walkViews(c, out);
+    return out;
+  }
+  const all = [];
+  for (const r of Array.from(window.Bokeh?.index?.roots || [])) walkViews(r, all);
+  const plotCanvas = (p) =>
+    p.canvas_view?.primary?.el
+    ?? p.canvas_view?.shadow_el?.querySelector('canvas')
+    ?? p.shadow_el?.querySelector('canvas')
+    ?? p.el?.querySelector('canvas')
+    ?? null;
+  const vegaSurface = (v) =>
+    v.shadow_el?.querySelector('canvas, svg')
+    ?? v.el?.querySelector('canvas, svg')
+    ?? null;
+"""
+
+
+def _evaluate(page, body):
+    return page.evaluate("() => {" + _VIEWS + body + "}")
 
 
 def _block_ids(editor):
@@ -131,38 +131,24 @@ def _block_ids(editor):
 
 
 def _visual_block_kinds(page):
-    return page.evaluate(
-        """() => {
-        function walkViews(v, out = []) {
-          if (!v) return out;
-          out.push(v);
-          if (typeof v.children === 'function') for (const c of v.children()) walkViews(c, out);
-          return out;
-        }
-        const all = [];
-        for (const r of Array.from(window.Bokeh?.index?.roots || [])) walkViews(r, all);
+    return _evaluate(
+        page,
+        """
         const eb = all.find(v => v.model?.css_classes?.includes('fd-report-blocks'));
         if (!eb) return [];
         return [...eb.shadow_el.children]
           .filter(el => el.classList.contains('fd-report-block'))
           .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
           .map(el => [...el.classList].find(c => c.startsWith('fd-report-block-')).replace('fd-report-block-', ''));
-    }"""
+    """,
     )
 
 
 def _install_hooks(page):
     """Hook Panel view prototypes and record initial DeckGL/Vega/Tabulator/Bokeh instances."""
-    page.evaluate(
-        """() => {
-        function walkViews(v, out = []) {
-          if (!v) return out;
-          out.push(v);
-          if (typeof v.children === 'function') for (const c of v.children()) walkViews(c, out);
-          return out;
-        }
-        const all = [];
-        for (const r of Array.from(window.Bokeh?.index?.roots || [])) walkViews(r, all);
+    _evaluate(
+        page,
+        """
         const decks = all.filter(v => v.constructor?.name === 'DeckGLPlotView');
         const vegas = all.filter(v => v.constructor?.name === 'VegaPlotView');
         const plots = all.filter(v => ['PlotView', 'FigureView'].includes(v.constructor?.name));
@@ -204,16 +190,6 @@ def _install_hooks(page):
           };
         }
 
-        const plotCanvas = (p) =>
-          p.canvas_view?.primary?.el
-          ?? p.canvas_view?.shadow_el?.querySelector('canvas')
-          ?? p.shadow_el?.querySelector('canvas')
-          ?? p.el?.querySelector('canvas')
-          ?? null;
-        const vegaSurface = (v) =>
-          v.shadow_el?.querySelector('canvas, svg')
-          ?? v.el?.querySelector('canvas, svg')
-          ?? null;
         const holder = tabV.shadow_el?.querySelector('.tabulator-tableholder');
         if (holder) holder.scrollTop = 120;
         window.__rrdTabHolder = holder;
@@ -234,31 +210,14 @@ def _install_hooks(page):
           view: p,
           canvas: plotCanvas(p),
         }));
-    }"""
+    """,
     )
 
 
 def _assert_no_rerenders(page):
-    state = page.evaluate(
-        """() => {
-        function walkViews(v, out = []) {
-          if (!v) return out;
-          out.push(v);
-          if (typeof v.children === 'function') for (const c of v.children()) walkViews(c, out);
-          return out;
-        }
-        const plotCanvas = (p) =>
-          p.canvas_view?.primary?.el
-          ?? p.canvas_view?.shadow_el?.querySelector('canvas')
-          ?? p.shadow_el?.querySelector('canvas')
-          ?? p.el?.querySelector('canvas')
-          ?? null;
-        const vegaSurface = (v) =>
-          v.shadow_el?.querySelector('canvas, svg')
-          ?? v.el?.querySelector('canvas, svg')
-          ?? null;
-        const all = [];
-        for (const r of Array.from(window.Bokeh?.index?.roots || [])) walkViews(r, all);
+    state = _evaluate(
+        page,
+        """
         const decks = all.filter(v => v.constructor?.name === 'DeckGLPlotView');
         const vegas = all.filter(v => v.constructor?.name === 'VegaPlotView');
         const plots = all.filter(v => ['PlotView', 'FigureView'].includes(v.constructor?.name));
@@ -289,7 +248,7 @@ def _assert_no_rerenders(page):
               && plotCanvas(cur) === orig.canvas;
           }),
         };
-    }"""
+    """,
     )
     assert state["counts"] == {
         "deckRender": 0,
@@ -368,42 +327,25 @@ def test_reordering_report_blocks_does_not_rerender_deckgl_vega_or_table_views(p
     )
 
     def views_ready():
-        return page.evaluate(
-            """() => {
-            function walkViews(v, out = []) {
-              if (!v) return out;
-              out.push(v);
-              if (typeof v.children === 'function') for (const c of v.children()) walkViews(c, out);
-              return out;
-            }
-            const all = [];
-            for (const r of Array.from(window.Bokeh?.index?.roots || [])) walkViews(r, all);
+        return _evaluate(
+            page,
+            """
             const decks = all.filter(v => v.constructor?.name === 'DeckGLPlotView');
             const vegas = all.filter(v => v.constructor?.name === 'VegaPlotView');
             const plots = all.filter(v => ['PlotView', 'FigureView'].includes(v.constructor?.name));
             const tabs = all.filter(v => v.constructor?.name === 'DataTabulatorView');
-            const plotCanvas = (p) =>
-              p.canvas_view?.primary?.el
-              ?? p.canvas_view?.shadow_el?.querySelector('canvas')
-              ?? p.shadow_el?.querySelector('canvas')
-              ?? p.el?.querySelector('canvas')
-              ?? null;
-            const vegaSurface = (v) =>
-              v.shadow_el?.querySelector('canvas, svg')
-              ?? v.el?.querySelector('canvas, svg')
-              ?? null;
             return decks.length === 3 && decks.every(v => !!v.deckGL && !!v.shadow_el?.querySelector('canvas'))
               && vegas.length === 2 && vegas.every(v => !!v.vega_view && !!vegaSurface(v))
               && plots.length === 1 && plots.every(p => !!plotCanvas(p))
               && tabs.length === 1;
-        }"""
+        """,
         )
 
     wait_until(views_ready, page, timeout=DASHBOARD_LOAD_TIMEOUT)
     _install_hooks(page)
 
     # 1. Keyboard reorder: move Heading down past the deck.gl and Vega blocks.
-    _visual_nth(report.locator(".fd-report-handle button"), 0).focus()
+    visual_nth(report.locator(".fd-report-handle button"), 0).focus()
     page.keyboard.press("ArrowDown")
     wait_until(
         lambda: _block_ids(editor)[:3] == ["node_deck", "Top", "node_vega"],
@@ -432,8 +374,8 @@ def test_reordering_report_blocks_does_not_rerender_deckgl_vega_or_table_views(p
     _assert_no_rerenders(page)
 
     # 3. Drag handle reorder: drag Heading below the deck.gl block.
-    handle = stable_box(_visual_nth(report.locator(".fd-report-handle button"), 0), page)
-    target = stable_box(_visual_nth(report.locator(".fd-report-insert"), 2), page)
+    handle = stable_box(visual_nth(report.locator(".fd-report-handle button"), 0), page)
+    target = stable_box(visual_nth(report.locator(".fd-report-insert"), 2), page)
     x, y = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
@@ -492,7 +434,7 @@ def test_reordering_report_blocks_does_not_rerender_deckgl_vega_or_table_views(p
     _assert_no_rerenders(page)
 
     # 6. Opening and closing the insert bar above the views keeps them intact too.
-    insert_btn = _visual_nth(report.locator(".fd-report-insert-button"), 0)
+    insert_btn = visual_nth(report.locator(".fd-report-insert-button"), 0)
     insert_btn.scroll_into_view_if_needed()
     insert_btn.click()
     expect(report.locator(".fd-report-insert-bar")).to_be_visible()
@@ -528,7 +470,7 @@ def test_resizing_a_block_after_reordering_updates_the_moved_block(page):
     )
 
     # Move chart_b (DOM index 1) above chart_a (DOM index 0) so visual order differs from DOM order.
-    _visual_nth(report.locator(".fd-report-handle button"), 1).focus()
+    visual_nth(report.locator(".fd-report-handle button"), 1).focus()
     page.keyboard.press("ArrowUp")
     wait_until(
         lambda: _block_ids(editor) == ["chart_b", "chart_a"],
@@ -537,22 +479,15 @@ def test_resizing_a_block_after_reordering_updates_the_moved_block(page):
     )
     # Wait for the browser to apply the new CSS flex order before inspecting visual positions.
     wait_until(
-        lambda: page.evaluate(
-            """() => {
-            function walkViews(v, out = []) {
-              if (!v) return out;
-              out.push(v);
-              if (typeof v.children === 'function') for (const c of v.children()) walkViews(c, out);
-              return out;
-            }
-            const all = [];
-            for (const r of Array.from(window.Bokeh?.index?.roots || [])) walkViews(r, all);
+        lambda: _evaluate(
+            page,
+            """
             const eb = all.find(v => v.model?.css_classes?.includes('fd-report-blocks'));
             if (!eb) return false;
             const els = [...eb.shadow_el.children].filter(el => el.classList.contains('fd-report-block'));
             return els.length === 2
               && parseInt(getComputedStyle(els[1]).order, 10) < parseInt(getComputedStyle(els[0]).order, 10);
-        }"""
+        """,
         ),
         page,
         timeout=10000,
@@ -560,7 +495,7 @@ def test_resizing_a_block_after_reordering_updates_the_moved_block(page):
 
     # Resize the visually first block (chart_b) via keyboard; BlockResize must resolve its
     # visual index (0) rather than its original DOM index (1).
-    first_resize = _visual_nth(report.locator(".fd-report-resize button"), 0)
+    first_resize = visual_nth(report.locator(".fd-report-resize button"), 0)
     first_resize.scroll_into_view_if_needed()
     first_resize.focus()
     page.keyboard.press("ArrowDown")
@@ -574,7 +509,7 @@ def test_resizing_a_block_after_reordering_updates_the_moved_block(page):
     assert "height" not in editor.report["blocks"][1]
 
     # Resizing the visually second block (chart_a, DOM index 0) updates index 1.
-    second_resize = _visual_nth(report.locator(".fd-report-resize button"), 1)
+    second_resize = visual_nth(report.locator(".fd-report-resize button"), 1)
     second_resize.scroll_into_view_if_needed()
     second_resize.focus()
     page.keyboard.press("ArrowUp")

@@ -3,7 +3,10 @@
 import json
 import os
 import statistics
+import sys
+import sysconfig
 import uuid
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -64,8 +67,8 @@ FLAKY_UI_TESTS = {
     "tests/ui/test_ui_code_panel.py::test_a_check_error_shows_under_its_line_and_keeps_the_result",
     "tests/ui/test_ui_conflicts.py::test_reload_after_conflict",
     "tests/ui/test_ui_example_wind_energy.py::test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder",
-    "tests/ui/test_ui_explore.py::test_a_question_asked_in_explore_shows_its_answer_and_output",
-    "tests/ui/test_ui_explore.py::test_add_to_dashboard_shows_a_hidden_output",
+    "tests/ui/test_ui_explore.py::test_a_question_asked_in_ask_shows_its_answer_and_output",
+    "tests/ui/test_ui_explore.py::test_add_to_dashboard_puts_an_answer_on_the_dashboard",
     "tests/ui/test_ui_explore.py::test_cards_stack_within_a_narrow_window",
     "tests/ui/test_ui_explore.py::test_charts_and_selection_links_survive_moving_between_explore_and_the_grid",
     "tests/ui/test_ui_groups.py::test_connecting_to_a_collapsed_port_wires_the_inner_port",
@@ -74,13 +77,29 @@ FLAKY_UI_TESTS = {
     "tests/ui/test_ui_history.py::test_reverting_from_the_drawer_restores_the_canvas",
     "tests/ui/test_ui_input_literals.py::test_clearing_and_undo",
     "tests/ui/test_ui_provenance.py::test_the_tile_menu_shows_it_and_a_viewer_sees_their_own_request_in_full",
-    "tests/ui/test_ui_provenance.py::test_the_title_lines_up_with_the_request_in_the_inspector",
     "tests/ui/test_ui_provenance.py::test_the_title_lines_up_with_the_request_in_the_side_sheet",
     "tests/ui/test_ui_selection.py::test_brushing_filters_a_kpi_and_clearing_restores_it",
     "tests/ui/test_ui_selection.py::test_brushing_reports_the_brushed_values_once_per_drag",
     "tests/ui/test_ui_settings_dialog.py::test_refresh_presets_set_the_period_and_save_it",
     "tests/ui/test_ui_states.py::test_empty_canvas_adds_the_first_data_source",
 }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _gil_stays_off():
+    """On free-threaded Python, fail the run if an import turned the GIL back on.
+
+    The tests would then pass without having run free-threaded. FlowDash itself
+    keeps the GIL off without ``PYTHON_GIL=0``; the full unit suite still sets
+    ``PYTHON_GIL=0`` for DuckDB, and ``python scripts/check_gil.py`` lists any
+    import that would enable it.
+    """
+    yield
+    if sysconfig.get_config_var("Py_GIL_DISABLED") and sys._is_gil_enabled():
+        pytest.fail(
+            "The GIL was enabled during this free-threaded run. Run `python scripts/check_gil.py` "
+            "to see which import enabled it (DuckDB tests still need PYTHON_GIL=0)."
+        )
 
 
 def pytest_sessionstart(session):
@@ -109,6 +128,12 @@ def pytest_addoption(parser):
         help="Write the screenshot tests' baselines instead of comparing with them.",
     )
     parser.addoption("--repeat", action="store", help="Number of times to repeat each test")
+    parser.addoption(
+        "--trace-reruns",
+        action="store_true",
+        default=False,
+        help="Trace only a test's reruns (needs --reruns), keeping the trace of one that fails.",
+    )
     parser.addoption(
         "--shard",
         action="store",
@@ -283,6 +308,13 @@ def _mark_flaky(config, items):
             item.add_marker(pytest.mark.flaky(reruns=3, reruns_delay=10))
 
 
+def pytest_runtest_setup(item):
+    # Tracing every test made the UI run about a sixth slower, and a passing test's trace is dropped.
+    if item.config.getoption("--trace-reruns"):
+        rerun = getattr(item, "execution_count", 1) > 1
+        item.config.option.tracing = "retain-on-failure" if rerun else "off"
+
+
 def pytest_collection_modifyitems(config, items):
     """Keep the --shard slice, mark known flaky tests, and skip tests that cannot run here."""
     _select_shard(config, items)
@@ -294,6 +326,18 @@ def pytest_collection_modifyitems(config, items):
         for item in items:
             if marker in item.keywords:
                 item.add_marker(skip)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def example_stores(tmp_path_factory):
+    """Keep the stores the examples' ``__init__.py`` open out of the repository.
+
+    Loading an example's component imports its directory as a package, which
+    runs its ``__init__.py``; a test that names its own store still does.
+    """
+    directory = tmp_path_factory.mktemp("example-stores")
+    for name in ("ENERGY_DB", "WIND_ENERGY_DB", "CLIMATE_DB", "SHIP_TRAFFIC_DB"):
+        os.environ.setdefault(name, str(directory / f"{name.lower()}.db"))
 
 
 @pytest.fixture(autouse=True)
@@ -375,6 +419,35 @@ def served_stylesheets(monkeypatch):
 def allow_local_endpoints(monkeypatch):
     """Let FlowDash connect to the test servers these tests run on this machine."""
     monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 ::1 localhost")
+
+
+@contextmanager
+def _forgetting_new_directories():
+    from panel_flowdash import namespaces
+
+    before = set(namespaces._DIRECTORIES)
+    try:
+        yield
+    finally:
+        for directory in set(namespaces._DIRECTORIES) - before:
+            namespaces.forget_directory(directory)
+
+
+# A project directory registered with the import finders (by `flowdash serve`,
+# build_registry or import_directory) stays registered for the process, so a
+# test that loads an example would make a later test's plain imports of the
+# same name ambiguous. The module-scoped fixture also covers directories that
+# module-scoped fixtures register, which the per-test one sees as already there.
+@pytest.fixture(scope="module", autouse=True)
+def namespace_directories_forgotten_per_module():
+    with _forgetting_new_directories():
+        yield
+
+
+@pytest.fixture(autouse=True)
+def namespace_directories_forgotten():
+    with _forgetting_new_directories():
+        yield
 
 
 @pytest.fixture(autouse=True)

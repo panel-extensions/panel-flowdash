@@ -1,5 +1,5 @@
 :host(.fd-control-row), :host(.fd-report-control) {
-  min-height: 50px;
+  min-height: 54px;
   justify-content: center;
 }
 

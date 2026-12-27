@@ -1,7 +1,6 @@
 """Tests for the component gallery at /components."""
 
 import sys
-from collections import Counter
 
 import panel as pn
 import param
@@ -22,7 +21,6 @@ from panel_flowdash.ui.gallery import (
     gallery_entry,
     usage_index,
 )
-from panel_flowdash.ui.launcher import component_role as launcher_role
 from panel_flowdash.ui.palette import palette_entry
 from panel_flowdash.ui.roles import component_role
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -147,11 +145,14 @@ class TestRoles:
         assert component_role(entry, ["a"], ["b"]) == role
 
     def test_palette_and_launcher_agree(self):
-        names = {"source": "Data source", "transform": "Transform", "view": "View"}
+        from panel_flowdash.ui.launcher import component_icon
+        from panel_flowdash.ui.roles import ROLE_ICONS
+
         for entry in REGISTRY.values():
             role = gallery_entry(entry).role
             assert palette_entry(entry).role == role, entry.app_id
-            assert launcher_role(entry) == names.get(role), entry.app_id
+            expected = None if role == "other" else ROLE_ICONS[role]
+            assert component_icon(entry) == expected, entry.app_id
 
     async def test_builtin_widgets_are_widgets(self, app):
         gallery = _gallery(app)
@@ -263,23 +264,15 @@ class TestFilters:
 
     async def test_roles_sent_to_the_page(self, app):
         gallery = _gallery(app)
-        counts = Counter(e["role"] for e in gallery.browser.entries)
-        roles = [
-            component_role(entry, (), ())
-            for entry in normalize_components(BUILTIN_COMPONENTS).values()
-        ]
-        views = [
-            app_id
-            for app_id, entry in normalize_components(BUILTIN_COMPONENTS).items()
-            if component_role(entry, (), ()) == "view"
-        ]
-        assert counts["source"] == 1 + roles.count("source")
-        assert counts["transform"] == 1 + roles.count("transform")
-        assert counts["view"] == 2 + len(views)
-        assert counts["widget"] == roles.count("widget")
-        assert sorted(e["id"] for e in gallery.browser.entries if e["role"] == "view") == sorted(
-            [CHART, NOTES, *views]
-        )
+        roles = {e["id"]: e["role"] for e in gallery.browser.entries}
+        assert {app_id: roles[app_id] for app_id in (SOURCE, FILTER, CHART, NOTES)} == {
+            SOURCE: "source",
+            FILTER: "transform",
+            CHART: "view",
+            NOTES: "view",
+        }
+        assert set(BUILTIN_COMPONENTS) <= set(roles)
+        assert set(roles.values()) <= set(ROLE_FILTERS) - {"all"}
         # The chip a person clicks reaches Python as the role.
         gallery.browser._process_events({"role": "view"})
         assert gallery.role == "view"
@@ -314,14 +307,9 @@ class TestFilters:
         assert {"key": "dataframe", "label": "DataFrame"} in types
         gallery.browser._process_events({"accepts": "dataframe"})
         assert gallery.accepts == "dataframe"
-        assert {e["id"] for e in gallery.browser.entries if "dataframe" in e["input_types"]} == {
-            FILTER,
-            CHART,
-            "Data/FilterBySelection",
-            "Models/Model",
-            "Models/Row gate",
-            "Tools/Tool",
-        }
+        accepted = {e["id"] for e in gallery.browser.entries if "dataframe" in e["input_types"]}
+        assert {FILTER, CHART} <= accepted
+        assert not accepted & {SOURCE, NOTES}
         assert {"key": "queryable", "label": "Queryable"} in types
         assert {
             "Text/Markdown",

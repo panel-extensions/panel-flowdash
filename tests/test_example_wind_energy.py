@@ -1,16 +1,16 @@
 """The wind energy example: every module imports and every seeded dashboard loads and runs."""
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import panel as pn
+import param
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
-from panel_flowdash.util import ReactiveError
+from tests._helpers.tiles import tile_view as tile
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "wind_energy"
 SEEDS = sorted(p.stem for p in (EXAMPLE / "_dashboards").glob("*.json"))
@@ -26,17 +26,13 @@ pytestmark = [
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """The example's ``__init__.py``, executed with its dashboards stored under *tmp_path*."""
+    """The example's package, its ``__init__.py``, with its dashboards stored under *tmp_path*."""
     monkeypatch.setenv("WIND_ENERGY_DB", str(tmp_path / "dashboards.db"))
-    monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
-    spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    forget_directory(EXAMPLE)
+    module = import_directory(EXAMPLE)
     yield module
     module.store.close()
-    for name in list(sys.modules):
-        if name.split(".")[0] in {"Sources", "Controls", "Transforms", "Views", "Explore"}:
-            del sys.modules[name]
+    forget_directory(EXAMPLE)
 
 
 @pytest.fixture
@@ -52,11 +48,6 @@ def editor(project):
     )
     yield editor
     editor.dispose()
-
-
-def tile(editor, instance_id):
-    index = [item["instance_id"] for item in editor._tile_items].index(instance_id)
-    return editor._tile_objects[index]
 
 
 def texts(view):
@@ -151,7 +142,7 @@ def test_quality_gate_failure_propagates_and_recovers(editor):
 
     picker.state = "CT"
     assert "turbines" in editor.graph.get_failures("timeline").failed
-    assert isinstance(editor.graph.get_state("status").checked, ReactiveError)
+    assert isinstance(editor.graph.get_state("status").checked, param.ReactiveError)
     assert any("Selection blocked" in t for t in texts(tile(editor, "status")))
 
     picker.state = "TX"

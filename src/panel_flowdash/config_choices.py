@@ -362,7 +362,7 @@ def input_columns(spec: ComponentSpec, inputs: t.Mapping[str, t.Any]) -> Choices
             )
             continue
         for name, kind in columns or []:
-            if name not in types and name not in names:
+            if name not in names:
                 names.append(name)
                 if kind:
                     types[name] = kind

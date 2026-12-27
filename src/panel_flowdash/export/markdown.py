@@ -17,6 +17,7 @@ from panel_flowdash.export.document import (
     Section,
     Table,
     Text,
+    table_rows_note,
 )
 
 _SAFE_URL = re.compile(
@@ -45,6 +46,11 @@ def _destination(url: str, cell: bool = False) -> str:
 def _ticks(content: str, least: int = 1) -> str:
     longest = max((len(run) for run in re.findall(r"`+", content)), default=0)
     return "`" * max(least, longest + 1)
+
+
+def _language(value: str | None) -> str:
+    parts = (value or "").split()
+    return re.sub(r"[^\w+-]", "", parts[0]) if parts else ""
 
 
 def _inline(tokens, cell: bool = False) -> str:
@@ -178,7 +184,7 @@ def safe_markdown(text: str) -> str:
                 emit(_block_text(content))
         elif kind in ("fence", "code_block"):
             fence = _ticks(token.content, 3)
-            language = re.sub(r"[^\w+-]", "", (token.info or "").split(" ")[0])
+            language = _language(token.info)
             emit(f"{fence}{language}\n{token.content.rstrip()}\n{fence}")
         elif kind == "hr":
             emit("---")
@@ -214,8 +220,8 @@ def _table(block: Table) -> str:
     notes = []
     if block.caption:
         notes.append(_plain(block.caption))
-    if block.total_rows > len(block.rows):
-        notes.append(f"First {len(block.rows):,} of {block.total_rows:,} rows.")
+    if row_note := table_rows_note(block):
+        notes.append(row_note)
     if notes:
         lines += ["", "*" + " ".join(notes) + "*"]
     return "\n".join(lines)
@@ -257,7 +263,8 @@ def _block(block: Block, level: int) -> str:
     if isinstance(block, Code):
         fence = _fence(block.source)
         title = f"**{_plain(block.title)}**\n\n" if block.title else ""
-        return f"{title}{fence}{block.language}\n{block.source.rstrip()}\n{fence}"
+        language = _language(block.language)
+        return f"{title}{fence}{language}\n{block.source.rstrip()}\n{fence}"
     if isinstance(block, Placeholder):
         title = f"**{_plain(block.title)}**: " if block.title else ""
         return f"> {title}*{_plain(block.reason)}*"

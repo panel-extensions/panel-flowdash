@@ -6,7 +6,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.ui.node_card import NodeCard
+from tests._helpers.node_cards import _card
 
 
 @register(page=False, component=True, title="Turbines", config=["size"])
@@ -208,5 +208,4 @@ def demo_editor(**params) -> tuple[FlowDash, dict[str, str]]:
     return editor, ids
 
 
-def card(editor, instance_id) -> NodeCard:
-    return next(n["view"] for n in editor._flow.nodes if n["id"] == instance_id)
+card = _card

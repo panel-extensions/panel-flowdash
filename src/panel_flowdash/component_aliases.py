@@ -24,6 +24,7 @@ from panel_flowdash.component_spec import (
 )
 from panel_flowdash.dataflow_engine import connection_type
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.namespaces import ComponentView, qualify, split_id
 from panel_flowdash.port_types import ANY, normalize_port_type
 from panel_flowdash.registry import RegistryEntry
 
@@ -33,16 +34,29 @@ _file_migrations: dict[tuple[type, Path], _Migration] = {}
 _store_migrations: WeakKeyDictionary = WeakKeyDictionary()
 
 
-def component_aliases(components: Mapping[str, RegistryEntry | ComponentSpec]) -> dict[str, str]:
-    """Prefer registered ids over aliases, then the first claimant in registry order."""
+def component_aliases(
+    components: Mapping[str, RegistryEntry | ComponentSpec], qualified: bool = True
+) -> dict[str, str]:
+    """Map each former id to the id of the component that declares it.
+
+    Registered ids win over former ones; a former id two components declare
+    goes to the first in registry order, which for a :class:`ComponentView`
+    is the app's namespace order. A component in a namespace is also found
+    by its former ids qualified with the namespace, and with *qualified* by
+    its own qualified id where the id written for it is the plain one.
+    """
     aliases: dict[str, str] = {}
     for cid, component in components.items():
         metadata = component.metadata if isinstance(component, RegistryEntry) else component
+        namespace = component.namespace if isinstance(component, RegistryEntry) else None
         for alias in metadata.aliases:
+            if namespace is not None:
+                aliases.setdefault(qualify(namespace, alias), cid)
             if alias in components:
                 continue
             owner = aliases.setdefault(alias, cid)
-            if owner != cid:
+            other = components[owner]
+            if owner != cid and getattr(other, "namespace", None) == namespace:
                 logger.warning(
                     "Component alias '%s' is claimed by both '%s' and '%s'; using '%s'.",
                     alias,
@@ -50,6 +64,11 @@ def component_aliases(components: Mapping[str, RegistryEntry | ComponentSpec]) -
                     cid,
                     owner,
                 )
+    if qualified and isinstance(components, ComponentView):
+        for cid, entry in components.items():
+            aliases.setdefault(entry.qualified_id, cid)
+        for cid in components:
+            aliases.pop(cid, None)
     return aliases
 
 
@@ -108,8 +127,19 @@ class ComponentAliases:
     """The aliases declared by the libraries and project available to an app."""
 
     def __init__(self, entries: Mapping[str, RegistryEntry]):
-        self.entries = {cid: entry for cid, entry in entries.items() if entry.metadata.component}
-        self.ids = component_aliases(self.entries)
+        if isinstance(entries, ComponentView):
+            self.entries = entries.filter(lambda entry: entry.metadata.component)
+        else:
+            self.entries = {
+                cid: entry for cid, entry in entries.items() if entry.metadata.component
+            }
+        self.ids = component_aliases(self.entries, qualified=False)
+        # Qualified ids of components whose plain id is the one written.
+        self.qualified = {
+            entry.qualified_id: cid
+            for cid, entry in self.entries.items()
+            if entry.namespace is not None and entry.qualified_id != cid
+        }
         self.ports = {
             cid: ports
             for cid, entry in self.entries.items()
@@ -123,13 +153,23 @@ class ComponentAliases:
         entry.load()
         return build_component_spec(entry)
 
-    def resolve(self, model: AssetModel) -> AssetModel:
-        """Copy only changed nodes and edges. Store listings can return shared models."""
+    def _current(self, component_id: str, qualified: bool) -> str | None:
+        current = self.qualified.get(component_id) or self.ids.get(component_id)
+        if current is None or (not qualified and split_id(current)[0] is not None):
+            return None
+        return current
+
+    def resolve(self, model: AssetModel, *, qualified: bool = True) -> AssetModel:
+        """Copy only changed nodes and edges. Store listings can return shared models.
+
+        Without *qualified*, a former id is left alone where the component
+        it names is now written with a qualified id.
+        """
         nodes = model.nodes()
         original_edges = model.all_edges()
         items = [
-            replace(item, component_id=self.ids[item.component_id])
-            if item.component_id in self.ids
+            replace(item, component_id=current)
+            if (current := self._current(item.component_id, qualified)) is not None
             else item
             for item in nodes
         ]
@@ -178,7 +218,8 @@ class ComponentAliases:
         # Save oldest first to preserve relative order where timestamps are precise enough.
         for model in reversed(models):
             try:
-                updated = self.resolve(model)
+                # Saved dashboards keep their form: the migration never qualifies an id.
+                updated = self.resolve(model, qualified=False)
                 if updated is not model:
                     store.save_asset(updated)
                     count += 1

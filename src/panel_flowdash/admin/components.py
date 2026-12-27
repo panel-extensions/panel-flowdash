@@ -10,7 +10,6 @@ Done.
 from __future__ import annotations
 
 import copy
-import fnmatch
 import importlib.metadata
 import pathlib
 import typing as t
@@ -28,6 +27,7 @@ from panel_flowdash.component_settings import (
     dump_components,
     load_components,
 )
+from panel_flowdash.namespaces import CORE, matches_pattern
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.routing import route_url
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
@@ -79,7 +79,7 @@ def _icon(name: str) -> str:
 
 def component_source(entry: RegistryEntry, project_dir: str | None = None) -> str:
     """Return where a component comes from: ``project``, ``built in`` or a library and its version."""
-    if entry.app_id in BUILTIN_COMPONENTS:
+    if entry.namespace == CORE or (entry.namespace is None and entry.app_id in BUILTIN_COMPONENTS):
         return "built in"
     path = entry.module_path
     if path is not None and project_dir is not None:
@@ -100,6 +100,11 @@ def component_source(entry: RegistryEntry, project_dir: str | None = None) -> st
         except importlib.metadata.PackageNotFoundError:
             return "project" if path is not None else package
     return f"{package} {version}"
+
+
+def _namespaces(entries: t.Mapping[str, RegistryEntry]) -> list[str | None]:
+    """Return the namespaces of *entries*, in resolution order."""
+    return list(dict.fromkeys(entry.namespace for entry in entries.values()))
 
 
 def _ports(entry: GalleryEntry) -> dict[str, t.Any]:
@@ -139,7 +144,7 @@ def _size(entry: RegistryEntry) -> str:
         bits.append(f"min height {minimum.get('height') or minimum.get('h')}")
     if meta.framed is not None:
         bits.append("framed" if meta.framed else "unframed")
-    return ", ".join(str(b) for b in bits) or "Default"
+    return ", ".join(bits) or "Default"
 
 
 class ComponentsSettings(Viewer):
@@ -202,10 +207,6 @@ class ComponentsSettings(Viewer):
         )
         self.refresh()
 
-    # ------------------------------------------------------------------
-    # Data
-    # ------------------------------------------------------------------
-
     def settings(self) -> dict[str, dict[str, t.Any]]:
         """Return the ``components`` section as the file has it now."""
         try:
@@ -214,10 +215,10 @@ class ComponentsSettings(Viewer):
             self._show_problems(exc.problems)
             return {}
 
-    def _entries(self) -> dict[str, RegistryEntry]:
+    def _entries(self) -> t.Mapping[str, RegistryEntry]:
         if self._app is None:
             return {}
-        return dict(self._app._component_entries)
+        return self._app._component_entries
 
     def _dashboards(self) -> list:
         if self._app is None or self._app.store is None:
@@ -229,7 +230,7 @@ class ComponentsSettings(Viewer):
 
     def _usage(self, entries: dict[str, RegistryEntry]) -> dict[str, list[DashboardRef]]:
         """Return the dashboards placing each component, from the app's lineage when it has one."""
-        lineage = getattr(self._app, "lineage", None) if self._app is not None else None
+        lineage = self._app.lineage if self._app is not None else None
         if lineage is None:
             return usage_index(self._dashboards(), entries)
         return {
@@ -257,7 +258,7 @@ class ComponentsSettings(Viewer):
         entry = self._entries().get(component_id)
         ids = {component_id, *(entry.metadata.aliases if entry is not None else ())}
         for pattern, where in self._sensitive_patterns():
-            if any(fnmatch.fnmatchcase(cid, pattern) for cid in ids):
+            if matches_pattern(ids, (pattern,), entry=entry):
                 return f"{pattern} {where}"
         return None
 
@@ -270,7 +271,9 @@ class ComponentsSettings(Viewer):
         project_dir = getattr(self._app, "project_dir", None)
         rows = []
         for cid, entry in entries.items():
-            described = gallery_entry(entry, specs.get(cid), used_in=usage.get(cid, ()))
+            described = gallery_entry(
+                entry, specs.get(cid), used_in=usage.get(cid, ()), component_id=cid
+            )
             own = settings.get(cid) or {}
             rows.append(
                 {
@@ -286,8 +289,15 @@ class ComponentsSettings(Viewer):
                 }
             )
         order = list(ROLE_FILTERS)
+        namespaces = _namespaces(entries)
+        grouped = len(set(namespaces) - {CORE}) > 1
+        for row in rows:
+            if grouped and row["entry"].namespace:
+                row["source"] = f"{row['entry'].namespace}: {row['source']}"
+        # With several namespaces besides the built-ins, each one's components are listed together.
         rows.sort(
             key=lambda r: (
+                namespaces.index(r["entry"].namespace) if grouped else 0,
                 order.index(r["described"].role) if r["described"].role in order else len(order),
                 r["described"].title.casefold(),
             )
@@ -327,14 +337,6 @@ class ComponentsSettings(Viewer):
         words = query.lower().split()
         haystack = f"{row['id']} {' '.join(row['entry'].metadata.aliases)}".lower()
         return all(word in haystack for word in words) or row["described"].matches(query)
-
-    def visible_rows(self) -> list[dict[str, t.Any]]:
-        """Return the rows passing the search and the filter chip.
-
-        The table searches in the browser, over every cell's text, so this
-        is for tests and API callers and may differ from what it shows.
-        """
-        return [row for row in self.rows() if self._passes(row)]
 
     # ------------------------------------------------------------------
     # Rendering
@@ -408,10 +410,6 @@ class ComponentsSettings(Viewer):
             "presets": presets_cell,
             "access": access,
         }
-
-    # ------------------------------------------------------------------
-    # Writing the section
-    # ------------------------------------------------------------------
 
     def _write(self, settings: dict[str, dict[str, t.Any]]) -> bool:
         if not self.editable:
@@ -491,10 +489,6 @@ class ComponentsSettings(Viewer):
             return False
         self.refresh()
         return True
-
-    # ------------------------------------------------------------------
-    # The drawer
-    # ------------------------------------------------------------------
 
     def _build_drawer(self):
         self._drawer_icon = cell(
@@ -779,11 +773,6 @@ class ComponentsSettings(Viewer):
         return self._layout
 
 
-def components_settings(project: Project, editable: bool) -> ComponentsSettings:
-    """Build the Components section of the admin view."""
-    return ComponentsSettings(project, editable)
-
-
 COMPONENTS = ProjectSection(
     "components",
     load_components,
@@ -794,7 +783,7 @@ COMPONENTS = ProjectSection(
         "and installed libraries."
     ),
     dump=dump_components,
-    settings_view=components_settings,
+    settings_view=ComponentsSettings,
     group="Content",
     schema=COMPONENTS_SCHEMA,
 )

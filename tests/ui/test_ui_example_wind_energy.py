@@ -1,9 +1,8 @@
 """UI tests for the wind energy example: its seeded dashboards open and respond."""
 
-import importlib.util
+import importlib
 import os
 import re
-import sys
 
 import panel as pn
 import pytest
@@ -13,6 +12,7 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.auto_layout import TILE_GUTTER
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 from tests._helpers.ui.wind_energy import EXAMPLE, EXAMPLE_LOAD_TIMEOUT
 
@@ -27,9 +27,6 @@ from .util import (
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
-
-
-SECTIONS = {"Sources", "Controls", "Transforms", "Views", "Explore"}
 
 
 pytestmark = [
@@ -49,15 +46,13 @@ def _wind_server(tmp_path_factory):
     tmp_dir = tmp_path_factory.mktemp("wind_energy")
     prev_db = os.environ.get("WIND_ENERGY_DB")
     os.environ["WIND_ENERGY_DB"] = str(tmp_dir / "dashboards.db")
-    sys.path.insert(0, str(EXAMPLE))
+    forget_directory(EXAMPLE)
     try:
-        spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
-        project = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(project)
+        project = import_directory(EXAMPLE)
         project.store.close()
         registry = build_registry(EXAMPLE)
 
-        from Sources import _data as wind_data
+        wind_data = importlib.import_module(f"{project.__name__}.Sources._data")
 
         turbines_df = wind_data._read_turbines()
         population_df = wind_data._read_population()
@@ -94,11 +89,7 @@ def _wind_server(tmp_path_factory):
             os.environ.pop("WIND_ENERGY_DB", None)
         else:
             os.environ["WIND_ENERGY_DB"] = prev_db
-        if str(EXAMPLE) in sys.path:
-            sys.path.remove(str(EXAMPLE))
-        for name in list(sys.modules):
-            if name.split(".")[0] in SECTIONS:
-                del sys.modules[name]
+        forget_directory(EXAMPLE)
 
 
 @pytest.fixture

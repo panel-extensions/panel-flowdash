@@ -52,7 +52,7 @@ import typing as t
 import uuid
 import zipfile
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from panel_flowdash.asset_store import (
@@ -271,23 +271,40 @@ def _get_path(value: t.Any, path: Sequence) -> t.Any:
     return value
 
 
-def _set_path(value: t.Any, path: Sequence, new: t.Any) -> None:
+def _set_path(value: t.Any, path: Sequence, new: t.Any) -> bool:
+    if not path:
+        return False
     for i, key in enumerate(path[:-1]):
-        nxt = path[i + 1]
         if isinstance(value, list):
-            if not (isinstance(key, int) and 0 <= key < len(value)):
-                return
+            if not (isinstance(key, int) and not isinstance(key, bool) and 0 <= key < len(value)):
+                return False
             if value[key] is None:
-                value[key] = [] if isinstance(nxt, int) else {}
+                if not all(isinstance(k, str) for k in path[i + 1 :]):
+                    return False
+                value[key] = {}
+            value = value[key]
+        elif isinstance(value, MutableMapping):
+            if not (isinstance(key, str) or key in value):
+                return False
+            if key not in value:
+                if not all(isinstance(k, str) for k in path[i + 1 :]):
+                    return False
+                value[key] = {}
             value = value[key]
         else:
-            value = value.setdefault(key, [] if isinstance(nxt, int) else {})
+            return False
     last = path[-1]
     if isinstance(value, list):
-        if isinstance(last, int) and 0 <= last < len(value):
+        if isinstance(last, int) and not isinstance(last, bool) and 0 <= last < len(value):
             value[last] = new
-    else:
+            return True
+        return False
+    if isinstance(value, MutableMapping):
+        if not (isinstance(last, str) or last in value):
+            return False
         value[last] = new
+        return True
+    return False
 
 
 def _holds_secret(value: t.Any, secret_key: bool = False) -> bool:
@@ -609,6 +626,20 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
         for key in ("assets", "sources", "files", "secrets_removed"):
             if not isinstance(manifest.get(key, []), list):
                 raise ArchiveError(f"The archive's manifest.json has {key} that is not a list.")
+        for path in manifest.get("secrets_removed", []):
+            if (
+                not isinstance(path, list)
+                or not path
+                or not isinstance(path[0], str)
+                or not all(
+                    isinstance(p, str)
+                    or (isinstance(p, int) and not isinstance(p, bool) and p >= 0)
+                    for p in path[1:]
+                )
+            ):
+                raise ArchiveError(
+                    "The archive's manifest.json has secrets_removed with an invalid path."
+                )
 
         try:
             text = (
@@ -783,11 +814,10 @@ def _incoming_section(
     value = rename_references(copy.deepcopy(archive.sections[name]), env_map)
     filled = []
     for path in archive.secrets_removed:
-        if path[0] != name:
+        if path[0] != name or len(path) == 1:
             continue
         given = secrets.get(path_text(path))
-        if given is not None:
-            _set_path(value, path[1:], given)
+        if given is not None and _set_path(value, path[1:], given):
             filled.append(path)
     return value, filled
 
@@ -814,13 +844,16 @@ def _keep_project_secrets(value: t.Any, current: t.Any, paths: Sequence[tuple]) 
     # A server address left out (it held a password) is the project's own, so restore those first.
     ordered = sorted(paths, key=lambda p: not is_destination(p[-1]))
     for path in ordered:
+        if len(path) == 1:
+            empty.append(path)
+            continue
         mine = _get_path(current, path[1:])
         if mine is _REMOVED or mine is None:
             empty.append(path)
         elif not is_destination(path[-1]) and _sends_elsewhere(value, current, path):
             empty.append(path)
-        else:
-            _set_path(value, path[1:], copy.deepcopy(mine))
+        elif not _set_path(value, path[1:], copy.deepcopy(mine)):
+            empty.append(path)
     return [p for p in paths if p in empty]
 
 
@@ -1116,9 +1149,12 @@ def plan_import(
             detail = ""
             if status == CHANGED:
                 changed = sorted(
-                    k
-                    for k in set(_as_mapping(current)) | set(_as_mapping(value))
-                    if _as_mapping(current).get(k) != _as_mapping(value).get(k)
+                    (
+                        k
+                        for k in set(_as_mapping(current)) | set(_as_mapping(value))
+                        if _as_mapping(current).get(k) != _as_mapping(value).get(k)
+                    ),
+                    key=str,
                 )
                 detail = "Differs in " + ", ".join(map(str, changed)) if changed else ""
             if name in KEPT_SECTIONS and status != UNCHANGED:

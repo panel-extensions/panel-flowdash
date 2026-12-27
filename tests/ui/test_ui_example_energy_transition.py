@@ -1,10 +1,8 @@
 """UI tests for the energy transition example: the overview opens, follows its controls and reads as a report."""
 
-import importlib.util
 import itertools
 import os
 import re
-import sys
 from itertools import pairwise
 from pathlib import Path
 
@@ -15,6 +13,7 @@ from panel.tests.util import wait_until
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
+from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui.tile_layout import TILE_GUTTER
 
@@ -31,7 +30,6 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 EXAMPLE = Path(__file__).parents[2] / "examples" / "energy_transition"
-SECTIONS = {"_energy", "Sources", "Controls", "Transforms", "Views", "Explore"}
 LOAD_TIMEOUT = 45000
 
 pytestmark = [
@@ -51,13 +49,9 @@ def _energy_server(tmp_path_factory):
     tmp_dir = tmp_path_factory.mktemp("energy_transition")
     prev_db = os.environ.get("ENERGY_DB")
     os.environ["ENERGY_DB"] = str(tmp_dir / "dashboards.db")
-    sys.path.insert(0, str(EXAMPLE))
+    forget_directory(EXAMPLE)
     try:
-        spec = importlib.util.spec_from_file_location(
-            "energy_transition_init", EXAMPLE / "__init__.py"
-        )
-        project = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(project)
+        project = import_directory(EXAMPLE)
         project.store.close()
         owner = resolve_identity().user
         registry = build_registry(EXAMPLE)
@@ -86,11 +80,7 @@ def _energy_server(tmp_path_factory):
             os.environ.pop("ENERGY_DB", None)
         else:
             os.environ["ENERGY_DB"] = prev_db
-        if str(EXAMPLE) in sys.path:
-            sys.path.remove(str(EXAMPLE))
-        for name in list(sys.modules):
-            if name.split(".")[0] in SECTIONS:
-                del sys.modules[name]
+        forget_directory(EXAMPLE)
 
 
 @pytest.fixture
@@ -434,13 +424,16 @@ _GRID_TILES = """() => {
   }
   const grid = roots.flatMap((r) => [...r.querySelectorAll(".muuri-grid")])
     .find((g) => g.getBoundingClientRect().width > 0)
+  if (!grid) return null
   const box = (el) => {
     const b = el.getBoundingClientRect()
     return {x: b.x, y: b.y, right: b.right, bottom: b.bottom}
   }
-  const tiles = [...grid.querySelectorAll(":scope > .muuri-grid-item")]
+  const els = [...grid.querySelectorAll(":scope > .muuri-grid-item")]
     .filter((item) => item.getBoundingClientRect().width > 0)
-    .map((item) => box(item.querySelector(".flowdash-tile")))
+    .map((item) => item.querySelector(".flowdash-tile"))
+  if (els.some((el) => !el)) return null
+  const tiles = els.map(box)
   return {grid: box(grid.getRootNode().host), tiles}
 }"""
 
@@ -465,8 +458,11 @@ def _gutters(layout):
 
 def test_overview_tiles_keep_one_gutter_at_every_width(page, serve_example):
     def one_gutter():
-        between, edges = _gutters(page.evaluate(_GRID_TILES))
-        return between and all(abs(gap - TILE_GUTTER) <= 1 for gap in between + edges)
+        layout = page.evaluate(_GRID_TILES)
+        if not layout or not layout["tiles"]:
+            return False
+        between, edges = _gutters(layout)
+        return bool(between) and all(abs(gap - TILE_GUTTER) <= 1 for gap in between + edges)
 
     def check_width(width: int):
         wait_until(lambda: past_right_edge(page, ["tabulator"]) == [], page)

@@ -174,16 +174,13 @@ class SourcesAdmin(Viewer):
         editable: bool = True,
         *,
         app: t.Any = None,
-        registry: SourceRegistry | None = None,
         **params,
     ):
         super().__init__(**params)
         self.project = project
         self.editable = editable
         self._app = app if app is not None else current_app()
-        self._registry = (
-            registry if registry is not None else getattr(self._app, "source_registry", None)
-        )
+        self._registry = getattr(self._app, "source_registry", None)
         self._editing: str | None = None
         self._passed: str | None = None
         self._kinds: list[SourceKind] = []
@@ -279,10 +276,6 @@ class SourcesAdmin(Viewer):
         remove = freshness.add_listener(refreshed)
         doc.on_session_destroyed(lambda _context: remove())
 
-    # ------------------------------------------------------------------
-    # Rights, audit and messages
-    # ------------------------------------------------------------------
-
     def _still_admin(self) -> bool:
         if not self.editable:
             return False
@@ -298,7 +291,7 @@ class SourcesAdmin(Viewer):
         return has_sign_in(getattr(self._app, "_identity", None))
 
     def _audit(self, action: str, name: str, kind: str | None, ok: bool = True) -> None:
-        if self._app is None or not hasattr(self._app, "_audit"):
+        if self._app is None:
             return
         try:
             self._app._audit(
@@ -313,15 +306,11 @@ class SourcesAdmin(Viewer):
             logger.exception("Could not record the source %s of %r in the audit log", action, name)
 
     def _notify(self, severity: str, message: str) -> None:
-        if self._app is not None and hasattr(self._app, "_notify"):
+        if self._app is not None:
             self._app._notify(severity, message, duration=5000)
 
     def _show_problem(self, message: str | None) -> None:
         self._alert.param.update(object=escape_markdown(message or ""), visible=bool(message))
-
-    # ------------------------------------------------------------------
-    # The list
-    # ------------------------------------------------------------------
 
     def kinds(self) -> list[SourceKind]:
         """Return the kinds of source the registry offered when last read."""
@@ -543,10 +532,6 @@ class SourcesAdmin(Viewer):
         await self.reload()
         self._notify("success", f"{name} is refreshed.")
         return True
-
-    # ------------------------------------------------------------------
-    # The Connect a source dialog
-    # ------------------------------------------------------------------
 
     def _build_dialog(self) -> None:
         self._kind = pn.ui.Select(
@@ -875,10 +860,6 @@ class SourcesAdmin(Viewer):
         )
         return source
 
-    # ------------------------------------------------------------------
-    # Disconnecting
-    # ------------------------------------------------------------------
-
     def _build_remove_dialog(self) -> None:
         self._remove_text = pn.ui.Typography(
             "", margin=0, css_classes=["flowdash-sources-remove-text"]
@@ -973,11 +954,6 @@ class SourcesAdmin(Viewer):
         return self._layout
 
 
-def sources_admin(project: Project, editable: bool) -> SourcesAdmin:
-    """Build the Sources section of the admin view."""
-    return SourcesAdmin(project, editable)
-
-
 def _no_section(section):
     raise ProjectError([Problem("`data_sources` is not a project file section.")])
 
@@ -993,6 +969,6 @@ SOURCES = ProjectSection(
         "code; their credentials are stored encrypted and never shown again. Sources defined in "
         "code or the project file are listed locked."
     ),
-    settings_view=sources_admin,
+    settings_view=SourcesAdmin,
     group="Data",
 )

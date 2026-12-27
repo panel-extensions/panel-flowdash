@@ -31,6 +31,7 @@ import weakref
 from collections.abc import Callable, Iterable, Mapping
 from types import MappingProxyType, SimpleNamespace
 
+from panel_flowdash._threads import SharedThreadPool
 from panel_flowdash.input_literals import port_literal
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text
@@ -156,15 +157,17 @@ def _instantiating():
 CHECK_WORKERS = 8
 
 _POOL: concurrent.futures.ThreadPoolExecutor | None = None
+_POOL_LOCK = threading.Lock()
 
 
 def _executor() -> concurrent.futures.ThreadPoolExecutor:
     global _POOL
-    if _POOL is None:
-        _POOL = concurrent.futures.ThreadPoolExecutor(
-            max_workers=CHECK_WORKERS, thread_name_prefix="flowdash-config-check"
-        )
-    return _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            _POOL = SharedThreadPool(
+                max_workers=CHECK_WORKERS, thread_name_prefix="flowdash-config-check"
+            )
+        return _POOL
 
 
 class CheckWarning(str):
@@ -326,10 +329,6 @@ def _problems(result: t.Any) -> CheckResult:
     )
 
 
-def _failed(spec: ComponentSpec, exc: BaseException) -> CheckResult:
-    return CheckResult(_failure(spec, exc))
-
-
 def _failure(spec: ComponentSpec, exc: BaseException) -> list[str]:
     if isinstance(exc, _NoWorker):
         return [
@@ -487,7 +486,7 @@ async def run_check(
             await run_hook(spec.check_config, config, inputs, editor=editor, timeout=timeout)
         )
     except Exception as exc:
-        return _failed(spec, exc)
+        return CheckResult(_failure(spec, exc))
     finally:
         _STORED.reset(token)
 
@@ -531,7 +530,7 @@ def run_check_sync(
             raise
         return _problems(result)
     except Exception as exc:
-        return _failed(spec, exc)
+        return CheckResult(_failure(spec, exc))
     finally:
         _STORED.reset(stored_token)
         instantiating.reset(token)

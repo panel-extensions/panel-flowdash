@@ -51,7 +51,6 @@ __all__ = [
     "CARD_WIDTH",
     "NodeCard",
     "card_height",
-    "port_offsets",
     "port_tops",
     "select_preview_output",
     "summarize_value",
@@ -91,11 +90,6 @@ def card_height(n_inputs: int, n_outputs: int, *, extra_rows: int = 0) -> int:
     rows = n_inputs + extra_rows + n_outputs
     ports_h = (2 * _PORTS_PAD + rows * _PORT_ROW_HEIGHT) if rows else 0
     return CARD_HEADER_HEIGHT + ports_h + _SUMMARY_HEIGHT
-
-
-def port_offsets(count: int) -> list[float]:
-    """Return where *count* handles sit evenly spaced on a card, as percentages of its height."""
-    return [(i + 1) * 100 / (count + 1) for i in range(count)]
 
 
 def port_tops(
@@ -921,7 +915,7 @@ def node_card(
         if own:
             watcher = instance.param.watch(card.refresh, own)
             wiring.append(partial(instance.param.unwatch, watcher))
-    watcher = card.param.watch(lambda _e: update(), "preview_output")
+    watcher = card.param.watch(update, "preview_output")
     wiring.append(partial(card.param.unwatch, watcher))
     wiring.append(card.release)
     update()

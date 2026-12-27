@@ -872,10 +872,7 @@ class EditHistory:
             return fallback
         if prev_yaml is None and (artifact := self.artifact) is not None:
             for version in reversed(artifact.versions):
-                if (
-                    not getattr(version, "dropped", False)
-                    and _value_revision(version.value) == base
-                ):
+                if not version.dropped and _value_revision(version.value) == base:
                     prev_yaml = version.value
                     break
         return _model_from_yaml(prev_yaml, base=after) if isinstance(prev_yaml, str) else None
@@ -961,7 +958,6 @@ class EditHistory:
                 )
                 self._head = revision
                 self._cache_model(revision, model)
-                self._prune_models()
         self._saved = self._head
         self._mark_saved()
 
@@ -1043,7 +1039,7 @@ class EditHistory:
         turn_id = turn.id if turn is not None else None
         key = (actor, user, run_id, turn_id)
         now = self._clock()
-        window = self.editor.history_coalesce or 0
+        window = self.editor.history_coalesce
         pending = self._pending
         if (
             pending is not None
@@ -1687,7 +1683,7 @@ class EditHistory:
             (
                 v.version
                 for v in reversed(artifact.versions[: applied.version - 1])
-                if v.metadata.get("version_id") == start and not getattr(v, "dropped", False)
+                if v.metadata.get("version_id") == start and not v.dropped
             ),
             None,
         )
@@ -1727,15 +1723,13 @@ class EditHistory:
         return self._on_apply(artifact, version)
 
     def _refuse_while_busy(self):
-        if not self.busy:
-            # Requests made outside a run of the state end when someone steps through the history.
-            self.end_requests()
-            return
         if self.busy:
             raise HistoryBusy(
                 "The assistant is still working on a request. Wait for it to finish, or "
                 "stop it, before undoing or going back to another version."
             )
+        # Requests made outside a run of the state end when someone steps through the history.
+        self.end_requests()
 
     def _on_apply(self, artifact: Artifact, version: ArtifactVersion) -> bool:
         if artifact.artifact_id != self.artifact_id:

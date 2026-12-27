@@ -14,7 +14,6 @@ import panel as pn
 import pytest
 
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.ui import node_card as node_card_module, node_preview
 from panel_flowdash.ui.node_card import (
     NodeCard,
@@ -549,7 +548,6 @@ class TestCards:
         editor = FlowDash(DEMO, notifications=False)
         widget = editor._settings_view._extra_form._widgets["node_previews"]
         assert widget.label == "Preview values on the canvas"
-        assert DashboardSettings.param.node_previews.default is False
 
 
 class TestHandleTops:

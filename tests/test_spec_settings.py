@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import time
 
 import numpy as np
 import pandas as pd
@@ -47,15 +46,6 @@ from tests._helpers.spec_settings import (
 )
 
 NUMBER = icon_token("number")
-
-
-async def _until(condition, timeout=5.0):
-    """Wait until *condition* holds, failing after *timeout* seconds."""
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError(f"condition not met within {timeout}s")
-        await asyncio.sleep(0.02)
 
 
 def _setting(path):
@@ -904,6 +894,21 @@ class TestYaml:
         start, _end = spans[("transform",)]
         assert "transform" in lines[start]
         assert text_spans("a: [") == {}
+
+    @pytest.mark.parametrize(
+        ("text", "expected_path"),
+        [
+            ('{"mark": "bar", "title": "x"}', ("mark",)),
+            ("mark: {type: bar, tooltip: true}", ("mark", "type")),
+        ],
+    )
+    def test_spans_on_same_line_are_not_inverted(self, text, expected_path):
+        spans = text_spans(text)
+        assert spans[expected_path] == (0, 0)
+
+    @pytest.mark.parametrize("text", ["a: !!bool maybe", 'a: !!int ""', f"a: {'9' * 5000}"])
+    def test_spans_returns_empty_for_unreadable_yaml_scalars(self, text):
+        assert text_spans(text) == {}
 
 
 class TestFieldYaml:

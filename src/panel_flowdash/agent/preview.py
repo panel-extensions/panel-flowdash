@@ -6,9 +6,11 @@ import json
 import math
 import typing as t
 
+import param
+
 from panel_flowdash.dataflow_engine import exception_text, failure_text
 from panel_flowdash.port_types import convert_value, table_conversion
-from panel_flowdash.util import ReactiveError, is_failure, missing_inputs
+from panel_flowdash.util import is_failure, missing_inputs
 from panel_flowdash.value_text import held_table_names, safe_repr, safe_str
 
 if t.TYPE_CHECKING:
@@ -48,12 +50,10 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
         return {"type": None, "value": None}
     if is_failure(value):
         return {"type": "failure", "error": failure_text(value)}
-    try:
-        import pandas as pd
-    except ImportError:
-        pd = None
+    import pandas as pd
+
     rows = max(0, min(rows, _MAX_ROWS))
-    if pd is not None and isinstance(value, pd.DataFrame):
+    if isinstance(value, pd.DataFrame):
         shown = value.iloc[:rows, :_MAX_COLUMNS]
         sample = {
             "type": "DataFrame",
@@ -84,7 +84,7 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
                 for record in head_df.iter_rows(named=True)
             ]
         except Exception as exc:
-            return {"type": "failure", "error": failure_text(ReactiveError(exc))}
+            return {"type": "failure", "error": failure_text(param.ReactiveError(exc))}
         sample = {
             "type": type(value).__name__,
             "columns": {safe_str(c): schema[c].dtype for c in shown_cols},
@@ -93,7 +93,7 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
         if len(schema) > _MAX_COLUMNS:
             sample["columns_not_shown"] = len(schema) - _MAX_COLUMNS
         return sample
-    if pd is not None and isinstance(value, pd.Series):
+    if isinstance(value, pd.Series):
         return {
             "type": "Series",
             "length": len(value),
@@ -131,7 +131,7 @@ def _as_table(value: t.Any, port_type: str | None, node: t.Any) -> t.Any:
     try:
         return convert_value(value, chain, node)
     except Exception as exc:
-        return ReactiveError(exc)
+        return param.ReactiveError(exc)
 
 
 def output_failures(editor: FlowDash, instance_id: str) -> dict[str, str]:
@@ -292,7 +292,7 @@ def preview_editor(
         if name not in sampled:
             continue
         entry = nodes[name]
-        item, spec, state, node = sampled[name]
+        _, spec, state, node = sampled[name]
         if not full:
             outputs = {
                 port.name: sample_value(

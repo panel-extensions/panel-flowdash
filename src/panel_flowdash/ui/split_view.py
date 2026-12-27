@@ -239,13 +239,13 @@ def sizes_for_min_right(
     available: int | None,
     min_right: int,
     *,
-    min_left: int = CONTENT_MIN_WIDTH,
     gutter: int = 8,
 ) -> tuple[float, float]:
     """Return *sizes* widened on the right so the right pane gets at least *min_right* px.
 
-    The left pane shrinks first down to *min_left* px; when *available* is unknown or
-    the right pane already meets *min_right*, *sizes* is returned unchanged.
+    The left pane shrinks first down to :data:`CONTENT_MIN_WIDTH` px; when
+    *available* is unknown or the right pane already meets *min_right*, *sizes*
+    is returned unchanged.
     """
     if available is None or min_right <= 0:
         return sizes
@@ -253,7 +253,7 @@ def sizes_for_min_right(
     if usable <= 0:
         return sizes
     needed = 100.0 * min_right / usable
-    cap = 100.0 * max(0, usable - min_left) / usable
+    cap = 100.0 * max(0, usable - CONTENT_MIN_WIDTH) / usable
     target_right = min(max(sizes[1], min(needed, cap)), 90.0)
     if target_right <= sizes[1]:
         return sizes
@@ -283,15 +283,6 @@ class LocalPreference(CompiledJSComponent):
     """
 
     key = param.String(default=STORAGE_KEY, doc="The local storage key.")
-
-    legacy_key = param.String(
-        default=None,
-        allow_None=True,
-        doc="""
-        A key the value was stored under before. While nothing is stored under
-        :attr:`key`, the value is read from it and copied to :attr:`key`. It
-        is left in place, since other apps may read it too.""",
-    )
 
     value = param.String(default=None, allow_None=True, doc="The JSON text to store.")
 
@@ -387,13 +378,7 @@ class SplitView(Viewer):
         self.events = SplitEvents(on_resize=on_resize)
         # Applied once: a re-render must not pull in what another tab stored since.
         self.loaded = False
-        key = storage_key()
-        # Before keys carried the app's path every app on an origin shared the plain one.
-        self.storage = LocalPreference(
-            on_load=self._on_stored,
-            key=key,
-            legacy_key=None if key == STORAGE_KEY else STORAGE_KEY,
-        )
+        self.storage = LocalPreference(on_load=self._on_stored, key=storage_key())
         self.preferences.param.watch(
             self._store,
             [

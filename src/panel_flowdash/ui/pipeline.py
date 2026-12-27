@@ -164,11 +164,6 @@ class PipelineStrip(Viewer):
             self._strip[:] = items if stages else []
             self._strip.visible = bool(stages)
 
-    @property
-    def visible(self) -> bool:
-        """Whether the strip has stages to show."""
-        return bool(self.stages)
-
     def __panel__(self):
         """Render the strip."""
         return self._strip
