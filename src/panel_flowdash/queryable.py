@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import sys
 import threading
 import typing as t
 import weakref
@@ -648,6 +649,9 @@ class _FilterMismatch(ValueError):
     """Raised internally when a predicate cannot be coerced to a column's type."""
 
 
+_UNCOMPARABLE = "holds values the filter cannot be compared with"
+
+
 def _wrap_narwhals(obj: t.Any) -> nw.DataFrame[t.Any] | nw.LazyFrame[t.Any] | None:
     """Return *obj* as a Narwhals DataFrame/LazyFrame, or None if not a supported frame."""
     if isinstance(obj, (nw.DataFrame, nw.LazyFrame)):
@@ -824,11 +828,14 @@ def _to_bool(value: t.Any) -> bool | None:
 def _coerce_values(
     p: Predicate,
     kind: ColumnKind,
-    dtype: nw.dtypes.DType,
+    dtype: t.Any,
     unordered_cat: bool,
     string_cat: bool = False,
+    *,
+    numeric_cat: bool = False,
+    coerce_datetime: Callable[[t.Any], t.Any] | None = None,
 ) -> tuple[t.Any, ...]:
-    """Coerce *p.values* to match the column's semantic kind and Narwhals dtype."""
+    """Coerce *p.values* to match the column's semantic kind and dtype."""
     if p.op in _NULLARY_OPS:
         return ()
     if p.op == "contains":
@@ -847,6 +854,8 @@ def _coerce_values(
             raise _FilterMismatch("holds unordered categories, which have no range")
         if p.op in ("in", "not_in", "eq", "ne") and string_cat:
             return tuple(_to_text(v) for v in p.values)
+        if numeric_cat:
+            return tuple(_to_number(v) for v in p.values)
         return tuple(_unwrap_scalar(v) for v in p.values)
 
     if kind in ("integer", "number"):
@@ -856,6 +865,8 @@ def _coerce_values(
         return tuple(_to_date(v) for v in p.values)
 
     if kind == "datetime":
+        if coerce_datetime is not None:
+            return tuple(coerce_datetime(v) for v in p.values)
         tz = getattr(dtype, "time_zone", None)
         return tuple(_to_datetime(v, tz) for v in p.values)
 
@@ -1086,12 +1097,7 @@ class NarwhalsQueryable:
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
             except (TypeError, ValueError, nw.exceptions.NarwhalsError):
-                unapplied.append(
-                    UnappliedFilter(
-                        p.column,
-                        "holds values the filter's cannot be compared with",
-                    )
-                )
+                unapplied.append(UnappliedFilter(p.column, _UNCOMPARABLE))
         return prepared, unapplied
 
     @_serialized
@@ -1162,12 +1168,7 @@ class NarwhalsQueryable:
                 current = current.filter(expr)
                 applied_any = True
             except (TypeError, ValueError, nw.exceptions.NarwhalsError):
-                unapplied.append(
-                    UnappliedFilter(
-                        p.column,
-                        "holds values the filter's cannot be compared with",
-                    )
-                )
+                unapplied.append(UnappliedFilter(p.column, _UNCOMPARABLE))
         if not applied_any:
             return self, unapplied
         return NarwhalsQueryable(current), unapplied
@@ -1540,8 +1541,9 @@ def _is_pandas_dataframe(value: t.Any) -> bool:
 
 
 def _owner_requires_pandas(parameter: t.Any) -> bool:
+    """Whether *parameter* is the ``value`` a Panel table widget (a ``BaseTable``) shows."""
     owner = getattr(parameter, "owner", None)
-    if not isinstance(owner, type):
+    if not isinstance(owner, type) or getattr(parameter, "name", None) != "value":
         return False
     return any(
         c.__name__ == "BaseTable" and c.__module__.startswith("panel.widgets")
@@ -1571,6 +1573,33 @@ def _annotation_wants_pandas(annotation: t.Any) -> bool:
     return False
 
 
+def is_table(value: t.Any) -> bool:
+    """Return whether *value* is an in-memory table.
+
+    That is a pandas DataFrame or an eager frame Narwhals wraps, such as a
+    Polars or PyArrow table. A lazy frame or a :class:`Queryable` is not one:
+    reading it may run a query.
+    """
+    return _is_pandas_dataframe(value) or isinstance(_wrap_narwhals(value), nw.DataFrame)
+
+
+def pandas_table(value: t.Any) -> pd.DataFrame:
+    """Return the in-memory table *value* (see :func:`is_table`) as a pandas DataFrame.
+
+    A pandas DataFrame, including a subclass such as a GeoDataFrame, is
+    returned as it is.
+    """
+    if _is_pandas_dataframe(value):
+        return value
+    frame = _wrap_narwhals(value)
+    if not isinstance(frame, nw.DataFrame):
+        raise TypeError(f"{type(value).__name__} is not an in-memory table.")
+    import pandas as pd
+
+    native = frame.to_native()
+    return native if isinstance(native, pd.DataFrame) else frame.to_pandas()
+
+
 def to_pandas_frame(value: t.Any) -> pd.DataFrame:
     """Return *value* as a pandas DataFrame (zero-copy no-op if already pandas-backed)."""
     if _is_pandas_dataframe(value):
@@ -1584,39 +1613,90 @@ def to_pandas_frame(value: t.Any) -> pd.DataFrame:
     return as_queryable(value).to_frame().to_pandas()
 
 
+DeliveryKind = t.Literal["pandas", "queryable", "nw_frame", "nw_lazy", "dataset"]
+
+_PORT_TYPE_KINDS: dict[str, DeliveryKind] = {
+    **dict.fromkeys(_PANDAS_PORT_TYPES, "pandas"),
+    **dict.fromkeys(_QUERYABLE_PORT_TYPES, "queryable"),
+    **dict.fromkeys(_NW_DF_PORT_TYPES, "nw_frame"),
+    **dict.fromkeys(_NW_LF_PORT_TYPES, "nw_lazy"),
+    **dict.fromkeys(_DATASET_PORT_TYPES, "dataset"),
+}
+
+
+def _declared_class(parameter: t.Any) -> t.Any:
+    """Return the ``class_`` of a ``param.ClassSelector`` *parameter*, None for any other."""
+    if type(parameter).__name__ != "ClassSelector":
+        return None
+    return getattr(parameter, "class_", None)
+
+
+def delivery_kind(
+    parameter: t.Any = None,
+    port_type: str | None = None,
+    annotation: t.Any = None,
+) -> DeliveryKind | None:
+    """Return what an input port declaring *parameter*, *port_type* and *annotation* receives.
+
+    - ``param.DataFrame``, ``param.DataFrameLike`` (e.g. ``pn.ui.Tabulator``),
+      ``ClassSelector(class_=pd.DataFrame)``, and inputs typed or annotated as
+      ``pd.DataFrame``: ``"pandas"``.
+    - Inputs declaring ``Queryable``, ``nw.DataFrame``, ``nw.LazyFrame`` or an
+      xarray Dataset: ``"queryable"``, ``"nw_frame"``, ``"nw_lazy"`` or ``"dataset"``.
+    - Anything else, including an untyped ``param.Parameter`` and a
+      ``ClassSelector`` of another class: None, the value as it is.
+    """
+    pname = type(parameter).__name__ if parameter is not None else ""
+    if pname in ("DataFrame", "DataFrameLike") or _owner_requires_pandas(parameter):
+        return "pandas"
+    if (class_ := _declared_class(parameter)) is not None:
+        if _class_matches(class_, Queryable):
+            return "queryable"
+        if _class_matches(class_, nw.DataFrame):
+            return "nw_frame"
+        if _class_matches(class_, nw.LazyFrame):
+            return "nw_lazy"
+        if _class_has_pandas(class_):
+            return "pandas"
+        return "dataset" if _class_has_xarray_dataset(class_) else None
+    if port_type is not None and (kind := _PORT_TYPE_KINDS.get(port_type.strip().lower())):
+        return kind
+    return "pandas" if _annotation_wants_pandas(annotation) else None
+
+
+def _deliver(value: t.Any, kind: DeliveryKind | None, class_: t.Any) -> t.Any:
+    if kind is None or value is None or not is_queryable(value):
+        return value
+    if class_ is not None and isinstance(value, class_):
+        return value
+    if kind == "pandas":
+        return to_pandas_frame(value)
+    q = as_queryable(value)
+    if kind == "queryable":
+        return q
+    if kind == "nw_frame":
+        return q.to_frame()
+    if kind == "nw_lazy":
+        if isinstance(q, NarwhalsQueryable):
+            return q.frame if q.is_lazy else q.frame.lazy()
+        return q.to_frame().lazy()
+    dataset = queryable_dataset(q)
+    return value if dataset is None else dataset
+
+
 def accepts_queryable_delivery(
     parameter: t.Any = None,
     port_type: str | None = None,
 ) -> bool:
     """Whether an input port can receive a :class:`Queryable` or Narwhals frame via delivery."""
-    if parameter is None:
-        return True
     pname = type(parameter).__name__
-    if pname in ("DataFrame", "DataFrameLike", "Parameter"):
+    if (
+        parameter is None
+        or pname == "Parameter"
+        or (pname == "ClassSelector" and getattr(parameter, "class_", None) is None)
+    ):
         return True
-    if pname == "ClassSelector":
-        class_ = getattr(parameter, "class_", None)
-        if class_ is None:
-            return True
-        if (
-            _class_has_pandas(class_)
-            or _class_has_xarray_dataset(class_)
-            or _class_matches(class_, Queryable)
-            or _class_matches(class_, nw.DataFrame)
-            or _class_matches(class_, nw.LazyFrame)
-        ):
-            return True
-    if port_type is not None:
-        pt = port_type.strip().lower()
-        if pt in (
-            _PANDAS_PORT_TYPES
-            | _QUERYABLE_PORT_TYPES
-            | _NW_DF_PORT_TYPES
-            | _NW_LF_PORT_TYPES
-            | _DATASET_PORT_TYPES
-        ):
-            return True
-    return False
+    return delivery_kind(parameter, port_type) is not None
 
 
 def deliver_for_port(
@@ -1627,67 +1707,39 @@ def deliver_for_port(
 ) -> t.Any:
     """Adapt a :class:`Queryable` or frame *value* to what a consumer's input port declares.
 
-    - ``param.DataFrame``, ``param.DataFrameLike`` (e.g. ``pn.ui.Tabulator``),
-      ``ClassSelector(class_=pd.DataFrame)``, and inputs annotated or typed as
-      ``pd.DataFrame`` receive ``to_pandas()`` (a zero-copy no-op for pandas frames).
-    - Inputs declaring ``Queryable``, ``nw.DataFrame``, or ``nw.LazyFrame``
-      receive the requested representation directly with no pandas conversion.
-    - Untyped ``param.Parameter`` inputs receive *value* as-is.
+    See :func:`delivery_kind`; a value already of a ``ClassSelector``'s class is kept.
     """
-    if value is None or not is_queryable(value):
-        return value
+    return _deliver(
+        value, delivery_kind(parameter, port_type, annotation), _declared_class(parameter)
+    )
 
-    pname = type(parameter).__name__ if parameter is not None else ""
-    if pname == "DataFrame":
-        return to_pandas_frame(value)
-    if pname == "DataFrameLike" or _owner_requires_pandas(parameter):
-        if _is_pandas_dataframe(value):
-            return value
-        return to_pandas_frame(value)
-    if pname == "ClassSelector":
-        class_ = getattr(parameter, "class_", None)
-        if class_ is not None:
-            if isinstance(value, class_):
-                return value
-            if _class_matches(class_, Queryable):
-                return as_queryable(value)
-            if _class_matches(class_, nw.DataFrame):
-                return as_queryable(value).to_frame()
-            if _class_matches(class_, nw.LazyFrame):
-                q = as_queryable(value)
-                if isinstance(q, NarwhalsQueryable):
-                    return q.frame if q.is_lazy else q.frame.lazy()
-                return q.to_frame().lazy()
-            if _class_has_pandas(class_):
-                return to_pandas_frame(value)
-            if _class_has_xarray_dataset(class_):
-                dataset = queryable_dataset(as_queryable(value))
-                if dataset is not None:
-                    return dataset
-            return value
 
-    if port_type is not None:
-        pt = port_type.strip().lower()
-        if pt in _PANDAS_PORT_TYPES:
-            return to_pandas_frame(value)
-        if pt in _QUERYABLE_PORT_TYPES:
-            return as_queryable(value)
-        if pt in _NW_DF_PORT_TYPES:
-            return as_queryable(value).to_frame()
-        if pt in _NW_LF_PORT_TYPES:
-            q = as_queryable(value)
-            if isinstance(q, NarwhalsQueryable):
-                return q.frame if q.is_lazy else q.frame.lazy()
-            return q.to_frame().lazy()
-        if pt in _DATASET_PORT_TYPES:
-            dataset = queryable_dataset(as_queryable(value))
-            if dataset is not None:
-                return dataset
+# Per component class, the delivery kind and declared ClassSelector class of each
+# (input name, port type). The parameter itself is not kept: its owner is usually
+# the key class, which would keep the class alive.
+_PORT_DELIVERY: weakref.WeakKeyDictionary[
+    type, dict[tuple[str, str | None], tuple[DeliveryKind | None, t.Any]]
+] = weakref.WeakKeyDictionary()
 
-    if _annotation_wants_pandas(annotation):
-        return to_pandas_frame(value)
 
-    return value
+def _port_delivery(instance: t.Any, name: str, spec: t.Any) -> tuple[DeliveryKind | None, t.Any]:
+    """Return the delivery kind of input *name* of *instance* and its declared class."""
+    port = next((p for p in spec.inputs if p.name == name), None) if spec is not None else None
+    port_type = port.type if port is not None else None
+    cls = type(instance)
+    ports = _PORT_DELIVERY.setdefault(cls, {})
+    if (found := ports.get((name, port_type))) is not None:
+        return found
+    params = cls.param if hasattr(cls, "param") else {}
+    parameter = (params[name] if name in params else None) or (
+        port.parameter if port is not None else None
+    )
+    annotation = getattr(cls, "__annotations__", {}).get(name)
+    ports[(name, port_type)] = found = (
+        delivery_kind(parameter, port_type, annotation),
+        _declared_class(parameter),
+    )
+    return found
 
 
 def _port_adapts_queryable(
@@ -1696,40 +1748,7 @@ def _port_adapts_queryable(
     spec: t.Any = None,
 ) -> bool:
     """Return whether :func:`deliver_inputs` adapts a :class:`Queryable` for *name*."""
-    if instance is None:
-        return False
-    ports = {p.name: p for p in spec.inputs} if spec is not None else {}
-    port = ports.get(name)
-    params = instance.param.objects("existing") if hasattr(instance, "param") else {}
-    parameter = params.get(name) or (port.parameter if port is not None else None)
-    port_type = port.type if port is not None else None
-    annotation = getattr(type(instance), "__annotations__", {}).get(name)
-
-    pname = type(parameter).__name__ if parameter is not None else ""
-    if pname in ("DataFrame", "DataFrameLike") or _owner_requires_pandas(parameter):
-        return True
-    if pname == "ClassSelector":
-        class_ = getattr(parameter, "class_", None)
-        if class_ is not None and (
-            _class_matches(class_, Queryable)
-            or _class_matches(class_, nw.DataFrame)
-            or _class_matches(class_, nw.LazyFrame)
-            or _class_has_pandas(class_)
-            or _class_has_xarray_dataset(class_)
-        ):
-            return True
-        return False
-    if port_type is not None:
-        pt = port_type.strip().lower()
-        if pt in (
-            _PANDAS_PORT_TYPES
-            | _QUERYABLE_PORT_TYPES
-            | _NW_DF_PORT_TYPES
-            | _NW_LF_PORT_TYPES
-            | _DATASET_PORT_TYPES
-        ):
-            return True
-    return _annotation_wants_pandas(annotation)
+    return instance is not None and _port_delivery(instance, name, spec)[0] is not None
 
 
 def deliver_inputs(
@@ -1738,21 +1757,68 @@ def deliver_inputs(
     spec: t.Any = None,
 ) -> dict[str, t.Any]:
     """Adapt every queryable value in *values* for the matching parameter on *instance*."""
-    ports = {p.name: p for p in spec.inputs} if spec is not None else {}
-    annotations = getattr(type(instance), "__annotations__", {})
-    params = instance.param.objects("existing") if hasattr(instance, "param") else {}
-    delivered: dict[str, t.Any] = {}
-    for name, value in values.items():
-        port = ports.get(name)
-        parameter = params.get(name) or (port.parameter if port is not None else None)
-        port_type = port.type if port is not None else None
-        delivered[name] = deliver_for_port(
-            value,
-            parameter=parameter,
-            port_type=port_type,
-            annotation=annotations.get(name),
-        )
-    return delivered
+    return {
+        name: _deliver(value, *_port_delivery(instance, name, spec))
+        for name, value in values.items()
+    }
+
+
+# id(data) -> (weak reference to data, key). The reference guards against a new object
+# reusing the id of a collected one, which would otherwise inherit its key.
+_shared_keys: dict[int, tuple[weakref.ref, t.Hashable]] = {}
+# Reentrant: `_forget_shared` runs when the collector frees declared data, which can
+# happen during any allocation made while this thread holds the lock.
+_shared_lock = threading.RLock()
+
+
+def _forget_shared(ident: int, ref: weakref.ref) -> None:
+    with _shared_lock:
+        if _shared_keys.get(ident, (None,))[0] is ref:
+            del _shared_keys[ident]
+
+
+def share_data(data: t.Any, key: t.Hashable) -> t.Any:
+    """Declare that *data* holds the same rows for everyone who receives it, and return it.
+
+    Views that keep large resident copies, such as a DatashaderLayer map, then share one
+    copy between every session and view whose data was declared with an equal *key*,
+    instead of loading one per session. The key must change whenever the rows may:
+    include the data's version (e.g. file modification times), and for data scoped to a
+    user or group, that user or group, or don't declare it at all. FlowDash adds what it
+    applies itself, such as global filters and the columns a view reads, and the file
+    that calls `share_data`, so equal keys declared by different components or projects
+    served from one process stay apart. Keys must still be unique among the declarations
+    a file makes.
+
+    *data* is the frame, relation or Queryable a component outputs, e.g. a DuckDB
+    relation; the declaration lasts as long as that object.
+    """
+    hash(key)
+    key = (sys._getframe(1).f_code.co_filename, key)
+    ident = id(data)
+    try:
+        ref = weakref.ref(data, lambda r, ident=ident: _forget_shared(ident, r))
+    except TypeError:
+        raise TypeError(f"{type(data).__name__} cannot be declared shared.") from None
+    with _shared_lock:
+        _shared_keys[ident] = (ref, key)
+    return data
+
+
+def shared_key(data: t.Any) -> t.Hashable | None:
+    """Return the key *data* was declared with by :func:`share_data`, or None.
+
+    The key is qualified by the file that declared it, as ``(filename, key)``.
+    """
+    candidates = [data]
+    if isinstance(data, NarwhalsQueryable):
+        candidates.append(data.to_native())
+    for obj in candidates:
+        with _shared_lock:
+            ref, key = _shared_keys.get(id(obj), (None, None))
+        if ref is not None and ref() is obj:
+            return key
+    return None
 
 
 from panel_flowdash.queryable_xarray import XarrayQueryable, _xarray_adapter
@@ -1780,13 +1846,18 @@ __all__ = [
     "as_queryable",
     "deliver_for_port",
     "deliver_inputs",
+    "delivery_kind",
     "is_queryable",
+    "is_table",
     "lazy_method",
+    "pandas_table",
     "queryable_aggregate",
     "queryable_dataset",
     "queryable_frame",
     "queryable_span",
     "register_queryable_adapter",
+    "share_data",
+    "shared_key",
     "to_pandas_frame",
     "try_as_queryable",
 ]

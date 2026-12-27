@@ -172,6 +172,19 @@ class TestFormat:
         assert [t.id for t in templates] == ["project:good"]
         assert "bad.yaml" in caplog.text and "dashboard.yml" in caplog.text
 
+    @pytest.mark.parametrize("node_value", ["5", "[1]", "null"])
+    def test_non_mapping_node_raises_template_error_and_is_skipped(
+        self, tmp_path, caplog, node_value
+    ):
+        text = f"flowdash: 1\nx-template:\n  name: T\nnodes:\n  a: {node_value}\n"
+        with pytest.raises(TemplateError) as info:
+            parse_template(text, template_id="project:bad")
+        assert info.value.path == "nodes.a"
+        assert "must be a mapping" in info.value.reason
+        (tmp_path / "bad.yaml").write_text(text)
+        assert load_template_dir(tmp_path) == []
+        assert "bad.yaml" in caplog.text
+
     def test_find_templates_adds_the_project_folder(self, tmp_path):
         (tmp_path / "templates").mkdir()
         (tmp_path / "templates" / "sales.yaml").write_text(TEMPLATE)
@@ -371,7 +384,7 @@ class TestAgent:
         names = {node["name"] for node in ops.nodes()}
         assert {"data", "kpi_total", "trend"} <= names
         preview = ops.preview()["nodes"]
-        assert preview["kpi_total"]["outputs"] == {} or preview["kpi_total"]["status"] == "ok"
+        assert preview["kpi_total"]["status"] == "ok"
         with pytest.raises(OperationError, match="not empty"):
             await ops.new_dashboard_from_template_async("package:kpi-overview", {})
 
@@ -580,7 +593,7 @@ def test_template_yaml_is_plain_data():
         yaml.safe_dump(template.document)
 
 
-class TestReviewFixes:
+class TestEdgeCases:
     def test_data_binds_its_table_output_and_views_need_a_table_input(self):
         editor = _editor()
         template = _template()

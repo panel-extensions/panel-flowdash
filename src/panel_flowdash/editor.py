@@ -114,6 +114,7 @@ from panel_flowdash.groups import (
 )
 from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES, EditHistory, label_for
 from panel_flowdash.input_literals import check_literal, stored_literal
+from panel_flowdash.namespaces import CORE, ComponentView, as_view, split_id
 from panel_flowdash.node_actions import (
     PROVENANCE_HOOK,
     NodeAction,
@@ -333,13 +334,20 @@ PlacementReason = t.Literal["new", "load", "restore"]
 RENAMED_HOOK = "__flowdash_renamed__"
 
 
-def component_registry(components, builtins: bool) -> dict[str, RegistryEntry]:
-    """Include built-ins unless the project already provides an entry under that id."""
-    registry = normalize_components(components)
-    if builtins:
-        for cid, entry in normalize_components(BUILTIN_COMPONENTS).items():
-            registry.setdefault(cid, entry)
-    return registry
+def component_registry(components, builtins: bool) -> ComponentView:
+    """Return the components as the editor offers them, the built-ins in ``core`` after the rest.
+
+    A plain id resolves to the project's or a library's component before a
+    built-in one; a shadowed built-in is named ``core:<Section>/<name>``.
+    """
+    if isinstance(components, ComponentView):
+        view = components
+    else:
+        view = as_view(normalize_components(components))
+    if builtins and CORE not in view.sources:
+        builtin = normalize_components(BUILTIN_COMPONENTS).values()
+        view = view.extended(builtin, CORE, "the built-in components")
+    return view
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -864,7 +872,9 @@ def placement_context() -> PlacementReason | None:
       it was.
 
     Outside the creation of a FlowDash node it returns ``None``, as it does
-    from a thread the component starts, so read it before handing work off.
+    from a thread the component starts (except on free-threaded Python, where
+    a new thread copies its starter's context), so read it before handing
+    work off.
     """
     return _PLACEMENT.get()
 
@@ -1085,11 +1095,15 @@ class AskRow(pn.ui.Row):
 
 def _plain_integer_formatters(df) -> dict[str, dict[str, str]]:
     """Show integer columns below 10,000 without thousands separators, as cards do (years, ids)."""
+    import pandas as pd
+
     formatters = {}
-    for column in df.columns:
-        values = df[column]
-        if getattr(values.dtype, "kind", None) in "iu" and len(values):
-            if values.abs().max() < 10_000:
+    for i, column in enumerate(df.columns):
+        values = df.iloc[:, i] if hasattr(df, "iloc") else df[column]
+        kind = getattr(getattr(values, "dtype", None), "kind", None)
+        if isinstance(kind, str) and kind in "iu" and len(values):
+            top = values.abs().max()
+            if pd.notna(top) and top < 10_000:
                 formatters[str(column)] = {"type": "plaintext"}
     return formatters
 
@@ -1888,7 +1902,7 @@ class FlowDash(Viewer):
         self.context = copy_context(self.context)
 
         self._registry = component_registry(self.components, self.include_builtin_components)
-        self._component_entries = {k: v for k, v in self._registry.items() if v.metadata.component}
+        self._component_entries = self._registry.filter(lambda entry: entry.metadata.component)
         if self.store is not None:
             ComponentAliases(self._component_entries).migrate(self.store)
         self._component_specs: dict[str, ComponentSpec] = {}
@@ -2265,14 +2279,24 @@ class FlowDash(Viewer):
         wanted = {self._resolve_component_id(cid, aliases) for cid in component_ids}
         return [cid for cid in self._component_entries if cid in wanted]
 
+    def _component_id_of(self, entry: RegistryEntry) -> str:
+        """Return the id this editor offers *entry* under, qualified if another namespace shadows it."""
+        view = self._component_entries
+        cid = view.id_of(entry) if isinstance(view, ComponentView) else None
+        return cid or entry.app_id
+
     def _component_aliases(self) -> dict[str, str]:
         return component_aliases(self._component_entries)
 
     def _resolve_component_id(
         self, component_id: str, aliases: dict[str, str] | None = None
     ) -> str:
-        """Return the current id of a component a saved dashboard may name by a former id."""
-        if component_id in self._component_entries:
+        """Return the id written for the component a saved dashboard names, by any id or a former one."""
+        entries = self._component_entries
+        if isinstance(entries, ComponentView):
+            if (current := entries.canonical(component_id)) is not None:
+                return current
+        elif component_id in entries:
             return component_id
         if aliases is None:
             aliases = self._component_aliases()
@@ -2507,12 +2531,23 @@ class FlowDash(Viewer):
 
     def _palette_items(self) -> list[dict]:
         placed = {item["component_id"] for item in self._tile_items}
+        offered = {
+            app_id: entry
+            for app_id, entry in self._component_entries.items()
+            if self._component_offered(app_id)
+        }
+        # Every card names its namespace once several besides the built-ins are offered.
+        chips = len({entry.namespace for entry in offered.values()} - {CORE}) > 1
         entries = []
-        for app_id, entry in self._component_entries.items():
-            if not self._component_offered(app_id):
-                continue
+        for app_id, entry in offered.items():
             spec = self._component_specs.get(app_id)
-            base = palette_entry(entry, spec, placed=app_id in placed)
+            base = palette_entry(
+                entry,
+                spec,
+                placed=app_id in placed,
+                component_id=app_id,
+                chip=chips and entry.namespace != CORE,
+            )
             entries.append(base)
             entries.extend(preset_entries(base, editor_presets(self, entry)))
         return palette_items(entries, self._palette_panel.query)
@@ -4311,15 +4346,9 @@ class FlowDash(Viewer):
             popup.css_classes = [*popup.css_classes, "fd-popup-leftward"]
         flow.show_popup(popup, position)
 
-    def _on_handle_clicked(self, payload, flow):
-        node_id = payload.get("node_id", "") if isinstance(payload, dict) else ""
-        handle_id = payload.get("handle_id") if isinstance(payload, dict) else None
-        direction = payload.get("direction", "") if isinstance(payload, dict) else ""
-        position = payload.get("position") if isinstance(payload, dict) else None
-        if not node_id or not handle_id or position is None:
-            return
+    def _resolve_handle(self, node_id: str, handle_id: t.Any) -> tuple[str, t.Any] | None:
         if group_id := group_id_of(node_id):
-            # A collapsed group's port shows the value of the first inner port it stands for.
+            # A collapsed group's port resolves to the first inner port it stands for.
             group = self._groups.get(group_id)
             ends = (
                 []
@@ -4330,9 +4359,20 @@ class FlowDash(Viewer):
                     if port.handle == handle_id
                 ]
             )
-            if not ends:
-                return
-            node_id, handle_id = ends[0]
+            return ends[0] if ends else None
+        return (node_id, handle_id)
+
+    def _on_handle_clicked(self, payload, flow):
+        node_id = payload.get("node_id", "") if isinstance(payload, dict) else ""
+        handle_id = payload.get("handle_id") if isinstance(payload, dict) else None
+        direction = payload.get("direction", "") if isinstance(payload, dict) else ""
+        position = payload.get("position") if isinstance(payload, dict) else None
+        if not node_id or not handle_id or position is None:
+            return
+        target = self._resolve_handle(node_id, handle_id)
+        if target is None:
+            return
+        node_id, handle_id = target
         port = self._port_spec(node_id, handle_id, output=direction == "output")
         label = (port.label if port else None) or handle_id
         subtitle = f"{direction} · {port.type}" if port and port.type else direction
@@ -4387,7 +4427,10 @@ class FlowDash(Viewer):
         if not isinstance(payload, dict):
             return
         if "node_id" in payload:
-            key = ("handle", payload.get("node_id", "") + ":" + str(payload.get("handle_id")))
+            target = self._resolve_handle(payload.get("node_id", ""), payload.get("handle_id"))
+            if target is None:
+                return
+            key = ("handle", target[0] + ":" + str(target[1]))
         else:
             key = ("edge", payload.get("edge_id", ""))
         if key != self._inspection_key:
@@ -4573,7 +4616,7 @@ class FlowDash(Viewer):
 
     def _instantiate_viewer_for_node(self, viewer_cls, entry, node_state, config_state=None):
         """Instantiate a Viewer and wire its params to the node_state."""
-        spec = self._component_specs.get(entry.app_id)
+        spec = self._component_specs.get(self._component_id_of(entry))
         instance = viewer_cls()
         node_id = node_state.name
         self._dispose_component(node_id)
@@ -8854,6 +8897,7 @@ class FlowDash(Viewer):
             raise KeyError(
                 f"Unknown component '{component_id}'. Available: {sorted(self._component_entries)}"
             )
+        component_id = self._resolve_component_id(component_id)
         if component_id in self._placed_singletons():
             title = self._component_entries[component_id].title
             raise ValueError(f"'{title}' can only be placed once per dashboard.")
@@ -8940,7 +8984,7 @@ class FlowDash(Viewer):
         from panel_flowdash.agent.yaml_format import node_names
 
         items, taken = self._taken_names()
-        type_key = component_id.replace("/", "__")
+        type_key = split_id(component_id)[1].replace("/", "__")
         while True:
             instance_id = f"{type_key}_{uuid.uuid4().hex[:6]}"
             name = node_names([*items, {"instance_id": instance_id}])[instance_id]
@@ -10269,10 +10313,12 @@ class FlowDash(Viewer):
         # Keys this editor has no parameter for stay, so saving does not erase
         # settings an application with a richer `settings_class` stored.
         stored = current.settings if current else {}
-        model.settings = {
-            **{k: v for k, v in stored.items() if k not in self._settings_names},
-            **self._settings_values(),
-        }
+        model.settings = copy.deepcopy(
+            {
+                **{k: v for k, v in stored.items() if k not in self._settings_names},
+                **self._settings_values(),
+            }
+        )
         cards = {
             node["id"]: card
             for node in self._flow.nodes
@@ -10332,7 +10378,7 @@ class FlowDash(Viewer):
                 source_port=edge["source_port"],
                 target=edge["target"],
                 target_port=edge["target_port"],
-                transform=edge["transform"],
+                transform=copy.deepcopy(edge["transform"]),
             )
             for edge in self._dataflow_graph.edges
         ] + [copy.deepcopy(unresolved.edge) for unresolved in self._unresolved_edges]
@@ -10343,10 +10389,10 @@ class FlowDash(Viewer):
         # Read the layout through `layout` and the pending-config fields so that
         # saving from wiring mode, where the grid is off screen, cannot clobber a
         # layout that was loaded from storage but never rendered.
-        model.tile_layout = self.layout
+        model.tile_layout = copy.deepcopy(self.layout)
         config = self._grid_config()
-        model.breakpoints = config["breakpoints"]
-        model.responsive_layouts = config["responsive_layouts"]
+        model.breakpoints = list(config["breakpoints"])
+        model.responsive_layouts = copy.deepcopy(config["responsive_layouts"])
         model.reference_width = config["reference_width"]
         return model
 
@@ -11844,8 +11890,12 @@ class FlowDash(Viewer):
         *questions* False its turns leave out what was asked of the agent,
         see :func:`export_model`.
         """
+        return self._export_model(self.to_model(), questions=questions)
+
+    def _export_model(self, model: AssetModel, *, questions: bool = True) -> dict:
+        """Return :meth:`export_dashboard` for *model*, a :meth:`to_model` of the canvas taken earlier."""
         private = {iid for iid, placeholder in self._placeholders().items() if placeholder.private}
-        return export_model(self.to_model(), restricted=private, questions=questions)
+        return export_model(model, restricted=private, questions=questions)
 
     def import_dashboard(
         self, data: dict | str | bytes, *, keep_turns: bool = False
@@ -12556,3 +12606,8 @@ class FlowDash(Viewer):
         """Render the editor."""
         self._sync_dialogs()
         return self._fullscreen
+
+
+# History compares the bound exporter's function against this, so a policy
+# installed by replacing the class attribute is still asked.
+_STANDARD_EXPORT_DASHBOARD = FlowDash.export_dashboard

@@ -6,7 +6,7 @@ from panel.tests.util import wait_until
 
 from tests._helpers.layout import tiled_editor as _editor
 
-from .util import center, serve_component, stable_box, stable_boxes
+from .util import center, grid_item, serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -24,11 +24,6 @@ def _open_layout(page, editor):
 
 def _band_button(page, name):
     return page.get_by_role("button", name=name, exact=True)
-
-
-def _tile(page, editor, instance_id):
-    key = next(c for c in editor._inspect_tiles[instance_id].css_classes if "-key-" in c)
-    return page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}"))
 
 
 def _swap(page, first, second):
@@ -68,7 +63,7 @@ def test_switch_bands_with_a_tile_selected_and_the_inspector_hidden(page):
         "xs": [{"index": i, "width": 100, "height": 300, "visible": True} for i in range(2)]
     }
     _open_layout(page, editor)
-    first, second = (_tile(page, editor, i) for i in ids)
+    first, second = (grid_item(page, editor, i) for i in ids)
     phone = _band_button(page, "Phone")
     expect(phone).to_be_visible()
     first.click(position={"x": 40, "y": 60})
@@ -100,7 +95,7 @@ def test_edits_under_tablet_go_to_its_own_layout(page):
         page,
         timeout=8000,
     )
-    _swap(page, *(_tile(page, editor, i) for i in ids))
+    _swap(page, *(grid_item(page, editor, i) for i in ids))
 
     wait_until(lambda: "sm" in editor._tile_grid.responsive_layouts, page, timeout=8000)
     assert editor._tile_grid.layout == base
@@ -131,7 +126,7 @@ def test_split_keeps_the_layout_at_the_band_minimum(page, band, width):
     _open_layout(page, editor)
     _band_button(page, band).click()
     grid = page.locator(".muuri-grid")
-    first, second = (_tile(page, editor, i) for i in ids)
+    first, second = (grid_item(page, editor, i) for i in ids)
     wait_until(lambda: grid.evaluate("el => el.clientWidth") == width, page)
     outer = grid.evaluate("el => el.offsetWidth")
     assert outer == width + editor._tile_grid.gap
@@ -191,7 +186,7 @@ def test_resizing_a_new_tile_in_scaled_split(page):
     expect(page.locator(".muuri-grid-item")).to_have_count(3)
     grid = editor._tile_grid
     (added,) = set(editor._grid_ids) - set(ids)
-    tile = _tile(page, editor, added)
+    tile = grid_item(page, editor, added)
     handle = tile.locator(".muuri-handle.resize")
     box, grip = stable_boxes([tile, handle], page)
     height = tile.evaluate("el => el.offsetHeight")
@@ -217,7 +212,7 @@ def test_closing_a_scaled_tile_only_hides_it_in_the_selected_band(page):
     _band_button(page, "Show the dataflow beside").click()
     expect(page.locator(".gutter")).to_be_visible()
     _band_button(page, "Tablet").click()
-    tile = _tile(page, editor, ids[1])
+    tile = grid_item(page, editor, ids[1])
     expect(page.locator(".fd-layout-scale")).to_contain_text("768px")
     tile.hover()
     tile.locator(".muuri-handle.close").click()
@@ -243,7 +238,7 @@ def test_drag_and_resize_in_split_edit_the_band_picked_in_layout(page):
     expect(page.locator(".gutter")).to_be_visible()
     assert stable_box(page.locator(".muuri-grid"), page)["width"] < 768
     expect(_band_button(page, "Tablet")).to_have_attribute("aria-pressed", "true")
-    first, second = (_tile(page, editor, i) for i in ids)
+    first, second = (grid_item(page, editor, i) for i in ids)
     _swap(page, first, second)
     wait_until(lambda: _order(grid.responsive_layouts.get("sm", [])) == [1, 0], page)
     expect(page.get_by_role("tab", name="Tile", selected=True)).to_be_visible()
@@ -289,7 +284,7 @@ def test_leaving_split_preview_restores_dragging(page, reopen):
     else:
         preview.click()
     expect(_band_button(page, "Desktop")).to_have_attribute("aria-pressed", "true")
-    _swap(page, *(_tile(page, editor, i) for i in ids))
+    _swap(page, *(grid_item(page, editor, i) for i in ids))
     wait_until(lambda: _order(editor._tile_grid.layout) == [1, 0], page, timeout=8000)
     assert editor._tile_grid.reference_width >= 1200
     assert editor._tile_grid.responsive_layouts == {}
@@ -300,7 +295,7 @@ def test_edits_under_desktop_go_to_the_main_layout(page):
     _open_layout(page, editor)
     before = _order(editor._tile_grid.layout)
 
-    _swap(page, *(_tile(page, editor, i) for i in ids))
+    _swap(page, *(grid_item(page, editor, i) for i in ids))
 
     wait_until(lambda: _order(editor._tile_grid.layout) != before, page, timeout=8000)
     assert editor._tile_grid.responsive_layouts == {}

@@ -253,10 +253,6 @@ def _scalar(value: t.Any) -> bool:
 
 def check_value(value: t.Any, widget: str | None, key: str = "value") -> t.Any:
     """Return a filter value as a list, raising :class:`FilterError` if it is not one *widget* takes."""
-    return _check_value(value, widget, key)
-
-
-def _check_value(value: t.Any, widget: str | None, key: str) -> t.Any:
     if value is None:
         return None
     if not isinstance(value, (list, tuple)):
@@ -313,7 +309,7 @@ def check_filter(value: t.Any, key: str = "filter") -> dict[str, t.Any]:
         if widget not in WIDGETS:
             raise FilterError(f"{key}.widget", f"must be select or range, got {widget!r}.")
         checked["widget"] = widget
-    filter_value = _check_value(value.get("value"), widget, f"{key}.value")
+    filter_value = check_value(value.get("value"), widget, f"{key}.value")
     if filter_value is not None:
         checked["value"] = filter_value
     _check_exclude(value, key, checked)

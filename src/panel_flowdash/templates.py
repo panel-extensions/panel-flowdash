@@ -234,6 +234,9 @@ def _slot_nodes(doc: dict, slots: dict[str, Slot]) -> dict[str, str]:
     nodes = doc.get("nodes") or {}
     if not isinstance(nodes, dict):
         raise TemplateError("nodes", "must be a mapping.")
+    for name, node in nodes.items():
+        if not isinstance(node, dict):
+            raise TemplateError(f"nodes.{name}", "must be a mapping.")
     filled: dict[str, str] = {}
     for slot in slots.values():
         if slot.kind not in ("data", "view"):
@@ -248,11 +251,7 @@ def _slot_nodes(doc: dict, slots: dict[str, Slot]) -> dict[str, str]:
             raise TemplateError(f"x-template.slots.{slot.name}.node", "is filled by another slot.")
         filled[slot.node] = slot.name
     for name, node in nodes.items():
-        if (
-            isinstance(node, dict)
-            and node.get("component") == SLOT_COMPONENT
-            and name not in filled
-        ):
+        if node.get("component") == SLOT_COMPONENT and name not in filled:
             raise TemplateError(f"nodes.{name}.component", "is a slot node no slot fills.")
     return filled
 

@@ -3,7 +3,7 @@
 import pytest
 
 from tests._helpers.code_panel import make_editor
-from tests.ui.util import serve_component
+from tests.ui.util import brightness, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -28,13 +28,6 @@ def _style(page, selector, prop, pseudo=None):
     return page.evaluate(_STYLE, [selector, pseudo, prop])
 
 
-def _brightness(color):
-    import re
-
-    r, g, b = (float(v) for v in re.findall(r"[\d.]+", color)[:3])
-    return (r + g + b) / 3
-
-
 def _serve(page, editor, dark):
     import panel as pn
 
@@ -50,7 +43,7 @@ def test_split_and_canvas_follow_the_dark_theme(page):
     assert _style(page, ".react-flow__edge-path", "stroke") != "rgb(62, 62, 62)"
     assert _style(page, ".gutter > .divider", "backgroundImage").count("224, 224, 224") == 0
     assert _style(page, ".gutter", "backgroundColor", "::after") != "rgb(224, 224, 224)"
-    assert _brightness(_style(page, ".react-flow__attribution", "backgroundColor")) < 60
+    assert brightness(_style(page, ".react-flow__attribution", "backgroundColor")) < 60
 
 
 def test_canvas_keeps_react_flow_light_defaults(page):

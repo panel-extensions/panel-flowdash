@@ -11,6 +11,7 @@ import pathlib
 import threading
 import typing as t
 import weakref
+from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
@@ -41,8 +42,6 @@ _LOG_LEVELS = {
     "error": logging.ERROR,
 }
 
-ReactiveError = param.ReactiveError
-
 
 @dataclass(frozen=True)
 class Skipped:
@@ -72,7 +71,42 @@ def is_skipped(value: t.Any) -> bool:
 
 def is_failure(value: t.Any) -> bool:
     """Whether *value* is a failure carried along an edge as a ``param.ReactiveError``."""
-    return isinstance(value, ReactiveError)
+    return isinstance(value, param.ReactiveError)
+
+
+class ResultCache[K, V]:
+    """A process-wide cache of results by key that keeps the *size* most recently used.
+
+    A key of None names a result that must not be shared, so it reads and
+    keeps nothing.
+    """
+
+    def __init__(self, size: int):
+        self.size = size
+        self._entries: OrderedDict[K, V] = OrderedDict()
+
+    def __len__(self) -> int:
+        """Return how many results are kept."""
+        return len(self._entries)
+
+    def get(self, key: K | None) -> V | None:
+        """Return the result kept under *key*, None if there is none."""
+        if key is None or (result := self._entries.get(key)) is None:
+            return None
+        self._entries.move_to_end(key)
+        return result
+
+    def put(self, key: K | None, result: V) -> None:
+        """Keep *result* under *key*, dropping the least recently used beyond the size."""
+        if key is None:
+            return
+        self._entries[key] = result
+        self._entries.move_to_end(key)
+        while len(self._entries) > self.size:
+            self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        self._entries.clear()
 
 
 # One dialog per served session. Once rendered, the dialog's models reference their
@@ -463,7 +497,6 @@ class _SteppedParamMethod(pn.ui.ParamMethod):
 
 def panel_viewer(
     instance,
-    step: Callable[[], AbstractContextManager] | None = None,
     *,
     runs: Callable[[], Callable[[], AbstractContextManager]] | None = None,
 ) -> Viewable:
@@ -473,16 +506,12 @@ def panel_viewer(
 
     ``pn.ui.panel`` calls ``__panel__`` synchronously, so an ``async def __panel__``
     would be wrapped un-awaited. ``ParamMethod`` handles both, and additionally
-    re-renders when the method declares ``param.depends``. With *step*, every
-    run of an async ``__panel__`` executes inside ``step()``, as `stepped`
-    does for async function components. *runs* instead is called as each run
-    starts and returns the step for that run.
+    re-renders when the method declares ``param.depends``. *runs* is called as
+    each run of an async ``__panel__`` starts and returns the step for that run.
     """
     if not isinstance(instance, pn.viewable.Viewer):
         return instance
     if is_async(instance.__panel__):
-        if runs is None and step is not None:
-            runs = lambda: step
         if runs is not None:
             return _SteppedParamMethod(instance.__panel__, run=runs)
         return pn.ui.ParamMethod(instance.__panel__)

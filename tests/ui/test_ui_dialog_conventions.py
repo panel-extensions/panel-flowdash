@@ -23,7 +23,7 @@ from panel_flowdash.ui.dialogs import (
     make_dialog,
     primary_button,
 )
-from panel_flowdash.ui.menus import menu_button, with_danger_last
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
@@ -260,7 +260,7 @@ def test_dialog_body_spaces_the_fields_inside_the_material_column(page):
 
 
 def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
-    menu = menu_button(
+    menu = pn.ui.MenuButton(
         label="Actions",
         items=with_danger_last(
             [
@@ -270,7 +270,7 @@ def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
                 {"label": "Delete", "icon": "delete"},
             ]
         ),
-        danger_last=True,
+        stylesheets=menu_stylesheets(danger_last=True),
     )
     serve_component(page, pn.Column(menu))
 
@@ -285,7 +285,6 @@ def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
     assert max(lefts) - min(lefts) <= 1
     assert rows[-1]["color"] == ERROR_COLOR
     assert all(row["color"] != ERROR_COLOR for row in rows[:-1])
-    # panel-material-ui 0.18.0rc9 puts each icon in a ListItemIcon; earlier it is the row's first child.
     icons = page.locator(".MuiMenu-list .MuiMenuItem-root .MuiIcon-root").filter(visible=True)
     expect(icons).to_have_count(3)
     assert {round(_box(icons.nth(i))["width"]) for i in range(icons.count())} == {20}

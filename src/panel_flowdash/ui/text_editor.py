@@ -370,16 +370,12 @@ class TextEditor(Viewer):
             self._editor.value_input = ""
 
     def insert(self, text: str):
-        """Insert *text* at the caret, replacing the selection, and commit it."""
+        """Append *text* to the editor's text and commit it."""
         if self.disabled:
             return
         editor = self._editor
         if editor is None:
             self.value = self.value + text
-            return
-        insert = getattr(editor, "insert", None)
-        if callable(insert):
-            insert(text)
             return
         # The engine cannot reach the caret: the text goes at the end, still keeping the caret.
         current = editor.value_input or ""

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-import fnmatch
 import typing as t
 
 import panel as pn
@@ -21,6 +20,7 @@ from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
 from panel_flowdash.admin.kit import (
     EDGE_BUTTON_SX,
     EDGE_INSET,
+    _text,
     caption,
     cell,
     clear_text,
@@ -31,6 +31,7 @@ from panel_flowdash.admin.kit import (
     toolbar,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.namespaces import matches_pattern
 from panel_flowdash.permissions import (
     SCHEMA as PERMISSIONS_SCHEMA,
     describe_rule,
@@ -41,6 +42,9 @@ from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.registry import RegistryEntry
 
 POLICY_GROUPS = (
     Group(
@@ -124,6 +128,8 @@ def _seen(value: str | None) -> str:
         when = dt.datetime.fromisoformat(value)
     except ValueError:
         return value
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.UTC)
     seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
     if seconds < 120:
         return "now"
@@ -531,14 +537,13 @@ class PermissionsForm(SettingsForm):
         self._render_sensitive()
         self._render_rules()
 
-    def _components(self) -> dict[str, str]:
+    def _components(self) -> dict[str, RegistryEntry]:
         if self._app is None:
             return {}
         try:
-            entries = self._app._component_entries
+            return dict(self._app._component_entries.items())
         except Exception:
             return {}
-        return {cid: (entry.metadata.title or cid) for cid, entry in entries.items()}
 
     def _render_sensitive(self):
         components = self._components()
@@ -549,7 +554,9 @@ class PermissionsForm(SettingsForm):
         rows = []
         for pattern in [*code, *(p for p in self._extra["sensitive_components"] if p not in code)]:
             matches = [
-                title for cid, title in components.items() if fnmatch.fnmatchcase(cid, pattern)
+                entry.metadata.title or cid
+                for cid, entry in components.items()
+                if matches_pattern((cid,), (pattern,), entry=entry)
             ]
             if len(matches) == 1:
                 matched = {"text": matches[0]}
@@ -680,7 +687,7 @@ class PermissionsForm(SettingsForm):
         """List *user* (or the name typed) so their groups and assistant can be set."""
         if not self.editable:
             return
-        user = (user or self._new_person.value_input or self._new_person.value or "").strip()
+        user = (user or _text(self._new_person)).strip()
         if not user:
             return
         self._extra["people"].setdefault(user, {})
@@ -697,7 +704,7 @@ class PermissionsForm(SettingsForm):
         """Offer *group* (or the one typed) in everyone's groups, without giving it to anyone yet."""
         if not self.editable:
             return
-        group = (group or self._new_group.value_input or self._new_group.value or "").strip()
+        group = (group or _text(self._new_group)).strip()
         if not group:
             return
         self._added_groups.add(group)
@@ -724,9 +731,7 @@ class PermissionsForm(SettingsForm):
         """Mark the components matching *pattern* (or the one typed) as sensitive."""
         if not self.editable:
             return
-        pattern = (
-            pattern or self._new_pattern.value_input or self._new_pattern.value or ""
-        ).strip()
+        pattern = (pattern or _text(self._new_pattern)).strip()
         if not pattern:
             return
         if pattern not in self._extra["sensitive_components"]:
@@ -749,12 +754,8 @@ class PermissionsForm(SettingsForm):
         """Ask before calls to *tool*, or only those whose argument has a value (``name=value``)."""
         if not self.editable:
             return False
-        tool = (tool or self._new_tool.value_input or self._new_tool.value or "").strip()
-        when = (
-            when
-            if when is not None
-            else (self._new_when.value_input or self._new_when.value or "")
-        ).strip()
+        tool = (tool or _text(self._new_tool)).strip()
+        when = (when if when is not None else _text(self._new_when)).strip()
         rule: dict[str, t.Any] = {"tool": tool}
         if when:
             name, sep, value = when.partition("=")
@@ -797,11 +798,6 @@ class PermissionsForm(SettingsForm):
         self._changed()
 
 
-def permissions_settings(project: Project, editable: bool) -> PermissionsForm:
-    """Build the Permissions section of the admin view."""
-    return PermissionsForm(project, editable)
-
-
 PERMISSIONS = ProjectSection(
     "permissions",
     load_permissions,
@@ -810,7 +806,7 @@ PERMISSIONS = ProjectSection(
     description=(
         "Who can use the app, who administers it, and what the agent may do on someone's behalf."
     ),
-    settings_view=permissions_settings,
+    settings_view=PermissionsForm,
     group="App",
     schema=PERMISSIONS_SCHEMA,
 )

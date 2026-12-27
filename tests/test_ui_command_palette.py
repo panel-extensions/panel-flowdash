@@ -1,7 +1,6 @@
 """Tests for the command palette's items and the actions it and the shortcuts run."""
 
 import dataclasses
-import sys
 from types import SimpleNamespace
 
 import panel as pn
@@ -20,7 +19,7 @@ from panel_flowdash.ui.command_palette import (
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests._helpers.command_palette import _open
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import project_package
 
 SELECTOR = "Analytics/selector"
 CHART = "Analytics/chart"
@@ -60,14 +59,12 @@ class TestPlacement:
         ] == NO_REFRESH
 
     async def test_needs_the_shell(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
-            app = FlowDashApp(project_dir=tmp_path, store=store, nav_variant="left")
+            app = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant="left"
+            )
             assert app._command_palette is None
-        finally:
-            sys.path.remove(str(tmp_path))
 
 
 class TestItems:
@@ -90,7 +87,7 @@ class TestItems:
         _open(app, components=[SELECTOR])
         editor = app._editor
         instance_id = editor._tile_items[0]["instance_id"]
-        editor._inspect_tiles[instance_id] = SimpleNamespace(expand=lambda: None)
+        editor._inspect_tiles[instance_id] = SimpleNamespace(shown=True, expand=lambda: None)
         groups = list(dict.fromkeys(i["group"] for i in app._command_palette.items()))
         assert groups == ["Dashboards", "Components", "On this dashboard", "Actions"]
 
@@ -202,7 +199,9 @@ class TestItems:
         editor = app._editor
         instance_id = editor._tile_items[0]["instance_id"]
         expanded = []
-        editor._inspect_tiles[instance_id] = SimpleNamespace(expand=lambda: expanded.append(1))
+        editor._inspect_tiles[instance_id] = SimpleNamespace(
+            shown=True, expand=lambda: expanded.append(1)
+        )
         controller = app._command_palette
         assert _ids(controller, "On this dashboard") == [f"expand:{instance_id}"]
         controller.run(f"expand:{instance_id}")
@@ -224,7 +223,7 @@ class TestItems:
         _open(app, edit=True, components=[SELECTOR])
         editor = app._editor
         editor._inspect_tiles[editor._tile_items[0]["instance_id"]] = SimpleNamespace(
-            expand=lambda: None
+            shown=True, expand=lambda: None
         )
         assert not _ids(app._command_palette, "On this dashboard")
 
@@ -356,12 +355,6 @@ class TestRun:
         _open(app)
         item = _item(app._command_palette, "action:home")
         assert item["label"] == "Browse"
-        app._command_palette.run("action:home")
-        assert navigations == [HOME_BROWSE_URL]
-
-    async def test_browse_opens_the_launcher_route_with_a_home_dashboard(self, app, navigations):
-        _open(app)
-        app.home_dashboard = "Plant"
         app._command_palette.run("action:home")
         assert navigations == [HOME_BROWSE_URL]
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -29,13 +30,25 @@ _SETTINGS = [
 ]
 
 
+# lru_cache lets concurrent first callers each load the model; this lock only
+# guards that one load, so sessions embedding at once wait for a single copy.
+_TEXT_MODEL_LOCK = threading.Lock()
+
+
 @lru_cache(maxsize=1)
-def _text_model():
+def _load_text_model():
     try:
         from model2vec import StaticModel
     except ImportError as exc:
         raise ImportError("Install panel-flowdash[embeddings] to embed text columns.") from exc
     return StaticModel.from_pretrained("minishlab/potion-base-8M")
+
+
+def _text_model():
+    if _load_text_model.cache_info().currsize:
+        return _load_text_model()
+    with _TEXT_MODEL_LOCK:
+        return _load_text_model()
 
 
 def _vectors(frame, columns, text_columns):

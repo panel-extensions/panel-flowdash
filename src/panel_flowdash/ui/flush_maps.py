@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import typing as t
 from weakref import WeakKeyDictionary, WeakSet
 
@@ -59,11 +60,11 @@ def _has_basemap(model: Plot) -> bool:
     return any(isinstance(renderer, TileRenderer) for renderer in model.renderers)
 
 
-def _flush_map(pane: DeckGL | HoloViewsBase, ref: str) -> bool:
+def _flush_map(pane: Viewable, ref: str) -> bool:
     model, _ = pane._models.get(ref, (None, None))
     if model is None:
         return False
-    if isinstance(pane, DeckGL):
+    if isinstance(pane, _deck_types()):
         if pane.sizing_mode != "stretch_both":
             pane.sizing_mode = "stretch_both"
         model.update(margin=0, sizing_mode="stretch_both")
@@ -123,8 +124,15 @@ def _style_map(plot: t.Any, element: t.Any) -> None:
             legend.location = "center_right"
 
 
+def _deck_types() -> tuple[type, ...]:
+    # Point maps draw with panel-deckgl's pane, an optional dependency that
+    # can only have made a pane once it was imported.
+    extra = sys.modules.get("panel_deckgl")
+    return (DeckGL, *((extra.DeckGL,) if extra is not None else ()))
+
+
 def _map_pane(view: Viewable) -> bool:
-    return isinstance(view, (DeckGL, HoloViewsBase))
+    return isinstance(view, (*_deck_types(), HoloViewsBase))
 
 
 def flush_framed_maps(view: Viewable, root: Model, changed: Viewable, old_models: t.Any) -> None:

@@ -2,7 +2,7 @@
   align-self: flex-end !important;
 }
 :host(.fd-control-row) .MuiBox-root, :host(.fd-report-control) .MuiBox-root {
-  min-height: 50px;
+  min-height: 54px;
   justify-content: center;
 }
 

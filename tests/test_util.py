@@ -18,6 +18,7 @@ from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_spec import InputPort
 from panel_flowdash.util import (
+    ResultCache,
     _confirmations,
     _dialogs,
     call_locked,
@@ -511,48 +512,43 @@ class TestLayout:
             pn.state._curdoc.reset(token)
 
     @pytest.mark.parametrize("pathname", ["/", "/asset/{asset_id}", "/nowhere"])
-    async def test_app_lays_out_the_dialog_once_on_every_route(self, doc, tmp_path, pathname):
+    async def test_app_lays_out_the_dialog_once_on_every_route(
+        self, doc, tmp_path, monkeypatch, pathname
+    ):
         store = MemoryAssetStore()
         app = FlowDashApp(project_dir=tmp_path, store=store)
         dashboard = store.create_asset(app._user_id, "Dash")
-        previous, pn.state._location = pn.state._location, _Location()
-        try:
-            pn.state._location.pathname = pathname.format(asset_id=dashboard.asset_id)
-            await app._load_page_layout()
-        finally:
-            pn.state._location = previous
+        monkeypatch.setattr(pn.state, "_location", _Location())
+        pn.state._location.pathname = pathname.format(asset_id=dashboard.asset_id)
+        await app._load_page_layout()
 
         dialog = page_dialog()
         assert app._page.main.count(dialog) == 1
         assert dialog not in app._editor._dialogs.objects
         assert dialog not in app._page.header
 
-    async def test_app_with_an_editor_class_lays_out_the_dialog_once(self, doc, tmp_path):
+    async def test_app_with_an_editor_class_lays_out_the_dialog_once(
+        self, doc, tmp_path, monkeypatch
+    ):
         class CustomFlowDash(FlowDash):
             include_page_dialog = param.Boolean(default=True)
 
         app = FlowDashApp(
             project_dir=tmp_path, store=MemoryAssetStore(), editor_class=CustomFlowDash
         )
-        previous, pn.state._location = pn.state._location, _Location()
-        try:
-            await app._load_page_layout()
-        finally:
-            pn.state._location = previous
+        monkeypatch.setattr(pn.state, "_location", _Location())
+        await app._load_page_layout()
 
         assert app._editor.include_page_dialog is False
         assert app._page.main.count(page_dialog()) == 1
         assert page_dialog() not in app._editor._dialogs.objects
 
-    async def test_app_navigation_closes_the_dialog(self, doc, tmp_path):
+    async def test_app_navigation_closes_the_dialog(self, doc, tmp_path, monkeypatch):
         app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         confirm("Leave?", on_confirm=lambda _event: None)
-        previous, pn.state._location = pn.state._location, _Location()
-        try:
-            pn.state._location.pathname = "/nowhere"
-            await app._load_page_layout()
-        finally:
-            pn.state._location = previous
+        monkeypatch.setattr(pn.state, "_location", _Location())
+        pn.state._location.pathname = "/nowhere"
+        await app._load_page_layout()
 
         assert page_dialog().open is False
 
@@ -781,3 +777,16 @@ def test_a_gated_view_waits_on_the_source_of_its_missing_input_when_labels_repea
     state.primary = "rows"
 
     assert body.visible and not placeholder.visible
+
+
+def test_a_result_cache_keeps_the_most_recently_used_results():
+    cache = ResultCache(2)
+    cache.put("a", 1)
+    cache.put("b", 2)
+    assert cache.get("a") == 1
+    cache.put("c", 3)
+    assert (cache.get("a"), cache.get("b"), cache.get("c"), len(cache)) == (1, None, 3, 2)
+    cache.put(None, 4)
+    assert cache.get(None) is None and len(cache) == 2
+    cache.clear()
+    assert not cache

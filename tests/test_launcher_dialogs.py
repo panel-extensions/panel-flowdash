@@ -1,8 +1,5 @@
 """Tests for the launcher's create, rename and delete dashboard dialogs."""
 
-import sys
-
-import panel as pn
 import pytest
 
 from panel_flowdash.app import FlowDashApp
@@ -11,8 +8,7 @@ from panel_flowdash.asset_store import (
     AssetItem,
     MemoryAssetStore,
 )
-from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import project_package
 
 
 class RecordingStore(MemoryAssetStore):
@@ -30,19 +26,12 @@ class RecordingStore(MemoryAssetStore):
 
 
 @pytest.fixture
-async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        instance = FlowDashApp(project_dir=tmp_path, store=RecordingStore())
+async def app(tmp_path, location):
+    with project_package(tmp_path) as (project_dir, package):
+        instance = FlowDashApp(project_dir=project_dir, package=package, store=RecordingStore())
         await instance._ensure_components_loaded()
         instance._notify = lambda *args, **kwargs: None
         yield instance
-    finally:
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _type(widget, text):

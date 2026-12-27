@@ -123,8 +123,8 @@ class AdminPage(Viewer):
         self.project = project
         self._on_select = on_select
         self._on_saved = on_saved
-        hidden = app._hidden_admin_sections() if hasattr(app, "_hidden_admin_sections") else set()
-        if getattr(app, "source_registry", None) is None:
+        hidden = app._hidden_admin_sections()
+        if app.source_registry is None:
             hidden = {*hidden, SOURCES.name}
         self._sections = {s.name: s for s in admin_sections() if s.name not in hidden}
         self._views: dict[str, t.Any] = {}
@@ -247,10 +247,6 @@ class AdminPage(Viewer):
                 alert_pane("No project file section has admin settings.", severity="info")
             ]
 
-    # ------------------------------------------------------------------
-    # Navigation
-    # ------------------------------------------------------------------
-
     def _signed_in(self) -> str:
         identity = self._app._identity
         groups = sorted(identity.groups & self._app._admin_groups())
@@ -362,10 +358,6 @@ class AdminPage(Viewer):
         """Return the sections listed, by name."""
         return dict(self._sections)
 
-    # ------------------------------------------------------------------
-    # The section shown
-    # ------------------------------------------------------------------
-
     def _authorized(self) -> bool:
         return self._authorize is None or bool(self._authorize())
 
@@ -452,7 +444,7 @@ class AdminPage(Viewer):
         return view if isinstance(view, SettingsForm) else None
 
     def _on_dirty(self, name: str):
-        if self._views.get(name) is not None and self._views[name].dirty:
+        if self._views[name].dirty:
             self._saved.discard(name)
         self._sync_actions()
 
@@ -478,10 +470,6 @@ class AdminPage(Viewer):
             for name, view in self._views.items()
             if isinstance(view, SettingsForm) and view.dirty
         ]
-
-    # ------------------------------------------------------------------
-    # Save and Discard
-    # ------------------------------------------------------------------
 
     def save(self, name: str | None = None) -> bool:
         """Save section *name* (the one shown by default); False if it was rejected."""

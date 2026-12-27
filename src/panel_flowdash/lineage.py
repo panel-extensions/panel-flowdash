@@ -176,9 +176,6 @@ class Dependents:
         """How many assets use it."""
         return len(self.uses)
 
-    def of_kind(self, kind: str) -> list[AssetUse]:
-        return [use for use in self.uses if use.kind == kind]
-
     def visible_to(
         self,
         identity: Identity | None,
@@ -336,7 +333,7 @@ class LineageIndex:
                 models = store.all_assets()
             except Exception:
                 logger.exception("Could not list the assets for their lineage")
-                models = []
+                return
             self._models = {model.asset_id: model for model in models}
             self._build(models)
             self._built = (generation, time.monotonic())

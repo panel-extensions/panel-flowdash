@@ -1,9 +1,10 @@
 """A page describing the bundled data, its sources and licences."""
 
 import panel as pn
-from _energy import METRICS, load_countries
 
 from panel_flowdash import register
+
+from .._energy import METRICS, load_countries
 
 TEXT = """
 Every dashboard in this project reads one table: a row per country and year from

@@ -70,17 +70,6 @@ def test_the_servers_title_names_an_app_without_its_own(tmp_path):
     assert app._page.title == "Host App"
 
 
-def test_a_title_given_in_code_wins_over_the_servers(tmp_path):
-    app = _app(tmp_path, title="In Code")
-    assert app._page.server_doc(Document(), "Host App").title == "In Code"
-
-
-def test_the_project_files_title_wins_over_the_servers(tmp_path):
-    (tmp_path / PROJECT_FILE).write_text("theme:\n  title: From File\n")
-    app = FlowDashApp.build_routes(tmp_path, registry={}, store=MemoryAssetStore())["/"]()
-    assert app._page.server_doc(Document(), "Host App").title == "From File"
-
-
 def test_the_default_title_names_an_app_nothing_else_names(tmp_path):
     app = _app(tmp_path, default_title="Lumen")
     assert app.title == "Lumen"

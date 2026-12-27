@@ -6,7 +6,7 @@ from panel.tests.util import wait_until
 from panel_flowdash.ui.tile_layout import tile_entry
 from tests._helpers.layout import tiled_editor as _editor
 
-from .util import serve_component
+from .util import grid_item, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -21,9 +21,13 @@ def _open_split(page, editor):
     serve_component(page, editor)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    band = page.get_by_role("button", name="Desktop", exact=True).element_handle()
     page.get_by_role("button", name="Show the dataflow beside").click()
     wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".muuri-grid-item")).to_have_count(2)
+    # Entering Split redraws the sidebar, and a click on the screen sizes it replaces is lost.
+    band.wait_for_element_state("hidden")
+    expect(page.get_by_role("button", name="Desktop", exact=True)).to_be_visible()
 
 
 def _open_layout(page, editor):
@@ -54,11 +58,6 @@ def _tiles(page):
 
 def _key(editor, instance_id):
     return next(c for c in editor._inspect_tiles[instance_id].css_classes if "-key-" in c)
-
-
-def _tile(page, editor, instance_id):
-    key = _key(editor, instance_id)
-    return page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}"))
 
 
 def _assert_fills_the_pane(page, editor, instance_id):
@@ -105,7 +104,7 @@ def test_split_preview_hides_handles_and_preserves_the_edit_band(page):
     tablet = page.get_by_role("button", name="Tablet", exact=True)
     tablet.click()
     expect(tablet).to_have_attribute("aria-pressed", "true")
-    tile = _tile(page, editor, ids[0])
+    tile = grid_item(page, editor, ids[0])
     preview = page.get_by_role("button", name="Preview the dashboard")
     preview.click()
     wait_until(lambda: _assert_fills_the_pane(page, editor, ids[0]), page, timeout=8000)
@@ -133,10 +132,10 @@ def test_tile_options_in_the_split_inspector_edit_the_main_layout(page):
     wait_until(lambda: _assert_fills_the_pane(page, editor, chart_id), page, timeout=8000)
     page.get_by_role("switch", name="Show on dashboard").click()
     wait_until(lambda: tile_entry(editor, chart_id).get("visible") is False, page, timeout=8000)
-    expect(_tile(page, editor, chart_id)).to_be_hidden()
+    expect(grid_item(page, editor, chart_id)).to_be_hidden()
     _assert_main_layout(editor)
 
     page.locator(".react-flow__pane").click(position={"x": 20, "y": 20})
     _open_layout(page, editor)
     expect(page.get_by_text("hidden", exact=True)).to_be_visible()
-    expect(_tile(page, editor, chart_id)).to_be_hidden()
+    expect(grid_item(page, editor, chart_id)).to_be_hidden()

@@ -20,7 +20,8 @@ from .util import ask_button, edit_button
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 # The edges of the visible tile grid and its tiles, the right edge of Ask docked
-# on the left (or None), and the edit-only decorations left on the grid.
+# on the left and of the dataflow canvas (or None), and the edit-only
+# decorations left on the grid.
 _GRID_STATE = """() => {
   const roots = [document]
   for (let i = 0; i < roots.length; i++) {
@@ -34,6 +35,7 @@ _GRID_STATE = """() => {
   if (!grid) return null
   const items = [...grid.children].filter((c) => c.classList.contains("muuri-grid-item") && shown(c))
   const ask = all(".fd-ask-dock").find(shown)
+  const canvas = all(".react-flow").filter(shown).map((c) => c.getBoundingClientRect().right)
   const handles = [...grid.querySelectorAll(".muuri-handle")].filter((h) => getComputedStyle(h).display !== "none")
   const edges = (el) => {
     const box = el.getBoundingClientRect()
@@ -43,6 +45,7 @@ _GRID_STATE = """() => {
     grid: edges(grid),
     tiles: items.map(edges),
     ask: ask ? ask.getBoundingClientRect().right : null,
+    canvas: canvas.length ? Math.max(...canvas) : null,
     gridClasses: [...grid.classList],
     shownHandles: handles.length,
     outlines: items.map((i) => getComputedStyle(i).outlineStyle).filter((s) => s !== "none"),
@@ -70,13 +73,16 @@ def _store():
     return store, model.asset_id
 
 
-def _settled_state(page):
+def _settled_state(page, ready=lambda state: True):
     states = []
 
     def settled():
         states.append(page.evaluate(_GRID_STATE))
         return (
-            len(states) >= 3 and states[-1] is not None and states[-1] == states[-2] == states[-3]
+            len(states) >= 3
+            and states[-1] is not None
+            and states[-1] == states[-2] == states[-3]
+            and ready(states[-1])
         )
 
     wait_until(settled, page, timeout=10000, interval=200)
@@ -107,6 +113,16 @@ def test_tiles_keep_the_same_spacing_from_ask_as_from_the_rail(page, width):
     assert width - max(right for _, right in state["tiles"]) == pytest.approx(inset, abs=1.5)
 
 
+def _gutter_between_halves(state):
+    """Whether the two half-width tiles of `_store` sit a gap apart.
+
+    Muuri can lay the first row out before it has measured the tiles'
+    margins, with the two halves touching, and correct it on a later layout.
+    """
+    tiles = state["tiles"]
+    return len(tiles) >= 2 and tiles[1][0] > tiles[0][1]
+
+
 @pytest.mark.parametrize("tab", ["Layout", "Split"])
 def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     page.set_viewport_size({"width": 1440, "height": 900})
@@ -114,7 +130,7 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     apps = []
     _serve_app(page, store, f"/asset/{dash}", apps)
     page.get_by_text("note tile").first.wait_for()
-    viewed = _settled_state(page)
+    viewed = _settled_state(page, _gutter_between_halves)
 
     page.get_by_role("button", name="Edit").click()
     page.get_by_role("button", name="Layout").click()
@@ -122,17 +138,13 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     if tab == "Split":
         page.get_by_role("button", name="Show the dataflow beside").click()
 
+    # The tiles show their handles while editing, in Split in the pane beside the canvas.
     def editing():
-        editor = apps[0]._editor
-        if editor.mode != "dashboard" or editor._is_split != (tab == "Split"):
-            return False
         state = page.evaluate(_GRID_STATE)
-        if state is None:
+        if state is None or not state["shownHandles"]:
             return False
-        if tab == "Split":
-            # The dashboard sits in the right-hand pane, beside the dataflow.
-            return state["grid"][0] > 720
-        return state["shownHandles"] > 0
+        beside = state["canvas"] is not None and state["grid"][0] >= state["canvas"] - 1
+        return apps[0]._editor._is_split == beside == (tab == "Split")
 
     wait_until(editing, page, timeout=10000)
     # Not the hidden grid the page preloads the tiles' code with.
@@ -142,13 +154,7 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     page.get_by_role("button", name="Done").click()
     edit_button(page).wait_for()
     page.mouse.move(1, 1)
-    # The grid lays the tiles out again after editing; wait for it to finish.
-    wait_until(
-        lambda: (page.evaluate(_GRID_STATE) or {}).get("tiles") == viewed["tiles"],
-        page,
-        timeout=10000,
-    )
-    state = _settled_state(page)
+    state = _settled_state(page, _gutter_between_halves)
     assert {"muuri-no-handles", "muuri-no-card"} <= set(state["gridClasses"])
     assert state["shownHandles"] == 0
     assert state["outlines"] == []

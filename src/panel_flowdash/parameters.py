@@ -215,13 +215,13 @@ def get_field(config: Mapping[str, t.Any], path: str) -> t.Any:
     """Return the value at *path* in *config*, or raise :class:`ParameterError`."""
     value: t.Any = config
     for key in field_path(path):
-        value = _child(value, key, path)
+        value = _child(value, key)
         if value is _MISSING:
             raise ParameterError("field", f"the config has no {path!r}.")
     return value
 
 
-def _child(value: t.Any, key: str | int, path: str) -> t.Any:
+def _child(value: t.Any, key: str | int) -> t.Any:
     if isinstance(key, int):
         if isinstance(value, list) and -len(value) <= key < len(value):
             return value[key]
@@ -240,7 +240,7 @@ def set_field(config: Mapping[str, t.Any], path: str, value: t.Any) -> dict[str,
     result = copy.deepcopy(dict(config))
     target: t.Any = result
     for i, key in enumerate(keys[:-1]):
-        child = _child(target, key, path)
+        child = _child(target, key)
         if child is _MISSING or child is None:
             if isinstance(key, int) or isinstance(keys[i + 1], int):
                 raise ParameterError("field", f"the config has no {path!r}.")
@@ -339,11 +339,6 @@ def _check_json(value: t.Any):
             raise ParameterError("value", f"must be finite, got {item!r}.")
         elif item is not None and not isinstance(item, (str, int, float, bool)):
             raise ParameterError("value", f"must be JSON data, got a {type(item).__name__}.")
-
-
-# --------------------------------------------------------------------------
-# Contracts
-# --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -564,11 +559,6 @@ def failures(problems: Mapping[str, list[ContractProblem]]) -> dict[str, list[Co
     """Return the problems that refuse a value, leaving out warnings."""
     refused = {name: [p for p in items if not p.warning] for name, items in problems.items()}
     return {name: items for name, items in refused.items() if items}
-
-
-# --------------------------------------------------------------------------
-# Binding
-# --------------------------------------------------------------------------
 
 
 def suggest_name(name: str, names: Iterable[str]) -> str:

@@ -136,9 +136,6 @@ def provenance_objects(
     return objects, span
 
 
-__all__ = ["later_summary", "provenance_objects", "recorded"]
-
-
 def provenance_classes(provenance: Provenance) -> list[str]:
     """Return the CSS classes of a provenance's chip, which name its kind and whether it warns."""
     classes = [

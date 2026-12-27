@@ -145,7 +145,10 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
     expect(dialog.get_by_role("textbox", name="Title")).to_have_value("Plant report")
     dialog.get_by_role("button", name="Create report").click()
 
-    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 1, page)
+    # Stored empty to reserve its id, then saved with its content: wait until it is announced.
+    expect(page.locator(".pa-snackbar")).to_contain_text(
+        'Created "Plant report" from Plant', timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     (report,) = store.list_assets(_user(), REPORT_KIND)
     assert report.title == "Plant report"
     assert report.source == plant.asset_id
@@ -160,7 +163,6 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
     expect(view.locator(".fd-report-origin")).to_contain_text("Made from the dashboard")
     expect(view.locator(".fd-report-origin")).to_contain_text("Plant")
     expect(view.locator(".fd-report-origin")).to_contain_text("its own copy of the dataflow")
-    expect(page.locator(".pa-snackbar")).to_contain_text('Created "Plant report" from Plant')
 
     # Undo in the snackbar deletes the report and returns to the dashboard.
     page.locator(".pa-snackbar").get_by_role("button", name="Undo").click()
@@ -171,12 +173,11 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
     page.get_by_role("button", name="More actions").click()
     page.get_by_role("menuitem", name="Create report from this dashboard").click()
     page.get_by_role("dialog").get_by_role("button", name="Create report").click()
-    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 1, page)
-    (report,) = store.list_assets(_user(), REPORT_KIND)
-    wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
     expect(page.locator(".fd-sibling-chip")).to_contain_text(
         "Dashboard: Plant", timeout=DASHBOARD_LOAD_TIMEOUT
     )
+    (report,) = store.list_assets(_user(), REPORT_KIND)
+    wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
 
     page.locator(".fd-sibling-chip").click()
     wait_until(lambda: f"/asset/{plant.asset_id}" in page.url, page)
@@ -215,7 +216,9 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
     expect(dialog.get_by_role("textbox", name="Title")).to_have_value("Plant report dashboard")
     dialog.get_by_role("button", name="Create dashboard").click()
 
-    wait_until(lambda: len(store.list_assets(_user(), DASHBOARD_KIND)) == 2, page)
+    expect(page.locator(".pa-snackbar")).to_contain_text(
+        'Created "Plant report dashboard" from Plant report', timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     new_dash = next(
         d for d in store.list_assets(_user(), DASHBOARD_KIND) if d.asset_id != plant.asset_id
     )
@@ -234,7 +237,9 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("An empty report").click()
     dialog.get_by_role("button", name="Create report").click()
-    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 2, page)
+    expect(page.locator(".pa-snackbar")).to_contain_text(
+        "from Plant report dashboard", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     empty_report = next(
         r for r in store.list_assets(_user(), REPORT_KIND) if r.asset_id != report.asset_id
     )

@@ -3,7 +3,6 @@
 import dataclasses
 import json
 import sqlite3
-import sys
 from contextlib import closing
 
 import panel as pn
@@ -33,7 +32,7 @@ from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
 from tests._helpers.admin import _app, _section
 from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import _create_project, project_package
 from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
 from tests._helpers.stores import all_stores
 
@@ -206,18 +205,18 @@ class TestAgent:
 
 @pytest.fixture
 async def chats_app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, chats=True)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, chats=True
+            )
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 class TestApp:
@@ -383,17 +382,11 @@ class TestAdmin:
         assert store._load_any(chat.asset_id).permission == before
 
 
-def test_the_chats_page_is_empty_without_chats(chats_app):
-    page = chats_app._chats_page()
-    assert page.assets == []
-    assert page._browser.items == []
-    assert page._browser.empty["title"] == "No chats yet"
-
-
 def test_the_chats_page_starts_empty_beside_other_assets(chats_app):
     chats_app.store.create_asset(chats_app._user_id, "Sales")
     page = chats_app._chats_page()
     browser = page._browser
+    assert page.assets == []
     assert browser.items == []
     assert browser.empty == {
         "icon": "forum",
@@ -411,8 +404,8 @@ def test_the_chats_page_is_the_asset_page_with_the_kind_fixed(chats_app):
     assert browser.columns == ["answers", "edited"]
     (item,) = browser.items
     assert (item["id"], item["answers"]) == (chat.asset_id, "0")
-    # New makes a chat on Home and nothing else; without a model there is no New at all.
-    assert [i["new"] for i in browser.new_items if i] == (["chat"] if app._can_ask() else [])
+    # Without a model there is no New at all.
+    assert [i["new"] for i in browser.new_items if i] == []
     assert browser.new_label == "New chat" and browser.new_primary == "chat"
 
 

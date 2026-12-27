@@ -160,11 +160,6 @@ _COMPONENTS = {
 }
 
 
-# --------------------------------------------------------------------------
-# AssetItem.uid & AssetItem.copied_from persistence
-# --------------------------------------------------------------------------
-
-
 class TestNodeUidPersistence:
     def test_new_item_gets_uuid4_and_default_uid_is_deterministic_uuid5(self):
         a = AssetItem("n1", "G/num")
@@ -226,7 +221,6 @@ class TestNodeUidPersistence:
         ]
         assert [i.uid for i in second.items] == [i.uid for i in first.items]
 
-        # Saving persists the derived uid cleanly.
         store.save_asset(first)
         third = store.load_asset("alice", asset.asset_id)
         assert [i.uid for i in third.items] == [i.uid for i in first.items]
@@ -391,7 +385,6 @@ class TestNodeUidPersistence:
             assert uuid.UUID(uid).version == 4
             editor.save()
 
-            # Reload and confirm uid persists.
             editor.load(model.asset_id)
             assert editor.to_model().items[0].uid == uid
 
@@ -406,11 +399,6 @@ class TestNodeUidPersistence:
             assert editor.to_model().items[0].uid == uid
         finally:
             editor.dispose()
-
-
-# --------------------------------------------------------------------------
-# YAML serialization of uid and copied_from
-# --------------------------------------------------------------------------
 
 
 class TestYamlUidAndProvenance:
@@ -604,11 +592,6 @@ class TestYamlUidAndProvenance:
             editor.dispose()
 
 
-# --------------------------------------------------------------------------
-# node_hash(model, uid)
-# --------------------------------------------------------------------------
-
-
 class TestNodeHash:
     def _model(self, items, edges=()):
         return AssetModel(
@@ -749,11 +732,6 @@ class TestNodeHash:
         all_hashes = _model_hashes(m)
         for item in m.items:
             assert all_hashes[item.instance_id] == node_hash(m, item.uid)
-
-
-# --------------------------------------------------------------------------
-# copy_nodes()
-# --------------------------------------------------------------------------
 
 
 class TestCopyNodes:
@@ -996,7 +974,7 @@ class TestCopyNodes:
         assert [i.instance_id for i in res.items] == ["m2", "c2"]
         assert [(e.source, e.target) for e in res.edges] == [("s2", "m2"), ("m2", "c2")]
 
-        # Same bug when an intermediate node on target is excluded (e.g. a placeholder).
+        # An excluded intermediate node on the target (e.g. a placeholder) must not orphan the copy.
         dst_excl = AssetModel(
             asset_id="dash-excl",
             user_id="alice",
@@ -1076,11 +1054,6 @@ class TestCopyNodes:
         assert [i.instance_id for i in res.items] == ["n1", "n2"]
         res_single = copy_nodes(src, ["n2"], dst, deduplicate=False, include_upstream=False)
         assert [i.instance_id for i in res_single.items] == ["n2_2"]
-
-
-# --------------------------------------------------------------------------
-# Copy provenance across every copy path
-# --------------------------------------------------------------------------
 
 
 class TestCopyPathsProvenance:

@@ -70,6 +70,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     valid_endpoint,
 )
+from panel_flowdash.value_text import is_finite_number
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
@@ -234,15 +235,6 @@ def provider_name(model_id: str) -> str | None:
     return prefix if sep else None
 
 
-# ---------------------------------------------------------------------------
-# Loading the section
-# ---------------------------------------------------------------------------
-
-
-def _number(value: t.Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 def check_model_settings(settings: t.Any) -> list[tuple[tuple, str]]:
     """Return the problems of a model's ``settings``, each with its path inside them."""
     if settings is None:
@@ -256,7 +248,7 @@ def check_model_settings(settings: t.Any) -> list[tuple[tuple, str]]:
             problems.append(((key,), f"Unknown model setting {key!r}; known: {known}."))
             continue
         _label, low, high, integer = MODEL_SETTINGS[key]
-        if not _number(value) or (integer and not float(value).is_integer()):
+        if not is_finite_number(value) or (integer and not float(value).is_integer()):
             kind = "a whole number" if integer else "a number"
             problems.append(((key,), f"`{key}` is {kind}."))
         elif value < low or (high is not None and value > high):
@@ -511,7 +503,7 @@ def _model_problems(section: Section, i: int, model: t.Any, seen: set[str]) -> l
         problems.append(section.problem((*path, "settings", *sub), message))
     for key in ("monthly_limit", "person_limit"):
         limit = model.get(key)
-        if limit is not None and (not _number(limit) or limit < 0):
+        if limit is not None and (not is_finite_number(limit) or limit < 0):
             problems.append(section.problem((*path, key), f"`{key}` is an amount in US dollars."))
     fallback = model.get("fallback")
     if fallback is not None and (not isinstance(fallback, str) or fallback == model_id):
@@ -519,11 +511,6 @@ def _model_problems(section: Section, i: int, model: t.Any, seen: set[str]) -> l
             section.problem((*path, "fallback"), "`fallback` is the id of another model.")
         )
     return problems
-
-
-# ---------------------------------------------------------------------------
-# The models of a session
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -743,11 +730,6 @@ def model_choice(entry: ModelEntry, ai: Mapping[str, t.Any] | None, default: str
 
     tag = DEFAULT_TAG if default is not None and entry.id == default else None
     return ModelChoice(entry.id, entry.label, entry.description, model_object(entry, ai), tag=tag)
-
-
-# ---------------------------------------------------------------------------
-# Spending
-# ---------------------------------------------------------------------------
 
 
 def check_cost(cost: float | None) -> None:
@@ -1146,25 +1128,19 @@ def select_model(
     while current is not None and current not in seen:
         seen.add(current)
         entry = entries.get(current)
-        if entry is None and current != model_id:
+        if entry is None:
             # A fallback that is no longer a model.
             break
-        if entry is None or over(entry) is None:
+        if over(entry) is None:
             if current == model_id:
                 return current, None
-            name = entry.name if entry is not None else current
-            return current, f"{first.name} reached {reason}, so this request uses {name}."
+            return current, f"{first.name} reached {reason}, so this request uses {entry.name}."
         current = entry.fallback
     return None, (
         f"{first.name} reached {reason}"
         + (" and its fallback is over its limit too." if first.fallback else ".")
         + " An admin can raise the limit under Admin, AI."
     )
-
-
-# ---------------------------------------------------------------------------
-# Testing a key
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -1271,11 +1247,6 @@ async def check_key(
     return KeyCheck(False, f"{provider.label} answered {status} {reason}.".rstrip() + ".")
 
 
-# ---------------------------------------------------------------------------
-# The models a provider offers
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ModelList:
     """The model ids a provider listed, as pydantic-ai ids (``openai:gpt-5``), or why it did not."""
@@ -1334,7 +1305,7 @@ def _created(entry: Mapping[str, t.Any]) -> float:
         return float(value)
     if isinstance(value, str):
         with contextlib.suppress(ValueError):
-            return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+            return dt.datetime.fromisoformat(value).timestamp()
     return 0.0
 
 
@@ -1374,8 +1345,6 @@ async def list_models(
     :data:`MODEL_LIST_TTL` seconds. A provider that cannot be reached or
     refuses the key gives no ids and a message saying why.
     """
-    import hashlib
-
     provider = PROVIDERS[name]
     if not provider.local and not key and name != "openrouter":
         return ModelList((), "No key is set.")

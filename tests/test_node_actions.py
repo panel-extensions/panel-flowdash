@@ -813,3 +813,13 @@ def test_a_nested_config_changed_in_place_is_seen(editor):
     before = editor._tile_signatures["card"]
     item["config"]["nested"]["a"] = 2
     assert editor._node_signatures()["card"] != before
+
+
+def test_node_action_ops_only_lists_existing_dashboard_ops_methods():
+    from panel_flowdash.agent.chrome import TOOL_LABELS
+    from panel_flowdash.node_actions import NodeActionOps
+
+    missing = sorted(name for name in NodeActionOps.METHODS if not hasattr(DashboardOps, name))
+    assert missing == []
+    assert "arrange_layout" not in NodeActionOps.METHODS
+    assert "arrange_layout" not in TOOL_LABELS

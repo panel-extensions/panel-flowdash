@@ -7,6 +7,7 @@ import types
 import pandas as pd
 import panel as pn
 import pytest
+from panel.tests.util import async_wait_until
 
 from panel_flowdash import (
     FlowDash,
@@ -227,9 +228,7 @@ class TestRun:
         panel = editor.code_panel
         panel.run_on_change = True
         panel.code.value_input = "p_year == 2015"
-        await asyncio.sleep(0.2)
-        await settle(panel)
-        assert editor._component_instances[query].expr == "p_year == 2015"
+        await async_wait_until(lambda: editor._component_instances[query].expr == "p_year == 2015")
 
     async def test_without_run_on_change_nothing_runs(self, setup, monkeypatch):
         monkeypatch.setattr("panel_flowdash.ui.code_panel.RUN_DELAY", 0.05)
@@ -261,8 +260,9 @@ class TestRun:
         editor, query = setup
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
-        await asyncio.sleep(0.2)
-        assert [c["value"] for c in panel.tools.completions] == ["p_year", "p_name", "p_cap"]
+        await async_wait_until(
+            lambda: [c["value"] for c in panel.tools.completions] == ["p_year", "p_name", "p_cap"]
+        )
         assert panel.tools.completions[0]["meta"] == "integer"
 
     def test_the_result_is_a_table(self, setup):
@@ -308,7 +308,6 @@ class TestRun:
         assert isinstance(panel._body, HSplit)
         assert list(panel._body) == [panel._code_column, panel._result_column]
         assert panel._body.sizes == SPLIT_SIZES
-        assert SPLIT_SIZES[1] > SPLIT_SIZES[0]
 
 
 class TestInspector:
@@ -948,9 +947,13 @@ class TestSpecTab:
         select_on_canvas(editor._flow, node_id=source)
         assert "Spec" not in editor._inspector._tab_labels
 
-    def test_no_spec_tab_for_viewers(self):
-        editor, query = make_editor(editable=False)
-        assert not editor._inspector._has_spec_tab(query, editor._component_specs["D/query"])
+    @pytest.mark.parametrize("preview", [False, True])
+    def test_no_spec_tab_for_viewers(self, preview):
+        editor, query = make_editor(editable=False, preview=preview)
+        select_on_canvas(editor._flow, node_id=query)
+        # Without preview the inspector is hidden and only builds its tabs on refresh.
+        editor._inspector.refresh()
+        assert editor._inspector._tab_labels == ["Settings", "Data", "Tile"]
 
 
 def _texts(panel):
@@ -1016,9 +1019,7 @@ class TestOneResult:
         editor.open_code_panel(query, "expr")
         consumers = editor.code_panel._consumers
         assert consumers.visible
-        total = TURBINES.p_cap.sum()
-        assert "<b>total</b> gets " in consumers.object
-        assert f"{total:g}" in consumers.object or f"{total:,}" in consumers.object
+        assert "<b>total</b> gets 12</div>" in consumers.object
         assert "<b>rows</b> gets 1 row" in consumers.object
 
     def test_a_described_form_is_escaped_with_its_table_name_as_code(self):

@@ -18,6 +18,7 @@ import typing as t
 from dataclasses import dataclass, field
 
 from panel_flowdash.component_library import ComponentLibraryError
+from panel_flowdash.namespaces import split_library
 
 logger = logging.getLogger(__name__)
 
@@ -103,11 +104,11 @@ def as_agent_tools(value: t.Any, origin: str = "agent_toolsets") -> list[AgentTo
 def library_agent_tools(name: str) -> tuple[AgentTools, ...]:
     """Return the agent tools component library *name* declares in ``__flowdash_agent_tools__``.
 
-    *name* is as in ``FlowDashApp.component_libraries``; a ``module:attribute``
+    *name* is as in ``FlowDashApp.component_libraries``; a ``[namespace=]module[:attribute]``
     name is looked up in its module. A library without the attribute offers none.
     The attribute is read, and a callable there called, once per process.
     """
-    module_name = name.partition(":")[0]
+    module_name = split_library(name)[1].partition(":")[0]
     try:
         module = importlib.import_module(module_name)
     except Exception as exc:

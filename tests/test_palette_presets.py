@@ -186,19 +186,14 @@ def test_searching_and_adding_do_not_ask_the_hook_again():
     )
     for query in ("o", "or", "orders", ""):
         entry_editor._palette_panel.query = query
-    item = next(
-        i
-        for g in entry_editor._palette.items
-        for i in g["items"]
-        if i["label"] == "orders (sales)"
-    )
+    item = next(i for i in _items(entry_editor) if i["label"] == "orders (sales)")
     entry_editor._on_palette_clicked(item)
     entry_editor.undo()
     assert len(calls) == 1
     entry_editor.context["sources"] = {"stock": ["parts"]}
     entry_editor._palette_panel.refresh()
     assert len(calls) == 2
-    assert "parts (stock)" in [i["label"] for g in entry_editor._palette.items for i in g["items"]]
+    assert "parts (stock)" in [i["label"] for i in _items(entry_editor)]
 
 
 SCANNED = """\
@@ -330,8 +325,7 @@ def test_a_failing_hook_is_asked_again_after_a_while(monkeypatch):
     monkeypatch.setattr(palette.time, "monotonic", lambda: later)
     editor._palette_panel.query = ""
     editor._palette_panel.refresh()
-    labels = [i["label"] for g in editor._palette.items for i in g["items"]]
-    assert "orders (sales)" in labels
+    assert "orders (sales)" in [i["label"] for i in _items(editor)]
 
 
 def test_scan_reads_a_components_summary(tmp_path):

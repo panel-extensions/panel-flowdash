@@ -114,6 +114,7 @@ def register_port_type(
         canonical = _ALIASES.get(_key(name), _key(name))
         if canonical == ANY and list(subtype_of):
             raise ValueError("'any' accepts every type and cannot be a subtype.")
+        keys: list[str] = []
         for spelling in (name, *aliases):
             key = _key(spelling)
             existing = _ALIASES.get(key)
@@ -121,6 +122,8 @@ def register_port_type(
                 raise ValueError(
                     f"Port type alias {spelling!r} already names {existing!r}, not {canonical!r}."
                 )
+            keys.append(key)
+        for key in keys:
             _ALIASES[key] = canonical
         _NAMES.setdefault(canonical, name)
         supers = _SUPERTYPES.setdefault(canonical, set())
@@ -212,7 +215,10 @@ def port_types_compatible(source: str | None, target: str | None) -> bool:
     target_type = normalize_port_type(target)
     if source_type in (None, ANY) or target_type in (None, ANY):
         return True
-    return source_type == target_type or target_type in _supertypes(source_type)
+    if source_type == target_type:
+        return True
+    with _LOCK:
+        return target_type in _supertypes(source_type)
 
 
 @dataclass(frozen=True)

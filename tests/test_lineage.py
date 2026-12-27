@@ -5,11 +5,9 @@ from __future__ import annotations
 import asyncio
 import gc
 import getpass
-import sys
 import time
 import weakref
 
-import panel as pn
 import pytest
 
 from panel_flowdash import lineage as lineage_module
@@ -291,6 +289,30 @@ class TestCache:
         assert alive() is None
         assert len(lineage_module._indexes[store]) == 0
 
+    def test_a_failed_listing_is_not_cached_as_empty(self, store, monkeypatch):
+        index = LineageIndex(store)
+        real_all_assets = store.all_assets
+        fail = True
+
+        def flaky():
+            if fail:
+                raise RuntimeError("store unavailable")
+            return real_all_assets()
+
+        monkeypatch.setattr(store, "all_assets", flaky)
+        assert index.used_by_source("warehouse").uses == ()
+        fail = False
+        assert len(index.used_by_source("warehouse").uses) == 5
+
+    def test_a_failed_listing_keeps_the_previous_index(self, store, monkeypatch):
+        index = LineageIndex(store)
+        assert len(index.used_by_source("warehouse").uses) == 5
+        index.invalidate()
+        monkeypatch.setattr(
+            store, "all_assets", lambda: (_ for _ in ()).throw(RuntimeError("store unavailable"))
+        )
+        assert len(index.used_by_source("warehouse").uses) == 5
+
 
 class TestHook:
     def test_a_host_hook_replaces_the_config_reads(self, store):
@@ -362,26 +384,18 @@ class TestMarkup:
 
 
 @pytest.fixture
-def make_app(tmp_path):
-    from tests._helpers.fakes import FakeLocation
-    from tests._helpers.projects import _create_project
+def make_app(tmp_path, location):
+    from tests._helpers.projects import project_package
 
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
+    with project_package(tmp_path) as (project_dir, package):
 
-    async def make(store, **params):
-        app = FlowDashApp(project_dir=tmp_path, store=store, **params)
-        await app._ensure_components_loaded()
-        app._notify = lambda *args, **kwargs: None
-        return app
+        async def make(store, **params):
+            app = FlowDashApp(project_dir=project_dir, package=package, store=store, **params)
+            await app._ensure_components_loaded()
+            app._notify = lambda *args, **kwargs: None
+            return app
 
-    try:
         yield make
-    finally:
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 class TestApp:

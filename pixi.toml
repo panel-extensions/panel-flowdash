@@ -1,13 +1,13 @@
 [workspace]
 name = "panel-flowdash"
-# The dev label is only used for packages pinned to it below.
-channels = ["conda-forge", "pyviz", { channel = "pyviz/label/dev", priority = -1 }]
+channels = ["conda-forge", "pyviz"]
 platforms = ["osx-arm64", "linux-64", "win-64"]
 preview = ["pixi-build"]
-# Name the PyPI packages that the dev label's conda packages provide, so PyPI
+# Name the PyPI packages that the pyviz channel's conda packages provide, so PyPI
 # packages depending on them (panel-agents, panel-reactflow, ...) do not install
-# a second copy from PyPI.
-conda-pypi-map = { "pyviz/label/dev" = "pixi-dev-label-map.json" }
+# a second copy from PyPI. The map replaces the PyPI mapping for the whole channel, so
+# it must list every package taken from pyviz (today panel, panel-material-ui and param).
+conda-pypi-map = { "pyviz" = "pixi-pyviz-map.json" }
 requires-pixi = ">=0.68.1"
 
 [package]
@@ -25,38 +25,32 @@ hatch-vcs = "*"
 # and the camera's with the library on its import map from npm.
 esbuild = "==0.28.1"
 nodejs = "*"
-panel = { version = ">=1.12.0rc3", channel = "pyviz/label/dev" }
-panel-material-ui = { version = ">=0.18.0rc8", channel = "pyviz/label/dev" }
+panel = { version = ">=1.12.0", channel = "pyviz" }
+panel-material-ui = { version = ">=0.18.0", channel = "pyviz" }
 
 [package.run-dependencies]
 python = ">=3.12"
-python-gil = '*'
 markdown-it-py = "*"
 narwhals = ">=2.0"
 shapely = ">=2.0"
 numpy = "*"
 pandas = ">=1.5"
-param = ">=2.5.0"
+param = ">=2.6.0"
 pyyaml = "*"
-"ruamel.yaml" = ">=0.18"
 
 [dependencies]
 panel_flowdash = { path = "." }
 # The compile task; the same pin as in [package.host-dependencies].
 esbuild = "==0.28.1"
 nodejs = "*"
-# The rail needs panel-material-ui 0.18's NavigationRail, and Panel 1.11.3a0 was the first to
-# allow 0.18; both are only on the pyviz dev label so far. They have to come from conda, as
-# conda packages depending on Panel (such as holoviews) would otherwise pull a Panel that
-# pins panel-material-ui below 0.18.
-# TODO: Move them to the pyviz channel once Panel 1.12.0 and panel-material-ui 0.18.0 are out.
-panel = { version = ">=1.12.0rc3", channel = "pyviz/label/dev" }
-# 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 drops Table messages for actions
-# and edits a row doesn't offer or has disabled, which fd's admin handlers rely on; 0.18.0rc7
-# adds NestedBreadcrumbs navigation options, live Page helpers, Reveal settled scrolling,
-# RadioBoxGroup card variant, and CommandPalette; 0.18.0rc8 keeps a Feed's scroll position,
-# scopes an inline Drawer and lets layouts keep their height.
-panel-material-ui = { version = ">=0.18.0rc8", channel = "pyviz/label/dev" }
+# The rail needs panel-material-ui 0.18's NavigationRail. Panel and panel-material-ui have
+# to come from conda (the pyviz channel, until conda-forge has 1.12 and 0.18), as conda
+# packages depending on Panel (such as holoviews) would otherwise pull a Panel that pins
+# panel-material-ui below 0.18.
+panel = { version = ">=1.12.0", channel = "pyviz" }
+# 0.18 has the Table that fd's tables subclass, including the admin handlers' row and edit
+# messages, plus the NavigationRail, Feed and Page features the UI builds on.
+panel-material-ui = { version = ">=0.18.0", channel = "pyviz" }
 
 [tasks]
 # Installing the package compiles the bundles; this recompiles the ones whose source changed since.
@@ -66,15 +60,17 @@ compile = "python scripts/compile_components.py"
 panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
-panel_tiles = ">=0.8.0b0"
+panel_tiles = ">=0.8.0"
 # 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth; 0.2.0rc1 previews
 # an answer's first 10 rows with a Show more toggle.
 panel-agents = ">=0.2.0rc1"
 panel-mde = ">=0.1.0"
+# Taken from PyPI because conda-forge's ruamel.yaml 0.19.1 still pulls ruamel.yaml.clib,
+# which enables the GIL on free-threaded Python; PyPI 0.19+ is pure Python.
+"ruamel.yaml" = ">=0.19"
 
 [feature.test.dependencies]
 httpx = ">=0.27,<1"
-lxml = ">=5"
 openpyxl = ">=3.1.5"
 defusedxml = "*"
 pytest = ">=6"
@@ -84,13 +80,13 @@ pytest-cov = "*"
 # The sysmon core in [tool.coverage.run].
 coverage = ">=7.9"
 pytest-xdist = "*"
+# The thread hammer tests fail rather than hang the job if they deadlock.
+pytest-timeout = "*"
 mypy = "*"
 # Stored secrets are encrypted with it (the secrets extra).
 cryptography = "*"
 # Report exports (the export extra).
 nbformat = "*"
-python-docx = "*"
-vl-convert-python = "*"
 weasyprint = "*"
 # Gridded HoloViews views (Image, QuadMesh) in tiles, previews and reports.
 holoviews = "*"
@@ -120,8 +116,20 @@ geopandas = "*"
 
 [feature.test.pypi-dependencies]
 panel-deckgl = ">=0.1.0"
-datashader-rs = ">=0.1.0"
 pytest-asyncio = ">=0.23"
+
+# Test dependencies without free-threaded (cp314t) builds, or whose conda-forge builds
+# still pull lxml < 7, left out of test-314t. vl-convert-python renders charts for report
+# exports and favicons; datashader-rs aggregates shared point maps; gcsfs needs grpcio,
+# which has no cp314t wheels on PyPI or conda-forge; lxml and python-docx come from PyPI
+# in py314t so test-314t gets lxml >= 7.0.0b1.
+[feature.test-gil.dependencies]
+lxml = ">=5"
+python-docx = "*"
+vl-convert-python = "*"
+
+[feature.test-gil.pypi-dependencies]
+datashader-rs = ">=0.1.0"
 # Conditional writes need a newer gcsfs than conda-forge provides.
 gcsfs = ">=2026.12.0"
 
@@ -159,6 +167,30 @@ python = "3.12.*"
 python = "3.13.*"
 [feature.py314.dependencies]
 python = "3.14.*"
+# Free-threaded CPython 3.14t; FlowDash stays GIL-off without PYTHON_GIL=0, and the test job
+# sets PYTHON_GIL=0 only for the DuckDB tests.
+# No Windows: MCP needs pywin32 there, which has no cp314t wheels.
+[feature.py314t]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.py314t.dependencies]
+python = "3.14.*"
+python-freethreading = "*"
+
+# lxml 7 declares free-threading support (experimental in 7.0.0b1; allowing prereleases
+# picks up 7.0.0b2 and final once released). python-docx comes from PyPI here too so
+# conda-forge's python-docx does not pull conda-forge's lxml 6.x.
+[feature.py314t.pypi-dependencies]
+lxml = ">=7.0.0b1"
+python-docx = "*"
+
+# caio (fastmcp's file store) has cp314t wheels only for glibc 2.34+; without this the
+# resolver falls back to building its sdist.
+[feature.py314t.system-requirements]
+libc = "2.34"
+
+[feature.py314t.tasks]
+check-gil = "python scripts/check_gil.py"
 
 [feature.postgres.dependencies]
 # A throwaway PostgreSQL server and its driver, to run the SQLAlchemy store's tests on it
@@ -219,13 +251,14 @@ docs = { cmd = "zensical serve", depends-on = ["docs-reference", "docs-upgrade"]
 docs-build = { cmd = "zensical build", depends-on = ["docs-reference", "docs-upgrade"] }
 
 [environments]
-default = ["test", "agent"]
+default = ["test", "test-gil", "agent"]
 # The floor runs without the agent extra, so pydantic-ai stays optional.
-test-312 = ["py312", "test"]
-test-313 = ["py313", "test", "agent"]
-test-314 = ["py314", "test", "agent"]
-test-ui = ["py312", "test", "test-ui", "agent"]
-test-postgres = ["py314", "test", "postgres"]
+test-312 = ["py312", "test", "test-gil"]
+test-313 = ["py313", "test", "test-gil", "agent"]
+test-314 = ["py314", "test", "test-gil", "agent"]
+test-314t = ["py314t", "test", "agent"]
+test-ui = ["py312", "test", "test-gil", "test-ui", "agent"]
+test-postgres = ["py314", "test", "test-gil", "postgres"]
 docs = ["docs"]
 build = ["build"]
 lint = { features = ["lint"], no-default-feature = true }

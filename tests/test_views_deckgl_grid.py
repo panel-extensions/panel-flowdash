@@ -11,10 +11,8 @@ import narwhals as nw
 import numpy as np
 import pandas as pd
 import panel as pn
-import param
 import polars as pl
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash import (
     GRID_SETTINGS,
@@ -31,9 +29,8 @@ from panel_flowdash import (
 )
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.export.build import FAILED_TEXT, ExportContext
-from panel_flowdash.export.document import Placeholder
+from panel_flowdash.export.document import Chart, Placeholder
 from panel_flowdash.projection import EmbedAndProject
-from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import (
     BASEMAPS,
     DECKGL_ID,
@@ -43,6 +40,7 @@ from panel_flowdash.views.deckgl import (
     map_summary,
 )
 from panel_flowdash.views.grid import GRID_ID, grid_fields
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import SpyQueryable
 
 
@@ -231,19 +229,7 @@ class TestDeckGLView:
     def test_deckgl_global_filters_and_selection(self):
         spy = SpyQueryable(nw.from_native(_geo_points_df()))
 
-        @register(
-            page=False,
-            component=True,
-            title="Spy Map Source",
-            provides=[{"key": "data", "type": "Queryable"}],
-        )
-        class SpyMapSource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return spy
-
-            def __panel__(self):
-                return pn.pane.Str("map")
+        SpyMapSource = source_of(spy, "Spy Map Source")
 
         editor = FlowDash({"Test/MapSrc": SpyMapSource}, notifications=False)
         ops = DashboardOps(editor)
@@ -368,6 +354,24 @@ class TestDatashaderLayer:
         data = view._points.data
         assert not data.categories
         assert data.click(-97, 30, 4, "map").empty
+
+    def test_toolbar_is_a_view_heading_with_centred_controls_and_colour_dots(self, point_spec):
+        from panel_flowdash.ui.tile import VIEW_HEADING_CLASS
+        from panel_flowdash.views._points import _COLORS
+
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        toolbar = view._points.layout.objects[0]
+        assert isinstance(toolbar, pn.ui.FlexBox)
+        assert toolbar.gap
+        assert VIEW_HEADING_CLASS in toolbar.css_classes
+        controls = toolbar.objects
+        assert [c.label for c in controls[1:]] == ["Clear", "CA", "NY", "TX"]
+        # panel-material-ui's FlexBox aligns each child by its own align, not align_items.
+        assert {c.align for c in controls} == {"center"}
+        assert {c.margin for c in controls} == {0}
+        for chip, color in zip(controls[2:], _COLORS, strict=False):
+            assert chip.icon == "circle"
+            assert chip.sx["& .MuiChip-icon"]["color"] == color
 
     def test_position_requires_columns(self, point_spec):
         view = DeckGL(data=pd.DataFrame(), spec=point_spec)
@@ -509,7 +513,7 @@ class TestDatashaderLayer:
         view = DeckGL(data=relation, spec=point_spec)
         assert not view._error
         # Arrow drops the ENUM's order when DuckDB collects it; the lazy schema still has it.
-        assert view._points.data.categories == ["Tug", "Tanker"]
+        assert view._points.data.categories == ("Tug", "Tanker")
 
     def test_point_data_releases_the_collected_frame(self):
         import gc
@@ -729,7 +733,10 @@ class TestDatashaderLayer:
         ):
             points._click(SimpleNamespace(coordinate=coordinate))
             assert view.selection is selected
-        points.data.key = None
+        point_spec["layers"][0].pop("key")
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        view.selection = selected
+        points = view._points
         for zoom in (None, "2", False, np.inf, np.nan, 10000, -10000):
             points.pane.view_state = {"zoom": zoom}
             points._click(SimpleNamespace(coordinate=[-74, 40.7]))
@@ -844,7 +851,8 @@ class TestDatashaderLayer:
         assert lasso.predicates[0].op == "within"
         assert not data.highlight([lasso])
         assert data.mask.to_indices().tolist() == [0, 1]
-        data.key = None
+        layer = {k: v for k, v in self.layer.items() if k != "key"}
+        data = PointData(nw.from_native(_geo_points_df()), ("lon", "lat"), layer)
         assert all(p.closed == "left" for p in data.click(-97.6, 30.2, 4, "map").predicates)
 
     @pytest.mark.parametrize("backend", ["datetime", "pandas_date", "polars_date"])
@@ -903,12 +911,13 @@ class TestGridView:
             check_grid({"variable": "missing"}, ["temp"])
         with pytest.raises(ValueError, match="clim"):
             check_grid({"clim": [10, 5]}, ["temp"])
+        with pytest.raises(ValueError, match=r"clim.*finite"):
+            check_grid({"clim": [0, 10**400]}, ["temp"])
 
     def test_grid_renders_2d_image_quadmesh_1d_curve_and_exports(self):
         hv = pytest.importorskip("holoviews")
         ds = _sample_dataset()
 
-        # Regular 2D -> hv.Image
         view = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y", "slices": {"time": 1}})
         assert view._error == ""
         assert isinstance(view._rendered, pn.pane.HoloViews)
@@ -916,13 +925,11 @@ class TestGridView:
 
         # Export via matplotlib produces Chart block
         block = view.__export__(ExportContext(format="html", node="grid"))
-        assert block is not None
+        assert isinstance(block, Chart)
 
-        # Explicit quadmesh
         view_qm = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y", "kind": "quadmesh"})
         assert isinstance(view_qm._hv_obj, hv.QuadMesh)
 
-        # 1D slice -> hv.Curve
         ds_1d = ds.isel(time=0, y=0)
         view_1d = Grid(data=ds_1d, spec={"variable": "temp", "x": "x", "kind": "line"})
         assert isinstance(view_1d._hv_obj, hv.Curve)
@@ -956,6 +963,21 @@ class TestGridView:
         assert view.__export__(ctx) is not None
         view.data = _sample_dataset().isel(x=slice(0, 0))
         assert view.__export__(ctx) is None
+
+    def test_grid_export_uses_format_dpi(self, monkeypatch):
+        plt = pytest.importorskip("matplotlib.pyplot")
+        pytest.importorskip("holoviews")
+        seen: list[int | None] = []
+        orig_savefig = plt.Figure.savefig
+
+        def spy(self, *args, **kwargs):
+            seen.append(kwargs.get("dpi"))
+            return orig_savefig(self, *args, **kwargs)
+
+        monkeypatch.setattr(plt.Figure, "savefig", spy)
+        view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
+        block = view.__export__(ExportContext(format="pdf", node="grid"))
+        assert block is not None and seen == [200]
 
     def test_check_grid_rejects_bad_slice_values(self):
         with pytest.raises(ValueError, match="slices"):
@@ -1014,19 +1036,7 @@ class TestGridView:
         pytest.importorskip("holoviews")
         ds = _sample_dataset()
 
-        @register(
-            page=False,
-            component=True,
-            title="Grid Source",
-            provides=[{"key": "data", "type": "Dataset"}],
-        )
-        class GridSource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return ds
-
-            def __panel__(self):
-                return pn.pane.Str("grid")
+        GridSource = source_of(ds, "Grid Source", type="Dataset")
 
         editor = FlowDash({"Test/GridSrc": GridSource}, notifications=False)
         ops = DashboardOps(editor)
@@ -1045,7 +1055,7 @@ class TestGridView:
         editor.set_filters([{"column": "x", "label": "X", "value": [0.0, 4.0]}])
         editor.exclude_from_filter("x", a_iid)
 
-        # Filtered grid pruned x coordinate lazily to <= 4.0 (3 cells), opted-out kept all 6!
+        # x in [0, 4] keeps 3 of the 6 cells; the opted-out view keeps all 6.
         assert f_view._last_dataset.sizes["x"] == 3
         assert a_view._last_dataset.sizes["x"] == 6
         assert ds.sizes["x"] == 6

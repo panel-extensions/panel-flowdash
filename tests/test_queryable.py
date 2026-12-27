@@ -7,6 +7,7 @@ import datetime as dt
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import narwhals as nw
@@ -31,6 +32,7 @@ from panel_flowdash import (
     as_queryable,
     columns_of,
     is_queryable,
+    queryable as queryable_module,
     register,
     register_queryable_adapter,
 )
@@ -47,7 +49,13 @@ from panel_flowdash.port_types import port_types_compatible, single_number
 from panel_flowdash.queryable import (
     _ADAPTERS,
     _implements_queryable,
+    _port_adapts_queryable,
+    accepts_queryable_delivery,
     deliver_for_port,
+    deliver_inputs,
+    delivery_kind,
+    is_table,
+    pandas_table,
     queryable_dataset,
     queryable_span,
     to_pandas_frame,
@@ -55,10 +63,6 @@ from panel_flowdash.queryable import (
 )
 from panel_flowdash.transforms import Column, Filter, Group, Head, Sort, apply_transform
 from panel_flowdash.ui.global_filters import FilterBar
-
-# ---------------------------------------------------------------------------
-# Multi-backend fixtures
-# ---------------------------------------------------------------------------
 
 BASE_ROWS: dict[str, list[Any]] = {
     "state": ["TX", "OK", "TX", "CA", None],
@@ -135,9 +139,54 @@ def backend_frame(request):
     return request.param, _make_backend_frame(request.param)
 
 
-# ---------------------------------------------------------------------------
-# Protocol, types, and Predicate
-# ---------------------------------------------------------------------------
+def _table_case(kind: str) -> Any:
+    data = {"n": [1, 2]}
+    if kind == "pandas":
+        return pd.DataFrame(data)
+    if kind == "pandas subclass":
+        return type("Sub", (pd.DataFrame,), {})(data)
+    if kind == "narwhals":
+        return nw.from_native(pd.DataFrame(data))
+    if kind == "narwhals lazy":
+        return nw.from_native(pd.DataFrame(data)).lazy()
+    if kind == "queryable":
+        return NarwhalsQueryable(pd.DataFrame(data))
+    if kind == "series":
+        return pd.Series(data["n"])
+    if kind in ("records", "none"):
+        return [data] if kind == "records" else None
+    module = pytest.importorskip(kind.split()[0])
+    if kind == "pyarrow":
+        return module.table(data)
+    return module.LazyFrame(data) if kind == "polars lazy" else module.DataFrame(data)
+
+
+@pytest.mark.parametrize(
+    "kind, table",
+    [
+        ("pandas", True),
+        ("pandas subclass", True),
+        ("polars", True),
+        ("pyarrow", True),
+        ("narwhals", True),
+        ("polars lazy", False),
+        ("narwhals lazy", False),
+        ("queryable", False),
+        ("series", False),
+        ("records", False),
+        ("none", False),
+    ],
+)
+def test_is_table_holds_for_in_memory_frames_only(kind, table):
+    value = _table_case(kind)
+    assert is_table(value) is table
+    if table:
+        frame = pandas_table(value)
+        assert isinstance(frame, pd.DataFrame) and frame["n"].tolist() == [1, 2]
+        assert frame is value or kind not in ("pandas", "pandas subclass")
+    else:
+        with pytest.raises(TypeError):
+            pandas_table(value)
 
 
 class TestProtocolAndTypes:
@@ -280,11 +329,6 @@ class TestProtocolAndTypes:
     def test_invalid_predicate_arguments_raise(self, kwargs):
         with pytest.raises(ValueError):
             Predicate("col", **kwargs)
-
-
-# ---------------------------------------------------------------------------
-# NarwhalsQueryable backend conformance
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -660,12 +704,7 @@ class TestNarwhalsQueryableConformance:
         _, unapplied = q.apply_filters([Predicate("x", "eq", 1)])
         assert len(unapplied) == 1
         assert "internal secret detail" not in unapplied[0].reason
-        assert unapplied[0].reason == "holds values the filter's cannot be compared with"
-
-
-# ---------------------------------------------------------------------------
-# Port delivery and compatibility
-# ---------------------------------------------------------------------------
+        assert unapplied[0].reason == "holds values the filter cannot be compared with"
 
 
 class TestPortDelivery:
@@ -804,11 +843,6 @@ class TestPortDelivery:
         assert list(sampled["columns"]) == ["state", "year", "mw"]
         assert ("to_frame", 2) in q.log
         assert ("to_frame", None) not in q.log
-
-
-# ---------------------------------------------------------------------------
-# FlowDash global filter bar, push-down, and UnappliedFilter hints
-# ---------------------------------------------------------------------------
 
 
 class TrackingQueryable:
@@ -1248,7 +1282,7 @@ class TestFlowDashQueryableIntegration:
         filtered_q, unapplied = q.apply_filters(preds)
         assert filtered_q.to_frame()["a"].to_list() == [1, 2]
         assert unapplied == [
-            UnappliedFilter("m", "holds values the filter's cannot be compared with")
+            UnappliedFilter("m", "holds values the filter cannot be compared with")
         ]
 
         # Result matches applying each predicate one by one.
@@ -1258,3 +1292,96 @@ class TestFlowDashQueryableIntegration:
             step_unapplied.extend(one_unapplied)
         assert filtered_q.to_frame()["a"].to_list() == step_q.to_frame()["a"].to_list()
         assert unapplied == step_unapplied
+
+
+class _DeliveryPorts(param.Parameterized):
+    frame = param.DataFrame()
+    queryable = param.ClassSelector(class_=Queryable)
+    lazy = param.ClassSelector(class_=nw.LazyFrame)
+    other = param.ClassSelector(class_=dict)
+    untyped = param.Parameter()
+
+
+@pytest.mark.parametrize(
+    "name, port_type, kind",
+    [
+        ("frame", None, "pandas"),
+        ("queryable", None, "queryable"),
+        ("lazy", None, "nw_lazy"),
+        ("other", "dataframe", None),
+        ("untyped", "dataframe", "pandas"),
+        ("untyped", None, None),
+    ],
+)
+def test_one_delivery_kind_answers_every_delivery_question(name, port_type, kind):
+    parameter = _DeliveryPorts.param[name]
+    port = SimpleNamespace(name=name, type=port_type, parameter=parameter)
+    spec = SimpleNamespace(inputs=[port])
+    value = NarwhalsQueryable(pd.DataFrame({"n": [1]}))
+    assert delivery_kind(parameter, port_type) == kind
+    assert _port_adapts_queryable(_DeliveryPorts(), name, spec) is (kind is not None)
+    delivered = deliver_inputs(_DeliveryPorts(), {name: value}, spec)[name]
+    if kind == "nw_lazy":
+        assert isinstance(delivered, nw.LazyFrame)
+    else:
+        assert delivered is deliver_for_port(value, parameter, port_type)
+    assert (delivered is value) is (kind in (None, "queryable"))
+    accepted = kind is not None or name == "untyped"
+    assert accepts_queryable_delivery(parameter, port_type) is accepted
+
+
+class _TableWithOwnParams(pn.widgets.Tabulator):
+    value = param.Parameter()
+    threshold = param.Number(default=0)
+
+
+@pytest.mark.parametrize(
+    "parameter, kind",
+    [
+        (_TableWithOwnParams.param.value, "pandas"),
+        (pn.widgets.Tabulator.param.value, "pandas"),
+        (_TableWithOwnParams.param.threshold, None),
+        (pn.widgets.Tabulator.param.page_size, None),
+        (pn.widgets.Tabulator.param.selection, None),
+    ],
+)
+def test_only_a_table_widgets_value_is_delivered_as_pandas(parameter, kind):
+    assert delivery_kind(parameter) == kind
+    assert accepts_queryable_delivery(parameter) is (kind is not None)
+
+
+def test_a_table_widgets_own_number_refuses_a_queryable():
+    from panel_flowdash.component_spec import InputPort
+
+    port = InputPort(name="threshold", type="float", parameter=_TableWithOwnParams.param.threshold)
+    error = port.check_value(as_queryable(pd.DataFrame({"a": [1]})))
+    assert error is not None and "numeric" in error
+
+
+def test_port_delivery_cache_does_not_keep_a_class_alive():
+    import gc
+    import weakref
+
+    class Ports(param.Parameterized):
+        lazy = param.ClassSelector(class_=nw.LazyFrame)
+
+    deliver_inputs(Ports(), {"lazy": NarwhalsQueryable(pd.DataFrame({"n": [1]}))})
+    ref = weakref.ref(Ports)
+    del Ports
+    gc.collect()
+    assert ref() is None
+
+
+def test_deliver_inputs_classifies_each_port_of_a_class_once(monkeypatch):
+    class Ports(param.Parameterized):
+        frame = param.DataFrame()
+
+    calls = []
+    classify = queryable_module.delivery_kind
+    monkeypatch.setattr(
+        queryable_module, "delivery_kind", lambda *args: calls.append(args) or classify(*args)
+    )
+    value = NarwhalsQueryable(pd.DataFrame({"n": [1]}))
+    for _ in range(3):
+        assert isinstance(deliver_inputs(Ports(), {"frame": value})["frame"], pd.DataFrame)
+    assert len(calls) == 1

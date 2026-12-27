@@ -7,14 +7,12 @@ from panel_flowdash.ui.dialogs import (
     DIALOG_SIZES,
     PRIMARY_CLASS,
     DialogFocus,
-    _single_line_fields,
     cancel_button,
     dialog_actions,
-    dialog_content,
     make_dialog,
     primary_button,
 )
-from panel_flowdash.ui.menus import menu_button, menu_stylesheets, with_danger_last
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 
 
 class TestMakeDialog:
@@ -52,7 +50,7 @@ class TestMakeDialog:
     def test_content_is_flush_with_the_title(self):
         text = pn.ui.Typography("Hello", margin=(4, 10, 8, 10))
         dialog = make_dialog(text, title="T")
-        body = dialog_content(dialog)
+        body = dialog.objects[0]
         assert body.margin == (0, 10)
         assert text.margin == (4, 0, 8, 0)
 
@@ -116,14 +114,11 @@ class TestMakeDialog:
         clicks = []
         send.on_click(clicks.append)
         make_dialog(note, title="T", primary=send)
-        assert list(_single_line_fields([note])) == []
+        note.param.trigger("enter_pressed")
+        assert clicks == []
 
 
 class TestMenus:
-    def test_menu_button_gets_the_shared_stylesheet(self):
-        menu = menu_button(label="", items=[], stylesheets=[".x {}"])
-        assert menu.stylesheets == [*menu_stylesheets(), ".x {}"]
-
     def test_danger_last(self):
         assert menu_stylesheets() == [stylesheet("menus")]
         assert menu_stylesheets(danger_last=True) == [

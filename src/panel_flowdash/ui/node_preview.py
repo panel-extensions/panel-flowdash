@@ -36,6 +36,7 @@ from html.parser import HTMLParser
 import panel as pn
 from panel.io.state import set_curdoc
 
+from panel_flowdash._threads import SharedThreadPool
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import SafeRepr, safe_str
 
@@ -254,15 +255,7 @@ def _is_series(value: t.Any) -> bool:
 
 
 def _is_kpi_indicator(value: t.Any) -> bool:
-    indicators = getattr(pn, "indicators", None)
-    if indicators is None:
-        return False
-    types = tuple(
-        cls
-        for name in ("Number", "Trend")
-        if isinstance(cls := getattr(indicators, name, None), type)
-    )
-    return bool(types) and isinstance(value, types)
+    return isinstance(value, (pn.ui.Number, pn.ui.Trend))
 
 
 def _preview_kind_dict(value: t.Any) -> str | None:
@@ -1328,7 +1321,7 @@ def _executor() -> concurrent.futures.ThreadPoolExecutor:
     global _POOL
     with _POOL_LOCK:
         if _POOL is None:
-            _POOL = concurrent.futures.ThreadPoolExecutor(
+            _POOL = SharedThreadPool(
                 max_workers=PREVIEW_WORKERS, thread_name_prefix="flowdash-preview"
             )
         return _POOL

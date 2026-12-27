@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import importlib.util
 import logging
 import os
 import sys
@@ -18,7 +17,7 @@ from panel.io.application import build_applications
 
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
-from panel_flowdash.app import ACCESS_DENIED_ROUTE, FlowDashApp
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
     DEFAULT_DB_NAME,
     LEGACY_DB_NAME,
@@ -26,7 +25,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
 )
-from panel_flowdash.auth import AuthConfig, make_authorize_callback, wrap_auth_provider
+from panel_flowdash.auth import AuthConfig, wrap_auth_provider
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import (
     DATABASE_ENV,
@@ -35,6 +34,7 @@ from panel_flowdash.database import (
     project_sqlite_url,
     stores,
 )
+from panel_flowdash.namespaces import NamespaceError, import_directory
 from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
 from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
@@ -233,20 +233,16 @@ def _resolve_store(
 
 
 def _load_project_init(project_dir: Path, package: str | None):
-    """Execute the project's ``__init__.py`` and return it as a module, if any.
+    """Import the project's ``__init__.py`` and return it as a module, if any.
 
-    With *package* the file is the package's own ``__init__``, so it is imported
-    under that name instead of being executed a second time as a separate module.
+    The file is the init of the package the project's modules are imported
+    under: *package*, else the directory's namespace package
+    (``flowdash_ns.<namespace>``), so it runs once however the project's
+    modules are imported.
     """
     if package is not None:
         return importlib.import_module(package)
-    init_file = project_dir / "__init__.py"
-    if not init_file.exists():
-        return None
-    spec = importlib.util.spec_from_file_location("__init__", init_file)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return import_directory(project_dir)
 
 
 def _project_options(init_mod, project_dir: Path) -> dict:
@@ -337,8 +333,8 @@ class Serve(_PanelServe):
                 default=None,
                 help=(
                     "Import the project as this installed or importable package, naming "
-                    "modules <package>.<Section>.<name>, instead of adding DIRECTORY to "
-                    "sys.path. The package must resolve to DIRECTORY."
+                    "modules <package>.<Section>.<name>, instead of under its namespace "
+                    "(flowdash_ns.<namespace>). The package must resolve to DIRECTORY."
                 ),
             ),
         ),
@@ -363,8 +359,9 @@ class Serve(_PanelServe):
                 default=None,
                 help=(
                     "Offer the components of an installed library, e.g. my_library, "
-                    "or module:attribute for a mapping of component id to component. "
-                    "Repeat it for several libraries; they are added to "
+                    "or module:attribute for a mapping of component id to component, "
+                    "optionally with the namespace its components are in, e.g. "
+                    "mine=my_library. Repeat it for several libraries; they are added to "
                     "`component_libraries` in __init__.py."
                 ),
             ),
@@ -450,14 +447,12 @@ class Serve(_PanelServe):
             project_file = find_project(cwd=project_dir)
 
         package = args.package
-        if package is None:
-            sys.path.insert(0, str(project_dir))
         # Project code may rely on this working directory, but FlowDash must not.
         os.chdir(str(project_dir))
 
         try:
             registry = build_registry(project_dir, package=package)
-        except PackageResolutionError as exc:
+        except (PackageResolutionError, NamespaceError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
             raise SystemExit(1) from None
 
@@ -533,17 +528,11 @@ class Serve(_PanelServe):
             print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
             raise SystemExit(1) from None
 
-        # Install the HTTP-boundary authorization callback for page routes.
-        # SPA and dashboard routes are gated in-app by FlowDashApp.
-        # Refused pages redirect to the app's own access-denied view.
-        url_prefix = "/" + args.prefix.strip("/") if getattr(args, "prefix", None) else ""
-        pn.config.authorize_callback = make_authorize_callback(
-            registry,
-            current_auth_config,
-            denied_route=ACCESS_DENIED_ROUTE,
-            url_prefix=url_prefix,
-            trusted_proxies=options.get("trusted_proxies", ()),
-        )
+        # build_routes installs the sign-in gate and the page rules, which refuse a
+        # page by redirecting to the app's own access-denied view; SPA and
+        # dashboard routes are gated in-app. Nothing else decides who gets in.
+        url_prefix = "/" + args.prefix.strip("/") if args.prefix else ""
+        pn.config.authorize_callback = None
 
         # Pages whose permissions are not literals in the source are imported now
         # so their rules are known before the first request; one that fails to
@@ -591,10 +580,9 @@ class Serve(_PanelServe):
             package=package,
             auth_config=auth_config,
             settings_sources=sources,
+            project_dir=project_dir,
             **options,
         )
-        if project_dir.is_dir():
-            self._schedule_params["project_dir"] = project_dir
         self._apps = build_applications(routes, title=title, location=True)
         from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
 
@@ -628,6 +616,8 @@ class Serve(_PanelServe):
 
         args.files = []
         args.args = None
+        # Panel reads the excluded --server, e.g. to check --num-loops.
+        args.server = "tornado"
         super().invoke(args)
 
     def customize_applications(self, args, applications):
@@ -658,10 +648,9 @@ class Serve(_PanelServe):
             )
         # Resolved by Bokeh from --ssl-certfile or BOKEH_SSL_CERTFILE.
         self._ssl = bool(kwargs.get("ssl_certfile"))
-        if self._oauth_patterns:
-            kwargs["extra_patterns"].extend(self._oauth_patterns)
         kwargs["extra_patterns"] = [
-            *(kwargs.get("extra_patterns") or []),
+            *kwargs["extra_patterns"],
+            *(self._oauth_patterns or ()),
             trailing_slash_redirect(),
         ]
         return kwargs

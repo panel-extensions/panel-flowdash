@@ -222,7 +222,6 @@ class SettingsDialog(param.Parameterized):
         self._opening = False
         self._refresh_began: float | None = None
         self._refresh_duration: float | None = None
-        self._last_refresh: float | None = None
         # Registered before any component subscribes, so the first watcher runs
         # before every component's and the last one after all of them.
         editor.param.watch(self._on_refresh_start, "refresh")
@@ -299,10 +298,6 @@ class SettingsDialog(param.Parameterized):
         editor.param.watch(self._sync_inspect, "inspect_outputs")
         self._sync_inspect()
         self._show_section()
-
-    # ------------------------------------------------------------------
-    # Sections
-    # ------------------------------------------------------------------
 
     def _heading(self, text: str):
         return text_typography(
@@ -486,10 +481,6 @@ class SettingsDialog(param.Parameterized):
             margin=0,
         )
 
-    # ------------------------------------------------------------------
-    # Opening
-    # ------------------------------------------------------------------
-
     def show(self, section: str = "general", asset_id: str | None = None, title: str = ""):
         """Open the dialog on *section* for a dashboard, by default the editor's."""
         self._requested = (section, asset_id, title)
@@ -617,10 +608,6 @@ class SettingsDialog(param.Parameterized):
         self._footer_note.param.update(object=escape_markdown(" ".join(note)), visible=bool(note))
         self._save_button.disabled = not (editable or self._access is not None)
 
-    # ------------------------------------------------------------------
-    # General
-    # ------------------------------------------------------------------
-
     def _on_title_input(self, _event):
         self._title_input.param.update(error_state=False, helper_text="")
 
@@ -629,10 +616,6 @@ class SettingsDialog(param.Parameterized):
         titles = self._extra_form._widgets.get("tile_titles")
         if titles is not None:
             titles.disabled = not (self._settings_editable() and self._draft.tile_cards)
-
-    # ------------------------------------------------------------------
-    # Refresh
-    # ------------------------------------------------------------------
 
     def _on_refresh_choice(self, event):
         custom = event.new == CUSTOM
@@ -653,7 +636,6 @@ class SettingsDialog(param.Parameterized):
         if self._refresh_began is not None:
             self._refresh_duration = time.monotonic() - self._refresh_began
             self._refresh_began = None
-        self._last_refresh = time.time()
 
     def _next_refresh(self) -> float | None:
         """Return when the running refresh timer fires next, if it runs."""
@@ -685,10 +667,6 @@ class SettingsDialog(param.Parameterized):
         self._refresh_info.param.update(
             object=escape_markdown(" ".join(parts)), visible=bool(parts)
         )
-
-    # ------------------------------------------------------------------
-    # Sharing
-    # ------------------------------------------------------------------
 
     def _load_sharing(self):
         access = self._access
@@ -850,13 +828,7 @@ class SettingsDialog(param.Parameterized):
             return False
         if self._entries != self._initial_entries:
             return True
-        if access.default_allow and self._everyone_switch.value != self._initial_everyone:
-            return True
-        return False
-
-    # ------------------------------------------------------------------
-    # Saving and deleting
-    # ------------------------------------------------------------------
+        return access.default_allow and self._everyone_switch.value != self._initial_everyone
 
     def _can_delete(self) -> bool:
         return self.delete is not None and self._access is not None and self._target_id is not None

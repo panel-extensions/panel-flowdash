@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
-from panel_flowdash.auth import Identity, Permission
+from panel_flowdash.auth import Permission
 from panel_flowdash.delivery import (
     DeliveryError,
     DeliverySettings,
@@ -77,9 +77,6 @@ PEOPLE = {
     "dave": {"groups": ["sales"]},
     "bob@example.com": {"groups": ["support"]},
 }
-
-
-# A fake SMTP server and webhook, each keeping what it was sent.
 
 
 class _SMTPHandler(socketserver.StreamRequestHandler):
@@ -235,9 +232,6 @@ def _schedule(assets, **params):
     return Schedule(asset_id=assets.asset_id, owner="alice@example.com", **params)
 
 
-# When a schedule runs.
-
-
 @pytest.mark.parametrize(
     "params, after, expected",
     [
@@ -289,9 +283,6 @@ def test_crossed_compares_numbers_only():
     assert crossed(None, ">", 1) is None
     assert crossed(True, ">", 0) is None
     assert crossed(float("nan"), "<", 1) is None
-
-
-# The store.
 
 
 def test_the_store_keeps_schedules_in_a_file_and_claims_each_run_once(tmp_path):
@@ -363,9 +354,6 @@ def test_a_user_name_that_is_an_address_is_always_sent_to_that_address():
     ]
 
 
-# Delivery settings.
-
-
 class _Section:
     def __init__(self, value):
         self.value = value
@@ -434,9 +422,6 @@ def test_the_project_file_section_is_read_through_the_project(tmp_path):
 
 def test_load_delivery_reads_an_empty_section_as_no_channels():
     assert channels(load_delivery(_Section(None))) == {}
-
-
-# Running a schedule.
 
 
 async def test_email_goes_to_each_recipient_who_may_open_the_report(assets, smtp):
@@ -612,10 +597,6 @@ async def test_the_scheduler_runs_what_is_due_once(assets, webhook):
 
 def test_delivery_error_is_a_runtime_error():
     assert issubclass(DeliveryError, RuntimeError)
-    assert Identity(user="x").groups == frozenset()
-
-
-# Runs that come too late, and a store file that cannot be read.
 
 
 def test_a_run_more_than_an_hour_late_is_recorded_as_missed_and_not_sent(assets):
@@ -653,6 +634,49 @@ def test_an_unreadable_schedules_file_is_moved_aside_not_overwritten(tmp_path, a
     assert len(store.all()) == 1 and aside.exists()
 
 
+def test_store_write_fsyncs_retries_sharing_and_keeps_private_mode(tmp_path, monkeypatch):
+    import contextlib
+    import os
+    import stat
+
+    import panel_flowdash.project as project_module
+    import panel_flowdash.schedules as schedules_module
+
+    path = tmp_path / "schedules.json"
+    store = ScheduleStore(path)
+    events = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+    replace_calls = 0
+
+    def spy_fsync(fd):
+        events.append("fsync")
+        return real_fsync(fd)
+
+    def flaky_replace(src, dst):
+        nonlocal replace_calls
+        replace_calls += 1
+        if replace_calls < 3:
+            raise PermissionError(13, "Access is denied")
+        events.append("replace")
+        return real_replace(src, dst)
+
+    is_posix = os.name != "nt"
+    monkeypatch.setattr(schedules_module, "file_lock", lambda _path: contextlib.nullcontext())
+    monkeypatch.setattr(schedules_module.os, "fsync", spy_fsync)
+    monkeypatch.setattr(schedules_module.os, "replace", flaky_replace)
+    monkeypatch.setattr(project_module.os, "name", "nt")
+    monkeypatch.setattr(project_module.time, "sleep", lambda seconds: None)
+
+    saved = store.save(Schedule(asset_id="a", owner="o", subscribers=["alice@example.com"]))
+    assert events == ["fsync", "replace"]
+    assert replace_calls == 3
+    assert store.get(saved.id) is not None
+    if is_posix:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert list(tmp_path.glob(".schedules.*")) == []
+
+
 def test_saving_an_earlier_copy_keeps_what_the_scheduler_recorded(assets):
     store = ScheduleStore()
     alert = {"node": "revenue", "output": "total", "op": ">", "threshold": 150}
@@ -669,9 +693,6 @@ def test_saving_an_earlier_copy_keeps_what_the_scheduler_recorded(assets):
     # A changed alert starts over.
     loaded.alert = {**alert, "threshold": 200}
     assert store.save(loaded).alert_state is None
-
-
-# Whose rights a recipient's copy is rendered with.
 
 
 async def test_without_a_group_lookup_groups_seen_long_ago_do_not_count(assets, smtp):
@@ -743,9 +764,6 @@ async def test_a_named_address_is_recorded_in_the_history_and_audit(assets, smtp
     record = await run_schedule(context, schedule)
     assert record["addresses"] == {"dave": "someone@elsewhere.example"}
     assert context.logged[0]["addresses"] == record["addresses"]
-
-
-# Signing in to SMTP.
 
 
 @pytest.mark.parametrize(

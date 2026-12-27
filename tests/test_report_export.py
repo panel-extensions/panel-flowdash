@@ -1,6 +1,7 @@
 """Report exports: the document built from a report, and the HTML, Markdown, Word, notebook and PDF writers."""
 
 import ast
+import importlib.util
 import io
 import json
 import re
@@ -39,6 +40,12 @@ from panel_flowdash.ui.report_view import BLOCK_HEIGHT
 from panel_flowdash.ui.tile_layout import update_tile
 
 SECRET = "sk-live-0123456789abcdef"
+
+# vl-convert-python draws the charts; it has no free-threaded (3.14t) build.
+needs_vl_convert = pytest.mark.skipif(
+    importlib.util.find_spec("vl_convert") is None,
+    reason="Drawing charts needs vl-convert-python.",
+)
 
 
 class Credentials:
@@ -293,6 +300,7 @@ class TestDocument:
         assert kpi == KPI(label="Revenue", value="$1,234.60", node="kpi")
         assert note == Text("Total is **1,235**", node="note")
 
+    @needs_vl_convert
     def test_nodes_export_through_hooks_views_and_tables(self, editor):
         blocks = _sections(build_document(editor))["Detail"].blocks
         title, chart, table, vault, *rest = blocks
@@ -319,6 +327,7 @@ class TestDocument:
         reader.flush()
         assert reader.blocks == [Text("Saved\n\n**Warning**\n\nMissing input")]
 
+    @needs_vl_convert
     def test_charts_are_drawn_only_as_the_format_needs(self, editor):
         chart = next(b for b in build_document(editor, "html").walk() if isinstance(b, Chart))
         assert chart.svg and chart.png is None
@@ -420,6 +429,7 @@ def capped(editor, monkeypatch):
 class TestWarningProvenance:
     NOTE = "Warning: First 100,000 rows. The analysis ran on only the first 100,000 rows"
 
+    @needs_vl_convert
     def test_a_warning_joins_the_caption_and_other_provenance_does_not(self, capped):
         document = build_document(capped)
         chart = next(b for b in document.walk() if isinstance(b, Chart))
@@ -433,11 +443,7 @@ class TestWarningProvenance:
     def test_the_report_view_captions_it(self, capped):
         capped.editable = False
         capped.surface = "report"
-        warnings = [
-            o
-            for o in capped.report_view._blocks.select()
-            if "fd-report-provenance-warning" in getattr(o, "css_classes", [])
-        ]
+        warnings = _report_warnings(capped)
         assert len(warnings) == 1
         chip, detail = warnings[0].objects
         assert chip.label == "First 100,000 rows" and chip.icon == "warning"
@@ -617,6 +623,38 @@ class TestBlockSize:
         assert (ctx.width, ctx.dpi) == (673, 200) and ctx.height > 0
         assert ExportContext(width=300, height=150, dpi=96).width_in == 300 / 96
 
+    @pytest.mark.parametrize("format,expected_dpi", [("html", 144), ("pdf", 200), ("docx", 200)])
+    def test_matplotlib_and_holoviews_use_format_dpi(self, format, expected_dpi, monkeypatch):
+        plt = pytest.importorskip("matplotlib.pyplot")
+        hv = pytest.importorskip("holoviews")
+        np = pytest.importorskip("numpy")
+        hv.extension("bokeh", logo=False)
+        from panel_flowdash.export.build import _ViewReader
+
+        seen: list[int | None] = []
+        orig_savefig = plt.Figure.savefig
+
+        def spy(self, *args, **kwargs):
+            seen.append(kwargs.get("dpi"))
+            return orig_savefig(self, *args, **kwargs)
+
+        monkeypatch.setattr(plt.Figure, "savefig", spy)
+
+        fig, ax = plt.subplots(figsize=(2, 2))
+        ax.plot([0, 1], [0, 1])
+        try:
+            mpl_reader = _ViewReader(ExportContext(format=format))
+            mpl_reader.read(pn.ui.Matplotlib(fig))
+            assert len(mpl_reader.blocks) == 1 and isinstance(mpl_reader.blocks[0], Chart)
+
+            hv_reader = _ViewReader(ExportContext(format=format))
+            hv_reader.read(pn.ui.HoloViews(hv.Image(np.zeros((4, 4)))))
+            assert len(hv_reader.blocks) == 1 and isinstance(hv_reader.blocks[0], Chart)
+        finally:
+            plt.close(fig)
+
+        assert seen == [expected_dpi, expected_dpi]
+
 
 class TestHelpers:
     def test_cell_text(self):
@@ -636,6 +674,102 @@ class TestHelpers:
         assert block.rows == [["0"], ["1"], ["2"]] and block.total_rows == 10
         assert isinstance(table_block("text"), Placeholder)
 
+    def test_table_block_reports_failing_query_without_leaking_error(self, caplog):
+        from panel_flowdash.export.build import FAILED_TEXT
+        from panel_flowdash.queryable import NarwhalsQueryable
+
+        class BadQueryable(NarwhalsQueryable):
+            def to_frame(self, *args, **kwargs):
+                raise RuntimeError(f"duckdb boom token={SECRET}")
+
+        with caplog.at_level("WARNING", logger="panel_flowdash"):
+            block = table_block(BadQueryable(pd.DataFrame({"a": [1]})))
+
+        assert isinstance(block, Placeholder)
+        assert block.reason == FAILED_TEXT
+        assert SECRET not in block.reason
+        assert any("Could not read a table" in r.message for r in caplog.records)
+        assert all(SECRET not in r.message for r in caplog.records)
+
+    def test_table_block_leaves_total_unknown_when_count_fails(self, monkeypatch, caplog):
+        import datetime as dt
+
+        pl = pytest.importorskip("polars")
+        nw = pytest.importorskip("narwhals")
+        from panel_flowdash.export.document import ExportDocument, Provenance, table_rows_note
+        from panel_flowdash.export.docx import write_docx
+        from panel_flowdash.export.html import write_html
+        from panel_flowdash.export.markdown import write_markdown
+        from panel_flowdash.export.notebook import _outputs, write_notebook
+        from panel_flowdash.queryable import NarwhalsQueryable
+
+        q = NarwhalsQueryable(pl.DataFrame({"a": range(100)}).lazy())
+
+        def boom(self, *args, **kwargs):
+            raise RuntimeError(f"count failed password={SECRET}")
+
+        monkeypatch.setattr(nw.LazyFrame, "select", boom)
+        with caplog.at_level("WARNING", logger="panel_flowdash"):
+            block = table_block(q, 5)
+
+        assert isinstance(block, Table)
+        assert len(block.rows) == 5
+        assert block.total_rows is None
+        assert any("Could not count rows" in r.message for r in caplog.records)
+        assert all(SECRET not in r.message for r in caplog.records)
+
+        doc = ExportDocument(
+            title="Unknown count",
+            provenance=Provenance(
+                dashboard="Unknown count",
+                generated_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+            ),
+            blocks=[block],
+        )
+        note = "Showing 5 rows (total unknown)."
+        assert note in write_html(doc)
+        assert note in write_markdown(doc)
+        if importlib.util.find_spec("docx"):
+            word = pytest.importorskip("docx").Document(io.BytesIO(write_docx(doc)))
+            assert any(note in p.text for p in word.paragraphs)
+        if importlib.util.find_spec("nbformat"):
+            nbformat = pytest.importorskip("nbformat")
+            nb = json.loads(write_notebook(doc))
+            assert any(note in "".join(cell.get("source", [])) for cell in nb["cells"])
+            (output,) = _outputs(nbformat, block)
+            assert output["data"]["text/plain"] == note
+            assert note in output["data"]["text/html"]
+
+        short = NarwhalsQueryable(pl.DataFrame({"a": range(3)}).lazy())
+        short_block = table_block(short, 5)
+        assert isinstance(short_block, Table)
+        assert len(short_block.rows) == 3
+        assert short_block.total_rows == 3
+        assert table_rows_note(short_block) == ""
+        short_doc = ExportDocument(
+            title="Short count",
+            provenance=Provenance(
+                dashboard="Short count",
+                generated_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+            ),
+            blocks=[short_block],
+        )
+        assert "total unknown" not in write_html(short_doc)
+        assert "total unknown" not in write_markdown(short_doc)
+
+    @pytest.mark.parametrize(
+        "value,expected",
+        [
+            (object(), "An object is not a table, so it is not included."),
+            (42, "An int is not a table, so it is not included."),
+            ("text", "A str is not a table, so it is not included."),
+        ],
+    )
+    def test_table_block_uses_correct_article(self, value, expected):
+        block = table_block(value)
+        assert isinstance(block, Placeholder)
+        assert block.reason == expected
+
     def test_charts_loading_urls_are_not_drawn(self):
         spec = {"data": {"url": "https://example.com/data.csv"}, "mark": "bar"}
         assert isinstance(render_chart(spec), Placeholder)
@@ -649,6 +783,7 @@ class TestHelpers:
 
 
 class TestWriters:
+    @needs_vl_convert
     def test_html(self, editor):
         page = export_report(editor, "html").data.decode()
         assert page.startswith("<!doctype html>")
@@ -745,6 +880,7 @@ layout:
         editor.settings.compact_rows = False
         assert 'class="fd-compact"' not in export_report(editor, "html").data.decode()
 
+    @needs_vl_convert
     def test_markdown(self, editor):
         text = export_report(editor, "md", include_pending=True).data.decode()
         assert text.startswith("# Sales review\n")
@@ -754,6 +890,7 @@ layout:
         assert "![Chart](data:image/png;base64," in text
         assert "> **Which region grew fastest**: *Not answered yet.*" in text
 
+    @needs_vl_convert
     def test_docx(self, editor):
         docx = pytest.importorskip("docx")
         file = export_report(editor, "docx")
@@ -770,6 +907,25 @@ layout:
         assert any("First 50 of 60 rows." in p.text for p in doc.paragraphs)
         assert doc.core_properties.title == "Sales review"
 
+    @needs_vl_convert
+    def test_docx_respects_max_rows_above_50(self, editor):
+        docx = pytest.importorskip("docx")
+        from panel_flowdash.export.docx import add_table
+
+        file = export_report(editor, "docx", max_rows=200)
+        doc = docx.Document(io.BytesIO(file.data))
+        (table,) = doc.tables
+        assert len(table.rows) == 61
+        assert not any("First 50" in p.text for p in doc.paragraphs)
+
+        standalone = docx.Document()
+        add_table(
+            standalone, Table(columns=["x"], rows=[[str(i)] for i in range(120)], total_rows=120)
+        )
+        assert len(standalone.tables[0].rows) == 121
+        assert not any("First 50" in p.text for p in standalone.paragraphs)
+
+    @needs_vl_convert
     def test_notebook(self, editor):
         nbformat = pytest.importorskip("nbformat")
         notebook = nbformat.reads(export_report(editor, "ipynb").data.decode(), as_version=4)
@@ -848,6 +1004,20 @@ class TestSafety:
         assert restricted.run_redacted("r3")
         text = dashboard_yaml(restricted)
         assert "How much is in the vault" not in text and "Which region grew fastest" not in text
+
+    def test_markdown_code_block_sanitises_language(self):
+        from panel_flowdash.export.document import Code
+        from panel_flowdash.export.markdown import _block
+
+        block = Code(source="x", language="py\n```\n<img src=x onerror=alert(1)>\n```")
+        rendered = _block(block, 1)
+        assert rendered == "```py\nx\n```"
+        assert "<img" not in rendered
+        assert _block(Code(source="x", language="c++"), 1) == "```c++\nx\n```"
+        assert (
+            _block(Code(source="x", language="objective-c extra"), 1) == "```objective-c\nx\n```"
+        )
+        assert _block(Code(source="x", language="  \n```"), 1) == "```\nx\n```"
 
     def test_markdown_rerenders_prose_without_html_or_unsafe_links(self, editor):
         prose = (
@@ -984,6 +1154,7 @@ class TestSafety:
         assert url not in write_html(document) and url not in write_markdown(document)
         assert "https://example.com/a.png" in write_html(document)
 
+    @needs_vl_convert
     def test_weasyprint_keeps_charts_and_images(self, editor):
         pytest.importorskip("weasyprint")
         from panel_flowdash.export import Image
@@ -998,6 +1169,7 @@ class TestSafety:
         assert len(re.findall(rb"/Subtype\s*/Form", pdf)) >= 1
         assert len(re.findall(rb"/Subtype\s*/Image", pdf)) >= 1
 
+    @needs_vl_convert
     def test_weasyprint_reads_no_files(self, tmp_path):
         pytest.importorskip("weasyprint")
         from panel_flowdash.export.pdf import _weasyprint
@@ -1027,6 +1199,7 @@ class TestAgent:
         policy = approval_policy()
         assert policy.requires_approval("export_report", {"format": "md"})
 
+    @needs_vl_convert
     async def test_the_tool_exports_and_reports_what_it_left_out(self, restricted):
         pytest.importorskip("pydantic_ai")
         from panel_flowdash.agent import DashboardOps

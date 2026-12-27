@@ -16,6 +16,7 @@ from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
 from panel_flowdash.command.serve import Serve, _load_project_init, _resolve_store
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.namespaces import forget_directory, register_directory
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 from tests._helpers.projects import _create_project
@@ -159,10 +160,13 @@ def package_project(tmp_path, monkeypatch):
 
 
 class TestBuildRegistryPackage:
-    async def test_default_names_modules_relative_to_project_dir(self, tmp_path):
+    async def test_default_names_modules_under_the_namespace_package(self, tmp_path):
         _create_restricted_project(tmp_path)
         registry = build_registry(tmp_path)
-        assert registry["Analytics/chart"].module_name == "Analytics.chart"
+        package = register_directory(tmp_path)
+        assert package == f"flowdash_ns.{registry['Analytics/chart'].namespace}"
+        assert registry["Analytics/chart"].module_name == f"{package}.Analytics.chart"
+        forget_directory(tmp_path)
 
     async def test_names_modules_under_package(self, package_project):
         package, project_dir = package_project
@@ -252,6 +256,36 @@ class TestBuildRegistryPackage:
         init_mod = importlib.import_module(package)
         assert route_kwargs["store"] is init_mod.store
         assert route_kwargs["configure_layout"] is init_mod.configure_layout
+
+    def test_serve_on_several_loops(self, package_project, monkeypatch):
+        from panel.io.loops import validate_options
+
+        package, project_dir = package_project
+        served = []
+
+        def invoke(self, args):
+            validate_options(
+                args.num_loops,
+                server=args.server,
+                num_procs=args.num_procs,
+                ssl_certfile=args.ssl_certfile,
+                unix_socket=args.unix_socket,
+                reuse_sessions=args.reuse_sessions,
+                autoreload=args.autoreload or args.dev,
+            )
+            served.append(args)
+
+        monkeypatch.setattr(PanelServe, "invoke", invoke)
+        monkeypatch.setattr(pn.config, "authorize_callback", None)
+        monkeypatch.chdir(project_dir.parent)
+
+        parser = argparse.ArgumentParser()
+        serve = Serve(parser)
+        serve.invoke(
+            parser.parse_args([str(project_dir), "--package", package, "--num-loops", "2"])
+        )
+
+        assert served[0].server == "tornado"
 
 
 class TestFlowDashApp:
@@ -431,7 +465,9 @@ class TestCLI:
             text=True,
         )
         assert result.returncode == 0
-        assert "unknown" not in result.stdout or result.stdout.strip()
+        version = result.stdout.strip()
+        assert version != "unknown", "panel_flowdash has no package metadata"
+        assert version == importlib.import_module("panel_flowdash").__version__
 
     def test_help(self):
         result = subprocess.run(

@@ -67,13 +67,6 @@ class TestTextEditor:
         editor.insert("{{ a.b }}")
         assert editor.value == "Total {{ a.b }}" == editor.engine.value
 
-    def test_insert_uses_the_engine_when_it_can(self, monkeypatch):
-        editor = TextEditor(value="Total")
-        inserted = []
-        monkeypatch.setattr(editor.engine, "insert", inserted.append, raising=False)
-        editor.insert("@ana ")
-        assert inserted == ["@ana "]
-
 
 class TestInlineTextEditor:
     def test_the_engine_is_created_on_first_open(self):

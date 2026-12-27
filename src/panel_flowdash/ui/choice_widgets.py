@@ -99,7 +99,7 @@ def _missing(value: t.Any) -> str:
     return f"{value} (not available)"
 
 
-def _empty_value(parameter: param.Parameter, current: t.Any) -> tuple[bool, t.Any]:
+def _empty_value(parameter: param.Parameter) -> tuple[bool, t.Any]:
     """Return whether *parameter* can be left empty and the value that leaves it so.
 
     A text field is empty as None when it allows None and defaults to it,
@@ -113,7 +113,7 @@ def _empty_value(parameter: param.Parameter, current: t.Any) -> tuple[bool, t.An
 def _select(parameter: param.Parameter, options: dict[str, t.Any], current: t.Any) -> dict:
     """Return a dropdown spec over *options*, with an empty option and the current value."""
     values = list(options.values())
-    can_be_empty, empty = _empty_value(parameter, current)
+    can_be_empty, empty = _empty_value(parameter)
     if current not in values and current not in (None, ""):
         options = {_missing(current): current, **options}
     if can_be_empty and empty not in values:

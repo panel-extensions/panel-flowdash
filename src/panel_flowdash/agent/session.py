@@ -286,12 +286,12 @@ class AgentSession:
         self._checks: set[asyncio.Future] = set()
         if (doc := pn.state.curdoc) is not None:
             doc.on_session_destroyed(self._destroy)
-        # A single model is named in the chat; there is
-        # no pick to remember, and a remembered one is kept for when there is a choice again.
         # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
         self._model_actions = list(model_actions)
         actions = {"model_actions": list(model_actions)} if model_actions else {}
         chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
+        # A single model is named in the chat; there is no pick to remember, and a remembered
+        # one is kept for when there is a choice again.
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
         # The agent's Move to… and Copy to… proposals are confirmed in a card of their own.
@@ -334,7 +334,7 @@ class AgentSession:
                     show=self.show_answer,
                     handover=self.hand_over,
                     open_dashboard=self.open_dashboard,
-                    copied=self._copied_from_chat,
+                    copied=self.app._refresh_sidebar_dashboards,
                 )
             elif len(models or ()) > 1:
                 # The Explore view's composer offers the same models and shares the drawer's pick.
@@ -348,7 +348,7 @@ class AgentSession:
                     show=self.show_answer,
                     handover=self.hand_over,
                     open_dashboard=self.open_dashboard,
-                    copied=self._copied_from_chat,
+                    copied=self.app._refresh_sidebar_dashboards,
                 )
             else:
                 # With nothing to pick, the composer names the Explore agent's own model.
@@ -362,7 +362,7 @@ class AgentSession:
                     show=self.show_answer,
                     handover=self.hand_over,
                     open_dashboard=self.open_dashboard,
-                    copied=self._copied_from_chat,
+                    copied=self.app._refresh_sidebar_dashboards,
                 )
         # The drawer opens at the width last dragged to in this browser, see `_fit_drawer`.
         self._fitting = False
@@ -614,10 +614,6 @@ class AgentSession:
         from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
         self.app._request_navigation(f"{ASSET_ROUTE_PREFIX}{dashboard_id}")
-
-    def _copied_from_chat(self):
-        # A new dashboard is listed in the rail at once.
-        self.app._refresh_sidebar_dashboards()
 
     @property
     def runners(self) -> list[_SessionRunner]:
@@ -1479,7 +1475,7 @@ class _SessionRunner(AgentRunner):
             # The host's agent runs on the model it was built with, e.g. one it wrapped.
             kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
         # An insertion waiting on the runner reaches deps.ops only once the request starts.
-        profile = "report_insert" if getattr(self, "report_insert", None) else self.deps.profile
+        profile = "report_insert" if self.report_insert else self.deps.profile
         base_toolsets = list(self.run_kwargs.get("toolsets") or ())
         palette = [ts for ts in base_toolsets if isinstance(ts, ActionToolset)]
         if palette and profile not in PALETTE_PROFILES:
@@ -1670,12 +1666,10 @@ def _step_label(tool_name: str) -> str:
 
 def _run_was_cancelled(state: RunState, run_id: str) -> bool:
     run = state.runs.get(run_id)
-    if run is not None and getattr(run, "status", None) == "cancelled":
+    if run is not None and run.status == "cancelled":
         return True
     return any(
-        isinstance(ev, RunError)
-        and ev.run_id == run_id
-        and getattr(ev, "code", None) == "cancelled"
+        isinstance(ev, RunError) and ev.run_id == run_id and ev.code == "cancelled"
         for ev in reversed(state.events)
     )
 

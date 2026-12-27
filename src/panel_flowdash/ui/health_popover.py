@@ -126,11 +126,6 @@ class HealthPopover(Viewer):
         )
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles", "origins"])
 
-    @property
-    def visible(self) -> bool:
-        """Whether the chip is shown, i.e. the dashboard has tiles."""
-        return self.chip.visible
-
     def _toggle(self, _event=None):
         self.popup.open = not self.popup.open
 

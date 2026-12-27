@@ -1,8 +1,7 @@
 # Working on panel-flowdash
 
-- Use `pn.ui` for every Panel component, including layouts, widgets and panes. If `panel.ui` lacks a type, explain why at the classic `panel.*` import and add it to the allowlist in `tests/test_imports.py`. Ruff `TID251` bans direct `panel_material_ui` imports.
-- The build hook compiles JavaScript bundles, so never commit `*.bundle.js`. Run `pixi run compile` after editing component sources.
-- Run unit tests with `pixi run -e test-314 pytest tests --ignore=tests/ui`. Pass a test file or node ID to narrow the run.
-- For UI changes, add or update Playwright coverage and run `pixi run -e test-ui pytest tests/ui --ui --browser chromium`. Exercise the app through the browser and wait for visible state.
-- Run `pre-commit run --files <changed files>` before pushing.
-- Write concise PR descriptions in the first person singular. Describe the problem, the net change against the base branch and how you tested it. Omit development history.
+- Use `pn.ui.X` or `from panel.ui import X` for layouts, widgets and panes. Never import `panel_material_ui` directly; where `panel.ui` has no equivalent, say why next to the import.
+- The component bundles in `src/panel_flowdash/dist/` are built, never committed. `pixi run compile` rebuilds the ones whose source changed (see CONTRIBUTING.md).
+- Run unit tests with `pixi run test` (pass test paths to narrow it down). For UI changes, add a Playwright test and run `pixi run -e test-ui test-ui`.
+- Tests check behaviour, not timing: no wall-clock thresholds or sleeps, since CI also runs on free-threaded Python (`test-314t`).
+- Run `pixi run -e lint pre-commit run --files <changed files>` before committing.

@@ -1,6 +1,7 @@
 """`placement_context` tells a component why it is being created."""
 
 import asyncio
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -184,9 +185,13 @@ def test_a_node_a_component_adds_while_loading_is_new(editor):
     assert SEEN == [("spawner", "load"), ("plain", "new"), ("spawner-after", "load")]
 
 
-def test_a_thread_the_component_starts_has_no_reason(editor):
+# Free-threaded Python starts a thread with a copy of its starter's context.
+INHERITED = "new" if getattr(sys.flags, "thread_inherit_context", False) else None
+
+
+def test_a_thread_the_component_starts_inherits_the_reason_only_with_the_context(editor):
     editor.add_component("T/threaded")
-    assert SEEN == [("thread", None)]
+    assert SEEN == [("thread", INHERITED)]
 
 
 def test_placements_in_other_threads_keep_their_own_reason(editor):
@@ -484,7 +489,7 @@ async def offloading(config):
     return "offloading"
 
 
-async def test_to_thread_copies_the_reason_and_an_executor_does_not(editor):
+async def test_to_thread_copies_the_reason_and_an_executor_only_with_the_context(editor):
     other = FlowDash(
         components={"T/offloading": offloading},
         include_builtin_components=False,
@@ -496,4 +501,4 @@ async def test_to_thread_copies_the_reason_and_an_executor_does_not(editor):
     await function.object()
     other.dispose()
     # Panel may also run the body itself once the loop is free, so count only what is seen.
-    assert set(_reasons("executor")) == {None} and set(_reasons("to_thread")) == {"new"}
+    assert set(_reasons("executor")) == {INHERITED} and set(_reasons("to_thread")) == {"new"}

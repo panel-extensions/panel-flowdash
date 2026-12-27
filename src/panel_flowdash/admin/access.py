@@ -25,7 +25,6 @@ import os
 import secrets
 import tempfile
 import threading
-import time
 import typing as t
 from pathlib import Path
 
@@ -40,7 +39,8 @@ TOKEN_ENV = "FLOWDASH_ADMIN_TOKEN"
 _TOKEN: str | None = None
 _TOKEN_LOCK = threading.Lock()
 # Made when the server process starts, so the workers it forks (``--num-procs``) share it.
-_START = f"{os.getpid()}-{time.time_ns()}"
+# Random because a clock can read the same twice (Windows on Python 3.12 ticks every 16 ms).
+_START = secrets.token_hex(16)
 
 
 def admin_token() -> str:
@@ -62,7 +62,7 @@ def reset_admin_token() -> None:
     global _TOKEN, _LINK_SHOWN, _USED, _ADDING, _START
     with _TOKEN_LOCK:
         _TOKEN = None
-        _START = f"{os.getpid()}-{time.time_ns()}"
+        _START = secrets.token_hex(16)
         _LINK_SHOWN = False
         _USED = False
         _ADDING = False
@@ -131,10 +131,8 @@ def _server_start() -> str:
     # A worker forked by ``--num-procs`` may import this module after the fork
     # (``panel serve app.py``), so its own _START differs from its siblings'.
     # They all share the parent, which a restart replaces.
-    try:
-        from tornado.process import task_id
-    except ImportError:
-        return _START
+    from tornado.process import task_id
+
     return _START if task_id() is None else f"ppid-{os.getppid()}"
 
 
@@ -328,11 +326,7 @@ def shared_password_sign_in() -> bool:
         for config in getattr(state, "_server_config", {}).values()
         if isinstance(config, dict)
     ]
-    try:
-        configured = pn.config.basic_auth
-    except Exception:
-        configured = None
-    values += [os.environ.get("PANEL_BASIC_AUTH"), configured]
+    values += [os.environ.get("PANEL_BASIC_AUTH"), pn.config.basic_auth]
     for value in values:
         if not value:
             continue

@@ -12,6 +12,7 @@ from panel_agents import ApprovalRule
 
 from panel_flowdash import tool_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.model_node import ModelService
@@ -142,13 +143,10 @@ def test_arrow_chunk_boundaries_do_not_change_the_stored_key():
 
 @pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
 async def test_frame_contents_determine_staleness_in_one_node(backend):
-    module = pytest.importorskip(backend)
+    pytest.importorskip(backend)
 
     def frame(values):
-        data = {"n": values}
-        if backend == "narwhals":
-            return module.from_native(pd.DataFrame(data))
-        return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+        return _in_memory_table(backend, {"n": values})
 
     def rows(data):
         return len(data)
@@ -729,8 +727,6 @@ def _mcp_app(store, monkeypatch, **mcp):
 
 
 async def test_an_mcp_tool_runs_on_the_apps_connection_and_waits_for_approval(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Shortlist")
     app, posted = _mcp_app(store, monkeypatch, auto_approve=("list_*",))
@@ -775,8 +771,6 @@ async def test_an_mcp_tool_runs_on_the_apps_connection_and_waits_for_approval(mo
 
 
 async def test_the_apps_tool_authorize_hides_an_mcp_tool(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     store = MemoryAssetStore()
     app, _posted = _mcp_app(store, monkeypatch)
     app.tool_authorize = lambda identity, name: not name.endswith("post_message")
@@ -788,8 +782,6 @@ async def test_the_apps_tool_authorize_hides_an_mcp_tool(monkeypatch):
 
 
 async def test_an_mcp_tool_not_listed_yet_is_listed_before_its_first_call(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Channels")
     app, _posted = _mcp_app(store, monkeypatch, auto_approve=("list_*",))
@@ -863,7 +855,7 @@ async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
     editor, _, node = _editor(service, arguments={"data": "{{ data.kind }}"}, **config)
     tool = _tool(editor, node)
     editor.read_only = policy == "viewer"
-    tool_node.remember(
+    tool_node._CACHE.put(
         service.shared_key(tool.tool, tool._bind()[0]),
         ToolResult(
             tool="count", key=tool.key(), kind="text", at="2026-12-06T10:00:00", value="cached"
@@ -901,7 +893,7 @@ async def test_cached_mcp_results_are_not_shared_between_projects():
 
     first = node("project-a")
     key = first.key()
-    tool_node.remember(
+    tool_node._CACHE.put(
         first.service.shared_key(first.tool, first.arguments),
         ToolResult(
             tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
@@ -975,8 +967,6 @@ def test_an_argument_cannot_read_a_private_attribute():
 
 
 async def test_an_mcp_server_withdrawn_from_nodes_is_not_offered(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
-
     app, _posted = _mcp_app(MemoryAssetStore(), monkeypatch, offered_to=("assistant",))
     service = app._editor.context[CONTEXT_KEY]
     assert await service.discover() == {}
@@ -1045,7 +1035,6 @@ async def test_a_host_tools_cached_result_is_not_reused_for_someone_else(calls):
 
 
 async def test_discovery_does_not_connect_to_an_mcp_server_the_person_may_not_use(monkeypatch):
-    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.auth import Permission
 
     app, _posted = _mcp_app(
@@ -1249,3 +1238,78 @@ async def test_a_failed_listing_logs_no_credentials(caplog):
     with caplog.at_level("WARNING", logger=tool_node.logger.name):
         assert await service.discover() == {}
     assert "github" in caplog.text and secret not in caplog.text
+
+
+def _in_memory_table(backend: str, data: dict):
+    if backend == "narwhals":
+        return pytest.importorskip("narwhals").from_native(pd.DataFrame(data))
+    module = pytest.importorskip(backend)
+    return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
+def test_an_in_memory_table_of_any_backend_is_sent_shown_and_stored_as_rows(backend):
+    frame = _in_memory_table(backend, {"n": [1, 2]})
+    assert tool_node._json_ready({"data": frame}) == {"data": [{"n": 1}, {"n": 2}]}
+    assert tool_node.shown_arguments({"data": frame}) == {
+        "data": "(a table of 2 rows; columns: n)"
+    }
+    assert tool_node.result_kind(frame) == "table"
+    result = ToolResult(tool="t", key="k", kind="table", at="now", value=frame)
+    assert result.to_data()["value"] == {"columns": ["n"], "index": [0, 1], "data": [[1], [2]]}
+
+    service = _service({"rows": NodeTool("rows", len, "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool._use(result)
+    assert isinstance(tool.table, pd.DataFrame)
+    assert tool.table["n"].tolist() == [1, 2]
+    assert tool._body_objects()
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    ["big", "dated", "long_text"],
+)
+async def test_a_fresh_run_keeps_its_value_and_dtypes_past_the_output_echo(tool_name):
+    big = pd.DataFrame({"n": range(tool_node._MAX_STORED_ROWS + 500)})
+    dated = pd.DataFrame(
+        {"when": pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-03"]), "n": [1, 2, 3]}
+    )
+    long_text = "x" * (tool_node._MAX_STORED_TEXT + 10)
+    service = _service(
+        {
+            "big": NodeTool("big", lambda: big, "Big"),
+            "dated": NodeTool("dated", lambda: dated, "Dated"),
+            "long_text": NodeTool("long_text", lambda: long_text, "Long text"),
+        }
+    )
+
+    editor, _, node = _editor(service, tool=tool_name, arguments={})
+    tool = _tool(editor, node)
+    result = await tool.run()
+    assert tool._result.value is result.value
+    if tool_name == "big":
+        assert tool.table is big
+        assert tool.result is big
+        assert len(tool.table) == len(big)
+    elif tool_name == "dated":
+        assert tool.table is dated
+        assert pd.api.types.is_datetime64_any_dtype(tool.table["when"])
+    else:
+        assert tool._result.value == long_text
+        assert tool.result == result.value
+
+
+async def test_a_cache_hit_keeps_its_value_past_the_output_echo():
+    big = pd.DataFrame({"n": range(tool_node._MAX_STORED_ROWS + 500)})
+    service = _service({"big": NodeTool("big", lambda: big, "Big")})
+    editor, _, node = _editor(service, tool="big", arguments={})
+    tool = _tool(editor, node)
+    result = await tool.run()
+
+    editor2, _, node2 = _editor(service, tool="big", arguments={})
+    tool2 = _tool(editor2, node2)
+    tool2._use(result)
+    assert tool2._result.value is big
+    assert tool2.table is big

@@ -34,10 +34,6 @@ class StepInputError(TypeError):
     """Raised when a step is applied to a kind of value it does not accept."""
 
 
-def _is_frame(value) -> bool:
-    return isinstance(value, pd.DataFrame) or is_queryable(value)
-
-
 def _as_pandas(value):
     return value if isinstance(value, pd.DataFrame) else to_pandas_frame(value)
 
@@ -187,7 +183,7 @@ class Column(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
         q = _lazy(value)
@@ -234,7 +230,7 @@ class Filter(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
         q = _lazy(value)
@@ -273,10 +269,10 @@ class Sort(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value) or _is_sequence(value)
+        return is_queryable(value) or _is_sequence(value)
 
     def apply(self, value):
-        if _is_frame(value):
+        if is_queryable(value):
             q = _lazy(value)
             if q is not None:
                 _require(q, self.column)
@@ -303,7 +299,7 @@ class Head(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value) or _is_sequence(value)
+        return is_queryable(value) or _is_sequence(value)
 
     def apply(self, value):
         if isinstance(value, (pd.DataFrame, pd.Series)):
@@ -362,7 +358,7 @@ class Group(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
         q = _lazy(value)

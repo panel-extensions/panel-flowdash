@@ -8,7 +8,7 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import update_tile
-from tests._helpers.ui.tile_fill import CHART, FIXED, SPEC, ContainerChart
+from tests._helpers.ui.tile_fill import CHART, FIXED, SLACK, SPEC, ContainerChart
 
 from .util import serve_component
 
@@ -21,11 +21,6 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 class FixedChart(Viewer):
     def __panel__(self):
         return pn.pane.Vega({**SPEC, "width": 200, "height": 150})
-
-
-# The space a tile keeps around its view: the body's margins, the header
-# above it and Vega's padding and axes inside the chart.
-SLACK = 120
 
 
 def _boxes(page, editor, instance_id):

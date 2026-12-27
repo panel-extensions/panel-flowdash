@@ -13,6 +13,10 @@ pn.extension("tabulator", "vega")
 
 log = logging.getLogger(__name__)
 
+# The namespace of the project's components: next to another project they are
+# named energy:<Section>/<name> where that project has the same id.
+namespace = "energy"
+
 PROJECT_DIR = Path(__file__).parent
 SEED_DIR = PROJECT_DIR / "_dashboards"
 

@@ -397,10 +397,6 @@ class TileOptions:
         finally:
             self._syncing = False
 
-    # ------------------------------------------------------------------
-    # Changes
-    # ------------------------------------------------------------------
-
     def _update(self, **patch):
         self._syncing = True
         try:

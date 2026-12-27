@@ -16,7 +16,7 @@ from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.port_types import conversion, convert_value
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
-from panel_flowdash.util import ReactiveError, is_failure, is_skipped
+from panel_flowdash.util import is_failure, is_skipped
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger("panel_flowdash")
@@ -497,6 +497,8 @@ def _pydantic_to_properties(cls: type) -> dict[str, Any]:
     as an Enum's resolved, and the defaults from its fields, as JSON data. A
     model whose JSON schema cannot be generated gives untyped properties.
     """
+    from pydantic_core import PydanticUndefined
+
     try:
         schema = cls.model_json_schema()
     except Exception:
@@ -505,8 +507,14 @@ def _pydantic_to_properties(cls: type) -> dict[str, Any]:
     defs = schema.get("$defs", {}) if isinstance(schema, dict) else {}
     properties = {}
     for name, fieldinfo in cls.model_fields.items():
-        default = getattr(fieldinfo, "default", None)
-        if default is ... or repr(default) == "PydanticUndefined":
+        if getattr(fieldinfo, "default_factory_takes_data", False):
+            default = None
+        else:
+            try:
+                default = fieldinfo.get_default(call_default_factory=True)
+            except Exception:
+                default = None
+        if default is ... or default is PydanticUndefined:
             default = None
         prop = _resolve_refs(
             dict(described.get(fieldinfo.alias or name) or described.get(name) or {}), defs
@@ -754,7 +762,7 @@ def _mark_failure_handlers(
         if port.name in names:
             if port.parameter is not None:
                 try:
-                    port.parameter._validate(ReactiveError(Exception()))
+                    port.parameter._validate(param.ReactiveError(Exception()))
                 except Exception as exc:
                     raise ValueError(
                         f"Input '{port.name}' of '{component_id}' declares handles_failures, "
@@ -894,7 +902,8 @@ def build_component_specs(
     Parameters
     ----------
     registry
-        Registry entries keyed by component id.
+        Registry entries keyed by component id; each spec's ``component_id``
+        is its key.
     component_ids
         Restrict spec building to these ids. Entries outside the set are skipped
         without being introspected, so an unloaded component costs nothing.
@@ -906,5 +915,7 @@ def build_component_specs(
             continue
         if wanted is not None and app_id not in wanted:
             continue
-        specs[app_id] = build_component_spec(entry)
+        spec = build_component_spec(entry)
+        # A component another namespace shadows is offered under its qualified id.
+        specs[app_id] = spec if spec.component_id == app_id else replace(spec, component_id=app_id)
     return specs

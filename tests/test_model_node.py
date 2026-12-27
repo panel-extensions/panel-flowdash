@@ -7,8 +7,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pandas as pd
-import panel as pn
 import pytest
+from panel.tests.util import async_wait_until
 
 pytest.importorskip("pydantic_ai")
 
@@ -146,6 +146,19 @@ def test_the_message_shares_as_much_of_the_table_as_the_sharing_level_allows():
     assert "EGFR" not in nothing and "hr (float64)" not in nothing
 
 
+@pytest.mark.parametrize("backend", ["polars", "pyarrow", "narwhals"])
+def test_an_in_memory_table_of_any_backend_is_shared_like_a_pandas_one(backend):
+    data = {"gene": ["EGFR", "KRAS"], "hr": [1.28, 1.35]}
+    if backend == "narwhals":
+        frame = pytest.importorskip("narwhals").from_native(pd.DataFrame(data))
+    else:
+        module = pytest.importorskip(backend)
+        frame = module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+    sample = build_message("Rank {{ data }}", {"data": frame}, "sample")
+    assert "2 rows; columns: gene (" in sample and "hr (float64)" in sample
+    assert "EGFR,1.28" in sample and "Aggregates" in sample
+
+
 @pytest.mark.parametrize("spec", [ALTAIR_SPEC, PLOTLY_SPEC], ids=["altair", "plotly"])
 @pytest.mark.parametrize("sharing", ["sample", "schema", "none"])
 def test_a_charts_spec_is_never_sent_with_its_data(spec, sharing):
@@ -259,8 +272,7 @@ async def test_an_on_change_node_asks_again_once_its_inputs_settle(calls, monkey
     _source(editor, source).subtype = "a"
     _source(editor, source).subtype = "b"
     assert model.stale
-    await asyncio.sleep(0.3)
-    assert not model.stale
+    await async_wait_until(lambda: not model.stale, interval=10)
     assert len(calls.messages) == 2
     assert "KRAS" in calls.messages[-1] and "MET" not in calls.messages[-1]
 
@@ -274,7 +286,7 @@ async def test_a_when_shown_node_waits_until_it_is_on_screen(calls, monkeypatch)
     await asyncio.sleep(0.1)
     assert model.stale and len(calls.messages) == 1
     model._shown.shown = True
-    await asyncio.sleep(0.1)
+    await async_wait_until(lambda: not model.stale, interval=10)
     assert not model.stale and len(calls.messages) == 2
 
 
@@ -378,7 +390,6 @@ def test_the_node_is_a_builtin_component():
     spec = editor._component_specs[MODEL]
     assert [p.name for p in spec.outputs] == ["text", "decision", "table"]
     assert [p.name for p in spec.inputs] == ["data", "chart", "context"]
-    assert pn.state is not None
 
 
 async def test_the_answer_is_shown_as_text_not_markup():
@@ -431,8 +442,8 @@ async def test_a_run_under_way_finishes_and_counts_when_the_inputs_change(monkey
     await asyncio.wait_for(blocked.started.wait(), 1)
     assert "KRAS" not in blocked.messages[-1]
     blocked.release.set()
-    await asyncio.sleep(0.05)
-    assert model.text == "Answer 2." and not model.stale
+    await async_wait_until(lambda: model.text == "Answer 2.", interval=10)
+    assert not model.stale
     assert ledger.month("fn:luna") == (2 * COST, 2)
 
 
@@ -569,3 +580,16 @@ def test_a_run_is_estimated_from_the_models_price():
     cost = REAL_ESTIMATE_COST("openai:gpt-4o", 1_000_000, 0)
     assert cost is not None and 1 < cost < 10
     assert REAL_ESTIMATE_COST("fn:luna", 1000, 100) is None
+
+
+def test_direct_construction_with_stored_output():
+    stored = ModelResult(
+        text="hi",
+        key="k",
+        model="m",
+        label="m",
+        at="2026-01-01T00:00:00+00:00",
+    ).to_data()
+    model = Model(output=stored)
+    assert model.text == "hi"
+    assert model._result is not None and model._result.text == "hi"

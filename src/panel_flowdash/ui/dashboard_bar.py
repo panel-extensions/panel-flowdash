@@ -115,10 +115,6 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
 
 ICON_ONLY_WHEN_COMPACT = icon_only_below(COMPACT_BREAKPOINT)
 
-# Done keeps its label longer than the view actions: its eye icon alone does not say
-# it ends editing. Below this width the title and save state need the room.
-DONE_COMPACT_BREAKPOINT = BREAKPOINTS["md"]
-
 # Below this window width Settings leaves the edit actions for the overflow
 # menu, so the title keeps its room. The menu's entries follow Page.breakpoint,
 # so these rules do too.
@@ -419,7 +415,8 @@ class DashboardBar(Viewer):
         self._related_for: str | None = None
         self.related_generation = 0
         self._primary_sibling_id: str | None = None
-        # An Edit click the server got while the asset on screen was still loading, see `_edit`.
+        # An Edit click the server got while the asset on screen was still loading, see
+        # `enter_edit`.
         self._edit_when_ready = False
         # Set by a host FlowDashApp that drives `breakpoint` from `Page.breakpoint`.
         self._page_managed = False
@@ -580,7 +577,7 @@ class DashboardBar(Viewer):
             css_classes=["fd-edit-button", "fd-passive", "fd-view-action", "fd-hide-phone"],
             stylesheets=[actions],
         )
-        self.edit_button.on_click(lambda _event: self._edit())
+        self.edit_button.on_click(lambda _event: self.enter_edit())
 
         self.mode_tabs = pn.ui.RadioButtonGroup(
             options=_EDIT_TABS,
@@ -1171,7 +1168,7 @@ class DashboardBar(Viewer):
     def sync_loading(self):
         """Keep Edit disabled while the asset on screen is still loading or rendering its first view.
 
-        Once it is ready, an Edit click deferred by `_edit` enters edit mode.
+        Once it is ready, an Edit click deferred by `enter_edit` enters edit mode.
         """
         loading = self.editor.loading_view
         if self.edit_button.disabled != loading:
@@ -1182,12 +1179,12 @@ class DashboardBar(Viewer):
             # On the next tick, as the load that just finished may still be on the stack.
             doc = pn.state.curdoc
             if doc is not None and doc.session_context is not None:
-                doc.add_next_tick_callback(self._edit)
+                doc.add_next_tick_callback(self.enter_edit)
             else:
-                self._edit()
+                self.enter_edit()
 
     def cancel_edit_when_ready(self):
-        """Forget an Edit click deferred by `_edit`, as the asset it was meant for is not shown after all."""
+        """Forget an Edit click deferred by `enter_edit`, as the asset it was meant for is not shown after all."""
         self._edit_when_ready = False
 
     def _sync_overflow(self):
@@ -1414,13 +1411,10 @@ class DashboardBar(Viewer):
             editor.surface = "workspace"
         self.request_mode("edit")
 
-    def _edit(self):
-        self.enter_edit()
-
     def _choose_view(self, view: str):
         """Show a view picked in the phone menu: Ask's feed, the report, the dashboard, or edit it."""
         if view == "edit":
-            self._edit()
+            self.enter_edit()
         elif view in _SURFACES:
             self.editor.surface = view
         else:

@@ -46,6 +46,7 @@ from panel.auth import decode_token
 from tornado.web import decode_signed_value
 
 from panel_flowdash._request import parse_ip, real_request, request_header, socket_peer
+from panel_flowdash._threads import SharedThreadPool
 from panel_flowdash.secret_store import SecretError, is_secret, resolve_secret
 from panel_flowdash.value_text import redact_secrets
 
@@ -124,13 +125,20 @@ _WARNED_LOCK = threading.Lock()
 _WARNED_KEYS: dict[Any, None] = {}
 
 
-@functools.cache
+_GRAPH_EXECUTOR: concurrent.futures.ThreadPoolExecutor | None = None
+_GRAPH_EXECUTOR_LOCK = threading.Lock()
+
+
 def _entra_graph_executor() -> concurrent.futures.ThreadPoolExecutor:
     """Return the dedicated bounded thread pool for Microsoft Graph lookups."""
-    return concurrent.futures.ThreadPoolExecutor(
-        max_workers=_GRAPH_EXECUTOR_WORKERS,
-        thread_name_prefix="flowdash-entra-graph",
-    )
+    global _GRAPH_EXECUTOR
+    with _GRAPH_EXECUTOR_LOCK:
+        if _GRAPH_EXECUTOR is None:
+            _GRAPH_EXECUTOR = SharedThreadPool(
+                max_workers=_GRAPH_EXECUTOR_WORKERS,
+                thread_name_prefix="flowdash-entra-graph",
+            )
+        return _GRAPH_EXECUTOR
 
 
 def _warn_once(key: Any, msg: str, *args: Any) -> None:
@@ -309,11 +317,6 @@ class Identity:
     def is_user(self, users: Iterable[str]) -> bool:
         """Whether the identity matches any of *users* (OAuth or system name)."""
         return bool(users) and not self.user_names.isdisjoint(users)
-
-
-def _is_uuid(value: str) -> bool:
-    """Whether *value* is a canonical hyphenated UUID (such as an Entra tenant GUID)."""
-    return bool(_UUID_RE.fullmatch(value))
 
 
 def is_valid_entra_tenant(value: Any) -> bool:
@@ -784,7 +787,7 @@ def _entra_lookup_key(
             )
         return None
 
-    if _is_uuid(config.tenant_id):
+    if _UUID_RE.fullmatch(config.tenant_id):
         tid = user_info.get("tid")
         if not isinstance(tid, str) or tid.strip().lower() != config.tenant_id.lower():
             if warn:
@@ -1556,11 +1559,9 @@ def is_authorized(
         return True
 
     if permission.allow_users or permission.allow_groups:
-        if permission.allow_users and identity.is_user(permission.allow_users):
-            return True
-        if permission.allow_groups and identity.in_groups(permission.allow_groups):
-            return True
-        return False
+        return identity.is_user(permission.allow_users) or identity.in_groups(
+            permission.allow_groups
+        )
 
     return default_allow
 
@@ -1698,22 +1699,6 @@ def entry_authorized(
     return is_authorized(entry.metadata.permission, identity, default_allow=default_allow)
 
 
-def path_permission_lookup(
-    registry: dict[str, RegistryEntry],
-) -> dict[str, Permission]:
-    """Map each page's URL path to its declared :class:`Permission`.
-
-    A snapshot of the declared rule fields; use :func:`entry_authorized` to
-    evaluate an entry, which also honors ``authorize`` and pending rules.
-    """
-    lookup: dict[str, Permission] = {}
-    for entry in registry.values():
-        if not entry.metadata.page:
-            continue
-        lookup[entry.page_path] = entry.metadata.permission
-    return lookup
-
-
 def make_authorize_callback(
     registry: dict[str, RegistryEntry],
     auth_config: AuthConfig | Callable[[], AuthConfig],
@@ -1764,13 +1749,7 @@ def make_authorize_callback(
             # An authorization config that cannot be read denies rather than allows.
             logger.exception("Denying %s: the authorization config cannot be read.", route)
             return False
-        # Pass trusted_proxies only when group_header is set so callers/tests
-        # stubbing resolve_identity(config) with a single argument stay compatible.
-        identity = (
-            resolve_identity(config, trusted_proxies=proxies)
-            if config.group_header
-            else resolve_identity(config)
-        )
+        identity = resolve_identity(config, trusted_proxies=proxies)
         if entry_authorized(entry, identity, default_allow=config.default_allow):
             return True
         if denied_route is None:

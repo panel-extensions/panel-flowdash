@@ -1,8 +1,6 @@
 """UI tests of adding an answer from Ask in view mode, which hands it to the assistant in edit mode."""
 
-import os
 import re
-from pathlib import Path
 
 import pytest
 from panel.tests.util import wait_until
@@ -22,15 +20,13 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from tests._helpers.agent import scripted
+from tests._helpers.ui.phone import PHONE
 
-from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, ask_button, serve_component
+from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, _shot, ask_button, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 QUESTION = "Ask a question about this dashboard…"
-PHONE = 390
-# Screenshots for review, when FLOWDASH_ASK_SHOTS names a folder.
-SHOTS = os.environ.get("FLOWDASH_ASK_SHOTS")
 
 
 @register(page=False, component=True, title="Panel", default_size={"width": 600, "height": 360})
@@ -44,12 +40,6 @@ def answer(config):
 
 
 COMPONENTS = {"Test/panel": panel, "Test/answer": answer}
-
-
-def _shot(page, name):
-    if SHOTS:
-        Path(SHOTS).mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
 
 
 def _assistant(prompts):

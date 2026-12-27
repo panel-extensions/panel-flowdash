@@ -212,12 +212,13 @@ is checked at the HTTP boundary, so an unauthorized user cannot reach it even by
 typing the address. In-app navigation applies the same check and hides pages the
 identity may not see from Browse and the navigation menu.
 
-Under `flowdash serve`, a refused request is redirected to `/access-denied`,
-which names the page, says who the user is signed in as and asks them to
-contact an administrator. Pass `denied_route` to
-`panel_flowdash.auth.make_authorize_callback` to get the same redirect when
-serving the routes yourself; without it Panel's generic authorization error is
-shown.
+A refused request is redirected to the app's `/access-denied` page, which
+names the page, says who the user is signed in as and asks them to contact an
+administrator. `FlowDashApp.build_routes` installs these page rules, so this
+applies under `flowdash serve` and whenever you serve the routes yourself; an
+app served on its own path (`mount="/a"`) redirects to `/a/access-denied`. Don't
+install `panel_flowdash.auth.make_authorize_callback` yourself as well: the
+rules would run twice, the second time without the app's path.
 
 ---
 

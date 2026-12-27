@@ -298,7 +298,7 @@ def test_failed_tile_explains_in_plain_language(page):
 
 
 @pytest.mark.failures
-def test_refused_tile_says_restricted_without_the_error(page, tmp_path):
+def test_refused_tile_says_restricted_without_the_error(page):
     editor = _editor(propagate_failures=True)
     source = editor.add_component("Test/guarded")
     target = editor.add_component("Test/divider")
@@ -318,7 +318,6 @@ def test_refused_tile_says_restricted_without_the_error(page, tmp_path):
     expect(
         page.get_by_role("button", name="1 failed. Show the pipeline and any issues.")
     ).to_have_count(0)
-    page.screenshot(path=tmp_path / "restricted.png")
 
 
 # Count the tile's own models, excluding its view and imported sheets shared by the page.

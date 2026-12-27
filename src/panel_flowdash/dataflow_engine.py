@@ -191,7 +191,7 @@ def _is_list_port(port) -> bool:
         return port.multiple
     if port.type is None:
         return False
-    return port.type.lower() in ("list", "List")
+    return port.type.lower() == "list"
 
 
 def _item_class(port) -> type | None:
@@ -648,7 +648,7 @@ class DataflowGraph:
             if len(pending) == 1:
                 ready = list(pending)
             else:
-                blocked = self._downstream_of(pending)
+                blocked = self.downstream_of(pending)
                 ready = [node for node in pending if node not in blocked] or list(pending)[:1]
             for node_id in ready:
                 values = pending.pop(node_id)
@@ -743,10 +743,6 @@ class DataflowGraph:
 
     def downstream_of(self, nodes) -> set[str]:
         """Return every node strictly downstream of any of *nodes*."""
-        return self._downstream_of(nodes)
-
-    def _downstream_of(self, nodes) -> set[str]:
-        """Return every node strictly downstream of any of *nodes*."""
         seen: set[str] = set()
         queue = deque(target for node in nodes for target in self._successors.get(node, ()))
         while queue:
@@ -794,14 +790,8 @@ class DataflowGraph:
         if not self._pending_lists:
             return
         if before is not None:
-            seen = set()
-            queue = deque(target_id for target_id, _ in self._pending_lists)
-            while queue:
-                node = queue.popleft()
-                if node not in seen:
-                    seen.add(node)
-                    queue.extend(self._successors.get(node, ()))
-            if before not in seen:
+            pending = {target_id for target_id, _ in self._pending_lists}
+            if before not in pending and before not in self.downstream_of(pending):
                 return
         while self._pending_lists:
             target_id, target_port = next(iter(self._pending_lists))
@@ -1060,11 +1050,13 @@ class DataflowGraph:
         # not build can be wired too.
         target.param[target_port].allow_refs = True
         exprs = (e.expr for e in incoming.values())
-        # Without process_failures param skips the call instead of handing the
-        # guard a failure; it is only passed when set, as older param lacks it.
-        options = {"process_failures": True} if self.propagate_failures else {}
+        # Without process_failures param skips the call instead of handing the guard a failure.
         try:
-            setattr(target, target_port, param.bind(_guard, *exprs, **options))
+            setattr(
+                target,
+                target_port,
+                param.bind(_guard, *exprs, process_failures=self.propagate_failures),
+            )
         finally:
             binding.clear()
 

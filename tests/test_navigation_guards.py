@@ -1,7 +1,6 @@
 """Every navigation or mode change that would discard edits asks about them first."""
 
 import asyncio
-import sys
 
 import panel as pn
 import param
@@ -14,28 +13,28 @@ from panel_flowdash.config_check import CheckResult
 from panel_flowdash.ui import config_draft
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import project_package
 
 
 @pytest.fixture
 async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
-        await instance._ensure_components_loaded()
-        # Navigations run the page load synchronously, so the tests can await it.
-        instance._loads = []
-        instance._load_navigated_page = lambda request: instance._loads.append(
-            pn.state.location.pathname
-        )
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, notifications=False
+            )
+            await instance._ensure_components_loaded()
+            # Navigations run the page load synchronously, so the tests can await it.
+            instance._loads = []
+            instance._load_navigated_page = lambda request: instance._loads.append(
+                pn.state.location.pathname
+            )
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _open(app, title="Plant", edit=True):

@@ -2,9 +2,10 @@
 
 import panel as pn
 import param
-from _energy import FIRST_YEAR, LAST_YEAR, SOURCE_DETAIL, SOURCE_LABEL, heading, load_countries
 
 from panel_flowdash import Provenance, register
+
+from .._energy import FIRST_YEAR, LAST_YEAR, SOURCE_DETAIL, SOURCE_LABEL, heading, load_countries
 
 
 @register(

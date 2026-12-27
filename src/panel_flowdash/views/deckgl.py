@@ -19,6 +19,7 @@ import weakref
 from collections.abc import Mapping
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
 from bokeh.events import DocumentReady
@@ -32,6 +33,7 @@ from panel_flowdash.ui.compiled import (
     CompiledJSComponent,
     stylesheet,
 )
+from panel_flowdash.value_text import is_finite_number
 from panel_flowdash.views._geo import (
     LATITUDE_NAMES,
     LONGITUDE_NAMES,
@@ -173,8 +175,6 @@ MAP_STYLES = frozenset(
 )
 
 WORLD_VIEW = {"longitude": 0, "latitude": 20, "zoom": 1, "pitch": 0, "bearing": 0}
-
-DARK_ATTRIBUTION = AssetSheet("deckgl-dark").text()
 
 EXAMPLE = {
     "layers": [
@@ -763,13 +763,7 @@ def _coordinates(
             continue
         if not _IDENTIFIER.fullmatch(str(column)) or prefix in found:
             continue
-        if any(
-            not isinstance(v, (int, float))
-            or isinstance(v, bool)
-            or not math.isfinite(v)
-            or abs(v) > bound
-            for v in bounds
-        ):
+        if any(not is_finite_number(v) or abs(v) > bound for v in bounds):
             continue
         found[prefix] = str(column)
     return found
@@ -836,24 +830,13 @@ def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] 
         valid_lon: list[float] = []
         valid_lat: list[float] = []
         for x, y in zip(lons, lats, strict=True):
-            if (
-                isinstance(x, (int, float))
-                and not isinstance(x, bool)
-                and isinstance(y, (int, float))
-                and not isinstance(y, bool)
-                and math.isfinite(x)
-                and math.isfinite(y)
-                and -180 <= x <= 180
-                and -90 <= y <= 90
-            ):
+            if is_finite_number(x) and is_finite_number(y) and -180 <= x <= 180 and -90 <= y <= 90:
                 valid_lon.append(float(x))
                 valid_lat.append(float(y))
     except Exception:
         return None
     if not valid_lon:
         return None
-    import numpy as np
-
     west, east = np.quantile(valid_lon, [0.01, 0.99])
     south, north = np.quantile(valid_lat, [0.01, 0.99])
     span = max(float(east - west), float(north - south) * 1.5, 1e-3)
@@ -1075,10 +1058,8 @@ class DeckGL(ChartView):
             **self._style(bool(self._drawn_dark)),
         )
         self._pane = pane
-        from panel.ui import Column
-
         guard = WebGLGuard(margin=0)
-        wrapper = Column(guard, pane, sizing_mode="stretch_both", margin=0)
+        wrapper = pn.ui.Column(guard, pane, sizing_mode="stretch_both", margin=0)
         node = weakref.ref(self)
 
         def _follow(event: t.Any) -> None:
@@ -1123,7 +1104,6 @@ class DeckGL(ChartView):
 __all__ = [
     "BASEMAPS",
     "COLOR_PROPS",
-    "DARK_ATTRIBUTION",
     "DECKGL_ID",
     "DECKGL_MAX_ROWS",
     "EXAMPLE",

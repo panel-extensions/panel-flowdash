@@ -106,7 +106,6 @@ async def test_no_notice_outside_full_screen(session):
 
 async def test_the_palette_offers_to_ask_the_assistant(session, monkeypatch):
     palette = session.app._command_palette
-    assert palette is not None
     assert palette.palette.query_label == "Ask"
     asked = []
     monkeypatch.setattr(session.chrome, "ask", asked.append)
@@ -224,7 +223,6 @@ async def test_steps_are_labelled_and_a_narrow_window_overlays_the_drawer(sessio
 
 async def test_every_tool_and_palette_action_has_a_label(session):
     from panel_flowdash.agent.chrome import TOOL_LABELS
-    from panel_flowdash.agent.tools import dashboard_toolset
 
     names = set(dashboard_toolset().tools) | {action.name for action in session.actions}
     assert names <= set(TOOL_LABELS)

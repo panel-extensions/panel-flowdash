@@ -36,6 +36,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from panel_flowdash._threads import import_without_extensions
+
+import_without_extensions("ruamel.yaml", ("_ruamel_yaml", "_ruamel_yaml_clibz"))
+
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import ConstructorError
 from ruamel.yaml.error import YAMLError

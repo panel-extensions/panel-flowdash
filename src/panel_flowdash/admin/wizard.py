@@ -31,7 +31,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, clear_text, esc, toolbar
+from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, _text, clear_text, esc, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -123,11 +123,11 @@ def _icon(name: str) -> str:
 
 
 def _size(size: int) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
+    for unit in ("B", "KB", "MB"):
+        if size < 1024:
             return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
         size /= 1024
-    return ""
+    return f"{size:.1f} GB"
 
 
 def _model_id(model: t.Any) -> str:
@@ -150,8 +150,8 @@ def given_model(app: FlowDashApp | None) -> tuple[str, str]:
     """
     if app is None:
         return "", ""
-    models = list(getattr(app, "agent_models", None) or [])
-    default = getattr(app, "agent_model", None)
+    models = list(app.agent_models)
+    default = app.agent_model
     if default:
         match = next((m for m in models if _model_id(m) == default), None)
         return default, _model_label(match) if match is not None else ""
@@ -185,11 +185,6 @@ def _store_files(directory: Path, app: FlowDashApp | None) -> set[Path]:
     if db_path:
         own.add(Path(db_path).resolve())
     return own
-
-
-# ---------------------------------------------------------------------------
-# Reading and checking sections without writing them
-# ---------------------------------------------------------------------------
 
 
 def _file_data(project: Project) -> dict[str, t.Any]:
@@ -267,11 +262,6 @@ def diff_lines(old: Mapping[str, t.Any], new: Mapping[str, t.Any]) -> list[tuple
                 continue
             lines.append(({"+ ": "add", "- ": "del"}.get(tag, "ctx"), text))
     return lines
-
-
-# ---------------------------------------------------------------------------
-# Steps
-# ---------------------------------------------------------------------------
 
 
 class WizardStep(Viewer):
@@ -682,7 +672,7 @@ class AIStep(WizardStep):
         return list(found.ids)
 
     def _variable(self) -> str:
-        return (self._env.value_input or self._env.value or "").strip()
+        return _text(self._env)
 
     def _sync(self, *_events):
         stored = self._source.value == "stored"
@@ -718,7 +708,7 @@ class AIStep(WizardStep):
     def _api_key(self) -> t.Any:
         """Return the project file value of the key: a reference, or the typed key encrypted."""
         if self._source.value == "stored":
-            typed = self._key.value_input or self._key.value or ""
+            typed = _text(self._key)
             if not typed:
                 existing = (self._ai.get("providers") or {}).get(self.provider) or {}
                 if existing.get("api_key") is not None:
@@ -750,7 +740,7 @@ class AIStep(WizardStep):
 
     def _resolved_key(self) -> str | None:
         if self._source.value == "stored":
-            return (self._key.value_input or self._key.value or "") or None
+            return _text(self._key) or None
         return resolve_secret(ai_reference(self._variable()))
 
     async def test(self) -> KeyCheck:
@@ -788,9 +778,9 @@ class AIStep(WizardStep):
         providers = dict(ai.get("providers") or {})
         providers[self.provider] = {**(providers.get(self.provider) or {}), "api_key": api_key}
         ai["providers"] = providers
-        model = (self._model.value_input or self._model.value or "").strip()
+        model = _text(self._model)
         if model:
-            label = (self._label.value_input or self._label.value or "").strip()
+            label = _text(self._label)
             models = [dict(m) for m in ai.get("models") or []]
             if not any(m.get("id") == model for m in models):
                 models.append({"id": model, **({"label": label} if label else {})})
@@ -813,7 +803,7 @@ class AIStep(WizardStep):
         else:
             source = f"${{{self._variable()}}}"
         lines = [f"Provider: {label}, key from {source}"]
-        model = (self._model.value_input or self._model.value or "").strip()
+        model = _text(self._model)
         if model:
             lines.append(f"Model: {model}")
         if self.last_check is not None and not self.last_check.ok:
@@ -1042,11 +1032,6 @@ def wizard_steps(project: Project, app: FlowDashApp | None = None) -> list[Wizar
     ]
 
 
-# ---------------------------------------------------------------------------
-# The wizard
-# ---------------------------------------------------------------------------
-
-
 class SetupWizard(Viewer):
     """The setup wizard: its steps, then Review, which writes them with Finish.
 
@@ -1077,12 +1062,8 @@ class SetupWizard(Viewer):
         self._build()
         self.show(0)
 
-    # ------------------------------------------------------------------
-    # Layout
-    # ------------------------------------------------------------------
-
     def _build(self):
-        title = (getattr(self._app, "title", None) or "FlowDash") if self._app else "FlowDash"
+        title = (self._app.title or "FlowDash") if self._app else "FlowDash"
         self._stepper = pn.ui.StepperMenu(
             items=self._items(),
             active=0,
@@ -1242,10 +1223,6 @@ class SetupWizard(Viewer):
         """Return the steps' labels, Review included."""
         return [step.title for step in self.steps] + ["Review"]
 
-    # ------------------------------------------------------------------
-    # Moving between steps
-    # ------------------------------------------------------------------
-
     def _on_stepper(self, event):
         if event.new is not None and event.new != self.step:
             self.show(event.new)
@@ -1324,10 +1301,6 @@ class SetupWizard(Viewer):
         self._forget()
         if self._on_close is not None:
             self._on_close(False)
-
-    # ------------------------------------------------------------------
-    # Review and Finish
-    # ------------------------------------------------------------------
 
     def review(self) -> dict[str, t.Any]:
         """Collect what each step not skipped writes, by section, and check it.

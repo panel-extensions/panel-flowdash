@@ -1106,7 +1106,6 @@ class TestAuthoringView:
         view = author.report_view
         view.sync()
         assert view._edit_button.visible
-        assert callable(getattr(author._dashboard_bar, "enter_edit", None))
         view._enter_edit()
         assert author.editable
         assert author.surface == "report"

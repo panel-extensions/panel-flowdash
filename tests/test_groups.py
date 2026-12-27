@@ -309,6 +309,31 @@ class TestEditor:
         editor._on_handle_clicked(payload, editor._flow)
         assert shown == [(("handle", "first:picked"), "picked (output · str)", "a")]
 
+    def test_a_collapsed_port_closes_its_hover_popup_on_unhover(self, editor):
+        editor.popup_trigger = "hover"
+        payload = {
+            "node_id": group_node_id("picks"),
+            "handle_id": "out:picked",
+            "direction": "output",
+            "position": {"x": 0, "y": 0},
+        }
+        editor._on_handle_hovered(payload, editor._flow)
+        assert editor._flow._value_popup is not None
+        assert editor._inspection_key == ("handle", "first:picked")
+
+        editor._on_inspection_unhovered(
+            {"node_id": group_node_id("picks"), "handle_id": "out:missing", "direction": "output"},
+            editor._flow,
+        )
+        assert editor._flow._value_popup is not None
+
+        editor._on_inspection_unhovered(
+            {"node_id": group_node_id("picks"), "handle_id": "out:picked", "direction": "output"},
+            editor._flow,
+        )
+        assert editor._flow._value_popup is None
+        assert editor._inspection_key is None
+
     def test_moving_nodes_patches_members_relative_to_the_frame_it_keeps(
         self, editor, monkeypatch
     ):

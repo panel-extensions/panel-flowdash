@@ -13,7 +13,9 @@ flowdash serve my_project/
 
 This:
 
-1. Adds `my_project/` to `sys.path` (unless it is served with `--package`)
+1. Imports `my_project/` as the package `flowdash_ns.<namespace>` (see
+   [Namespaces](register-components.md#namespaces)), or as the package
+   `--package` names
 2. Scans subdirectories for modules with `@register`-decorated `app` exports
 3. Builds the component registry and specs
 4. Opens the asset store, `my_project/assets.db` unless the project defines a
@@ -375,9 +377,10 @@ os.environ.setdefault("DATABASE_URL", "postgresql://localhost/mydb")
 pn.extension("tabulator", "vega", sizing_mode="stretch_width")
 ```
 
-The file runs with `my_project/` already on `sys.path` and as the working
-directory, so local relative imports work normally. A project served with
-`--package` is imported as that package instead, see below.
+The file runs as the init of the project's package, `flowdash_ns.<namespace>`,
+with `my_project/` as the working directory, so `from ._helpers import x`
+imports `my_project/_helpers.py`. A project served with `--package` is
+imported as that package instead, see below.
 
 ---
 
@@ -452,6 +455,41 @@ attribute. `editor_options` and `page_options` are shared by every session, so
 create any Panel objects they would hold in an `editor_class` subclass or in
 `configure_layout` instead. `sidebar` and `contextbar` are not read for the same
 reason; set them from `configure_layout`.
+
+## Serving several apps in one process
+
+One `pn.serve` can serve several projects, each as its own FlowDash app on its
+own path. Pass each app's path as `mount` (`/a`, or `/w/sales`, with no trailing
+slash) and the server's prefix, if any, as `url_prefix`:
+
+```python
+import panel as pn
+
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.routing import trailing_slash_redirect
+
+pn.serve(
+    {
+        **FlowDashApp.build_routes("sales", mount="/a"),
+        **FlowDashApp.build_routes("ops", mount="/b"),
+    },
+    subpaths=True,
+    extra_patterns=[
+        trailing_slash_redirect(),
+        *FlowDashApp.oauth_patterns("sales", mount="/a"),
+        *FlowDashApp.oauth_patterns("ops", mount="/b"),
+    ],
+)
+```
+
+Every page, link and Back or Forward step of a session stays under its app's
+path, so `/b/dashboards` opens the dashboards of `ops`. Sign-in is shared, but
+each app decides who gets in on its own path: someone invited only to `sales`
+opens `/a` and sees `ops`'s "not invited" page on `/b`. Page permissions apply
+per app too. `oauth_patterns` serves the MCP OAuth routes of each app under its
+path (`/a/oauth/start`), keeping each app's tokens in its own project. Two
+apps with different projects on the same path refuse everyone there, as no one
+can tell which project's invitations apply.
 
 ---
 
@@ -595,11 +633,11 @@ general:
 ## Serving a package
 
 By default FlowDash imports `my_project/Analytics/chart.py` as the module
-`Analytics.chart`, which only resolves because the project directory is put on
-`sys.path`. If the catalogue is also an importable package, installed or with
-its parent directory already on the path, its own code and tests import the same
-file as `catalogue.Analytics.chart`. Python then holds two separate module
-objects for one file, each with its own classes and module state.
+`flowdash_ns.<namespace>.Analytics.chart`. If the catalogue is also an
+importable package, installed or with its parent directory already on the
+path, its own code and tests import the same file as
+`catalogue.Analytics.chart`. Python then holds two separate module objects for
+one file, each with its own classes and module state.
 
 Pass the package name with `--package` to make FlowDash use the package's names:
 
@@ -612,7 +650,6 @@ FlowDash then:
 
 - names every module `catalogue.<Section>.<name>`, both when importing it lazily
   and on the served component's `__module__`
-- does not add `path/to/catalogue/` to `sys.path`
 - imports the project's `__init__.py` as `catalogue` itself, so `store`,
   `settings_class`, `editor_class` and the rest of the
   [project configuration](#project-configuration) come from the same module the

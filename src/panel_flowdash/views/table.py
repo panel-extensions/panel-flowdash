@@ -363,10 +363,8 @@ def _lowered(values: t.Any) -> t.Any:
 
 def table_frame(frame: t.Any, spec: Mapping[str, t.Any] | None) -> t.Any:
     """Return a pandas *frame* as a Table view with *spec* shows it: sorted, without its hidden columns."""
-    try:
-        import pandas as pd
-    except ImportError:
-        return frame
+    import pandas as pd
+
     if not spec or not isinstance(frame, pd.DataFrame):
         return frame
     columns = {str(c): c for c in frame.columns}

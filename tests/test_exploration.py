@@ -427,9 +427,7 @@ async def test_an_explore_run_leaves_the_dashboard_and_its_history_alone(store, 
     await session.explore_runner.run("Double it")
     assert busy == [False, False]
     assert _nodes(editor) == ["base"] and editor.turns == [] and not editor.dirty
-    assert session.runner.state.artifacts == [] or all(
-        v.actor != "agent" for a in session.runner.state.artifacts for v in a.versions
-    )
+    assert not session.runner.state.artifacts
     # Its turn is the exploration's: what was asked and the nodes it made.
     exploration = session.explorations.exploration()
     (turn,) = exploration.editor.turns
@@ -1233,7 +1231,7 @@ async def _add_profiled(app, run, monkeypatch):
 async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_loop_turning(
     store, monkeypatch
 ):
-    from panel_flowdash.agent import ops as ops_module, yaml_format
+    from panel_flowdash.agent import yaml_format
 
     small = _large(store, monkeypatch, _deeper(40), nodes=40, tiles=10)
     await small._agent_session.explore_runner.run("Deeper")
@@ -1246,18 +1244,17 @@ async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_
     versions = len(editor.edit_history.versions)
     await session.explore_runner.run("Deeper")
     written = []
-    to_yaml = yaml_format.dashboard_to_yaml
+    dump = yaml_format.dict_to_yaml
 
-    def counted(dashboard, *args, **kwargs):
-        written.append(dashboard)
-        return to_yaml(dashboard, *args, **kwargs)
+    def counted(data):
+        written.append(data)
+        return dump(data)
 
-    monkeypatch.setattr(yaml_format, "dashboard_to_yaml", counted)
-    monkeypatch.setattr(ops_module, "dashboard_to_yaml", counted)
+    monkeypatch.setattr(yaml_format, "dict_to_yaml", counted)
     calls, ticks_at_write = await _add_profiled(app, session.explore_runner.run_id, monkeypatch)
     # Nine edits, and the whole dashboard is written as YAML once, for its one version,
     # rather than after each edit.
-    assert written == [editor]
+    assert len(written) == 1
     # The add yields to the loop while it checks the answer, before its writes.
     assert ticks_at_write
     # The writes, the grid rebuild and the version do not yield, so they stay close to the
@@ -1560,3 +1557,99 @@ async def test_a_read_inside_an_edit_leaves_its_note_to_the_edit(store, monkeypa
     result = await run_tool_call(deps, rescale, run_id="next", lock=True)
     assert "Use 's2_2'" in result
     assert _config(exploration, "s2_2") == {"factor": 3}
+
+
+async def test_cancelling_first_add_lets_waiter_retry():
+    from panel_flowdash.agent.exploration import ExplorationOps
+
+    ops = ExplorationOps.__new__(ExplorationOps)
+    ops._adding = {}
+    calls = 0
+    first_started = asyncio.Event()
+
+    async def fake_add(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            first_started.set()
+            await asyncio.sleep(10)
+        return "added_name"
+
+    ops._add = fake_add
+    first = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await first_started.wait()
+    second = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second == "added_name"
+    assert not second.cancelled()
+    assert calls == 2
+
+
+async def test_cancelling_waiter_does_not_cancel_first_add():
+    from panel_flowdash.agent.exploration import ExplorationOps
+
+    ops = ExplorationOps.__new__(ExplorationOps)
+    ops._adding = {}
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_add(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return "added_name"
+
+    ops._add = fake_add
+    first = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await started.wait()
+    second = asyncio.create_task(ops.add_to_dashboard("run-1", "ans-1"))
+    await asyncio.sleep(0)
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    release.set()
+    assert await first == "added_name"
+
+
+async def test_cancelling_first_add_lets_waiter_retry_through_real_add(store, monkeypatch):
+    app, model = _open(store, monkeypatch, explore_agent=_exploring("twice"))
+    session = app._agent_session
+    editor = app._editor
+    await session.explore_runner.run("Double it")
+    run = session.explore_runner.run_id
+    ops = session.explorations
+
+    waiting = asyncio.Event()
+    await session.edit_lock.acquire(model.asset_id, "hold", ADD_LABEL)
+    try:
+        first = asyncio.create_task(
+            ops.add_to_dashboard(
+                run,
+                "twice",
+                question="Double it",
+                edit_lock=session.edit_lock,
+                on_wait=lambda _label: waiting.set(),
+            )
+        )
+        await waiting.wait()
+        second = asyncio.create_task(
+            ops.add_to_dashboard(
+                run,
+                "twice",
+                question="Double it",
+                edit_lock=session.edit_lock,
+            )
+        )
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        session.edit_lock.release("hold")
+
+    assert await second == "twice"
+    assert not second.cancelled()
+    assert _nodes(editor) == ["base", "twice"]
+    assert len(editor.turns) == 1

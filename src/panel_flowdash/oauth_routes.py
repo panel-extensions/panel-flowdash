@@ -1,6 +1,6 @@
 """Tornado HTTP routes for OAuth 2.1 MCP server authorization.
 
-Registers four endpoints (under an optional ``url_prefix``):
+Registers four endpoints (under an optional ``url_prefix`` and the app's mount):
 
 - ``GET /oauth/client.json``: Client ID Metadata Document (CIMD) when served over HTTPS.
 - ``GET /oauth/start``: starts PKCE S256 authorization for the signed-in user, when the
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import types
@@ -54,7 +55,7 @@ from panel_flowdash.oauth import (
     safe_return_to,
 )
 from panel_flowdash.request_identity import _matches_provider, _panel_login
-from panel_flowdash.users import ADMIN, _call_host, installed_gate
+from panel_flowdash.users import ADMIN, _call_host, check_mount, mounted_gate
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,12 @@ def _take_start(user: str) -> bool:
 
 @dataclass
 class OAuthRouteContext:
-    """Shared callbacks and settings bound into the Tornado OAuth route handlers."""
+    """Shared callbacks and settings bound into the Tornado OAuth route handlers.
+
+    *mount* is the path the app is served on below the server's prefix (see
+    `~panel_flowdash.users.check_mount`) and *url_prefix* the server's prefix
+    followed by it.
+    """
 
     get_manager: Callable[[], OAuthTokenManager]
     get_servers: Callable[[], Mapping[str, MCPServerConfig]]
@@ -95,6 +101,7 @@ class OAuthRouteContext:
     trusted_proxies: tuple[str, ...] = ()
     url_prefix: str = ""
     client_name: str = "FlowDash"
+    mount: str = ""
 
 
 def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()) -> str:
@@ -158,10 +165,8 @@ def _resolve_request_identity(
         if not signed_in and (login_required or not is_local):
             return None, False, False, False
         admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
-        gate = installed_gate()
-        host = pn.config.authorize_callback
-        if gate is not None:
-            host = getattr(host, "_flowdash_inner", None)
+        # The gate of the app these routes are mounted with, and the host's own callback.
+        gate, host = mounted_gate(ctx.mount)
         if gate is not None and pn.config.oauth_provider:
             with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
                 decision = gate.check(identity.user_info, identity.oauth_user)
@@ -252,7 +257,7 @@ class _FlowHandler(_BaseOAuthHandler):
     """Runs ``_flow`` and answers a refusal or failure with Tornado's error page."""
 
     def _arg(self, name: str) -> str:
-        return (self.get_query_argument(name, default="") or "").strip()
+        return self.get_query_argument(name, default="").strip()
 
     def _identity(self, unavailable: str) -> tuple[Identity, bool, bool, bool]:
         identity, signed_in, is_local, is_admin = _resolve_request_identity(self, self.oauth_ctx)
@@ -360,7 +365,7 @@ class OAuthCallbackHandler(_FlowHandler):
         if provider_error := self._arg("error"):
             desc = self._arg("error_description")
             raise _Refused(400, f"{provider_error}: {desc}" if desc else provider_error)
-        identity, signed_in, is_local, _admin = self._identity(
+        identity, signed_in, is_local, is_admin = self._identity(
             "Sign in before completing OAuth authorization."
         )
 
@@ -370,7 +375,7 @@ class OAuthCallbackHandler(_FlowHandler):
                 config
                 and config.enabled
                 and config.auth
-                and mcp_server_authorized(config, identity, is_admin=_admin)
+                and mcp_server_authorized(config, identity, is_admin=is_admin)
             )
 
         _info, return_to = await self.oauth_ctx.get_manager().finish_authorization(
@@ -418,7 +423,6 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
         server_id = (
             self.get_body_argument("server", default="")
             or self.get_query_argument("server", default="")
-            or ""
         ).strip()
         if not server_id:
             self._reply(400, {"ok": False, "error": "Missing `server` parameter."})
@@ -445,18 +449,19 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
 def oauth_extra_patterns(
     ctx: OAuthRouteContext,
 ) -> list[tuple[str, type[RequestHandler], dict[str, t.Any]]]:
-    """Return Tornado ``extra_patterns`` tuples for the four OAuth routes.
+    """Return Tornado ``extra_patterns`` tuples for the four OAuth routes, under ``ctx.mount``.
 
-    They carry no prefix: Bokeh's ``BokehTornado`` prepends ``server.prefix``
-    to every extra pattern, while ``ctx.url_prefix`` still sets the client id,
-    redirect URI, binding cookie path and default redirect.
+    They carry no server prefix: Bokeh's ``BokehTornado`` prepends
+    ``server.prefix`` to every extra pattern, while ``ctx.url_prefix`` still
+    sets the client id, redirect URI, binding cookie path and default redirect.
     """
+    mount = re.escape(check_mount(ctx.mount))
     kwargs = {"oauth_ctx": ctx}
     return [
-        (r"/oauth/client\.json", OAuthClientMetadataHandler, kwargs),
-        (r"/oauth/start", OAuthStartHandler, kwargs),
-        (r"/oauth/callback", OAuthCallbackHandler, kwargs),
-        (r"/oauth/disconnect", OAuthDisconnectHandler, kwargs),
+        (rf"{mount}/oauth/client\.json", OAuthClientMetadataHandler, kwargs),
+        (rf"{mount}/oauth/start", OAuthStartHandler, kwargs),
+        (rf"{mount}/oauth/callback", OAuthCallbackHandler, kwargs),
+        (rf"{mount}/oauth/disconnect", OAuthDisconnectHandler, kwargs),
     ]
 
 
@@ -472,8 +477,13 @@ def build_project_oauth_context(
     url_prefix: str = "",
     client_name: str = "FlowDash",
     oauth_manager: OAuthTokenManager | None = None,
+    mount: str = "",
 ) -> OAuthRouteContext:
-    """Build an :class:`OAuthRouteContext` wired to a FlowDash project directory and file."""
+    """Build an :class:`OAuthRouteContext` wired to a FlowDash project directory and file.
+
+    *url_prefix* is the server's prefix and *mount* the path the app is
+    served on below it.
+    """
     from panel_flowdash.database import database_config, oauth_store
     from panel_flowdash.delivery import delivery_settings
     from panel_flowdash.mcp import MCP_SECTION, server_configs
@@ -521,10 +531,7 @@ def build_project_oauth_context(
         proj = _load_project()
         if proj is None:
             return None
-        try:
-            return delivery_settings(proj).base_url
-        except Exception:
-            return None
+        return delivery_settings(proj).base_url
 
     return OAuthRouteContext(
         get_manager=get_manager,
@@ -533,8 +540,9 @@ def build_project_oauth_context(
         get_project_admins=get_project_admins,
         get_public_base_url=get_public_base_url,
         trusted_proxies=tuple(trusted_proxies),
-        url_prefix=url_prefix,
+        url_prefix=url_prefix.rstrip("/") + check_mount(mount),
         client_name=client_name,
+        mount=mount,
     )
 
 

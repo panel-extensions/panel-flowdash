@@ -50,13 +50,24 @@ class Chart:
 
 @dataclass
 class Table:
-    """The first rows of a table as text, and how many rows it has in all."""
+    """The first rows of a table as text, and how many rows it has in all, or None if unknown."""
 
     columns: list[str]
     rows: list[list[str]]
-    total_rows: int
+    total_rows: int | None
     caption: str = ""
     node: str | None = None
+
+
+def table_rows_note(block: Table) -> str:
+    """Return the row-count note for a :class:`Table`, or an empty string when complete."""
+    shown = len(block.rows)
+    if block.total_rows is None:
+        unit = "row" if shown == 1 else "rows"
+        return f"Showing {shown:,} {unit} (total unknown)."
+    if block.total_rows > shown:
+        return f"First {shown:,} of {block.total_rows:,} rows."
+    return ""
 
 
 @dataclass
