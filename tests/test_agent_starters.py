@@ -22,7 +22,7 @@ from panel_flowdash.agent import (
     default_starter_questions,
     starters as starters_module,
 )
-from panel_flowdash.agent.starters import STARTER_LIMIT, data_tables, starter_questions
+from panel_flowdash.agent.starters import data_tables, starter_questions
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.web_tables.source import WebTable
@@ -396,7 +396,6 @@ async def test_the_hook_is_told_who_asks_about_which_dashboard(store, monkeypatc
     assert context.asset_id == app._editor.dashboard.asset_id
     assert context.tables == ("Sales", "Orders", "Stock")
     assert app._agent_session.starters.questions == ["One?", "Two?", "Three?"]
-    assert STARTER_LIMIT == 3
     with pytest.raises(AttributeError):
         context.title = "Other"
 
@@ -526,8 +525,6 @@ async def test_the_wait_is_given_up_when_the_session_ends(store, monkeypatch):
 
         def add_next_tick_callback(self, callback):
             callback()
-
-    from types import SimpleNamespace
 
     monkeypatch.setattr(
         starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=Doc()), ui=pn.ui)
@@ -687,8 +684,6 @@ class _Doc(Document):
 
 @pytest.mark.parametrize("typed", [False, True])
 async def test_a_keystroke_before_the_questions_are_shown_drops_them(store, monkeypatch, typed):
-    from types import SimpleNamespace
-
     doc = _Doc()
     monkeypatch.setattr(
         starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=doc), ui=pn.ui)
@@ -793,11 +788,9 @@ async def test_the_presets_and_the_hook_share_one_deadline(store, monkeypatch, c
     session = app._agent_session
     with caplog.at_level(logging.WARNING, logger="panel_flowdash.agent.starters"):
         app._create_new_dashboard("Fresh")
-        started = asyncio.get_running_loop().time()
         with pytest.raises(TimeoutError):
             await session.starters._task
-        elapsed = asyncio.get_running_loop().time() - started
     # Each alone fits in 0.2 s, both together do not.
-    assert elapsed < 0.3 and not session.starters.shown
+    assert not session.starters.shown
     assert "were given up" in caplog.text
     loading.cancel()

@@ -276,10 +276,6 @@ class SourcesAdmin(Viewer):
         remove = freshness.add_listener(refreshed)
         doc.on_session_destroyed(lambda _context: remove())
 
-    # ------------------------------------------------------------------
-    # Rights, audit and messages
-    # ------------------------------------------------------------------
-
     def _still_admin(self) -> bool:
         if not self.editable:
             return False
@@ -295,7 +291,7 @@ class SourcesAdmin(Viewer):
         return has_sign_in(getattr(self._app, "_identity", None))
 
     def _audit(self, action: str, name: str, kind: str | None, ok: bool = True) -> None:
-        if self._app is None or not hasattr(self._app, "_audit"):
+        if self._app is None:
             return
         try:
             self._app._audit(
@@ -310,15 +306,11 @@ class SourcesAdmin(Viewer):
             logger.exception("Could not record the source %s of %r in the audit log", action, name)
 
     def _notify(self, severity: str, message: str) -> None:
-        if self._app is not None and hasattr(self._app, "_notify"):
+        if self._app is not None:
             self._app._notify(severity, message, duration=5000)
 
     def _show_problem(self, message: str | None) -> None:
         self._alert.param.update(object=escape_markdown(message or ""), visible=bool(message))
-
-    # ------------------------------------------------------------------
-    # The list
-    # ------------------------------------------------------------------
 
     def kinds(self) -> list[SourceKind]:
         """Return the kinds of source the registry offered when last read."""
@@ -540,10 +532,6 @@ class SourcesAdmin(Viewer):
         await self.reload()
         self._notify("success", f"{name} is refreshed.")
         return True
-
-    # ------------------------------------------------------------------
-    # The Connect a source dialog
-    # ------------------------------------------------------------------
 
     def _build_dialog(self) -> None:
         self._kind = pn.ui.Select(
@@ -871,10 +859,6 @@ class SourcesAdmin(Viewer):
             "success", f"{request.name} is {'saved' if request.replaces else 'connected'}."
         )
         return source
-
-    # ------------------------------------------------------------------
-    # Disconnecting
-    # ------------------------------------------------------------------
 
     def _build_remove_dialog(self) -> None:
         self._remove_text = pn.ui.Typography(

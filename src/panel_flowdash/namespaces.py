@@ -554,10 +554,6 @@ class ComponentView(Mapping):
         sources = {**self.sources, namespace: (origin, False)}
         return ComponentView([*self._ids.values(), *added], sources=sources)
 
-    def plain_matches(self, local_id: str) -> list[str]:
-        """Return the ids of the components whose local id is *local_id*, in resolution order."""
-        return [cid for cid, entry in self._ids.items() if entry.app_id == local_id]
-
 
 def as_view(
     components: Mapping[str, RegistryEntry] | None, default_namespace: str | None = None

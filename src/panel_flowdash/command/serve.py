@@ -531,7 +531,7 @@ class Serve(_PanelServe):
         # build_routes installs the sign-in gate and the page rules, which refuse a
         # page by redirecting to the app's own access-denied view; SPA and
         # dashboard routes are gated in-app. Nothing else decides who gets in.
-        url_prefix = "/" + args.prefix.strip("/") if getattr(args, "prefix", None) else ""
+        url_prefix = "/" + args.prefix.strip("/") if args.prefix else ""
         pn.config.authorize_callback = None
 
         # Pages whose permissions are not literals in the source are imported now
@@ -580,10 +580,9 @@ class Serve(_PanelServe):
             package=package,
             auth_config=auth_config,
             settings_sources=sources,
+            project_dir=project_dir,
             **options,
         )
-        if project_dir.is_dir():
-            self._schedule_params["project_dir"] = project_dir
         self._apps = build_applications(routes, title=title, location=True)
         from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
 
@@ -649,10 +648,9 @@ class Serve(_PanelServe):
             )
         # Resolved by Bokeh from --ssl-certfile or BOKEH_SSL_CERTFILE.
         self._ssl = bool(kwargs.get("ssl_certfile"))
-        if self._oauth_patterns:
-            kwargs["extra_patterns"].extend(self._oauth_patterns)
         kwargs["extra_patterns"] = [
-            *(kwargs.get("extra_patterns") or []),
+            *kwargs["extra_patterns"],
+            *(self._oauth_patterns or ()),
             trailing_slash_redirect(),
         ]
         return kwargs

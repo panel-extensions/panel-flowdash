@@ -319,11 +319,6 @@ class Identity:
         return bool(users) and not self.user_names.isdisjoint(users)
 
 
-def _is_uuid(value: str) -> bool:
-    """Whether *value* is a canonical hyphenated UUID (such as an Entra tenant GUID)."""
-    return bool(_UUID_RE.fullmatch(value))
-
-
 def is_valid_entra_tenant(value: Any) -> bool:
     """Whether *value* is a valid Microsoft Entra tenant GUID or domain name."""
     return (
@@ -792,7 +787,7 @@ def _entra_lookup_key(
             )
         return None
 
-    if _is_uuid(config.tenant_id):
+    if _UUID_RE.fullmatch(config.tenant_id):
         tid = user_info.get("tid")
         if not isinstance(tid, str) or tid.strip().lower() != config.tenant_id.lower():
             if warn:
@@ -1564,11 +1559,9 @@ def is_authorized(
         return True
 
     if permission.allow_users or permission.allow_groups:
-        if permission.allow_users and identity.is_user(permission.allow_users):
-            return True
-        if permission.allow_groups and identity.in_groups(permission.allow_groups):
-            return True
-        return False
+        return identity.is_user(permission.allow_users) or identity.in_groups(
+            permission.allow_groups
+        )
 
     return default_allow
 
@@ -1756,13 +1749,7 @@ def make_authorize_callback(
             # An authorization config that cannot be read denies rather than allows.
             logger.exception("Denying %s: the authorization config cannot be read.", route)
             return False
-        # Pass trusted_proxies only when group_header is set so callers/tests
-        # stubbing resolve_identity(config) with a single argument stay compatible.
-        identity = (
-            resolve_identity(config, trusted_proxies=proxies)
-            if config.group_header
-            else resolve_identity(config)
-        )
+        identity = resolve_identity(config, trusted_proxies=proxies)
         if entry_authorized(entry, identity, default_allow=config.default_allow):
             return True
         if denied_route is None:

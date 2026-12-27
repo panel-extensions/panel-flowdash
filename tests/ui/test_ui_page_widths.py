@@ -89,7 +89,8 @@ PAGES = [
     ("/components", ".fd-gallery-column", "wide", 0),
 ]
 
-# The column's width, its content's, its parent's and how much more room it has on its left than on its right.
+# The column's width, its content's, its parent's, how much more room it has on its
+# left than on its right, and how far its centre is from its parent's.
 _COLUMN = """(el) => {
   const box = el.getBoundingClientRect()
   // The nearest ancestor with a box: Panel wraps its children in boxless elements.
@@ -106,6 +107,7 @@ _COLUMN = """(el) => {
     content: box.width - padding,
     parent: parent.width,
     offCentre: parseFloat(style.marginLeft) - parseFloat(style.marginRight),
+    centre: (box.left + box.width / 2) - (parent.left + parent.width / 2),
   }
 }"""
 
@@ -124,23 +126,6 @@ def test_each_page_column_has_its_width_at_1440(page, tmp_path):
         assert box["width"] == pytest.approx(min(expected, room), abs=1), (path, box)
         assert box["content"] <= WIDTH[width] + 1, (path, box)
         assert abs(box["offCentre"]) <= 1, (path, box)
-
-
-# How far an element's centre is from its nearest boxed ancestor's, and its width.
-_CENTRE = """(el) => {
-  const box = el.getBoundingClientRect()
-  let node = el, parent
-  do {
-    node = node.parentElement || node.getRootNode().host
-    parent = node.getBoundingClientRect()
-  } while (parent.width === 0)
-  return {
-    maxWidth: getComputedStyle(el).maxWidth,
-    width: box.width,
-    parent: parent.width,
-    offCentre: (box.left + box.width / 2) - (parent.left + parent.width / 2),
-  }
-}"""
 
 
 def test_chat_report_and_dashboard_have_their_widths_at_1440(page, tmp_path):
@@ -165,10 +150,10 @@ def test_chat_report_and_dashboard_have_their_widths_at_1440(page, tmp_path):
     _goto(page, base, f"/asset/{rep}")
     article = page.locator(".fd-report-article")
     expect(article).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    box = article.evaluate(_CENTRE)
+    box = article.evaluate(_COLUMN)
     assert box["maxWidth"] == f"{WIDTH['reading']}px", box
     assert box["width"] == pytest.approx(WIDTH["reading"], abs=1), box
-    assert abs(box["offCentre"]) <= 1, box
+    assert abs(box["centre"]) <= 1, box
 
 
 def _sidebar_overlays(page) -> bool:

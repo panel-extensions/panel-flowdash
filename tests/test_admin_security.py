@@ -1,5 +1,6 @@
 """Tests for who gets admin rights from where, and for admin saves checked on the server."""
 
+import asyncio
 import getpass
 import logging
 import socket
@@ -11,6 +12,7 @@ from bokeh.document import Document
 from bokeh.server.contexts import _RequestProxy
 from bokeh.util.token import generate_jwt_token
 from panel.io.state import set_curdoc, state
+from panel.tests.util import async_wait_until
 
 from panel_flowdash.admin import ADMIN_ROUTE, AdminPage, access
 from panel_flowdash.admin.access import (
@@ -30,7 +32,7 @@ from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.ui.states import EmptyState
-from tests._helpers.fakes import http_request as _request
+from tests._helpers.fakes import http_request as _request, session_doc as _doc
 
 ME = getpass.getuser()
 REMOTE = "203.0.113.5"
@@ -43,17 +45,6 @@ def token(monkeypatch):
     access.reset_admin_token()
     yield access.admin_token()
     access.reset_admin_token()
-
-
-def _doc(peer: str | None, headers=None, payload_headers=None):
-    doc = Document()
-    request = _request(peer, headers)
-    if payload_headers is not None:
-        # As Bokeh builds it for a session: headers from the session token's payload.
-        request = _RequestProxy(request, arguments={}, cookies={}, headers=payload_headers)
-    session_context = SimpleNamespace(id="session", request=request, server_context=None)
-    doc._session_context = lambda: session_context
-    return doc
 
 
 def _app(tmp_path, text=None, doc=None, **params):
@@ -346,8 +337,6 @@ class TestSavesAreChecked:
             raise AssertionError("A provider was asked.")
 
         monkeypatch.setattr("panel_flowdash.admin.ai.check_key", never)
-        import asyncio
-
         assert not asyncio.run(ai.test("openai")).ok
         assert "ai" not in load_project(tmp_path / PROJECT_FILE).data
 
@@ -495,25 +484,15 @@ class TestRealServer:
         conn.close()
 
     async def test_a_websocket_with_a_forged_token_behind_a_proxy_is_not_local(self, served):
-        import asyncio
-
         port, seen = served
         await self._open_ws(port, {}, {"X-Forwarded-For": REMOTE})
-        for _ in range(50):
-            if seen:
-                break
-            await asyncio.sleep(0.1)
+        await async_wait_until(lambda: bool(seen))
         assert seen == [False]
 
     async def test_a_direct_local_websocket_is_local(self, served):
-        import asyncio
-
         port, seen = served
         await self._open_ws(port, {"X-Forwarded-For": REMOTE}, {})
-        for _ in range(50):
-            if seen:
-                break
-            await asyncio.sleep(0.1)
+        await async_wait_until(lambda: bool(seen))
         assert seen == [True]
 
 

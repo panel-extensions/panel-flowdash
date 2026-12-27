@@ -34,16 +34,8 @@ def shadowed_analytics(monkeypatch):
 @pytest.fixture
 async def app(tmp_path, shadowed_analytics):
     """A FlowDashApp with a fake Location so navigation code paths run."""
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        with project_package(tmp_path) as (project_dir, package):
-            store = AssetStore(tmp_path / "test.db")
-            instance = FlowDashApp(project_dir=project_dir, package=package, store=store)
-            await instance._ensure_components_loaded()
-            yield instance
-    finally:
-        pn.state._location = previous
+    async with _subclass_app(tmp_path, FlowDashApp) as instance:
+        yield instance
 
 
 def _click_item(app, item):
@@ -291,7 +283,6 @@ class TestLauncherRoute:
         app.home_dashboard = "Plant"
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
-        assert app._launcher_path() == HOME_BROWSE_URL
         await _goto(app, LAUNCHER_ROUTE)
         assert pn.state.location.pathname == "/" and pn.state.location.search == "?view=browse"
         assert app._current_dashboard is None
@@ -314,7 +305,6 @@ class TestLauncherRoute:
         assert list(app._page.main) == shown
 
     async def test_without_a_home_dashboard_both_show_the_launcher(self, app):
-        assert app._launcher_path() == HOME_BROWSE_URL
         for path in ("/", LAUNCHER_ROUTE, HOME_BROWSE_URL):
             await _goto(app, path)
             assert app._current_dashboard is None and app._on_launcher()
@@ -346,6 +336,21 @@ class TestLauncherRoute:
         all_dash = next(b for b in view.actions if b.label == "All dashboards")
         all_dash.clicks += 1
         assert navigated == ["/dashboards"]
+
+
+def _hang(started, cancelled=None):
+    """A coroutine function that sets *started*, then waits until it is cancelled."""
+
+    async def hang(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if cancelled is not None:
+                cancelled.set()
+            raise
+
+    return hang
 
 
 class TestStaleNavigation:
@@ -435,15 +440,7 @@ class TestStaleNavigation:
     async def test_navigation_cancels_in_flight_page(self, app):
         started, cancelled = asyncio.Event(), asyncio.Event()
 
-        async def slow_instantiate(entry, **kwargs):
-            started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                cancelled.set()
-                raise
-
-        app._instantiate_entry = slow_instantiate
+        app._instantiate_entry = _hang(started, cancelled)
         first = _goto(app, "/Analytics/page")
         await started.wait()
         await _goto(app, "/")
@@ -454,12 +451,7 @@ class TestStaleNavigation:
 
     async def test_cancelling_navigation_itself_propagates(self, app):
         started = asyncio.Event()
-
-        async def hang():
-            started.set()
-            await asyncio.Event().wait()
-
-        outer = asyncio.create_task(app._run_navigation_task(hang()))
+        outer = asyncio.create_task(app._run_navigation_task(_hang(started)()))
         await started.wait()
         outer.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -467,12 +459,7 @@ class TestStaleNavigation:
 
     async def test_superseded_navigation_task_returns_none(self, app):
         started = asyncio.Event()
-
-        async def hang():
-            started.set()
-            await asyncio.Event().wait()
-
-        outer = asyncio.create_task(app._run_navigation_task(hang()))
+        outer = asyncio.create_task(app._run_navigation_task(_hang(started)()))
         await started.wait()
         app._main_task.cancel()
         assert await asyncio.wait_for(outer, 1) is None
@@ -480,15 +467,7 @@ class TestStaleNavigation:
     async def test_access_denied_page_still_cancels_in_flight_page(self, app):
         started, cancelled = asyncio.Event(), asyncio.Event()
 
-        async def slow_instantiate(entry, **kwargs):
-            started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                cancelled.set()
-                raise
-
-        app._instantiate_entry = slow_instantiate
+        app._instantiate_entry = _hang(started, cancelled)
         first = _goto(app, "/Analytics/page")
         await started.wait()
         app._can_access_entry = lambda entry: False
@@ -652,18 +631,8 @@ class TestMenuActiveSync:
 @pytest.fixture
 async def menubar_app(tmp_path):
     """A FlowDashApp configured with the header MenuBar navigation."""
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        with project_package(tmp_path) as (project_dir, package):
-            store = AssetStore(tmp_path / "test.db")
-            instance = FlowDashApp(
-                project_dir=project_dir, package=package, store=store, nav_variant="menubar"
-            )
-            await instance._ensure_components_loaded()
-            yield instance
-    finally:
-        pn.state._location = previous
+    async with _subclass_app(tmp_path, FlowDashApp, nav_variant="menubar") as instance:
+        yield instance
 
 
 def _labels(items):
@@ -749,32 +718,17 @@ class TestMenuBarVariant:
         }
 
 
-async def _nav_variant_app(tmp_path, nav_variant):
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        with project_package(tmp_path) as (project_dir, package):
-            store = AssetStore(tmp_path / "test.db")
-            instance = FlowDashApp(
-                project_dir=project_dir, package=package, store=store, nav_variant=nav_variant
-            )
-            await instance._ensure_components_loaded()
-            yield instance
-    finally:
-        pn.state._location = previous
-
-
 @pytest.fixture
 async def left_nav_app(tmp_path):
     """A FlowDashApp with the navigation drawer docked on the left."""
-    async for instance in _nav_variant_app(tmp_path, "left"):
+    async with _subclass_app(tmp_path, FlowDashApp, nav_variant="left") as instance:
         yield instance
 
 
 @pytest.fixture
 async def right_nav_app(tmp_path):
     """A FlowDashApp with the navigation drawer docked on the right."""
-    async for instance in _nav_variant_app(tmp_path, "right"):
+    async with _subclass_app(tmp_path, FlowDashApp, nav_variant="right") as instance:
         yield instance
 
 

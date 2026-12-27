@@ -495,7 +495,6 @@ async def test_the_history_notice_sits_above_the_drawers_body(store, monkeypatch
 
 @pytest.mark.parametrize("layout", ["pane", "tuple", "no_body"])
 async def test_the_assistant_starts_whatever_layout_its_drawer_has(store, monkeypatch, layout):
-    import panel as pn
     from panel_agents import AgentDrawer
 
     init = AgentDrawer.__init__

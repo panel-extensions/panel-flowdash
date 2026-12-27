@@ -511,28 +511,20 @@ def test_a_held_draft_comes_back_after_leaving_spec(page):
 
 @pytest.mark.parametrize("answer", ["Keep editing", "Leave without saving"])
 def test_leaving_the_dashboard_asks_about_a_held_draft(page, answer):
-    from panel_flowdash import AssetItem, MemoryAssetStore
-    from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.auth import resolve_identity
-    from panel_flowdash.component_library import normalize_components
     from tests._helpers.code_panel import COMPONENTS
+    from tests._helpers.ui.shell import _serve_app, _store_with
 
-    store = MemoryAssetStore()
-    model = store.create_asset(resolve_identity().user, "Notes")
-    model.items = [AssetItem(instance_id="n1", component_id="D/note", x=0, y=0)]
-    store.save_asset(model)
+    store, (asset_id,) = _store_with("Notes", component="D/note")
     apps = []
-
-    def factory():
-        app = FlowDashApp(
-            registry=normalize_components(COMPONENTS), store=store, notifications=False
-        )
-        apps.append(app)
-        return app
-
     page.set_viewport_size(VIEWPORT)
-    routes = {"/": factory, "/asset/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true&view=dataflow")
+    _serve_app(
+        page,
+        store,
+        f"/asset/{asset_id}?edit=true&view=dataflow",
+        apps,
+        components=COMPONENTS,
+        include_builtin_components=True,
+    )
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     page.locator(".react-flow__node[data-id='n1']").click()

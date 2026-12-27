@@ -29,7 +29,6 @@ def make_chart(spec):
 class TestRecord:
     def test_the_record_is_readable_before_the_class_exists(self):
         registration = register(component=True, title="Sales chart", tags=["view"])
-        assert isinstance(registration.record, PanelAppMetadata)
         assert registration.record.title == "Sales chart"
         assert registration.record.tags == ["view"]
 

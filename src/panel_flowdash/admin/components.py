@@ -144,7 +144,7 @@ def _size(entry: RegistryEntry) -> str:
         bits.append(f"min height {minimum.get('height') or minimum.get('h')}")
     if meta.framed is not None:
         bits.append("framed" if meta.framed else "unframed")
-    return ", ".join(str(b) for b in bits) or "Default"
+    return ", ".join(bits) or "Default"
 
 
 class ComponentsSettings(Viewer):
@@ -207,10 +207,6 @@ class ComponentsSettings(Viewer):
         )
         self.refresh()
 
-    # ------------------------------------------------------------------
-    # Data
-    # ------------------------------------------------------------------
-
     def settings(self) -> dict[str, dict[str, t.Any]]:
         """Return the ``components`` section as the file has it now."""
         try:
@@ -234,7 +230,7 @@ class ComponentsSettings(Viewer):
 
     def _usage(self, entries: dict[str, RegistryEntry]) -> dict[str, list[DashboardRef]]:
         """Return the dashboards placing each component, from the app's lineage when it has one."""
-        lineage = getattr(self._app, "lineage", None) if self._app is not None else None
+        lineage = self._app.lineage if self._app is not None else None
         if lineage is None:
             return usage_index(self._dashboards(), entries)
         return {
@@ -415,10 +411,6 @@ class ComponentsSettings(Viewer):
             "access": access,
         }
 
-    # ------------------------------------------------------------------
-    # Writing the section
-    # ------------------------------------------------------------------
-
     def _write(self, settings: dict[str, dict[str, t.Any]]) -> bool:
         if not self.editable:
             return False
@@ -497,10 +489,6 @@ class ComponentsSettings(Viewer):
             return False
         self.refresh()
         return True
-
-    # ------------------------------------------------------------------
-    # The drawer
-    # ------------------------------------------------------------------
 
     def _build_drawer(self):
         self._drawer_icon = cell(

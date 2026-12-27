@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import time
 
 import numpy as np
 import pandas as pd
@@ -47,15 +46,6 @@ from tests._helpers.spec_settings import (
 )
 
 NUMBER = icon_token("number")
-
-
-async def _until(condition, timeout=5.0):
-    """Wait until *condition* holds, failing after *timeout* seconds."""
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError(f"condition not met within {timeout}s")
-        await asyncio.sleep(0.02)
 
 
 def _setting(path):

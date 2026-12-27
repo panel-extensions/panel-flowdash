@@ -1,5 +1,4 @@
 """UI Test Module."""
-# import time
 
 import json
 import re
@@ -28,29 +27,11 @@ from .util import center, serve_component, stable_box
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-# from panel.pane import panel
-# from panel.tests.util import serve_component
-# from playwright.sync_api import expect
-
 pytestmark = [
     pytest.mark.ui,
     pytest.mark.xdist_group(__name__),
     pytest.mark.usefixtures("shared_server"),
 ]
-
-
-def test_param_defer_load(page):
-    """Example of a UI test using Playwright."""
-    # def defer_load():
-    #     time.sleep(0.5)
-    #     return "I render after load!"
-
-    # component = panel(defer_load, defer_load=True)
-
-    # serve_component(page, component)
-
-    # assert page.locator(".pn-loading")
-    # expect(page.locator(".markdown").locator("div")).to_have_text("I render after load!\n")
 
 
 @register(page=False, component=True, provides=[{"key": "value", "type": "str"}])
@@ -206,7 +187,8 @@ def test_builtin_widget_selection_reaches_graph(page):
     selection = page.get_by_role("combobox", name="Select")
     selection.click()
     wait_until(lambda: editor._tile_objects[0].dropdown_open, timeout=8000)
-    assert editor.graph.get_state(node).selected == "A"
+    page.get_by_role("option", name="B").click()
+    wait_until(lambda: editor.graph.get_state(node).selected == "B", timeout=8000)
 
 
 def test_palette_drag_adds_and_wires_components(page):
@@ -567,8 +549,6 @@ def test_inspect_button_is_absent_by_default(page):
 # Bokeh as a model it already knows; see `test_edge_transform_editor_applies_changes`.
 @pytest.mark.filterwarnings("ignore:reference already known")
 def test_inspect_button_in_app_dashboard_page(page):
-    from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.component_library import normalize_components
 
     store = MemoryAssetStore()

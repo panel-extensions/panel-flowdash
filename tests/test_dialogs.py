@@ -7,7 +7,6 @@ from panel_flowdash.ui.dialogs import (
     DIALOG_SIZES,
     PRIMARY_CLASS,
     DialogFocus,
-    _single_line_fields,
     cancel_button,
     dialog_actions,
     make_dialog,
@@ -115,7 +114,8 @@ class TestMakeDialog:
         clicks = []
         send.on_click(clicks.append)
         make_dialog(note, title="T", primary=send)
-        assert list(_single_line_fields([note])) == []
+        note.param.trigger("enter_pressed")
+        assert clicks == []
 
 
 class TestMenus:

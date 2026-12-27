@@ -16,7 +16,6 @@ from pydantic_ai import Agent
 from panel_flowdash import DataAction, DataChip, MemoryAssetStore, register
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
-from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
@@ -57,13 +56,6 @@ CHIPS = [DataChip("duckdb:turbines", "turbines", "Wind"), DataChip("csv:prices",
 
 def _suggest(chips):
     return [f"What is in {chip.label}?" for chip in chips] or ["What data is there?"]
-
-
-@pytest.fixture
-def ledger(monkeypatch):
-    ledger = UsageLedger()
-    monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
-    return ledger
 
 
 def _serve(page, store, **params):

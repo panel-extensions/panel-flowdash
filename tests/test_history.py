@@ -404,8 +404,6 @@ def test_reading_the_canvas_in_a_burst_moves_the_head_to_it(clocked):
 
 @pytest.mark.parametrize("burst", [[3, 2], [3], [3, 4]])
 def test_the_undo_preview_is_what_undo_applies(clocked, burst):
-    from panel_flowdash.history import _value_revision
-
     editor, clock = clocked
     history = editor.edit_history
     editor._apply_config_patch("a", {"factor": 2})
@@ -682,8 +680,6 @@ def test_a_child_shared_by_two_parts_of_a_setting_is_deferred_and_kept():
 
 @pytest.mark.parametrize("burst", [[4], [4, 2]], ids=["new-edit", "back-to-base"])
 def test_the_redo_preview_agrees_with_redo_during_a_burst(clocked, burst):
-    from panel_flowdash.history import _value_revision
-
     editor, clock = clocked
     history = editor.edit_history
     editor._apply_config_patch("a", {"factor": 2})
@@ -1412,7 +1408,6 @@ def test_opening_a_dashboard_keeps_only_the_newest_versions(store, make_store):
     assert len(reopened.edit_history.versions) == 5
     stored = _published(store, model.asset_id)
     assert [r["metadata"]["args"].get("name") for r in stored] == [f"n{i}" for i in range(3, 8)]
-    assert len(reopened.edit_history.versions) == 5
     assert reopened.undo() and "n7" not in _names(reopened)
 
 
@@ -1552,11 +1547,6 @@ def test_the_agent_cannot_undo_through_the_palette():
     assert _PERSON_ONLY == {"action:undo", "action:redo"}
 
 
-# --------------------------------------------------------------------------
-# Review findings
-# --------------------------------------------------------------------------
-
-
 def test_saving_a_canvas_without_a_dashboard_keeps_its_versions():
     store = MemoryAssetStore()
     editor = _editor(store, history_coalesce=0)
@@ -1629,8 +1619,6 @@ def test_can_undo_says_no_when_undo_would_be_refused(finance_dashboard):
 
 
 def test_undo_keeps_the_origin_a_version_gives_a_restricted_node(finance_dashboard):
-    from panel_agents.events import RunFinished as Finished
-
     store, asset_id = finance_dashboard
     banker = _editor(store, finance=True, history_coalesce=0)
     banker.load(asset_id)
@@ -1643,7 +1631,7 @@ def test_undo_keeps_the_origin_a_version_gives_a_restricted_node(finance_dashboa
         banker.remove_component("secret")
     with _scope(run_id="run-1", tool_call_id="c2", actor="agent"), agent_edits("run-1"):
         banker.add_component("T/secret", {"query": "SELECT 2"}, instance_id="secret")
-    state.apply(Finished(run_id="run-1"))
+    state.apply(RunFinished(run_id="run-1"))
     banker.end_agent_turns()
     banker.save()
 
@@ -1668,7 +1656,6 @@ def test_config_keys_of_a_node_the_user_may_not_use_are_hidden(finance_dashboard
 
 
 def test_previews_and_checks_record_no_history(editor):
-    editor.add_component("T/number", instance_id="base")
     scratch = DashboardOps(editor)._scratch_editor()
     assert scratch.history is False
 
@@ -1689,7 +1676,6 @@ async def test_an_artifact_view_stays_in_step_with_a_long_session():
         editor._apply_config_patch("n", {"factor": factor})
     assert history.artifact is artifact
     editor.history_limit = 3
-    editor.history_coalesce = 0
     for k in range(20):
         editor._apply_config_patch("n", {"factor": k % 9 + 2})
     assert len(artifact.versions) == 30
@@ -1811,37 +1797,32 @@ def test_a_restore_it_cannot_patch_loads_the_whole_version(editor, monkeypatch):
 def test_undo_and_redo_land_exactly_on_each_version(seed):
     import random
 
-    from panel_flowdash.history import _value_revision
-
     rnd = random.Random(seed)
     editor = _editor(MemoryAssetStore())
     editor.new_dashboard("Fuzz")
     ids = []
     for step in range(25):
         r = rnd.random()
-        try:
-            if r < 0.3 or len(ids) < 2:
-                iid = f"n{step}"
-                editor.add_component(
-                    rnd.choice(["T/number", "T/doubler", "T/scaled"]),
-                    instance_id=iid,
-                    position={"x": rnd.randint(0, 500), "y": rnd.randint(0, 500)},
-                )
-                ids.append(iid)
-            elif r < 0.45:
-                iid = rnd.choice(ids)
-                editor.remove_component(iid)
-                ids.remove(iid)
-            elif r < 0.65:
-                editor.connect(*_pair(rnd, ids, "value"))
-            elif r < 0.75:
-                editor.disconnect(*_pair(rnd, ids, "value"))
-            elif r < 0.9:
-                editor._apply_config_patch(rnd.choice(ids), {"value": rnd.randint(0, 9)})
-            else:
-                editor.settings.refresh_period = rnd.randint(1, 60)
-        except Exception:
-            pass
+        if r < 0.3 or len(ids) < 2:
+            iid = f"n{step}"
+            editor.add_component(
+                rnd.choice(["T/number", "T/doubler", "T/scaled"]),
+                instance_id=iid,
+                position={"x": rnd.randint(0, 500), "y": rnd.randint(0, 500)},
+            )
+            ids.append(iid)
+        elif r < 0.45:
+            iid = rnd.choice(ids)
+            editor.remove_component(iid)
+            ids.remove(iid)
+        elif r < 0.65:
+            editor.connect(*_pair(rnd, ids, "value"))
+        elif r < 0.75:
+            editor.disconnect(*_pair(rnd, ids, "value"))
+        elif r < 0.9:
+            editor._apply_config_patch(rnd.choice(ids), {"value": rnd.randint(0, 9)})
+        else:
+            editor.settings.refresh_period = rnd.randint(1, 60)
     history = editor.edit_history
     for step in (editor.undo, editor.redo):
         while step(**({"whole_runs": False} if step == editor.undo else {})):
@@ -1944,7 +1925,7 @@ def test_load_shows_the_stored_history_before_any_edit(store):
 
 def test_a_shown_history_loads_each_dashboard_as_it_is_opened(store):
     first = _editor(store)
-    one, two = first.new_dashboard("One"), None
+    one = first.new_dashboard("One")
     first.add_component("T/number", instance_id="a")
     first.save()
     two = first.new_dashboard("Two")

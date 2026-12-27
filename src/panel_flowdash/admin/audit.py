@@ -54,7 +54,7 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
     """Say in a few words what an entry records, e.g. "approved by ada" or "warehouse · orders"."""
     kind = entry.get("kind")
     if kind == "approval":
-        text = f"{entry.get('decision') or 'decided'}"
+        text = str(entry.get("decision") or "decided")
         if entry.get("edited"):
             text += " with edits"
         if entry.get("decided_by"):

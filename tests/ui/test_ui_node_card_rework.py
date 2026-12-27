@@ -1,6 +1,7 @@
 """UI tests for stacked-port node cards, output switching, folding, collapse and pop-out."""
 
 import logging
+import re
 import threading
 
 import pandas as pd
@@ -13,20 +14,17 @@ from panel.viewable import Viewer
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile import Tile
 from tests._helpers.node_cards import COMPONENTS, _card
-from tests.ui.util import serve_component
+from tests.ui.util import SHADOW_ALL, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
-_ALIGN_VISIBLE = """() => {
-  const all = (root, selector, acc = []) => {
-    root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) all(el.shadowRoot, selector, acc); });
-    root.querySelectorAll(selector).forEach(el => acc.push(el));
-    return acc;
-  };
-  const centre = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+_ALIGN_VISIBLE = (
+    "() => {\n"
+    + SHADOW_ALL
+    + """  const centre = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
   const results = [];
   for (const node of all(document, '.react-flow__node')) {
     const labels = {};
@@ -43,6 +41,7 @@ _ALIGN_VISIBLE = """() => {
   }
   return results;
 }"""
+)
 
 
 def test_canvas_cards_and_tiles_load_stylesheets_in_their_own_roots(page):
@@ -147,23 +146,20 @@ def test_stacked_card_interactions_handles_and_popout(page, scheme, monkeypatch,
 
     # Missing required input has red ring class; folded optional inputs are hidden
     pop_handle = join_node.locator('.react-flow__handle-left[data-handleid="population"]')
-    expect(pop_handle).to_have_class(pytest.importorskip("re").compile(r"fd-handle-missing"))
+    expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"))
     opt_handle = join_node.locator('.react-flow__handle-left[data-handleid="opt_a"]')
-    expect(opt_handle).to_have_class(pytest.importorskip("re").compile(r"fd-handle-hidden"))
+    expect(opt_handle).to_have_class(re.compile(r"fd-handle-hidden"))
 
-    # Click folded optional inputs row to expand, verify handles align
     join_node.locator('[data-fd-action="toggle_optional"]').click()
     wait_until(lambda: _card(editor, join).show_optional, page, timeout=8000)
     expect(join_node).to_contain_text("Opt a")
-    expect(opt_handle).not_to_have_class(pytest.importorskip("re").compile(r"fd-handle-hidden"))
+    expect(opt_handle).not_to_have_class(re.compile(r"fd-handle-hidden"))
     _assert_aligned(page)
 
-    # Click output row on multi-output SQL node to switch preview_output
     sql_node.locator('[data-fd-action="select_output"][data-fd-port="pipeline"]').click()
     wait_until(lambda: _card(editor, sql).preview_output == "pipeline", page, timeout=8000)
     expect(sql_node.locator("table")).to_have_count(0)
 
-    # Switch back to data output
     sql_node.locator('[data-fd-action="select_output"][data-fd-port="data"]').click()
     wait_until(lambda: _card(editor, sql).preview_output == "data", page, timeout=8000)
     expect(sql_node.locator("table")).to_have_count(1)
@@ -193,7 +189,6 @@ def test_stacked_card_interactions_handles_and_popout(page, scheme, monkeypatch,
     )
     _assert_aligned(page)
 
-    # Pop-out preview dialog opens from card pop-out button
     sql_node.locator('[data-fd-action="popout"]').click()
     dialog = page.locator(".MuiDialog-root")
     expect(dialog).to_contain_text("turbines_by_year.data")
@@ -224,13 +219,10 @@ def test_stacked_card_interactions_handles_and_popout(page, scheme, monkeypatch,
     assert problems == []
 
 
-_EDGE_ENDS = """() => {
-  const all = (root, selector, acc = []) => {
-    root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) all(el.shadowRoot, selector, acc); });
-    root.querySelectorAll(selector).forEach(el => acc.push(el));
-    return acc;
-  };
-  const ends = {};
+_EDGE_ENDS = (
+    "() => {\n"
+    + SHADOW_ALL
+    + """  const ends = {};
   for (const edge of all(document, '.react-flow__edge')) {
     const path = edge.querySelector('path.react-flow__edge-path');
     const point = (length) => {
@@ -249,6 +241,7 @@ _EDGE_ENDS = """() => {
   }
   return [ends, handles];
 }"""
+)
 
 
 def _detached_edges(page, editor):

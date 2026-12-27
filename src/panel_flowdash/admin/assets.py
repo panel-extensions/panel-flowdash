@@ -147,10 +147,7 @@ def history_stats(records: t.Sequence[dict[str, t.Any]]) -> tuple[int, int, str 
     if not published:
         return 0, 0, None
     last = published[-1]
-    if last.get("actor") == "agent":
-        by = "the assistant"
-    else:
-        by = last.get("user") or None
+    by = "the assistant" if last.get("actor") == "agent" else last.get("user") or None
     return len(published), sum(map(_size, published)), by
 
 
@@ -230,10 +227,6 @@ class AssetsAdmin(Viewer):
             css_classes=["flowdash-admin-assets-section"],
         )
         self.refresh()
-
-    # ------------------------------------------------------------------
-    # Data
-    # ------------------------------------------------------------------
 
     def _store(self):
         return self._app.store if self._app is not None else None
@@ -355,10 +348,6 @@ class AssetsAdmin(Viewer):
         """Return the assets the filter chip passes."""
         return [r for r in self._rows if self._passes(r, self.filter)]
 
-    # ------------------------------------------------------------------
-    # Rendering
-    # ------------------------------------------------------------------
-
     @param.depends("kind", watch=True)
     def _on_kind(self):
         self.page = 0
@@ -366,10 +355,6 @@ class AssetsAdmin(Viewer):
 
     def _set_filter(self, key: str, *_args):
         self.param.update(filter=key, page=0)
-
-    @param.depends("filter", watch=True)
-    def _redraw(self):
-        self._render()
 
     @param.depends("page", watch=True)
     def _turn_page(self):
@@ -382,6 +367,7 @@ class AssetsAdmin(Viewer):
         self.selection &= known
         self._render()
 
+    @param.depends("filter", watch=True)
     def _render(self):
         counts = self.counts()
         visible = self.visible()
@@ -524,10 +510,6 @@ class AssetsAdmin(Viewer):
             )
         self._log.object = f'<div class="k"><ul>{"".join(lines)}</ul></div>'
 
-    # ------------------------------------------------------------------
-    # Selection and the bulk bar
-    # ------------------------------------------------------------------
-
     def _build_bulk_bar(self):
         self._bulk_count = pn.ui.Typography(
             "", variant="body2", margin=0, sx={"color": "primary.text", "fontWeight": 500}
@@ -588,13 +570,6 @@ class AssetsAdmin(Viewer):
         """Select nothing."""
         self.selection.clear()
         self._render()
-
-    def _selected_rows(self) -> list[AssetRow]:
-        return [r for r in self._rows if r.id in self.selection]
-
-    # ------------------------------------------------------------------
-    # Confirmation dialog
-    # ------------------------------------------------------------------
 
     def _build_dialog(self):
         self._pending: tuple[str, list[str]] | None = None
@@ -746,7 +721,7 @@ class AssetsAdmin(Viewer):
 
     def _what_breaks(self, asset_ids: t.Sequence[str]) -> str:
         """Return the markup listing what uses the assets *asset_ids*, other than one another."""
-        lineage = getattr(self._app, "lineage", None) if self._app is not None else None
+        lineage = self._app.lineage if self._app is not None else None
         if lineage is None:
             return ""
         deleted = set(asset_ids)
@@ -796,10 +771,6 @@ class AssetsAdmin(Viewer):
         else:
             self._dialog_alert.param.update(object=self._alert.object, visible=True)
         return done
-
-    # ------------------------------------------------------------------
-    # Actions, each checked on the server
-    # ------------------------------------------------------------------
 
     def _show_error(self, message: str):
         self._alert.param.update(object=escape_markdown(message), visible=True)

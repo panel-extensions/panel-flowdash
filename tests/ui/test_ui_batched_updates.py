@@ -106,28 +106,16 @@ def test_undo_restores_the_canvas_and_its_status_in_one_message(page, how):
     assert "1/1 up to date" in text, text[:2000]
 
 
-def _agent():
-    from pydantic_ai import Agent
-
-    from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-    from tests._helpers.agent import scripted
-
-    return Agent(
-        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-
-
 def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
     pytest.importorskip("pydantic_ai")
+    from tests._helpers.ui.chat import _note_agent
     from tests._helpers.ui.shell import _serve_app as serve_app, _store_with as store_with
 
     page.set_viewport_size({"width": 1700, "height": 900})
     recorder = PatchRecorder(page)
     store, (dash,) = store_with("Plant")
     apps = []
-    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
+    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_note_agent())
     page.get_by_role("button", name="Done").wait_for()
     inspector, drawer = apps[0]._editor._inspector, apps[0]._agent_session.drawer
     wait_until(lambda: inspector.visible and not inspector.collapsed, page, timeout=TIMEOUT)
@@ -157,12 +145,13 @@ def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
 
 def test_a_node_the_assistant_adds_reaches_the_canvas_in_one_message(page):
     pytest.importorskip("pydantic_ai")
+    from tests._helpers.ui.chat import _note_agent
     from tests._helpers.ui.shell import _serve_app as serve_app, _store_with as store_with
 
     recorder = PatchRecorder(page)
     store, (dash,) = store_with("Plant")
     apps = []
-    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
+    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_note_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     open_assistant(page)

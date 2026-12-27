@@ -384,7 +384,7 @@ class TestAgent:
         names = {node["name"] for node in ops.nodes()}
         assert {"data", "kpi_total", "trend"} <= names
         preview = ops.preview()["nodes"]
-        assert preview["kpi_total"]["outputs"] == {} or preview["kpi_total"]["status"] == "ok"
+        assert preview["kpi_total"]["status"] == "ok"
         with pytest.raises(OperationError, match="not empty"):
             await ops.new_dashboard_from_template_async("package:kpi-overview", {})
 
@@ -593,7 +593,7 @@ def test_template_yaml_is_plain_data():
         yaml.safe_dump(template.document)
 
 
-class TestReviewFixes:
+class TestEdgeCases:
     def test_data_binds_its_table_output_and_views_need_a_table_input(self):
         editor = _editor()
         template = _template()

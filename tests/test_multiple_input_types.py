@@ -34,7 +34,7 @@ def editor():
 class TestConnect:
     async def test_typed_multiple_input_takes_matching_outputs(self, editor):
         assert editor.connect("t", "text", "j", "texts") is True
-        assert editor._validate_connection("c", "count", "j", "texts") is not None
+        assert "Type mismatch" in editor._validate_connection("c", "count", "j", "texts")
 
     async def test_typed_multiple_input_refuses_other_types(self, editor):
         result = editor.connect("c", "count", "j", "texts")

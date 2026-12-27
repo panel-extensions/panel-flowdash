@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import socket
 import time
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
@@ -29,6 +28,7 @@ from panel_flowdash.project import PROJECT_FILE, Project
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.routing import url_prefix
 from panel_flowdash.users import MEMBER, NO_ACCESS_ROUTE, gate_for, mount_gate, request_gate
+from tests._helpers.mcp_oauth import _free_port
 
 
 @pytest.fixture(autouse=True)
@@ -266,12 +266,6 @@ def test_a_session_outside_its_mount_is_refused(two_apps):
         pytest.raises(RuntimeError, match="url_prefix"),
     ):
         routes["/a"]()
-
-
-def _free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 async def test_each_app_serves_its_own_mcp_oauth_routes(tmp_path):

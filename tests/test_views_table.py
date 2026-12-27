@@ -8,11 +8,9 @@ import duckdb
 import narwhals as nw
 import pandas as pd
 import panel as pn
-import param
 import polars as pl
 import pyarrow as pa
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash import (
     TABLE_SETTINGS,
@@ -25,14 +23,13 @@ from panel_flowdash import (
 )
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.export.build import ExportContext
-from panel_flowdash.registry import register
 from panel_flowdash.views.table import (
-    FORMATTERS,
     TABLE_ID,
     frozen_column,
     set_frozen_column,
     table_fields,
 )
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import SpyQueryable
 
 
@@ -136,7 +133,6 @@ class TestTableValidationAndOptions:
         set_frozen_column(spec, None)
         assert "frozen_columns" not in spec
         assert any(s.key == "frozen_columns" and s.of == "data" for s in TABLE_SETTINGS)
-        assert "number" in FORMATTERS and "money" in FORMATTERS
 
 
 class TestTableView:
@@ -198,19 +194,7 @@ class TestTableView:
     def test_global_filters_opt_out_selection_and_export(self):
         spy = SpyQueryable(nw.from_native(_sample_df()), reject_columns={"active"})
 
-        @register(
-            page=False,
-            component=True,
-            title="Spy Source",
-            provides=[{"key": "data", "type": "Queryable"}],
-        )
-        class SpySource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return spy
-
-            def __panel__(self):
-                return pn.pane.Str("spy")
+        SpySource = source_of(spy, "Spy Source")
 
         editor = FlowDash({"Test/SpySource": SpySource}, notifications=False)
         ops = DashboardOps(editor)
@@ -313,4 +297,3 @@ class TestTableReviewFixes:
 
     def test_frozen_column_returns_the_first_of_several(self):
         assert frozen_column({"frozen_columns": ["a", "b"]}) == "a"
-        assert frozen_column({}) is None

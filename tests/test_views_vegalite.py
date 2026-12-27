@@ -37,7 +37,7 @@ from panel_flowdash import (
 )
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.export.build import ExportContext, _inline_frames, table_block
-from panel_flowdash.registry import register
+from panel_flowdash.export.document import Chart
 from panel_flowdash.text_components import Markdown, check_text, fill_template
 from panel_flowdash.views.chart_design import (
     OTHER,
@@ -52,6 +52,7 @@ from panel_flowdash.views.vegalite import (
     vegalite_fields,
 )
 from panel_flowdash.widgets import KPI
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import SpyQueryable
 
 
@@ -85,11 +86,6 @@ def _sample_pandas() -> pd.DataFrame:
             "unused_b": [1, 2, 3, 4, 5],
         }
     )
-
-
-# ---------------------------------------------------------------------------
-# Queryable projection & aggregation push-down
-# ---------------------------------------------------------------------------
 
 
 class TestQueryablePushdown:
@@ -167,11 +163,6 @@ class TestQueryablePushdown:
         df = queryable_frame(q, columns=["x", "temp"], limit=2)
         assert list(df.columns) == ["x", "temp"]
         assert len(df) == 2
-
-
-# ---------------------------------------------------------------------------
-# Vega-Lite spec validation, defaults, chart design hooks
-# ---------------------------------------------------------------------------
 
 
 class TestVegaLiteValidationAndDesign:
@@ -287,11 +278,6 @@ class TestVegaLiteValidationAndDesign:
             unregister_chart_design_hook(add_subtitle)
 
 
-# ---------------------------------------------------------------------------
-# VegaLite built-in view node with Narwhals & Queryable push-down
-# ---------------------------------------------------------------------------
-
-
 def _render_marks(spec):
     vl = pytest.importorskip("vl_convert")
     chart = {**spec, "width": 300, "height": 200}
@@ -341,25 +327,10 @@ class TestVegaLiteView:
         assert len(view._rendered.object["data"]["values"]) == 3
 
     def test_shared_upstream_queryable_global_filters_opt_out_and_unapplied_hint(self):
-        import param
-        from panel.viewable import Viewer
-
         pdf = _sample_pandas()
         spy = SpyQueryable(nw.from_native(pdf), reject_columns={"year"})
 
-        @register(
-            page=False,
-            component=True,
-            title="Spy Source",
-            provides=[{"key": "data", "type": "Queryable"}],
-        )
-        class SpySource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return spy
-
-            def __panel__(self):
-                return pn.pane.Str("spy")
+        SpySource = source_of(spy, "Spy Source")
 
         editor = FlowDash({"Test/SpySource": SpySource}, notifications=False)
         ops = DashboardOps(editor)
@@ -1017,8 +988,8 @@ class TestVegaLiteView:
         view = VegaLite(data=pl_df.lazy(), spec=spec)
         ctx = ExportContext(format="html", node="chart")
         block = view.__export__(ctx)
-        assert block is not None
-        assert getattr(block, "svg", None) or getattr(block, "text", None)
+        assert isinstance(block, Chart) and block.title == "State Capacity"
+        assert block.svg.startswith("<svg")
 
         # _inline_frames handles Polars LazyFrame & Queryable directly without pandas
         inlined = _inline_frames({"data": {"values": pl_df.lazy()}})
@@ -1072,11 +1043,6 @@ class TestVegaLiteView:
         assert called == []
 
 
-# ---------------------------------------------------------------------------
-# KPI and Markdown over Narwhals & Queryable
-# ---------------------------------------------------------------------------
-
-
 class TestKPIAndMarkdownQueryable:
     def test_kpi_reads_polars_duckdb_and_pushes_global_filters(self):
         pdf = _sample_pandas()
@@ -1091,23 +1057,8 @@ class TestKPIAndMarkdownQueryable:
         kpi_duck = KPI(label="Max MW", data=duck_rel, column="capacity", aggregation="max")
         assert "150" in kpi_duck._pane.object
 
-        import param
-        from panel.viewable import Viewer
-
         # Global filter push-down on KPI wired to Queryable
-        @register(
-            page=False,
-            component=True,
-            title="Polars Source",
-            provides=[{"key": "data", "type": "Queryable"}],
-        )
-        class PolarsSource(Viewer):
-            @param.output("data", param.Parameter)
-            def data_out(self):
-                return pl_lf
-
-            def __panel__(self):
-                return pn.pane.Str("polars")
+        PolarsSource = source_of(pl_lf, "Polars Source")
 
         editor = FlowDash({"Test/Polars": PolarsSource}, notifications=False)
         ops = DashboardOps(editor)
@@ -1162,11 +1113,6 @@ class TestKPIAndMarkdownQueryable:
         md = Markdown(text="State: {{ table.state }}", table=pl_lf)
         assert "TX" in md._editor.html
         assert md.__export__(ExportContext()).markdown == "State: TX"
-
-
-# ---------------------------------------------------------------------------
-# Review fixes: truncation, expression columns, transform outputs, Perspective
-# ---------------------------------------------------------------------------
 
 
 def _bar_sum_spec() -> dict[str, t.Any]:

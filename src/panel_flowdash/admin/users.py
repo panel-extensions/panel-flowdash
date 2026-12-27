@@ -242,12 +242,8 @@ class UsersAdmin(Viewer):
         )
         self.refresh()
 
-    # ------------------------------------------------------------------
-    # Reading
-    # ------------------------------------------------------------------
-
     def _allowed(self) -> bool:
-        return self._app is not None and self._app._manages_users()
+        return self._app is not None and self._app._still_admin()
 
     def _actor(self) -> str | None:
         return self._app._identity.user if self._app is not None else None
@@ -479,10 +475,6 @@ class UsersAdmin(Viewer):
                 logger.exception("The invites' groups can't be read")
         return sorted(groups)
 
-    # ------------------------------------------------------------------
-    # Showing
-    # ------------------------------------------------------------------
-
     def _show_error(self, message: str):
         self._alert.param.update(object=escape_markdown(message), visible=True)
 
@@ -640,10 +632,6 @@ class UsersAdmin(Viewer):
         if not last_admin:
             items.append({"label": "Revoke access…", "icon": "person_remove", "action": "revoke"})
         return items
-
-    # ------------------------------------------------------------------
-    # Changes
-    # ------------------------------------------------------------------
 
     def _audit(self, action: str, target: str | None, details: str | None = None):
         """Log a change already saved; a log that fails warns but doesn't make it look unsaved."""
@@ -927,11 +915,7 @@ class UsersAdmin(Viewer):
     def _title(self) -> str:
         if self._app is None:
             return "FlowDash"
-        return str(getattr(self._app, "title", None) or "FlowDash")
-
-    # ------------------------------------------------------------------
-    # Table actions
-    # ------------------------------------------------------------------
+        return str(self._app.title or "FlowDash")
 
     def _on_invite_action(self, invite_id: str, action: str):
         if not self._guard():
@@ -968,10 +952,6 @@ class UsersAdmin(Viewer):
             self.restore(email)
         elif action == "remove":
             self.remove(email)
-
-    # ------------------------------------------------------------------
-    # Dialogs
-    # ------------------------------------------------------------------
 
     def _open(self, dialog: pn.ui.Dialog):
         self._dialog_slot[:] = [dialog]

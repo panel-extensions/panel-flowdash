@@ -282,23 +282,17 @@ class SpecView(Viewer):
         super().__init__(**params)
         editor = self.editor
         settings = getattr(editor, "settings", None)
+        ref = weakref.ref(self)
+
+        def refresh(*_events: t.Any) -> None:
+            if (view := ref()) is not None:
+                view._refresh()
+
         # The editor releases these subscriptions with the node's wiring.
         if self.themed and settings is not None and "color_scheme" in settings.param:
-            ref = weakref.ref(self)
-
-            def _follow_scheme(*_events: t.Any) -> None:
-                if (view := ref()) is not None:
-                    view._refresh()
-
-            settings.param.watch(_follow_scheme, "color_scheme")
+            settings.param.watch(refresh, "color_scheme")
         if self.labelled and editor is not None and "column_labels" in editor.param:
-            ref = weakref.ref(self)
-
-            def _relabel(*_events: t.Any) -> None:
-                if (view := ref()) is not None:
-                    view._refresh()
-
-            editor.param.watch(_relabel, "column_labels")
+            editor.param.watch(refresh, "column_labels")
         self._refresh()
 
     @property
@@ -346,9 +340,7 @@ class SpecView(Viewer):
         """Report placeholder hint pointing to this view's data input."""
         return PlaceholderHint(upstream="data", note=self._placeholder_note)
 
-    # ------------------------------------------------------------------
-    # FilterTarget protocol
-    # ------------------------------------------------------------------
+    # Implements panel_flowdash.global_filters.FilterTarget.
 
     def _input_queryable(self) -> Queryable | None:
         if self.data is None or is_failure(self.data):
@@ -435,9 +427,7 @@ class SpecView(Viewer):
             return
         editor._global_filters.queries.submit(editor, self.node_id(), source, fetch, apply)
 
-    # ------------------------------------------------------------------
-    # Subclass hooks
-    # ------------------------------------------------------------------
+    # Hooks for subclasses to override.
 
     @staticmethod
     def check_spec(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.Any]:
@@ -523,10 +513,6 @@ class SpecView(Viewer):
         """Build the Panel viewable for *spec* and materialized *frame*."""
         raise NotImplementedError
 
-    # ------------------------------------------------------------------
-    # Filtering, defaulting, and rendering
-    # ------------------------------------------------------------------
-
     def _effective_predicates(self) -> list[Predicate]:
         filters = list(self._global_filters.values())
         if not self.highlight_selections:
@@ -562,7 +548,7 @@ class SpecView(Viewer):
         if not default:
             return False
         node_id = self.node_id()
-        if editor is not None and node_id is not None and hasattr(editor, "set_default"):
+        if editor is not None and node_id is not None:
             editor.set_default(node_id, {"spec": default})
             return bool(self.spec)
         self.spec = default

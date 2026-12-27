@@ -23,6 +23,7 @@ from panel_flowdash.export.document import (
     Text,
     table_rows_note,
 )
+from panel_flowdash.export.markdown import safe_url
 from panel_flowdash.report import CompactGroup
 from panel_flowdash.ui.tokens import GUTTER, RADIUS, TYPE, WIDTH
 
@@ -118,13 +119,6 @@ pre { background: var(--fd-panel); padding: 12px; border-radius: ${radius_sm}px;
     small=TYPE["text-md"].size,
     radius_sm=RADIUS["sm"],
 )
-
-
-def safe_url(url: str | None) -> str | None:
-    """Return *url* when it is an http(s) URL or a base64 image data URL, else None."""
-    from panel_flowdash.export.markdown import safe_url
-
-    return safe_url(url)
 
 
 def markdown_html(text: str) -> str:

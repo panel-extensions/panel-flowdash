@@ -618,7 +618,7 @@ class TestRestricted:
         assert editor._parameters["query"].node == "vault"
 
 
-class TestReviewCases:
+class TestEdgeCases:
     def test_a_file_cannot_forge_what_a_contract_expects(self, editor):
         doc = yaml.safe_load(DOC)
         doc["parameters"]["cols"]["expects"] = {"columns": []}

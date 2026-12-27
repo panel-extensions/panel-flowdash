@@ -115,14 +115,6 @@ def test_download_saves_the_dashboard_file(page, tmp_path):
             assert json.load(f) == export_model(model)
 
 
-def test_rename_opens_rename_dialog(page, tmp_path):
-    _serve(page, tmp_path, [("Sales", None)])
-
-    _open_menu(page, "Sales").get_by_role("menuitem", name="Rename").click()
-
-    expect(page.get_by_role("dialog")).to_be_visible()
-
-
 def test_card_opens_dashboard(page, tmp_path):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))

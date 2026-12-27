@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import panel as pn
 import pytest
+from panel.tests.util import async_wait_until
 from panel_agents import RunState, events as ev
 from panel_agents.components import step_list as pa_step_list
 
@@ -238,9 +239,10 @@ def test_a_host_describes_its_own_tools():
     )
     text = describe(_state_call("run_sql", {"name": "by_year", "sql": "SELECT 1"}, "13 rows"))
     assert (text.title, text.detail, text.sql) == ("Ran a query", "by_year: 13 rows", "SELECT 1")
-    assert describe(
-        _state_call("run_sql", {"name": "x", "sql": "S"}, None, "running")
-    ).running == ("Running a query")
+    assert (
+        describe(_state_call("run_sql", {"name": "x", "sql": "S"}, None, "running")).running
+        == "Running a query"
+    )
 
 
 def test_the_summary_says_each_fragment_once_and_counts_queries():
@@ -418,12 +420,7 @@ async def test_a_question_asked_while_answering_waits_and_is_asked_after():
     assert chat.queued == "And by state?" and chat.queue_note.visible and asked == []
     state.apply_many([*_answer("r1", "Done."), ev.RunFinished(run_id="r1", timestamp=2.0)])
     assert chat.queued is None and not chat.queue_note.visible
-    for _ in range(10):
-        if asked:
-            break
-        import asyncio
-
-        await asyncio.sleep(0.01)
+    await async_wait_until(lambda: bool(asked))
     assert asked == ["And by state?"]
 
 

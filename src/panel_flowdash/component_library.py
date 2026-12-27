@@ -33,11 +33,6 @@ def _is_directory(obj: Any) -> bool:
     return isinstance(obj, pathlib.Path) or (isinstance(obj, str) and pathlib.Path(obj).is_dir())
 
 
-def _scan_directory(path: pathlib.Path) -> dict[str, RegistryEntry]:
-    """Scan a project directory, whose modules are imported under its namespace's package."""
-    return build_registry(path.resolve())
-
-
 def _dedupe_id(app_id: str, taken: set[str]) -> str:
     """Return *app_id*, suffixed if needed, so it is unique within *taken*.
 
@@ -143,7 +138,7 @@ def _normalize_one(
         return
     if _is_directory(obj):
         path = pathlib.Path(obj).resolve()
-        for entry in _scan_directory(path).values():
+        for entry in build_registry(path).values():
             _add(registry, entry, unique)
         return
     if isinstance(obj, Mapping):

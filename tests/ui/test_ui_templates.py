@@ -196,19 +196,6 @@ def test_the_templates_are_a_labelled_radio_group(page):
     expect(kpi).to_be_visible()
 
 
-def _select_opens_by_keyboard() -> bool:
-    """Whether the installed panel-material-ui Select opens from the keyboard (it sets open via onOpen)."""
-    import inspect
-    from pathlib import Path
-
-    jsx = Path(inspect.getfile(pn.ui.Select)).with_name("Select.jsx")
-    return jsx.exists() and "onOpen" in jsx.read_text()
-
-
-@pytest.mark.skipif(
-    not _select_opens_by_keyboard(),
-    reason="panel-material-ui's Select only opens on click (no onOpen), fixed in panel-material-ui",
-)
 def test_a_slot_is_chosen_by_keyboard(page):
     _serve(page)
     dialog = _open_dialog(page)

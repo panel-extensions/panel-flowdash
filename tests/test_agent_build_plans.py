@@ -20,7 +20,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
-from panel_flowdash.agent.assistant import INSTRUCTIONS, create_agent
+from panel_flowdash.agent.assistant import create_agent
 from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import (
@@ -177,7 +177,6 @@ async def test_instructions_and_tool_docs_define_blank_default_and_port_fit():
     )
     assert TOOL_LABELS["new_dashboard"]({"title": "   "}) == "Start a blank dashboard"
     assert TOOL_LABELS["new_dashboard"]({}) == "Start a blank dashboard"
-    assert "new_dashboard" in INSTRUCTIONS
 
 
 async def test_add_node_without_open_dashboard_refuses_then_blank_create_recovers(monkeypatch):

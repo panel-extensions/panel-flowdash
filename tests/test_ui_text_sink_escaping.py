@@ -5,8 +5,6 @@ each of these strings, which a dashboard editor, a data source, a model or an Id
 controls, must arrive escaped.
 """
 
-import html
-
 import pandas as pd
 import panel as pn
 import param
@@ -30,16 +28,7 @@ from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY
 from panel_flowdash.ui.number_widgets import ThresholdsInput
 from panel_flowdash.ui.spec_field import SpecEditor
 from tests._helpers.chat_approval import _ask
-from tests._helpers.escaping import _TEX, PAYLOAD, _shown
-
-
-def _rendered(pane) -> str:
-    """The HTML the browser inserts for *pane*, after the one decode its model applies."""
-    if isinstance(pane, pn.ui.Alert):
-        sent = pane._process_param_change({"object": pane.object})["object"]
-    else:
-        sent = pane._transform_object(pane.object)["object"]
-    return html.unescape(sent)
+from tests._helpers.escaping import _TEX, PAYLOAD, _inner_html as _rendered, _shown
 
 
 def _assert_literal(*viewables, text=PAYLOAD):
