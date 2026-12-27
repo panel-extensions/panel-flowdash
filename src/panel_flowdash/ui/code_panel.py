@@ -273,7 +273,6 @@ class CodePanel(Viewer):
         self._editor_ref = weakref.ref(self.editor)
         self._releases: list[t.Callable[[], None]] = []
         self._draft: ConfigDraft | None = None
-        self._runs = 0
         self._typing = 0
         self._started: float | None = None
         self._ran_at: dt.datetime | None = None
@@ -410,21 +409,18 @@ class CodePanel(Viewer):
             styles={"padding": "8px 16px", "box-sizing": "border-box", "min-height": "0"},
             sizing_mode="stretch_both",
             scroll="y-auto",
-            css_classes=["fd-code-spec-form"],
         )
         self._spec_text = pn.Column(
             self.spec_editor.spec,
             margin=0,
             sizing_mode="stretch_both",
             styles={"min-height": "0"},
-            css_classes=["fd-code-spec-text"],
         )
         self._empty = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_both",
             stylesheets=[AssetSheet("code-message")],
-            css_classes=["fd-code-empty"],
         )
         # What defines a node without code or a spec to edit, e.g. a source's spec, read only.
         self.definition = CodeEditor(
@@ -463,7 +459,6 @@ class CodePanel(Viewer):
             size="small",
             margin=(0, 4, 4, 12),
             sx={"textTransform": "none"},
-            css_classes=["fd-code-keep-draft"],
         )
         self.keep_draft_button.on_click(lambda _event: self.keep_stale_draft())
         self.discard_stale_button = pn.ui.Button(
@@ -472,7 +467,6 @@ class CodePanel(Viewer):
             size="small",
             margin=(0, 4, 4, 0),
             sx={"textTransform": "none"},
-            css_classes=["fd-code-discard-stale"],
         )
         self.discard_stale_button.on_click(lambda _event: self.discard_stale_draft())
         self._stale_notice = pn.Column(
@@ -498,7 +492,6 @@ class CodePanel(Viewer):
                     "whiteSpace": "nowrap",
                 },
             },
-            css_classes=["fd-code-field-switch"],
         )
         self.field_toggle.param.watch(self._field_picked, "value")
         self._code_status = AssetHTML(
@@ -639,7 +632,6 @@ class CodePanel(Viewer):
             align="center",
             description="Run the draft (Ctrl+Enter)",
             sx={"textTransform": "none", "py": "2px", "fontSize": "0.75rem"},
-            css_classes=["fd-code-stale-run"],
         )
         self.stale_run_button.on_click(lambda _event: self.run())
         self._stale_badge = pn.Row(
@@ -673,7 +665,6 @@ class CodePanel(Viewer):
             visible=False,
             sizing_mode="stretch_width",
             stylesheets=[AssetSheet("code-consumers")],
-            css_classes=["fd-code-consumers-pane"],
         )
         self._result_column = pn.Column(
             result_header,
@@ -1177,7 +1168,6 @@ class CodePanel(Viewer):
         if self._draft is not None:
             self._draft.on_result = None
         self._draft = None
-        self._runs += 1
         # A run still in flight is no longer followed.
         self.param.update(instance_id=None, field=None, dirty=False, running=False)
         self.param.trigger("dirty")
@@ -1451,7 +1441,6 @@ class CodePanel(Viewer):
         self._typing += 1
         self._close_completions()
         patch = self._patch()
-        self._runs += 1
         self._run_again = False
         self._started = time.perf_counter()
         self.running = True
@@ -1628,7 +1617,6 @@ class CodePanel(Viewer):
                     severity="error",
                     margin=(8, 12),
                     sizing_mode="stretch_width",
-                    css_classes=["fd-code-problems"],
                 )
             )
         if result.warnings:
@@ -1638,7 +1626,6 @@ class CodePanel(Viewer):
                     severity="warning",
                     margin=(8, 12),
                     sizing_mode="stretch_width",
-                    css_classes=["fd-code-warnings"],
                 )
             )
         self._problems[:] = alerts
@@ -1988,7 +1975,6 @@ def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
         margin=0,
         sizing_mode="stretch_width",
         stylesheets=[AssetSheet("code-number")],
-        css_classes=["fd-code-number-pane"],
     )
     return pn.Column(
         shown, table, margin=0, sizing_mode="stretch_both", css_classes=["fd-code-scalar"]

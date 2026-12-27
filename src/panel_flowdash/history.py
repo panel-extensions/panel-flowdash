@@ -961,7 +961,6 @@ class EditHistory:
                 )
                 self._head = revision
                 self._cache_model(revision, model)
-                self._prune_models()
         self._saved = self._head
         self._mark_saved()
 
@@ -1727,15 +1726,13 @@ class EditHistory:
         return self._on_apply(artifact, version)
 
     def _refuse_while_busy(self):
-        if not self.busy:
-            # Requests made outside a run of the state end when someone steps through the history.
-            self.end_requests()
-            return
         if self.busy:
             raise HistoryBusy(
                 "The assistant is still working on a request. Wait for it to finish, or "
                 "stop it, before undoing or going back to another version."
             )
+        # Requests made outside a run of the state end when someone steps through the history.
+        self.end_requests()
 
     def _on_apply(self, artifact: Artifact, version: ArtifactVersion) -> bool:
         if artifact.artifact_id != self.artifact_id:

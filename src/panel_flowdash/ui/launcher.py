@@ -843,7 +843,7 @@ class Launcher(Viewer):
                 entry.metadata.icon or "article",
                 entry.title,
                 entry.section.replace("_", " "),
-                partial(self._app._launcher_navigate, entry.page_path),
+                partial(self._app._request_navigation, entry.page_path),
                 css_class="flowdash-page-card",
             )
             for entry in entries

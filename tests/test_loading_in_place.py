@@ -533,7 +533,7 @@ def test_an_edit_click_during_the_first_render_enters_edit_mode_once_ready():
         editor.load_model(model)
         assert editor.loading_view
         # A click the browser sent before it got Edit disabled.
-        bar._edit()
+        bar.enter_edit()
         assert not editor.editable
         doc.run_ticks()
     assert not editor.loading_view
@@ -547,7 +547,7 @@ def test_an_edit_click_during_a_load_is_forgotten_when_the_load_is_dropped():
     model = _model()
     with set_curdoc(doc):
         editor.show_loading_view(model)
-        bar._edit()
+        bar.enter_edit()
         editor.drop_loading_view(model.asset_id)
         doc.run_ticks()
     assert not editor.loading_view

@@ -282,23 +282,17 @@ class SpecView(Viewer):
         super().__init__(**params)
         editor = self.editor
         settings = getattr(editor, "settings", None)
+        ref = weakref.ref(self)
+
+        def refresh(*_events: t.Any) -> None:
+            if (view := ref()) is not None:
+                view._refresh()
+
         # The editor releases these subscriptions with the node's wiring.
         if self.themed and settings is not None and "color_scheme" in settings.param:
-            ref = weakref.ref(self)
-
-            def _follow_scheme(*_events: t.Any) -> None:
-                if (view := ref()) is not None:
-                    view._refresh()
-
-            settings.param.watch(_follow_scheme, "color_scheme")
+            settings.param.watch(refresh, "color_scheme")
         if self.labelled and editor is not None and "column_labels" in editor.param:
-            ref = weakref.ref(self)
-
-            def _relabel(*_events: t.Any) -> None:
-                if (view := ref()) is not None:
-                    view._refresh()
-
-            editor.param.watch(_relabel, "column_labels")
+            editor.param.watch(refresh, "column_labels")
         self._refresh()
 
     @property

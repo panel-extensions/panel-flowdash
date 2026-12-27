@@ -42,7 +42,7 @@ import typing as t
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parseaddr
 from urllib.parse import urlsplit
 
 from panel_flowdash.netguard import (
@@ -360,12 +360,6 @@ def delivery_settings(project: Project | None) -> DeliverySettings:
     return found if isinstance(found, DeliverySettings) else DeliverySettings()
 
 
-def _sender_address(sender: str) -> str:
-    from email.utils import parseaddr
-
-    return parseaddr(sender)[1] or sender
-
-
 def email_message(message: DeliveryMessage, recipient: Recipient, sender: str) -> EmailMessage:
     """Return the email *message* is sent to *recipient* as."""
     email = EmailMessage()
@@ -373,7 +367,8 @@ def email_message(message: DeliveryMessage, recipient: Recipient, sender: str) -
     email["From"] = sender
     email["To"] = recipient.email or recipient.user
     email["Date"] = formatdate(localtime=False)
-    email["Message-ID"] = make_msgid(domain=_sender_address(sender).rpartition("@")[2] or None)
+    address = parseaddr(sender)[1] or sender
+    email["Message-ID"] = make_msgid(domain=address.rpartition("@")[2] or None)
     email["Auto-Submitted"] = "auto-generated"
     email.set_content(message.text)
     if message.html:

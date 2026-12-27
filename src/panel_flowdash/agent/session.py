@@ -334,7 +334,7 @@ class AgentSession:
                     show=self.show_answer,
                     handover=self.hand_over,
                     open_dashboard=self.open_dashboard,
-                    copied=self._copied_from_chat,
+                    copied=self.app._refresh_sidebar_dashboards,
                 )
             elif len(models or ()) > 1:
                 # The Explore view's composer offers the same models and shares the drawer's pick.
@@ -348,7 +348,7 @@ class AgentSession:
                     show=self.show_answer,
                     handover=self.hand_over,
                     open_dashboard=self.open_dashboard,
-                    copied=self._copied_from_chat,
+                    copied=self.app._refresh_sidebar_dashboards,
                 )
             else:
                 # With nothing to pick, the composer names the Explore agent's own model.
@@ -362,7 +362,7 @@ class AgentSession:
                     show=self.show_answer,
                     handover=self.hand_over,
                     open_dashboard=self.open_dashboard,
-                    copied=self._copied_from_chat,
+                    copied=self.app._refresh_sidebar_dashboards,
                 )
         # The drawer opens at the width last dragged to in this browser, see `_fit_drawer`.
         self._fitting = False
@@ -614,10 +614,6 @@ class AgentSession:
         from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
         self.app._request_navigation(f"{ASSET_ROUTE_PREFIX}{dashboard_id}")
-
-    def _copied_from_chat(self):
-        # A new dashboard is listed in the rail at once.
-        self.app._refresh_sidebar_dashboards()
 
     @property
     def runners(self) -> list[_SessionRunner]:

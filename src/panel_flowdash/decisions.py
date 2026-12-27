@@ -87,7 +87,7 @@ class Question:
             return (
                 "Give at least two options."
                 if self.kind == "choice"
-                else ("Give at least two levels of the scale.")
+                else "Give at least two levels of the scale."
             )
         names: dict[str, str] = {}
         for option in self.options:
@@ -132,7 +132,7 @@ class Answer:
             option = (
                 "yes"
                 if "yes" in self.probabilities and "no" in self.probabilities
-                else (self.answer)
+                else self.answer
             )
         return float(self.probabilities.get(option, 0.0))
 

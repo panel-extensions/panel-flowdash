@@ -188,7 +188,7 @@ _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
 
 
-def _heading(title: str, line: str | None = None) -> pn.Column:
+def _heading(title: str, line: str) -> pn.Column:
     """Return the page's heading and its one short line, centred."""
     objects = [
         text_typography(
@@ -202,18 +202,15 @@ def _heading(title: str, line: str | None = None) -> pn.Column:
             },
             sizing_mode="stretch_width",
             css_classes=["flowdash-home-heading"],
-        )
+        ),
+        text_typography(
+            line,
+            variant="body2",
+            margin=(0, 0, 12, 0),
+            sx={"textAlign": "center", "color": "text.secondary"},
+            sizing_mode="stretch_width",
+        ),
     ]
-    if line:
-        objects.append(
-            text_typography(
-                line,
-                variant="body2",
-                margin=(0, 0, 12, 0),
-                sx={"textAlign": "center", "color": "text.secondary"},
-                sizing_mode="stretch_width",
-            )
-        )
     return pn.Column(*objects, sizing_mode="stretch_width", margin=0)
 
 
@@ -386,7 +383,7 @@ class AskLanding(Viewer):
             sx=_CHATS_SX,
             margin=0,
             css_classes=["flowdash-home-chats"],
-            on_click=self._on_open_chat,
+            on_click=partial(open_chat, self._app),
         )
         self._recent_block = pn.Column(
             _section_title("Recent chats", self._app, all_chats=True),
@@ -792,9 +789,6 @@ class AskLanding(Viewer):
 
     def _sync_lower(self):
         self._lower.visible = self._recent_block.visible or self._data.visible
-
-    def _on_open_chat(self, item: dict):
-        open_chat(self._app, item)
 
     def _on_enter(self, _event):
         self.ask(self.composer.value or "")

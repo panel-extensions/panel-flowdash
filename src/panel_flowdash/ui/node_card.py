@@ -921,7 +921,7 @@ def node_card(
         if own:
             watcher = instance.param.watch(card.refresh, own)
             wiring.append(partial(instance.param.unwatch, watcher))
-    watcher = card.param.watch(lambda _e: update(), "preview_output")
+    watcher = card.param.watch(update, "preview_output")
     wiring.append(partial(card.param.unwatch, watcher))
     wiring.append(card.release)
     update()

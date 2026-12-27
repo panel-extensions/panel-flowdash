@@ -472,9 +472,9 @@ class AppShell:
 
     def _active(self) -> str:
         path = self._path
-        if path.startswith(app_module.ASSET_ROUTE_PREFIX) and self._on_chat():
+        if path.startswith(app_module.ASSET_ROUTE_PREFIX) and self._on_kind(CHAT_KIND):
             return CHATS_SECTION_ID
-        if path.startswith(app_module.ASSET_ROUTE_PREFIX) and self._on_report():
+        if path.startswith(app_module.ASSET_ROUTE_PREFIX) and self._on_kind(REPORT_KIND):
             return REPORTS_SECTION_ID
         if path.startswith(app_module.ASSET_ROUTE_PREFIX):
             return "dashboards" if self._section_by_id("dashboards") is not None else "home"
@@ -1158,14 +1158,6 @@ class AppShell:
             segments.append(Segment(seg.label, seg.url, seg.icon, items or None))
         return segments
 
-    def _on_chat(self) -> bool:
-        """Whether the dashboard route shows a chat, which lives under Chats rather than Browse."""
-        return self._on_kind(CHAT_KIND)
-
-    def _on_report(self) -> bool:
-        """Whether the dashboard route shows a standalone report, which lives under Reports."""
-        return self._on_kind(REPORT_KIND)
-
     def _on_kind(self, kind: str) -> bool:
         current = self._app._editor.shown_asset
         return (
@@ -1222,7 +1214,7 @@ class AppShell:
     def _render_dashboard_slots(self):
         """Seat the dashboard bar's parts in the top bar while a dashboard is shown."""
         bar = self._app._editor._dashboard_bar
-        chat = self._showing_dashboard() and self._on_chat()
+        chat = self._showing_dashboard() and self._on_kind(CHAT_KIND)
         # A chat is read, not edited: its own bar has its title and actions.
         showing = self._showing_dashboard() and bar.in_header and not chat
         lead, actions = ([bar.lead], [bar.actions]) if showing else ([], [])

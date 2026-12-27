@@ -1753,11 +1753,11 @@ class Inspector(Viewer):
         self._releases.append(partial(running.param.unwatch, watcher))
 
         pages = [
-            (SETTINGS, self._settings_tab(instance_id, item, spec)),
+            (SETTINGS, self._settings_tab(instance_id, spec)),
             (DATA, self._data_column),
             (TILE, self._tile_tab(instance_id, item, spec)),
         ]
-        if self._has_spec_tab(instance_id, spec):
+        if self.editor._spec_to_edit(instance_id) is not None:
             self._spec_column = pn.Column(
                 margin=0,
                 sizing_mode="stretch_width" if self.sheet else "stretch_both",
@@ -1954,10 +1954,6 @@ class Inspector(Viewer):
 
     # Spec
 
-    def _has_spec_tab(self, instance_id: str, spec: ComponentSpec) -> bool:
-        """Whether the component has a Spec tab: a spec field to edit, or a definition to read."""
-        return self.editor._spec_to_edit(instance_id) is not None
-
     def _spec_styles(self):
         # The two panes share the height only in the sidebar.
         if self.bottom:
@@ -2029,7 +2025,7 @@ class Inspector(Viewer):
 
     # Settings
 
-    def _settings_tab(self, instance_id: str, item: dict, spec: ComponentSpec) -> Viewable:
+    def _settings_tab(self, instance_id: str, spec: ComponentSpec) -> Viewable:
         return pn.Column(
             self._config_form(instance_id, spec),
             *([self._inputs] if self._inputs is not None else []),
@@ -2529,10 +2525,6 @@ class Inspector(Viewer):
 
     # Data
 
-    def _document(self):
-        """Return the served document the inspector updates, or None outside a session."""
-        return self._doc
-
     def _schedule_data(self):
         """Rebuild the Data tab once per burst of changes, and only while it is shown.
 
@@ -2545,7 +2537,7 @@ class Inspector(Viewer):
         if tabs is None or self._tab_labels[tabs.active] != DATA:
             self._data_column[:] = []
             return
-        doc = self._document()
+        doc = self._doc
         if doc is None:
             self._refresh_data()
             return
@@ -2603,12 +2595,12 @@ class Inspector(Viewer):
         """
         holder = pn.Column(margin=0, sizing_mode="stretch_width")
         if not wants_preview_hook(value, instance):
-            holder[:] = self._preview(value)
+            holder[:] = value_preview(self.editor, value)
             return holder
         work = partial(hooked_preview, value, instance, port_name)
-        doc = self._document()
+        doc = self._doc
         if doc is None:
-            holder[:] = self._preview(*work())
+            holder[:] = value_preview(self.editor, *work())
             return holder
         holder[:] = [_caption("Loading the preview…", margin=0)]
         generation = self._data_generation
@@ -2616,13 +2608,10 @@ class Inspector(Viewer):
         def show(result):
             # A later rebuild or selection supersedes this preview.
             if generation == self._data_generation:
-                holder[:] = self._preview(*result)
+                holder[:] = value_preview(self.editor, *result)
 
         run_off_loop(work, show, doc)
         return holder
-
-    def _preview(self, value, hooked: bool = False) -> list[Viewable]:
-        return value_preview(self.editor, value, hooked)
 
     # Tile
 

@@ -361,9 +361,7 @@ class MCPSettings(Viewer):
         if self._app is not None and hasattr(self._app, "_allowed_secret_env_vars"):
             return tuple(self._app._allowed_secret_env_vars())
         ctx = getattr(self.project, "context", None) or {}
-        if "mcp_secret_env_vars" in ctx and ctx["mcp_secret_env_vars"] is not None:
-            return allowed_secret_env_vars(ctx["mcp_secret_env_vars"])
-        return allowed_secret_env_vars(None)
+        return allowed_secret_env_vars(ctx.get("mcp_secret_env_vars"))
 
     def _project_directory(self) -> Path | None:
         if self.project.directory is not None:
@@ -689,7 +687,7 @@ class MCPSettings(Viewer):
                         css_classes=["flowdash-mcp-oauth-connect"],
                     )
                 )
-            if not needs_connect:
+            else:
                 disconnect = pn.ui.Button(
                     label="Disconnect",
                     icon="link_off",
