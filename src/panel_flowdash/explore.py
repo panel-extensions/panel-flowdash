@@ -55,6 +55,7 @@ from panel_agents import (
     Snackbar,
     events as ev,
 )
+from panel_splitjs import HSplit
 
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.feedback import feedback_of, rate
@@ -76,7 +77,6 @@ from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDial
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
     ChatBar,
-    ChatInspector,
     ChatOutline,
     ComposerAction,
     ScopeChip,
@@ -89,6 +89,7 @@ from panel_flowdash.ui.compiled import (
     stylesheet,
 )
 from panel_flowdash.ui.dialogs import make_dialog
+from panel_flowdash.ui.inspector_slot import InspectorAction, InspectorSlot
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import m
@@ -449,7 +450,7 @@ class ExploreFeed(Viewer):
         self._chat_bar = ChatBar(
             self._make, on_rename=self._rename_chat, on_menu=self._on_chat_menu, on_back=self._back
         )
-        self.inspector: ChatInspector | None = None
+        self.inspector: InspectorSlot | None = None
         self._composer_action: Viewable | None = None
         self._on_inspector_open = self._on_inspector_close = None
         self.outline = ChatOutline(on_pick=self._show_answer)
@@ -627,7 +628,19 @@ class ExploreFeed(Viewer):
         if self.chat_configured:
             raise RuntimeError("Chat controls are already configured for this session.")
         if inspector:
-            self.inspector = ChatInspector(self._chat_row, self.close_inspector)
+            self.inspector = InspectorSlot(anchor="split", sizing_mode="stretch_both")
+            # Keep both children mounted even while closed. Moving the feed from a
+            # row into a split would re-create the composer and reset the chat log.
+            self.inspector.split = HSplit(
+                self._chat_row,
+                self.inspector,
+                sizes=(62, 38),
+                min_size=(420, 300),
+                sizing_mode="stretch_both",
+                margin=0,
+                css_classes=["fd-chat-split"],
+                stylesheets=[stylesheet("split-gutter"), stylesheet("chat-split")],
+            )
             self._on_inspector_open = on_open
             self._on_inspector_close = on_close
         if composer_action is not None:
@@ -653,28 +666,59 @@ class ExploreFeed(Viewer):
         return lead
 
     @pn.io.hold()
-    def open_inspector(self, content: Viewable, *, title: str = "Details") -> None:
-        """Show a Panel view beside the current chat, or in a sheet on a narrow screen."""
-        if self.inspector is None or not self._in_chat() or not self.shown:
+    def open_inspector(
+        self,
+        content: Viewable,
+        *,
+        title: str = "Details",
+        caption: str = "",
+        actions: t.Sequence[InspectorAction] = (),
+    ) -> None:
+        """Show a Panel view in the inspector; the page decides where it goes by its width.
+
+        In a chat it is a column beside the chat when there is room, otherwise
+        an overlay or, on a phone, a full-screen sheet. In the dock it opens
+        beside the dock.
+        """
+        inspector = self.inspector
+        if inspector is None or not self.shown:
             return
-        if self.inspector.opened:
-            self.inspector._revision += 1
-        self.inspector.body.objects = [content]
+        if self._in_chat():
+            self._anchor_inspector("split")
+        elif self.docked:
+            self._anchor_inspector("dock")
+        else:
+            return
         self.outline.folded = True
-        self.inspector.param.update(title=title, opened=True)
+        inspector.show(
+            content, title=title, caption=caption, actions=actions, on_close=self._inspector_left
+        )
         if self._on_inspector_open is not None:
             self._on_inspector_open(content)
 
-    @pn.io.hold()
-    def close_inspector(self) -> None:
-        """Forget the current view and restore the chat outline."""
-        if self.inspector is None or not self.inspector.opened:
+    def _anchor_inspector(self, anchor: str):
+        inspector = self.inspector
+        if inspector.anchor == anchor:
             return
-        self.inspector.param.update(opened=False, title="")
-        self.inspector.body.clear()
+        # Beside the dock it only overlays, so it takes no room in the dock's column.
+        if anchor == "dock":
+            inspector.param.update(anchor=anchor, sizing_mode="fixed", width=0, height=0)
+        else:
+            inspector.param.update(anchor=anchor, sizing_mode="stretch_both")
+        self.sync()
+
+    def _inspector_left(self):
+        # Also called when another view replaces this one, while it stays open.
+        if self.inspector is None or self.inspector.opened:
+            return
         self.outline.folded = False
         if self._on_inspector_close is not None:
             self._on_inspector_close()
+
+    def close_inspector(self) -> None:
+        """Forget the current view and restore the chat outline."""
+        if self.inspector is not None:
+            self.inspector.close()
 
     def _end_chat_session(self):
         try:
@@ -1318,6 +1362,8 @@ class ExploreFeed(Viewer):
                 content = [self._mode_bar, *content]
             if self.docked:
                 content = [self._dock_header(), *content]
+                if self.inspector is not None and self.inspector.anchor == "dock":
+                    content.append(self.inspector)
         content.append(self._trace)
         if self._mount_snackbar:
             content.append(self.snackbar)

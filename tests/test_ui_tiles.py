@@ -33,6 +33,7 @@ from panel_flowdash.ui.inspect_sheet import (
     short_dtype,
 )
 from panel_flowdash.ui.inspector import value_preview
+from panel_flowdash.ui.inspector_slot import InspectorSlot
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, Tile
 from panel_flowdash.ui.tile_layout import TILE_GUTTER
@@ -465,7 +466,7 @@ layout:
 
         tile._on_inspect()
 
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
 
     def test_no_inspect_action_without_outputs_to_inspect(self):
         editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
@@ -911,7 +912,7 @@ class TestInspectSheet:
         sheet = self._open(editor, source)
 
         texts = _texts(sheet)
-        assert sheet.open
+        assert sheet.opened
         assert "Computed" in texts
         assert "DataFrame" in texts
         assert "40 rows, 13 columns" in texts
@@ -926,21 +927,27 @@ class TestInspectSheet:
         texts = _texts(target_sheet)
         assert any(text.startswith("Source, ") for text in texts)
 
-    def test_sheet_reserves_its_width_on_wide_screens_while_open(self, editor):
+    def test_sheet_reserves_its_width_while_it_is_a_column(self, editor):
         source = editor.add_component("Test/source")
         self._open(editor, source)
+        # Only a column takes room from the page; an overlay or a sheet covers it.
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
+        editor._inspect_dialog.placement = "column"
         assert "flowdash-inspecting" in editor._ask_row.css_classes
         assert any("padding-right" in css for css in editor._ask_row.stylesheets)
+        editor._inspect_dialog.placement = "overlay"
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
+        editor._inspect_dialog.placement = "column"
 
         editor._close_inspection_dialog()
 
         assert "flowdash-inspecting" not in editor._ask_row.css_classes
-        assert not editor._inspect_dialog.open
+        assert not editor._inspect_dialog.opened
 
-    def test_sheet_is_a_persistent_right_drawer(self, editor):
+    def test_sheet_is_the_shells_inspector_at_the_windows_edge(self, editor):
         sheet = editor._inspect_dialog
-        assert isinstance(sheet, pn.ui.Drawer)
-        assert (sheet.anchor, sheet.variant) == ("right", "persistent")
+        assert isinstance(sheet, InspectorSlot)
+        assert (sheet.anchor, sheet.docked) == ("edge", False)
 
     def test_value_repr_replaces_the_dataframe_preview(self, editor):
         editor.value_repr = lambda value: f"custom {type(value).__name__}"

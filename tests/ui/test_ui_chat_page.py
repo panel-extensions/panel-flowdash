@@ -254,7 +254,10 @@ def test_chat_inspector_folds_the_outline_and_keeps_the_same_view_on_a_phone(pag
     expect(excerpt).to_be_focused()
     excerpt.fill("North: 42 MWh")
     page.set_viewport_size({"width": 390, "height": 800})
+    # A phone shows it full screen, with Close as a back arrow at the start of the header.
     expect(dialog).to_have_css("position", "fixed")
+    wait_until(lambda: dialog.bounding_box()["width"] == 390, page)
+    wait_until(lambda: close.bounding_box()["x"] < 60, page)
     expect(separator).to_be_hidden()
     expect(excerpt).to_be_focused()
     expect(excerpt).to_have_value("North: 42 MWh")
@@ -320,31 +323,44 @@ def test_replacing_the_inspector_view_keeps_escape_and_returns_to_the_latest_tri
     expect(details).to_be_focused()
 
 
-def test_inspector_fills_available_height_and_sheet_dismisses_on_backdrop_click(page):
+def test_the_inspector_is_a_column_an_overlay_or_a_sheet_by_width(page):
     def configure(app, content, route):
         feed = app.editor.explore_feed
         if feed.chat_configured:
             return
         preview = pn.ui.Button(label="Preview")
         view = pn.ui.Column(sizing_mode="stretch_both", css_classes=["source-view"])
-        preview.on_click(lambda _: feed.open_inspector(view, title="Source"))
+        preview.on_click(lambda _: feed.open_inspector(view, title="Source", caption="Document"))
         feed.configure_chat(inspector=True, composer_action=preview)
 
-    explore, _ = _serve_chat(page, _note_agent(), configure_layout=configure)
+    explore, apps = _serve_chat(page, _note_agent(), configure_layout=configure)
     preview = explore.get_by_role("button", name="Preview", exact=True)
     preview.click()
     dialog = page.get_by_role("dialog", name="Source")
     view = dialog.locator(".source-view")
     expect(dialog).to_be_visible()
-    for width in (1280, 390):
+    expect(dialog.get_by_text("Document")).to_be_visible()
+    inspector = apps[0].editor.explore_feed.inspector
+    for width, placement, position in [
+        (1280, "column", "relative"),
+        (900, "overlay", "fixed"),
+        (390, "sheet", "fixed"),
+    ]:
         page.set_viewport_size({"width": width, "height": 800})
-        expect(dialog).to_have_css("position", "fixed" if width == 390 else "relative")
+        expect(dialog).to_have_attribute("data-placement", placement)
+        expect(dialog).to_have_css("position", position)
+        wait_until(lambda placement=placement: inspector.placement == placement, page)
         expect(view).to_be_visible()
         wait_until(
             lambda: view.bounding_box()["height"] > dialog.bounding_box()["height"] * 0.8,
             page,
         )
-    page.mouse.click(100, 40)
+    # The overlay covers the chat from the right without reflowing it.
+    page.set_viewport_size({"width": 900, "height": 800})
+    expect(dialog).to_have_attribute("data-placement", "overlay")
+    wait_until(lambda: dialog.bounding_box()["x"] + dialog.bounding_box()["width"] == 900, page)
+    wait_until(lambda: dialog.bounding_box()["width"] == 460, page)
+    page.mouse.click(100, 400)
     expect(dialog).to_be_hidden()
     expect(preview).to_be_focused()
 

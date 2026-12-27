@@ -286,10 +286,34 @@ Either option works on its own. For example, a notice action can call
 If you set up the controls in `configure_layout`, check `if not feed.chat_configured:`
 first. The hook runs on every navigation, but the controls belong to the session.
 
-The inspector takes the outline's place. Drag the divider or focus it and
-use the arrow keys to resize. In a narrow window the same view opens in a
-modal sheet. Tap outside the sheet to dismiss it. In either layout, use
-**Close inspector**, press Escape inside the view, or call `feed.close_inspector()`.
+FlowDash places the view by the room the page has, never your code. When
+the chat can spare a column, the inspector takes the outline's place: drag
+the divider or focus it and use the arrow keys to resize. In a smaller
+window it is a panel over the chat with a scrim; click the scrim to dismiss
+it. On a phone it fills the screen, with a back arrow, and Android's Back
+closes it too. In a dashboard's Ask panel the view opens beside the panel.
+In every layout, use **Close inspector**, press Escape inside the view, or
+call `feed.close_inspector()`.
+
+FlowDash draws the inspector's header. Pass `caption=` for a line above the
+title and `actions=` for buttons beside **Close inspector**, each an
+`InspectorAction(icon, label, callback)` from `panel_flowdash.ui.inspector_slot`.
+On a phone the first two stay buttons and the rest go into a menu:
+
+```python
+from panel_flowdash.ui.inspector_slot import InspectorAction
+
+feed.open_inspector(
+    view,
+    title="Source 1 of 2",
+    caption="Orders report.pdf",
+    actions=[
+        InspectorAction("chevron_left", "Previous source", show_previous),
+        InspectorAction("chevron_right", "Next source", show_next),
+        InspectorAction("open_in_new", "Open in Data", open_in_data),
+    ],
+)
+```
 
 With `inspector=True`, pass `on_open(view)` and `on_close()` to `configure_chat`
 to track replacements and release resources. Leaving the chat, ending the

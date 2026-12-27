@@ -196,7 +196,7 @@ def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page, monkeypatch, w
 
     page.get_by_role("button", name="Inspect data for Turbines").click()
 
-    sheet = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    sheet = page.locator(".flowdash-inspect-sheet dialog")
     expect(sheet.get_by_text("30 rows, 10 columns")).to_be_visible()
     expect(page.locator(".flowdash-inspecting")).to_have_css("padding-right", f"{width}px")
     expect(sheet.get_by_role("button", name="Download CSV")).to_be_visible()
@@ -213,6 +213,26 @@ def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page, monkeypatch, w
     expect(sheet).to_be_hidden()
 
 
+def test_inspect_sheet_overlays_the_tiles_at_medium_widths(page):
+    page.set_viewport_size({"width": 900, "height": 800})
+    editor = _editor(inspect_outputs=True)
+    editor.add_component("Test/turbines")
+    editor.editable = False
+    serve_component(page, editor)
+
+    page.get_by_role("button", name="Inspect data for Turbines").click()
+
+    sheet = page.locator(".flowdash-inspect-sheet dialog")
+    expect(sheet).to_have_attribute("data-placement", "overlay")
+    expect(sheet.get_by_text("30 rows, 10 columns")).to_be_visible()
+    wait_until(lambda: sheet.bounding_box()["x"] + sheet.bounding_box()["width"] == 900, page)
+    # Over the tiles, which keep their width.
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(sheet).to_be_hidden()
+    expect(page.get_by_role("button", name="Inspect data for Turbines")).to_be_focused()
+
+
 def test_inspect_sheet_covers_the_screen_on_phones(page):
     page.set_viewport_size({"width": 390, "height": 844})
     editor = _editor(inspect_outputs=True)
@@ -222,8 +242,9 @@ def test_inspect_sheet_covers_the_screen_on_phones(page):
 
     page.get_by_role("button", name="Inspect data for Turbines").click()
 
-    sheet = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    sheet = page.locator(".flowdash-inspect-sheet dialog")
     expect(sheet.get_by_text("Inspect data")).to_be_visible()
+    expect(sheet).to_have_attribute("data-placement", "sheet")
     wait_until(lambda: sheet.bounding_box()["width"] >= 389, page=page)
 
 

@@ -75,6 +75,6 @@ def test_dashboard_tile_and_column_text_is_not_rendered_as_html(page):
     _assert_not_injected(page, title)
 
     editor._on_inspect_clicked(instance_id, editor._inspect_tiles[instance_id])
-    expect(page.locator(".flowdash-inspect-header").get_by_text(PAYLOAD)).to_be_visible()
+    expect(page.locator(".flowdash-inspect-sheet h2")).to_have_text(PAYLOAD)
     expect(page.get_by_text(f"{PAYLOAD} int")).to_be_visible()
     _assert_not_injected(page, title)
