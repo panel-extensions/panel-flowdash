@@ -100,7 +100,6 @@ class ChatBar(Viewer):
         self._on_rename = on_rename
         self._on_back = on_back
         self.make = make
-        self.find = find
         self.back = pn.ui.IconButton(
             icon="arrow_back",
             description="Back to chats",
@@ -308,7 +307,8 @@ class ChatNavigator(CompiledJSComponent):
     when the feed is the main view; pressed again in the field it is the
     browser's own find. The rail shows a mark per turn once there are enough
     turns and room for it. Both read the feed from the page, so finding and
-    stepping through hits never wait for the server.
+    stepping through hits never wait for the server; only requests paged out
+    above the feed are counted and paged in by the server.
     """
 
     field = Child(doc="The find field.")
@@ -321,14 +321,38 @@ class ChatNavigator(CompiledJSComponent):
 
     close = Child(doc="Closes the find field.")
 
+    older = Child(
+        doc="Pages in the latest earlier request that matches, when only later ones are shown."
+    )
+
     main_view = param.Boolean(
         default=False,
         doc="Whether the feed is the page's main view, so Ctrl/Cmd+F finds in it from anywhere.",
     )
 
+    earlier = param.Integer(
+        default=0,
+        bounds=(0, None),
+        doc="How many earlier questions are paged out above the feed, so the rail counts them.",
+    )
+
+    older_hits = param.Integer(
+        default=0,
+        bounds=(0, None),
+        doc="How many paged-out requests match the query in older_query.",
+    )
+
+    older_query = param.String(default="", doc="The query older_hits counts matches of.")
+
     _asset_stylesheets = (AssetSheet("chat-navigator"),)
 
-    def __init__(self, on_jump: t.Callable[[str], t.Any] | None = None, **params):
+    def __init__(
+        self,
+        on_jump: t.Callable[[str], t.Any] | None = None,
+        on_find_older: t.Callable[[str], int] | None = None,
+        on_show_older: t.Callable[[str], t.Any] | None = None,
+        **params,
+    ):
         button = {"size": "small", "margin": 0}
         super().__init__(
             field=pn.ui.TextInput(
@@ -345,22 +369,40 @@ class ChatNavigator(CompiledJSComponent):
             ),
             next=pn.ui.IconButton(icon="keyboard_arrow_down", description="Next match", **button),
             close=pn.ui.IconButton(icon="close", description="Close find", **button),
+            older=pn.ui.Button(
+                label="Earlier",
+                icon="expand_less",
+                variant="text",
+                description="Show the latest earlier request that matches",
+                sx={"textTransform": "none", "whiteSpace": "nowrap"},
+                **button,
+            ),
             margin=(0, 4),
             align="center",
             css_classes=["fd-chat-find"],
             **params,
         )
         self._on_jump = on_jump
+        self._on_find_older = on_find_older
+        self._on_show_older = on_show_older
 
     def _handle_msg(self, msg):
+        if not isinstance(msg, dict):
+            return
         # The feed follows its latest entry until it is scrolled by hand or by
         # the server, so a jump to an earlier turn goes through the server.
-        if (
-            isinstance(msg, dict)
-            and isinstance(msg.get("jump"), str)
-            and self._on_jump is not None
-        ):
+        if isinstance(msg.get("jump"), str) and self._on_jump is not None:
             self._on_jump(msg["jump"])
+        # Requests paged out above the feed are not on the page, so the
+        # server counts their matches and pages in the latest one.
+        query = msg.get("find_older")
+        if isinstance(query, str) and self._on_find_older is not None:
+            hits = self._on_find_older(query) if query.strip() else 0
+            self.param.update(older_hits=hits, older_query=query)
+        query = msg.get("show_older")
+        if isinstance(query, str) and None not in (self._on_show_older, self._on_find_older):
+            self._on_show_older(query)
+            self.param.update(older_hits=self._on_find_older(query), older_query=query)
 
 
 class ComposerAction(CompiledJSComponent):

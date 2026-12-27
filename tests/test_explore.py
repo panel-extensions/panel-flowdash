@@ -645,6 +645,43 @@ def test_the_feed_shows_the_latest_page_and_earlier_pages_on_request(editor):
     assert not feed._earlier.visible
 
 
+def test_find_counts_and_pages_in_requests_paged_out_above_the_feed(editor):
+    words = ["alpha", "bravo", "charlie", "delta", "echo"]
+    for i, word in enumerate(words):
+        editor.end_turn()
+        with agent_edits(run=f"run-f{i}", question=f"Note {word}"):
+            editor.add_component("T/number", instance_id=f"f{i}")
+    feed = editor.explore_feed
+    feed.page_size = 1
+    feed.shown = True
+    navigator = feed.navigator
+
+    def asked():
+        return [
+            i.content
+            for i in feed.state.items
+            if str(getattr(i, "content", "")).startswith("Note")
+        ]
+
+    assert asked() == ["Note echo"]
+    hidden = navigator.earlier
+    assert hidden == 5, "the fixture's request and four of the five notes"
+    # Only the paged-out requests are counted; the shown one is the browser's to find.
+    navigator._handle_msg({"find_older": "BRAVO"})
+    assert (navigator.older_hits, navigator.older_query) == (1, "BRAVO")
+    navigator._handle_msg({"find_older": "echo"})
+    assert navigator.older_hits == 0
+    navigator._handle_msg({"find_older": "note"})
+    assert navigator.older_hits == 4
+
+    # Paging in the latest match shows it and those after it, not the older ones.
+    navigator._handle_msg({"show_older": "bravo"})
+    assert asked() == ["Note bravo", "Note charlie", "Note delta", "Note echo"]
+    assert (navigator.older_hits, navigator.earlier) == (0, hidden - 3)
+    navigator._handle_msg({"find_older": "alpha"})
+    assert navigator.older_hits == 1
+
+
 def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor, monkeypatch):
     from panel_flowdash.agent.step_text import NOTICES, ChatNotice
 

@@ -1,12 +1,15 @@
 // Find in the conversation and the turn rail, both read from the feed's DOM.
 //
-// The chat renders every entry it holds, so what is on the page is the whole
-// thread. Hits are marked with the CSS Custom Highlight API rather than by
-// wrapping text, which would fight the components that own that DOM.
+// The feed shows the latest page of a long thread; the requests paged out above
+// it are counted and paged in by the server, which alone holds them. Hits are
+// marked with the CSS Custom Highlight API rather than by wrapping text, which
+// would fight the components that own that DOM.
 
 const MIN_TURNS = 4
 const MIN_WIDTH = 440
 const COMPACT_BELOW = 720
+// The phone layout of the chat bar, see chat-bar.css.
+const PHONE = "(max-width: 599.95px)"
 const HIT = "fd-find-hit"
 const CURRENT = "fd-find-current"
 
@@ -51,6 +54,10 @@ function focused() {
 function editable(node) {
   const tag = node?.tagName
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!node?.isContentEditable
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 function input(child) {
@@ -187,13 +194,14 @@ export function render({model, el}) {
   const prev = model.get_child("prev")
   const next = model.get_child("next")
   const close = model.get_child("close")
+  const older = model.get_child("older")
   const count = document.createElement("span")
   count.className = "count"
   count.setAttribute("aria-live", "polite")
   const bar = document.createElement("div")
   bar.className = "bar"
   bar.setAttribute("role", "search")
-  bar.append(field, count, prev, next, close)
+  bar.append(field, count, older, prev, next, close)
   el.append(toggle, bar)
 
   const rail = document.createElement("nav")
@@ -203,9 +211,14 @@ export function render({model, el}) {
   band.className = "band"
   const marks = document.createElement("div")
   marks.className = "marks"
+  marks.append(band)
+  const scroller = document.createElement("div")
+  scroller.className = "marks-scroll"
+  scroller.append(marks)
   const position = document.createElement("div")
   position.className = "position"
-  rail.append(band, marks, position)
+  rail.append(scroller, position)
+  let markEls = []
   const card = document.createElement("div")
   card.className = "card"
   card.setAttribute("role", "tooltip")
@@ -220,10 +233,16 @@ export function render({model, el}) {
   let previous = null
   let ringed = null
   let hovered = -1
+  // The turn a jump went to, which is the one being read until the reader scrolls.
+  let held = -1
+  // How many hits there were when older requests were asked for, so the first new one is current.
+  let awaiting = -1
+  let asked = null
 
   const explore = () => hostAncestor(host, n => n.classList?.contains("flowdash-explore"))
   const feedLog = () => deepFirst(explore()?.shadowRoot, ".chat-feed-log")
   const shown = () => el.getClientRects().length > 0 || host?.getClientRects().length > 0
+  const phone = window.matchMedia(PHONE)
 
   const readTurns = () => {
     const log = feedLog()
@@ -281,7 +300,9 @@ export function render({model, el}) {
   let settling = 0
   // A key this component handled, e.g. Alt+Down, is not the reader scrolling.
   const stopSettling = event => {
-    if (!event.defaultPrevented) settling++
+    if (event.defaultPrevented) return
+    settling++
+    held = -1
   }
   const scrollFeed = (entry, shift) => {
     const log = feedLog()
@@ -316,37 +337,67 @@ export function render({model, el}) {
     scrollFeed(entry, () => hit.range.getBoundingClientRect().top - entry.getBoundingClientRect().top - log.clientHeight / 3)
   }
 
-  const search = (keep = false) => {
-    const query = (input(field)?.value || "").trim().toLocaleLowerCase()
+  const query = () => (input(field)?.value || "").trim()
+
+  // Says where the current hit is, and offers the requests paged out above
+  // the feed when the server found the query in them.
+  const status = () => {
+    const text = query()
+    const more = open && text && model.older_query.trim() === text ? model.older_hits : 0
+    older.style.display = more ? "" : "none"
+    if (more) {
+      const label = deepFirst(older.shadowRoot || older, "button")
+      if (label) label.setAttribute("aria-label", `Show the latest of ${more} earlier ${more === 1 ? "request that matches" : "requests that match"}`)
+    }
+    if (!text) count.textContent = ""
+    else if (hits.length) count.textContent = `${current + 1} of ${hits.length}${more ? ` · ${more} earlier` : ""}`
+    else count.textContent = more ? `${more} earlier` : "No results"
+  }
+
+  const askOlder = text => {
+    if (!model.earlier && !model.older_hits) return
+    if (text === asked) return
+    asked = text
+    model.send_msg({find_older: text})
+  }
+
+  // Case-insensitive on the original text, so a hit's offsets are those of
+  // the node even where lower-casing changes a string's length.
+  const search = (keep = false, read = true) => {
+    const text = open ? query() : ""
     const at = hits[current]?.range
     hits = []
-    if (open && query) {
-      turns = readTurns()
+    if (text) {
+      if (read) turns = readTurns()
+      const pattern = new RegExp(escapeRegExp(text), "giu")
       turns.forEach((turn, index) => {
         for (const entry of turn.hosts) {
           for (const root of searchRoots(entry)) {
             for (const node of textNodes(root, [])) {
-              const text = node.data.toLocaleLowerCase()
-              let start = text.indexOf(query)
-              while (start !== -1) {
+              for (const match of node.data.matchAll(pattern)) {
                 const range = new Range()
-                range.setStart(node, start)
-                range.setEnd(node, start + query.length)
+                range.setStart(node, match.index)
+                range.setEnd(node, match.index + match[0].length)
                 hits.push({range, turn: index})
-                start = text.indexOf(query, start + query.length)
               }
             }
           }
         }
       })
     }
-    if (keep && at) {
+    if (awaiting !== -1 && hits.length > awaiting) {
+      // The latest of the hits paged in, just above those there were.
+      current = hits.length - awaiting - 1
+      awaiting = -1
+      keep = false
+    } else if (keep && at) {
       const same = hits.findIndex(h => h.range.startContainer === at.startContainer && h.range.startOffset === at.startOffset)
       current = same === -1 ? Math.min(current, hits.length - 1) : same
     } else {
       current = hits.length ? 0 : -1
     }
-    count.textContent = query ? (hits.length ? `${current + 1} of ${hits.length}` : "No results") : ""
+    if (open) askOlder(text)
+    status()
     paint()
     drawRail()
     if (!keep) reveal()
@@ -355,7 +406,7 @@ export function render({model, el}) {
   const step = delta => {
     if (!hits.length) return
     current = (current + delta + hits.length) % hits.length
-    count.textContent = `${current + 1} of ${hits.length}`
+    status()
     paint()
     drawRail()
     reveal()
@@ -378,7 +429,8 @@ export function render({model, el}) {
     } else {
       hits = []
       current = -1
-      count.textContent = ""
+      awaiting = -1
+      status()
       paint()
       drawRail()
       if (previous?.isConnected) previous.focus({preventScroll: true})
@@ -387,6 +439,16 @@ export function render({model, el}) {
   }
 
   bar.style.display = "none"
+  older.style.display = "none"
+  older.addEventListener("click", () => {
+    awaiting = hits.length
+    model.send_msg({show_older: query()})
+  })
+  model.on(["older_hits", "older_query"], status)
+  model.on("earlier", () => {
+    asked = null
+    drawRail()
+  })
   toggle.addEventListener("click", () => setOpen(true))
   close.addEventListener("click", () => setOpen(false))
   prev.addEventListener("click", () => step(-1))
@@ -397,10 +459,6 @@ export function render({model, el}) {
       event.preventDefault()
       event.stopPropagation()
       step(event.shiftKey ? -1 : 1)
-    } else if (event.key === "Escape") {
-      event.preventDefault()
-      event.stopPropagation()
-      setOpen(false)
     }
   }, true)
 
@@ -416,12 +474,22 @@ export function render({model, el}) {
     return turns.map(t => t.question.getBoundingClientRect().top - view.top)
   }
 
+  // The turn being read: the one a jump went to until the reader scrolls,
+  // else the last one starting in the top third of the view, or the last
+  // turn at the end of the feed, however short.
+  const reading = (log, tops) => {
+    if (held !== -1 && held < turns.length) return held
+    if (log.scrollTop + log.clientHeight >= log.scrollHeight - 2) return tops.length - 1
+    const lit = tops.findLastIndex(top => top <= log.clientHeight / 3)
+    return lit === -1 ? 0 : lit
+  }
+
   const jump = index => {
     const log = feedLog()
     const turn = turns[index]
     if (!log || !turn) return
     scrollFeed(turn.question, () => -8)
-    active = index
+    held = active = index
     drawRail()
   }
 
@@ -437,7 +505,7 @@ export function render({model, el}) {
     hovered = index
     const head = document.createElement("div")
     head.className = "card-head"
-    head.textContent = `Turn ${index + 1} of ${turns.length} · ${KIND_LABELS[turn.kind]}`
+    head.textContent = `Turn ${model.earlier + index + 1} of ${model.earlier + turns.length} · ${KIND_LABELS[turn.kind]}`
     const question = document.createElement("div")
     question.className = "card-question"
     question.textContent = textOf(turn.question)
@@ -464,6 +532,10 @@ export function render({model, el}) {
     parts.push(hint)
     card.replaceChildren(...parts)
     card.classList.add("shown")
+    placeCard(mark)
+  }
+
+  const placeCard = mark => {
     const box = mark.getBoundingClientRect()
     const width = card.offsetWidth
     const height = card.offsetHeight
@@ -485,35 +557,12 @@ export function render({model, el}) {
     padded = width ? log : null
   }
 
-  function drawRail() {
-    const log = feedLog()
-    const width = log?.clientWidth || 0
-    if (!log || turns.length < MIN_TURNS || width < MIN_WIDTH || !shown()) {
-      rail.classList.remove("shown")
-      hideCard()
-      gutter(log, 0)
-      return
-    }
-    const compact = width < COMPACT_BELOW
-    const railWidth = compact ? 22 : 30
-    gutter(log, railWidth + (compact ? 6 : 12))
-    rail.classList.add("shown")
-    rail.classList.toggle("compact", compact)
-    const view = log.getBoundingClientRect()
-    const tops = turnTops(log)
-    const height = view.height
-    // At the end of the feed the last turn is the one being read, however short.
-    const end = log.scrollTop + log.clientHeight >= log.scrollHeight - 2
-    const lit = end ? tops.length - 1 : tops.findLastIndex(top => top <= height / 3)
-    active = lit === -1 ? 0 : lit
-    const visible = tops
-      .map((top, i) => [top, i < tops.length - 1 ? tops[i + 1] : log.scrollHeight - log.scrollTop])
-      .map(([top, bottom], i) => (bottom > 0 && top < height ? i : -1))
-      .filter(i => i !== -1)
-    const withHits = new Set(hits.map(h => h.turn))
-    const pitch = Math.max(6, Math.min(compact ? 13 : 18, (height - 72) / turns.length))
-    if (marks.children.length !== turns.length) {
-      marks.replaceChildren(...turns.map((_, i) => {
+  // A mark per turn, with what the turn is and asks; done when the feed's
+  // content changes rather than on every scroll.
+  const updateMarks = () => {
+    if (markEls.length !== turns.length) {
+      for (const mark of markEls) mark.remove()
+      markEls = turns.map((_, i) => {
         const mark = document.createElement("button")
         mark.type = "button"
         mark.className = "mark"
@@ -524,29 +573,70 @@ export function render({model, el}) {
         mark.addEventListener("focus", () => showCard(i, mark))
         mark.addEventListener("blur", hideCard)
         return mark
-      }))
+      })
+      marks.append(...markEls)
     }
     turns.forEach((turn, i) => {
-      const mark = marks.children[i]
-      mark.style.height = `${pitch}px`
-      mark.dataset.kind = turn.kind
+      const mark = markEls[i]
+      if (mark.dataset.kind !== turn.kind) mark.dataset.kind = turn.kind
+      const label = `Turn ${model.earlier + i + 1}: ${textOf(turn.question)}`
+      if (mark.getAttribute("aria-label") !== label) mark.setAttribute("aria-label", label)
+    })
+  }
+
+  function drawRail() {
+    const log = feedLog()
+    const width = log?.clientWidth || 0
+    if (!log || turns.length < MIN_TURNS || width < MIN_WIDTH || phone.matches || !shown()) {
+      rail.classList.remove("shown")
+      hideCard()
+      gutter(log, 0)
+      return
+    }
+    const compact = width < COMPACT_BELOW
+    const railWidth = compact ? 22 : 30
+    gutter(log, railWidth + (compact ? 6 : 12))
+    rail.classList.add("shown")
+    rail.classList.toggle("compact", compact)
+    if (markEls.length !== turns.length) updateMarks()
+    const view = log.getBoundingClientRect()
+    const tops = turnTops(log)
+    const height = view.height
+    const last = active
+    active = reading(log, tops)
+    const visible = tops
+      .map((top, i) => [top, i < tops.length - 1 ? tops[i + 1] : log.scrollHeight - log.scrollTop])
+      .map(([top, bottom], i) => (bottom > 0 && top < height ? i : -1))
+      .filter(i => i !== -1)
+    const withHits = new Set(hits.map(h => h.turn))
+    const pitch = Math.max(6, Math.min(compact ? 13 : 18, (height - 72) / turns.length))
+    markEls.forEach((mark, i) => {
+      const value = `${pitch}px`
+      if (mark.style.height !== value) mark.style.height = value
       mark.classList.toggle("current", i === active)
       mark.classList.toggle("hit", withHits.has(i))
-      mark.setAttribute("aria-label", `Turn ${i + 1}: ${textOf(turn.question)}`)
       if (i === active) mark.setAttribute("aria-current", "true")
       else mark.removeAttribute("aria-current")
     })
     if (visible.length) {
       band.style.display = ""
-      band.style.top = `${8 + visible[0] * pitch}px`
+      band.style.top = `${visible[0] * pitch}px`
       band.style.height = `${(visible[visible.length - 1] - visible[0] + 1) * pitch}px`
     } else {
       band.style.display = "none"
     }
-    position.textContent = `${active + 1}/${turns.length}`
+    position.textContent = `${model.earlier + active + 1}/${model.earlier + turns.length}`
+    const offset = compact ? 12 : 18
     rail.style.left = `${view.left + log.clientWidth - railWidth - (compact ? 2 : 6)}px`
-    rail.style.top = `${view.top + (compact ? 12 : 18)}px`
-    if (hovered !== -1 && marks.children[hovered]) showCard(hovered, marks.children[hovered])
+    rail.style.top = `${view.top + offset}px`
+    // The rail stays within the feed; past that its marks scroll, keeping the turn being read in sight.
+    scroller.style.maxHeight = `${Math.max(3 * pitch, height - offset - 40)}px`
+    if (active !== last || scroller.scrollHeight > scroller.clientHeight) {
+      const top = active * pitch
+      if (top < scroller.scrollTop) scroller.scrollTop = top
+      else if (top + pitch > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top + pitch - scroller.clientHeight
+    }
+    if (hovered !== -1 && markEls[hovered]) placeCard(markEls[hovered])
   }
 
   // ------------------------------------------------------------ keyboard
@@ -554,10 +644,17 @@ export function render({model, el}) {
   const onKey = event => {
     if (!shown() || event.defaultPrevented) return
     const target = focused()
-    const mine = target === input(field)
+    // Anywhere in the open find bar, the field or one of its buttons.
+    const mine = open && !!hostAncestor(target, n => n === bar)
     const here = inside(target) || (model.main_view && !hostAncestor(target, n => n.tagName === "DIALOG" || n.getAttribute?.("role") === "dialog"))
+    if (mine && event.key === "Escape") {
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      return
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {
-      // A second press while our field has focus is the browser's own find.
+      // A second press while our bar has focus is the browser's own find.
       if (mine || !here) return
       event.preventDefault()
       if (open) {
@@ -570,12 +667,14 @@ export function render({model, el}) {
       return
     }
     if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
-      if (!here || (editable(target) && !mine)) return
+      const log = feedLog()
+      if (!log || !here || (editable(target) && target !== input(field))) return
       turns = readTurns()
       if (!turns.length) return
       event.preventDefault()
-      drawRail()
-      jump(Math.max(0, Math.min(turns.length - 1, active + (event.key === "ArrowUp" ? -1 : 1))))
+      // Read from the feed's view, whether or not the rail is drawn.
+      const from = reading(log, turnTops(log))
+      jump(Math.max(0, Math.min(turns.length - 1, from + (event.key === "ArrowUp" ? -1 : 1))))
     }
   }
   document.addEventListener("keydown", onKey, true)
@@ -607,7 +706,9 @@ export function render({model, el}) {
       }
     }
     turns = readTurns()
-    if (open) search(true)
+    if (held >= turns.length) held = -1
+    updateMarks()
+    if (open) search(true, false)
     else schedule()
   }
   // Cards render their content after they are added, inside shadow roots the
@@ -616,6 +717,7 @@ export function render({model, el}) {
     if (shown() || open) refresh()
   }, 1500)
   window.addEventListener("resize", schedule)
+  phone.addEventListener("change", schedule)
   refresh()
 
   model.on("remove", () => {
@@ -624,6 +726,7 @@ export function render({model, el}) {
     for (const type of USER_SCROLLS) observed?.removeEventListener(type, stopSettling)
     observed?.removeEventListener("scroll", onScroll)
     window.removeEventListener("resize", schedule)
+    phone.removeEventListener("change", schedule)
     document.removeEventListener("keydown", onKey, true)
     if (open && "highlights" in CSS) {
       CSS.highlights.delete(HIT)

@@ -23,6 +23,8 @@
 }
 .rail.shown { display: flex; }
 .rail.compact { width: 22px; }
+.marks-scroll { width: 100%; overflow-y: auto; scrollbar-width: none; }
+.marks-scroll::-webkit-scrollbar { display: none; }
 .marks { position: relative; display: flex; flex-direction: column; width: 100%; }
 .band {
   position: absolute;

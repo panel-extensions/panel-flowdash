@@ -413,6 +413,9 @@ class ExploreFeed(Viewer):
         # The index of the first entry shown; None shows the latest page at the next sync.
         self._first: int | None = None
         self._hidden = 0
+        # The entries paged out above the feed, and the card titles of their runs, which find searches.
+        self._older: list[list[ev.Event]] = []
+        self._older_titles: dict[str, list[str]] = {}
         self._earlier = pn.ui.Button(
             label="Show earlier requests",
             icon="expand_less",
@@ -448,7 +451,11 @@ class ExploreFeed(Viewer):
         # What the chat page asks of the app: rename, delete, back, a new chat, the data chips.
         self.page_actions: dict[str, t.Callable] = {}
         # Find and the turn rail, in the chat's bar, Ask's header or above the Explore view.
-        self.navigator = ChatNavigator(on_jump=self._scroll_to_entry)
+        self.navigator = ChatNavigator(
+            on_jump=self._scroll_to_entry,
+            on_find_older=self._find_older,
+            on_show_older=self._show_older_match,
+        )
         self._find_bar: pn.ui.Row | None = None
         self._chat_bar = ChatBar(
             self._make,
@@ -535,15 +542,18 @@ class ExploreFeed(Viewer):
             "Private answer unavailable", variant="body2", sx={"color": "text.secondary"}
         )
 
-    def show_earlier(self):
-        """Add the next page of older entries above those shown.
+    def show_earlier(self, to: int | None = None):
+        """Add the next page of older entries above those shown, or those from entry *to* on.
 
         The entries shown stay as they are and the older ones go in before
         them, so the feed keeps the reader at the same entry.
         """
         if not self._first or not self.shown:
             return
-        self._first = max(0, self._first - self.page_size)
+        first = self._first - self.page_size
+        if to is not None:
+            first = min(first, to)
+        self._first = max(0, first)
         timeline, cells = self.project()
         applied = self._applied
         added = len(timeline) - len(applied)
@@ -1129,6 +1139,11 @@ class ExploreFeed(Viewer):
             self._first = max(0, len(entries) - self.page_size)
         self._first = min(self._first, max(0, len(entries) - 1))
         self._hidden = self._first
+        self._older = [events for _, events in entries[: self._first]]
+        self._older_titles = {}
+        for event in cells.values():
+            if event.title:
+                self._older_titles.setdefault(event.run_id, []).append(event.title)
         entries = pinned + entries[self._first :]
         shown = {
             event.run_id
@@ -1189,6 +1204,42 @@ class ExploreFeed(Viewer):
             events.append(ev.RunFinished(run_id=run_id, timestamp=at))
             runs[run_id] = events
         return runs
+
+    def _older_matches(self, query: str) -> list[int]:
+        """Return the indices of the paged-out entries whose messages or card titles contain *query*.
+
+        Only what the feed would show once the entries are paged in is
+        searched, i.e. the same projection, and it never leaves the server.
+        """
+        query = query.strip().casefold()
+        if not query:
+            return []
+        found = []
+        for i, events in enumerate(self._older):
+            parts = [e.delta for e in events if isinstance(e, ev.TextMessageContent)]
+            for event in events:
+                if isinstance(event, ev.RunStarted):
+                    parts += self._older_titles.get(event.run_id, ())
+            if any(query in part.casefold() for part in parts):
+                found.append(i)
+        return found
+
+    def _older_questions(self) -> int:
+        """Return how many of the paged-out entries ask a question."""
+        return sum(
+            any(isinstance(e, ev.TextMessageStart) and e.role == "user" for e in events)
+            for events in self._older
+        )
+
+    def _find_older(self, query: str) -> int:
+        """Return how many paged-out entries match *query*."""
+        return len(self._older_matches(query))
+
+    def _show_older_match(self, query: str):
+        """Page in the entries from the latest paged-out one matching *query* on."""
+        found = self._older_matches(query)
+        if found:
+            self.show_earlier(to=found[-1])
 
     def _earlier_run(self, earlier: list[str]) -> list[ev.Event]:
         count = len(earlier)
@@ -1294,6 +1345,7 @@ class ExploreFeed(Viewer):
                     self.state.apply(event)
                     self._published[aid] = event
         hidden = self._hidden
+        self.navigator.earlier = self._older_questions()
         self._earlier.param.update(
             visible=bool(hidden),
             label=f"Show earlier requests ({hidden} more)" if hidden else "Show earlier requests",
@@ -1822,7 +1874,7 @@ class ExploreFeed(Viewer):
         """Return the row holding find above a dashboard's Explore view, which has no header of its own."""
         if self._find_bar is None:
             self._find_bar = pn.ui.Row(
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 self.navigator,
                 margin=0,
                 sizing_mode="stretch_width",

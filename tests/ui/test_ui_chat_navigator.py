@@ -12,6 +12,7 @@ from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.turns import agent_edits
 from panel_flowdash.views.vegalite import VEGALITE_ID, VegaLite
 from tests._helpers.ui.answer_card import _chat
 
@@ -264,11 +265,15 @@ def test_find_marks_messages_titles_and_column_headers_and_steps_through_them(pa
     field.press_sequentially("select")
     expect(count).to_have_text("No results")
 
-    # A second Ctrl+F with the field focused is the browser's own find.
+    # A second Ctrl+F with the field, or a button of the bar, focused is the browser's own find.
     field.press("Control+f")
     assert prevented.json_value() == [True, False]
+    page.locator(".fd-chat-find").get_by_role("button", name="Next match").click()
+    page.keyboard.press("Control+f")
+    assert prevented.json_value() == [True, False, False]
 
-    field.press("Escape")
+    # Escape closes it from anywhere in the bar.
+    page.keyboard.press("Escape")
     expect(field).to_be_hidden()
     expect(
         page.locator(".fd-chat-find").get_by_role("button", name="Find in chat (Ctrl+F)")
@@ -309,6 +314,9 @@ def test_in_asks_drawer_the_rail_is_compact_and_hidden_at_360_px(page, scheme):
     field.press("Escape")
     expect(header.locator(".explore-dock-title")).to_be_visible()
 
+    apps[0]._editor._ask_dock.width = 480
+    expect(rail).to_be_visible()
+
     apps[0]._editor._ask_dock.width = 360
     expect(rail).to_be_hidden()
     header.get_by_role("button", name="Find in chat (Ctrl+F)").click()
@@ -316,11 +324,27 @@ def test_in_asks_drawer_the_rail_is_compact_and_hidden_at_360_px(page, scheme):
     field.press_sequentially("table")
     expect(page.locator(".fd-chat-find .count")).to_have_text("1 of 2")
     _shot(page, f"drawer-360-{scheme}")
+    page.keyboard.press("Escape")
+    expect(field).to_be_hidden()
+
+    # Alt+Down steps on from the turn scrolled to, with no rail drawn.
+    first = page.locator(".fd-question", has_text=QUESTIONS[0])
+    second = page.locator(".fd-question", has_text=QUESTIONS[1])
+    first.click()
+    log = page.locator(".flowdash-explore .chat-feed-log")
+    log.hover()
+    for _ in range(20):
+        page.mouse.wheel(0, -2000)
+    wait_until(lambda: _in_view(page, first), page)
+    page.keyboard.press("Alt+ArrowDown")
+    wait_until(lambda: _in_view(page, second) and not _in_view(page, first), page)
 
 
-def test_on_a_phone_find_takes_over_the_bar_and_there_is_no_rail(page):
-    _serve_chat(page, width=390)
-    page.set_viewport_size({"width": 390, "height": 844})
+@pytest.mark.parametrize("width", [390, 550])
+def test_on_a_phone_find_takes_over_the_bar_and_there_is_no_rail(page, width):
+    _serve_chat(page, width=width)
+    page.set_viewport_size({"width": width, "height": 844})
+    expect(page.get_by_role("button", name="Back to chats")).to_be_visible()
     expect(page.locator(".fd-chat-find .rail")).to_be_hidden()
     bar = page.locator(".fd-chat-bar")
     bar.get_by_role("button", name="Find in chat (Ctrl+F)").click()
@@ -330,6 +354,105 @@ def test_on_a_phone_find_takes_over_the_bar_and_there_is_no_rail(page):
     expect(bar.locator(".fd-chat-menu")).to_be_hidden()
     field.press_sequentially("capacity")
     expect(page.locator(".fd-chat-find .count")).to_have_text("1 of 5")
-    _shot(page, "find-phone")
+    _shot(page, f"find-phone-{width}")
     bar.get_by_role("button", name="Close find").click()
     expect(bar.locator(".fd-chat-title")).to_be_visible()
+
+
+_HIT_TEXTS = """
+() => [...(CSS.highlights.get("fd-find-hit") || [])].map(range => range.toString())
+"""
+
+
+def test_a_short_chat_steps_through_turns_without_a_rail_and_finds_across_case_folds(page):
+    errors = []
+    page.on("pageerror", errors.append)
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 1280, "height": 420})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    questions = ("Which port is the busiest?", "What about İzmir?", "And the smallest one?")
+    _ask_all(page, apps, questions)
+    expect(page.locator(".fd-chat-find .rail")).to_be_hidden()
+
+    # At the end of the feed the last turn is the one being read, so Alt+Up goes to the second.
+    log = page.locator(".flowdash-explore .chat-feed-log")
+    wait_until(
+        lambda: log.evaluate("e => e.scrollTop + e.clientHeight >= e.scrollHeight - 2"), page
+    )
+    page.locator(".fd-chat-bar").click()
+    page.keyboard.press("Alt+ArrowUp")
+    first = page.locator(".fd-question", has_text=questions[0])
+    second = page.locator(".fd-question", has_text=questions[1])
+    wait_until(lambda: _in_view(page, second) and not _in_view(page, first), page)
+    page.keyboard.press("Alt+ArrowUp")
+    wait_until(lambda: _in_view(page, first), page)
+
+    # Lower-casing İ makes the text longer; the hit is still on the characters searched for.
+    page.keyboard.press("Control+f")
+    field = page.locator(".fd-find-field input")
+    expect(field).to_be_focused()
+    field.press_sequentially("ZMIR")
+    expect(field).to_have_value("ZMIR")
+    expect(page.locator(".fd-chat-find .count")).to_contain_text("1 of")
+    texts = page.evaluate(_HIT_TEXTS)
+    assert texts and set(texts) == {"zmir"}
+    assert errors == []
+
+
+def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 1280, "height": 480})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    editor = apps[0]._editor
+    feed = editor.explore_feed
+    # Reopened, a long chat shows its latest page only.
+    feed.shown = False
+    for i in range(70):
+        editor.end_turn()
+        topic = "the harbour" if i == 12 else f"topic {i}"
+        with agent_edits(run=f"explore-seed-{i}", question=f"Question {i} about {topic}"):
+            editor.add_component("Test/kpi", instance_id=f"k{i}")
+    feed.page_size = 30
+    feed._first = None
+    feed.shown = True
+    expect(_marks(page)).to_have_count(30, timeout=DASHBOARD_LOAD_TIMEOUT)
+    rail = page.locator(".fd-chat-find .rail")
+    # Turns are numbered in the whole chat, counting those paged out.
+    expect(rail.locator(".position")).to_contain_text("/70")
+    expect(_marks(page).first).to_have_attribute(
+        "aria-label", "Turn 41: Question 40 about topic 40"
+    )
+
+    page.locator(".fd-question").last.click()
+    page.keyboard.press("Control+f")
+    field = page.locator(".fd-find-field input")
+    expect(field).to_be_focused()
+    field.press_sequentially("harbour")
+    count = page.locator(".fd-chat-find .count")
+    expect(count).to_have_text("1 earlier")
+    page.locator(".fd-chat-find").get_by_role("button", name="Earlier").click()
+    # The page holding the match and those after it come in, and the match is current.
+    expect(count).to_have_text("1 of 1", timeout=DASHBOARD_LOAD_TIMEOUT)
+    wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
+    expect(_marks(page)).to_have_count(60)
+    expect(rail.locator(".position")).to_have_text("13/70")
+    page.keyboard.press("Escape")
+
+    # The rail stays within the feed and its marks scroll, so the last turn can be reached.
+    log = page.locator(".flowdash-explore .chat-feed-log").bounding_box()
+    box = rail.bounding_box()
+    assert box["y"] + box["height"] <= log["y"] + log["height"]
+    marks = rail.locator(".marks-scroll")
+    assert marks.evaluate("e => e.scrollHeight > e.clientHeight")
+    last = _marks(page).last
+    last.click()
+    expect(last).to_have_attribute("aria-current", "true")
+    box = last.bounding_box()
+    assert box["y"] + box["height"] <= log["y"] + log["height"]
+    question = page.locator(".fd-question", has_text="Question 69 about")
+    wait_until(lambda: _in_view(page, question), page)
