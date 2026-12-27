@@ -1,11 +1,12 @@
-"""The chat page's chrome: the chat bar, the "In this chat" outline and the composer's scope chip.
+"""The chat page's chrome: the chat bar, the "In this chat" outline, find and the composer's scope chip.
 
 A chat is read, not edited like a dashboard, so it has none of a dashboard's
 chrome (Edit, Refresh, full screen). Its bar holds the
 editable title, how many answers it has and when it was last asked, Make a
 dashboard and an overflow menu; on a phone it is a back button, the title and
 the menu. The outline lists the chat's answers to the right of the reading
-column at desktop width and marks the one in view. The scope chip in the
+column at desktop width and marks the one in view. Find and the turn rail help
+move around a long chat, in the page and in Ask's drawer. The scope chip in the
 composer is the one place to see and change the data the chat reads.
 """
 
@@ -17,7 +18,7 @@ from datetime import UTC, datetime
 import panel as pn
 import param
 from panel.custom import Child
-from panel.viewable import Viewer
+from panel.viewable import Viewable, Viewer
 from panel_splitjs import HSplit
 
 from panel_flowdash.home import DataChip
@@ -92,12 +93,14 @@ class ChatBar(Viewer):
         on_rename: t.Callable[[str], t.Any] | None = None,
         on_menu: t.Callable[[dict], t.Any] | None = None,
         on_back: t.Callable[[], t.Any] | None = None,
+        find: Viewable | None = None,
         **params,
     ):
         super().__init__(**params)
         self._on_rename = on_rename
         self._on_back = on_back
         self.make = make
+        self.find = find
         self.back = pn.ui.IconButton(
             icon="arrow_back",
             description="Back to chats",
@@ -188,6 +191,7 @@ class ChatBar(Viewer):
             self.rename,
             self.note,
             pn.layout.HSpacer(),
+            *([find] if find is not None else []),
             self.make,
             self.menu,
             margin=0,
@@ -294,6 +298,69 @@ class ChatOutline(Viewer):
     def __panel__(self):
         """Render it."""
         return self._layout
+
+
+class ChatNavigator(CompiledJSComponent):
+    """Find in the conversation, and the rail of its turns beside the feed.
+
+    It sits in the chat's header as a search button that opens into a find
+    field. Ctrl/Cmd+F opens it while focus is in the conversation, or anywhere
+    when the feed is the main view; pressed again in the field it is the
+    browser's own find. The rail shows a mark per turn once there are enough
+    turns and room for it. Both read the feed from the page, so finding and
+    stepping through hits never wait for the server.
+    """
+
+    field = Child(doc="The find field.")
+
+    toggle = Child(doc="The search button that opens the find field.")
+
+    prev = Child(doc="Steps to the previous hit.")
+
+    next = Child(doc="Steps to the next hit.")
+
+    close = Child(doc="Closes the find field.")
+
+    main_view = param.Boolean(
+        default=False,
+        doc="Whether the feed is the page's main view, so Ctrl/Cmd+F finds in it from anywhere.",
+    )
+
+    _asset_stylesheets = (AssetSheet("chat-navigator"),)
+
+    def __init__(self, on_jump: t.Callable[[str], t.Any] | None = None, **params):
+        button = {"size": "small", "margin": 0}
+        super().__init__(
+            field=pn.ui.TextInput(
+                placeholder="Find in chat",
+                size="small",
+                margin=0,
+                sizing_mode="stretch_width",
+                min_width=96,
+                css_classes=["fd-find-field"],
+            ),
+            toggle=pn.ui.IconButton(icon="search", description="Find in chat (Ctrl+F)", **button),
+            prev=pn.ui.IconButton(
+                icon="keyboard_arrow_up", description="Previous match", **button
+            ),
+            next=pn.ui.IconButton(icon="keyboard_arrow_down", description="Next match", **button),
+            close=pn.ui.IconButton(icon="close", description="Close find", **button),
+            margin=(0, 4),
+            align="center",
+            css_classes=["fd-chat-find"],
+            **params,
+        )
+        self._on_jump = on_jump
+
+    def _handle_msg(self, msg):
+        # The feed follows its latest entry until it is scrolled by hand or by
+        # the server, so a jump to an earlier turn goes through the server.
+        if (
+            isinstance(msg, dict)
+            and isinstance(msg.get("jump"), str)
+            and self._on_jump is not None
+        ):
+            self._on_jump(msg["jump"])
 
 
 class ComposerAction(CompiledJSComponent):

@@ -77,6 +77,7 @@ from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
     ChatBar,
     ChatInspector,
+    ChatNavigator,
     ChatOutline,
     ComposerAction,
     ScopeChip,
@@ -446,8 +447,15 @@ class ExploreFeed(Viewer):
         self._offered_chips: list | None = None
         # What the chat page asks of the app: rename, delete, back, a new chat, the data chips.
         self.page_actions: dict[str, t.Callable] = {}
+        # Find and the turn rail, in the chat's bar, Ask's header or above the Explore view.
+        self.navigator = ChatNavigator(on_jump=self._scroll_to_entry)
+        self._find_bar: pn.ui.Row | None = None
         self._chat_bar = ChatBar(
-            self._make, on_rename=self._rename_chat, on_menu=self._on_chat_menu, on_back=self._back
+            self._make,
+            on_rename=self._rename_chat,
+            on_menu=self._on_chat_menu,
+            on_back=self._back,
+            find=self.navigator,
         )
         self.inspector: ChatInspector | None = None
         self._composer_action: Viewable | None = None
@@ -1318,6 +1326,9 @@ class ExploreFeed(Viewer):
                 content = [self._mode_bar, *content]
             if self.docked:
                 content = [self._dock_header(), *content]
+            else:
+                content = [self._explore_find_bar(), *content]
+        self.navigator.main_view = not self.docked
         content.append(self._trace)
         if self._mount_snackbar:
             content.append(self.snackbar)
@@ -1807,6 +1818,19 @@ class ExploreFeed(Viewer):
         self._after_copy()
         self.snackbar.show(f"Took it back off {model.title}.")
 
+    def _explore_find_bar(self) -> Viewable:
+        """Return the row holding find above a dashboard's Explore view, which has no header of its own."""
+        if self._find_bar is None:
+            self._find_bar = pn.ui.Row(
+                pn.layout.HSpacer(),
+                self.navigator,
+                margin=0,
+                sizing_mode="stretch_width",
+                sx={"alignItems": "center", "px": 1, "pt": 0.5},
+                css_classes=["explore-find-bar"],
+            )
+        return self._find_bar
+
     def _dock_header(self) -> Viewable:
         """Return the docked feed's header: what it asks about, and the button closing it."""
         dashboard = self.editor.dashboard
@@ -1843,6 +1867,7 @@ class ExploreFeed(Viewer):
                 ),
                 self._dock_title,
                 pn.layout.HSpacer(),
+                self.navigator,
                 close,
                 margin=0,
                 sizing_mode="stretch_width",
@@ -1854,6 +1879,7 @@ class ExploreFeed(Viewer):
                     "borderColor": "divider",
                 },
                 css_classes=["explore-dock-header"],
+                stylesheets=[stylesheet("dock-find")],
             )
         self._dock_title.object = text_typography(f"Ask about {title}").object
         return self._dock_bar
@@ -2537,6 +2563,16 @@ class ExploreFeed(Viewer):
         event = self._published.get(item.get("key"))
         if event is not None and event.run_id:
             self._scroll_to_run(event.run_id)
+
+    def _scroll_to_entry(self, entry_id: str):
+        """Scroll the feed to the entry whose rendered model has the id *entry_id*."""
+        if self._chat is None:
+            return
+        feed = self.chat.feed
+        for i, obj in enumerate(list(feed.objects)):
+            if any(model.ref["id"] == entry_id for model, _ in obj._models.values()):
+                feed._chat_log.scroll_to(i)
+                return
 
     def _scroll_to_run(self, run_id: str):
         if self._chat is None:
