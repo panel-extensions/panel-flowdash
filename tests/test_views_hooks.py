@@ -5,19 +5,16 @@ from __future__ import annotations
 import gc
 import weakref
 
-import panel as pn
-import param
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, Predicate, Table, VegaLite
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import _dispose_on_session_end
 from panel_flowdash.export.build import FAILED_TEXT, ExportContext
 from panel_flowdash.export.document import Placeholder
-from panel_flowdash.registry import register
 from panel_flowdash.views.table import TABLE_ID
 from panel_flowdash.views.vegalite import VEGALITE_ID
+from tests._helpers.view_sources import source_of
 from tests._helpers.views import ROWS, Aggregated
 
 KPI_SPEC = {"mark": "text", "encoding": {"text": {"field": "capacity", "type": "quantitative"}}}
@@ -69,19 +66,7 @@ class TestViewOverAnAggregate:
 
 @pytest.fixture
 def aggregate_editor():
-    @register(
-        page=False,
-        component=True,
-        title="Aggregate Source",
-        provides=[{"key": "data", "type": "Queryable"}],
-    )
-    class AggregateSource(Viewer):
-        @param.output("data", param.Parameter)
-        def data_out(self):
-            return Aggregated(ROWS)
-
-        def __panel__(self):
-            return pn.pane.Str("aggregate")
+    AggregateSource = source_of(Aggregated(ROWS), "Aggregate Source")
 
     editor = FlowDash({"Test/AggregateSource": AggregateSource}, notifications=False)
     yield editor

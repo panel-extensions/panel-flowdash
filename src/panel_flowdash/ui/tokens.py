@@ -95,8 +95,7 @@ SURFACE_LIFT = MappingProxyType({"card": 5, "overlay": 12})
 
 # The --fd-* colour aliases that components define for themselves today, with
 # the same values, so CSS outside those components can use them too. Keep in
-# sync with css/node-card.css and inspector._CHART_CSS; the alias sweep
-# replaces all three with the MUI variables they alias.
+# sync with css/node-card.css and inspector._CHART_CSS.
 _ALIASES = {
     "--fd-text": "var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f))",
     "--fd-muted": "var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95))",
@@ -106,7 +105,7 @@ _ALIASES = {
         "var(--mui-palette-primary-text, var(--mui-palette-primary-main, "
         "var(--panel-primary-color, #0072b5)))"
     ),
-    # A hover tint, not a surface like --fd-surface-card; goes with the sweep.
+    # A hover tint, not a surface like --fd-surface-card.
     "--fd-surface": "var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08))",
     "--fd-hover": "var(--mui-palette-action-selected, rgba(127, 127, 127, 0.14))",
     "--fd-chip-bg": "var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12))",

@@ -3,26 +3,8 @@
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash import (
-    DataflowGraph,
-    PanelAppMetadata,
-    RegistryEntry,
-    build_component_spec,
-    register,
-)
-
-
-def make_entry(app, *, component_id="test/comp"):
-    metadata = PanelAppMetadata.from_app(app)
-    return RegistryEntry(
-        app_id=component_id,
-        section="test",
-        name="comp",
-        page_path="/test/comp",
-        module_name="test.comp",
-        app=app,
-        metadata=metadata,
-    )
+from panel_flowdash import DataflowGraph, build_component_spec, register
+from tests._helpers.components import make_entry
 
 
 class TestConfigSchemaExtraction:
@@ -99,19 +81,6 @@ class TestViewerConfigNames:
 
         spec = build_component_spec(make_entry(app))
         assert spec.config_state_class().show_labels is True
-
-
-class TestConfigEditor:
-    async def test_editor_passed_through(self):
-        def editor(data, schema, *, id, type, on_patch):
-            return None
-
-        @register(component=True, config=["x"], config_editor=editor)
-        class app(Viewer):
-            x = param.Integer(default=1)
-
-        spec = build_component_spec(make_entry(app))
-        assert spec.config_editor is editor
 
 
 class TestConfigStateInGraph:

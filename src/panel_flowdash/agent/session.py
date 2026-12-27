@@ -286,12 +286,12 @@ class AgentSession:
         self._checks: set[asyncio.Future] = set()
         if (doc := pn.state.curdoc) is not None:
             doc.on_session_destroyed(self._destroy)
-        # A single model is named in the chat; there is
-        # no pick to remember, and a remembered one is kept for when there is a choice again.
         # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
         self._model_actions = list(model_actions)
         actions = {"model_actions": list(model_actions)} if model_actions else {}
         chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
+        # A single model is named in the chat; there is no pick to remember, and a remembered
+        # one is kept for when there is a choice again.
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
         # The agent's Move to… and Copy to… proposals are confirmed in a card of their own.

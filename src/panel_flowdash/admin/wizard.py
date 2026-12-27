@@ -187,11 +187,6 @@ def _store_files(directory: Path, app: FlowDashApp | None) -> set[Path]:
     return own
 
 
-# ---------------------------------------------------------------------------
-# Reading and checking sections without writing them
-# ---------------------------------------------------------------------------
-
-
 def _file_data(project: Project) -> dict[str, t.Any]:
     """Return the project file's raw sections as the file has them now."""
     if project.path is not None:
@@ -267,11 +262,6 @@ def diff_lines(old: Mapping[str, t.Any], new: Mapping[str, t.Any]) -> list[tuple
                 continue
             lines.append(({"+ ": "add", "- ": "del"}.get(tag, "ctx"), text))
     return lines
-
-
-# ---------------------------------------------------------------------------
-# Steps
-# ---------------------------------------------------------------------------
 
 
 class WizardStep(Viewer):
@@ -1038,11 +1028,6 @@ def wizard_steps(project: Project, app: FlowDashApp | None = None) -> list[Wizar
     ]
 
 
-# ---------------------------------------------------------------------------
-# The wizard
-# ---------------------------------------------------------------------------
-
-
 class SetupWizard(Viewer):
     """The setup wizard: its steps, then Review, which writes them with Finish.
 
@@ -1072,10 +1057,6 @@ class SetupWizard(Viewer):
         self.written: list[str] = []
         self._build()
         self.show(0)
-
-    # ------------------------------------------------------------------
-    # Layout
-    # ------------------------------------------------------------------
 
     def _build(self):
         title = (getattr(self._app, "title", None) or "FlowDash") if self._app else "FlowDash"
@@ -1233,10 +1214,6 @@ class SetupWizard(Viewer):
         """Return the steps' labels, Review included."""
         return [step.title for step in self.steps] + ["Review"]
 
-    # ------------------------------------------------------------------
-    # Moving between steps
-    # ------------------------------------------------------------------
-
     def _on_stepper(self, event):
         if event.new is not None and event.new != self.step:
             self.show(event.new)
@@ -1315,10 +1292,6 @@ class SetupWizard(Viewer):
         self._forget()
         if self._on_close is not None:
             self._on_close(False)
-
-    # ------------------------------------------------------------------
-    # Review and Finish
-    # ------------------------------------------------------------------
 
     def review(self) -> dict[str, t.Any]:
         """Collect what each step not skipped writes, by section, and check it.

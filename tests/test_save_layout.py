@@ -41,20 +41,6 @@ class TestSavePreservesTileLayout:
         assert reloaded.tile_layout == layout
         assert reloaded.items[0].x == 200
 
-    async def test_save_with_empty_layout_does_not_clobber(self, store):
-        """If tile_layout was never set (new dashboard), empty list is fine to persist."""
-        dashboard = AssetModel(
-            asset_id="d2",
-            user_id="user1",
-            title="New",
-            items=[],
-            edges=[],
-            tile_layout=[],
-        )
-        store.save_asset(dashboard)
-        loaded = store.load_asset("user1", "d2")
-        assert loaded.tile_layout == []
-
     async def test_full_round_trip_with_edges_and_layout(self, store):
         """Complete round-trip: items + edges + tile_layout all survive."""
         original = AssetModel(

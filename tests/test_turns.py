@@ -1,4 +1,4 @@
-"""Turns and node origins: format version 2, the stores and the turns the editor records."""
+"""Turns and node origins: the YAML format, the stores and the turns the editor records."""
 
 import json
 import logging
@@ -104,11 +104,6 @@ def editor():
     editor.dispose()
 
 
-# --------------------------------------------------------------------------
-# The format
-# --------------------------------------------------------------------------
-
-
 def test_a_version_1_file_reads_without_turns_or_origins():
     data = dashboard_from_yaml(V1)
     assert data["version"] == MODEL_VERSION
@@ -196,11 +191,6 @@ def test_origins_naming_no_turn_are_not_written():
     doc = dashboard_to_dict(model)
     assert doc["nodes"]["base"]["origin"] == "t1"
     assert "origin" not in doc["nodes"]["plain"]
-
-
-# --------------------------------------------------------------------------
-# The model and the stores
-# --------------------------------------------------------------------------
 
 
 def test_the_model_migrates_older_versions():
@@ -324,11 +314,6 @@ class TestSqliteTurnsMigration:
             loaded = store.load_asset("user1", "old")
         assert loaded is not None and loaded.turns == []
         assert any("malformed turns" in r.getMessage() for r in caplog.records)
-
-
-# --------------------------------------------------------------------------
-# The turns the editor records
-# --------------------------------------------------------------------------
 
 
 def test_a_persons_edits_form_one_turn(editor):

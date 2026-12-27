@@ -228,10 +228,6 @@ class AssetsAdmin(Viewer):
         )
         self.refresh()
 
-    # ------------------------------------------------------------------
-    # Data
-    # ------------------------------------------------------------------
-
     def _store(self):
         return self._app.store if self._app is not None else None
 
@@ -351,10 +347,6 @@ class AssetsAdmin(Viewer):
     def visible(self) -> list[AssetRow]:
         """Return the assets the filter chip passes."""
         return [r for r in self._rows if self._passes(r, self.filter)]
-
-    # ------------------------------------------------------------------
-    # Rendering
-    # ------------------------------------------------------------------
 
     @param.depends("kind", watch=True)
     def _on_kind(self):
@@ -517,10 +509,6 @@ class AssetsAdmin(Viewer):
                 f"{esc(what)}{esc(extra)} · {esc(_when(_parse_time(entry.get('when'))))}</li>"
             )
         self._log.object = f'<div class="k"><ul>{"".join(lines)}</ul></div>'
-
-    # ------------------------------------------------------------------
-    # Selection and the bulk bar
-    # ------------------------------------------------------------------
 
     def _build_bulk_bar(self):
         self._bulk_count = pn.ui.Typography(
@@ -787,10 +775,6 @@ class AssetsAdmin(Viewer):
         else:
             self._dialog_alert.param.update(object=self._alert.object, visible=True)
         return done
-
-    # ------------------------------------------------------------------
-    # Actions, each checked on the server
-    # ------------------------------------------------------------------
 
     def _show_error(self, message: str):
         self._alert.param.update(object=escape_markdown(message), visible=True)

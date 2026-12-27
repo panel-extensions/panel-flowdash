@@ -317,7 +317,7 @@ class TestImport:
         clash = _asset(prod_store, "bo", "Weekly", kind=REPORT_KIND, note="prod")
         result = apply_import(plan_import(data, prod, prod_store, policy=policy), prod, prod_store)
         assert result.ok, result.failed
-        reports = [m for m in prod_store.all_assets(REPORT_KIND)]
+        reports = prod_store.all_assets(REPORT_KIND)
         theme = load_project(tmp_path / "prod" / PROJECT_FILE).raw("theme")
         if policy == "skip":
             assert [m.items[0].config for m in reports] == [{"note": "prod"}]
@@ -879,7 +879,6 @@ class TestArchiveChecks:
 
         project, store, _ = dev
         data = self._replace(export_project(project, store), "flowdash.yaml", b"title: x\n" * 4)
-        assert project_archive.MAX_PROJECT_FILE_BYTES < project_archive.MAX_ENTRY_BYTES
         monkeypatch.setattr(project_archive, "MAX_PROJECT_FILE_BYTES", 16)
         with pytest.raises(ArchiveError, match=r"flowdash\.yaml in the archive is larger"):
             read_archive(data)

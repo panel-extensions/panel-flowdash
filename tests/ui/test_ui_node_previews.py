@@ -8,7 +8,7 @@ import pytest
 from panel.tests.util import wait_until
 
 from tests._helpers.node_previews import card, demo_editor
-from tests.ui.util import serve_component
+from tests.ui.util import SHADOW_ALL, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -17,13 +17,10 @@ pytestmark = pytest.mark.ui
 
 # For each handle, how far its centre is from its label's, and for each edge
 # how far each end is from the handle it connects.
-_LAYOUT = """(edges) => {
-  const all = (root, selector, acc = []) => {
-    root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) all(el.shadowRoot, selector, acc); });
-    root.querySelectorAll(selector).forEach(el => acc.push(el));
-    return acc;
-  };
-  const centre = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+_LAYOUT = (
+    "(edges) => {\n"
+    + SHADOW_ALL
+    + """  const centre = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
   const nodes = Object.fromEntries(all(document, '.react-flow__node').map(n => [n.dataset.id, n]));
   const offsets = [];
   for (const node of Object.values(nodes)) {
@@ -53,6 +50,7 @@ _LAYOUT = """(edges) => {
   }
   return {offsets, ends};
 }"""
+)
 
 
 def _node(page, instance_id):

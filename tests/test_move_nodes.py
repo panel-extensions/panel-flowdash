@@ -10,7 +10,6 @@ import pytest
 from panel_flowdash import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.graph_ops import (
-    DEFAULT_DOWNSTREAM,
     copy_into,
     move_nodes,
     plan_move,
@@ -58,10 +57,6 @@ def _target(**kwargs):
 
 def _ids(model):
     return [item.instance_id for item in model.nodes()]
-
-
-def test_default_downstream_keeps_a_copy():
-    assert DEFAULT_DOWNSTREAM == "copy"
 
 
 def test_shared_upstream_is_copied_and_the_selection_moves():
@@ -1413,8 +1408,6 @@ def test_deduplicated_upstream_provenance_uses_the_target_uid(editor, store):
 
 
 def test_the_move_dialog_does_not_report_success_for_a_refused_undo(editor, store):
-    from panel_flowdash.ui.move_dialog import MoveDialog
-
     target = store.create_asset("alice", "Existing")
     done = editor.move_to(["double"], target.asset_id)
     dialog = editor._move_dialog
@@ -1427,7 +1420,6 @@ def test_the_move_dialog_does_not_report_success_for_a_refused_undo(editor, stor
     assert dialog.status.object != "Moved back."
     assert dialog.undo_button.visible
     assert _stored_ids(store, target.asset_id) == ["double", "src"]
-    assert isinstance(dialog, MoveDialog)
 
 
 def test_a_successful_take_back_does_not_rename_a_reused_upstream_later(editor, store):

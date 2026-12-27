@@ -425,11 +425,6 @@ def rule_problems(rule: t.Any) -> list[tuple[tuple, str]]:
     return problems
 
 
-# ---------------------------------------------------------------------------
-# Reading the section, failing closed
-# ---------------------------------------------------------------------------
-
-
 class PermissionsUnavailable(RuntimeError):
     """The project file's permissions cannot be read and none were read from it before."""
 
@@ -497,11 +492,6 @@ def _last_good(key: str, exc: Exception, strict: bool = False) -> dict[str, t.An
         "Keeping the permissions last read from %s; the file cannot be read now: %s", key, exc
     )
     return cached[1]
-
-
-# ---------------------------------------------------------------------------
-# Applying the section
-# ---------------------------------------------------------------------------
 
 
 def auth_code_fields(

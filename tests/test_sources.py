@@ -42,7 +42,7 @@ ME = getpass.getuser()
 
 
 @pytest.fixture(autouse=True)
-def secret_env(monkeypatch, tmp_path):
+def secret_env(monkeypatch):
     monkeypatch.setenv(KEY_ENV, fernet_key())
     monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
     monkeypatch.delenv("FLOWDASH_SOURCE_PASSWORD", raising=False)
@@ -257,9 +257,6 @@ class TestAdminSection:
             "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
         )
         assert view._kind.options == {"Warehouse": "warehouse"}
-        assert (
-            "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
-        )
         assert [w for w in view._form] == [
             view._widgets[n] for n in ("host", "port", "auth", "password")
         ]

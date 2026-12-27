@@ -4,25 +4,8 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import (
-    PanelAppMetadata,
-    RegistryEntry,
-    build_component_spec,
-    register,
-)
-
-
-def make_entry(app, *, component_id="test/comp"):
-    metadata = PanelAppMetadata.from_app(app)
-    return RegistryEntry(
-        app_id=component_id,
-        section="test",
-        name="comp",
-        page_path="/test/comp",
-        module_name="test.comp",
-        app=app,
-        metadata=metadata,
-    )
+from panel_flowdash import PanelAppMetadata, RegistryEntry, build_component_spec, register
+from tests._helpers.components import make_entry
 
 
 class TestDecoratorStringPorts:

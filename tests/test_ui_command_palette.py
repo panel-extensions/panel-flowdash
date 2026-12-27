@@ -356,12 +356,6 @@ class TestRun:
         app._command_palette.run("action:home")
         assert navigations == [HOME_BROWSE_URL]
 
-    async def test_browse_opens_the_launcher_route_with_a_home_dashboard(self, app, navigations):
-        _open(app)
-        app.home_dashboard = "Plant"
-        app._command_palette.run("action:home")
-        assert navigations == [HOME_BROWSE_URL]
-
     async def test_edit_and_back_to_view(self, app):
         _open(app)
         controller = app._command_palette

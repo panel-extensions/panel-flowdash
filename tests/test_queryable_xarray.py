@@ -10,7 +10,10 @@ import sys
 import narwhals as nw
 import numpy as np
 import pandas as pd
+import panel as pn
+import param
 import pytest
+from panel.viewable import Viewer
 
 from panel_flowdash.queryable import (
     Polygon,
@@ -24,6 +27,7 @@ from panel_flowdash.queryable import (
     queryable_span,
     try_as_queryable,
 )
+from panel_flowdash.registry import register
 
 xr = pytest.importorskip("xarray")
 
@@ -35,9 +39,38 @@ except ImportError:
     HAS_DASK = False
 
 
-# ---------------------------------------------------------------------------
-# Helpers and fixtures
-# ---------------------------------------------------------------------------
+@register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
+class GridSource(Viewer):
+    data = param.Parameter(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("grid source")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "data", "type": "xarray.Dataset"}],
+)
+class GridView(Viewer):
+    data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("grid view")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "table", "type": "DataFrame"}],
+)
+class PandasView(Viewer):
+    table = param.DataFrame(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown("pandas view")
 
 
 def _make_dataset() -> xr.Dataset:
@@ -129,11 +162,6 @@ def _make_lazy_backend_dataset() -> tuple[
     return ds, temp_arr, precip_arr
 
 
-# ---------------------------------------------------------------------------
-# Optional import & adapter registration
-# ---------------------------------------------------------------------------
-
-
 def test_importing_queryable_does_not_import_xarray():
     code = (
         "import sys; "
@@ -180,11 +208,6 @@ def test_registration_in_as_queryable_and_protocol_conformance():
 
     with pytest.raises(TypeError, match="Dataset or DataArray"):
         XarrayQueryable({"not": "xarray"})  # type: ignore[arg-type]
-
-
-# ---------------------------------------------------------------------------
-# Schema, distinct_values, and column_span
-# ---------------------------------------------------------------------------
 
 
 def test_schema_lists_dims_coords_vars_with_attrs():
@@ -341,11 +364,6 @@ def test_bare_dimension_without_coordinate():
     near, unapplied = q.apply_filters([Predicate("y", "eq", 1.7, nearest=True)])
     assert unapplied == []
     assert near.to_dataset()["v"].values.tolist() == [[2], [5]]
-
-
-# ---------------------------------------------------------------------------
-# Dimension coordinate predicates (every PredicateOp + nearest + edge cases)
-# ---------------------------------------------------------------------------
 
 
 def test_dim_coord_equality_and_membership():
@@ -564,11 +582,6 @@ def test_datetime_precision_and_timezone_alignment():
         assert f2.to_dataset().v.values.tolist() == [20, 30]
 
 
-# ---------------------------------------------------------------------------
-# Non-index coordinates, data variables, and UnappliedFilter cases
-# ---------------------------------------------------------------------------
-
-
 def test_non_index_coords_1d_and_2d_and_scalar():
     ds = _make_dataset()
     q = XarrayQueryable(ds)
@@ -646,11 +659,6 @@ def test_unapplied_filters_partial_application():
     assert all(isinstance(u, UnappliedFilter) and u.reason for u in unapplied)
 
 
-# ---------------------------------------------------------------------------
-# DataArray support and to_frame / to_dataset round trips
-# ---------------------------------------------------------------------------
-
-
 def test_dataarray_named_and_unnamed():
     ds = _make_dataset()
     da_named = ds["temp"]
@@ -721,11 +729,6 @@ def test_to_frame_and_to_dataset_round_trips_and_limits():
     assert len(f_0d) == 1
     assert f_0d["a"].to_list() == [3.5]
     assert len(q_0d.to_frame(limit=0)) == 0
-
-
-# ---------------------------------------------------------------------------
-# Lazy loading guarantees (BackendArray without dask + dask-backed tests)
-# ---------------------------------------------------------------------------
 
 
 def test_coordinate_only_work_never_loads_lazy_backend_data_vars():
@@ -889,11 +892,6 @@ def test_dask_backed_dataarray_stays_lazy():
     assert filtered.to_dataset().sizes == {"time": 2, "lat": 3}
 
 
-# ---------------------------------------------------------------------------
-# FlowDash data ports, port_types, Selection, and Global Filter Bar integration
-# ---------------------------------------------------------------------------
-
-
 def test_port_types_columns_and_delivery_for_xarray():
     import param
 
@@ -942,45 +940,9 @@ def test_port_types_columns_and_delivery_for_xarray():
 
 
 def test_global_filter_bar_on_xarray_data_ports():
-    import panel as pn
-    import param
-    from panel.viewable import Viewer
-
     from panel_flowdash.agent import DashboardOps
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.registry import register
     from panel_flowdash.ui.global_filters import FilterBar
-
-    @register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
-    class GridSource(Viewer):
-        data = param.Parameter(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid source")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "data", "type": "xarray.Dataset"}],
-    )
-    class GridView(Viewer):
-        data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid view")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "table", "type": "DataFrame"}],
-    )
-    class PandasView(Viewer):
-        table = param.DataFrame(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("pandas view")
 
     components = {
         "Grid/Source": GridSource,
@@ -1054,51 +1016,15 @@ def test_global_filter_bar_on_xarray_data_ports():
 
 def test_global_filter_non_rectangular_mask_preserved_for_tabular_views():
     """Blocking #3: non-rectangular 2D coord filter omits masked corners in DataFrame views."""
-    import panel as pn
-    import param
-    from panel.viewable import Viewer
-
     from panel_flowdash.agent import DashboardOps
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.registry import register
-
-    @register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
-    class GridSource(Viewer):
-        data = param.Parameter(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid source")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "data", "type": "xarray.Dataset"}],
-    )
-    class GridView(Viewer):
-        data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("grid view")
-
-    @register(
-        component=True,
-        page=False,
-        tags=["view"],
-        requires=[{"key": "table", "type": "DataFrame"}],
-    )
-    class PandasView(Viewer):
-        table = param.DataFrame(default=None, allow_None=True)
-
-        def __panel__(self):
-            return pn.pane.Markdown("pandas view")
 
     @register(component=True, page=False, tags=["view"])
     class UntypedGridView(Viewer):
         data = param.Parameter(default=None, allow_None=True)
 
         def __panel__(self):
-            return pn.pane.Markdown("untyped grid view")
+            return pn.ui.Markdown("untyped grid view")
 
     components = {
         "Grid/Source": GridSource,

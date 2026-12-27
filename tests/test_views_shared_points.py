@@ -223,7 +223,7 @@ def test_shared_columns_stay_within_one_budget(monkeypatch, spec, store):
     assert store.reserved == 128
     error = DeckGL(data=_relation(("ais", 2)), spec=spec)._error
     assert "maps already open fill the memory cap" in error
-    # Undeclared data keeps its own budget, as before.
+    # Undeclared data keeps its own budget.
     assert not DeckGL(data=_relation(), spec=spec)._error
     first.data = None
     del first

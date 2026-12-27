@@ -1084,7 +1084,6 @@ class MCPSettings(Viewer):
             styles={"gap": "12px"},
         )
 
-        # Timeouts
         self._init_timeout = pn.ui.TextInput(
             label="Connect timeout (s)",
             placeholder=str(int(DEFAULT_INIT_TIMEOUT)),
@@ -1100,7 +1099,6 @@ class MCPSettings(Viewer):
             size="small",
         )
 
-        # Auto-approve
         self._auto_approve = ChipsMultiChoice(
             label="Auto-approved tools",
             placeholder="None (all tools require approval)",

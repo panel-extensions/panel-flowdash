@@ -430,11 +430,7 @@ class TestWarningProvenance:
     def test_the_report_view_captions_it(self, capped):
         capped.editable = False
         capped.surface = "report"
-        warnings = [
-            o
-            for o in capped.report_view._blocks.select()
-            if "fd-report-provenance-warning" in getattr(o, "css_classes", [])
-        ]
+        warnings = _report_warnings(capped)
         assert len(warnings) == 1
         chip, detail = warnings[0].objects
         assert chip.label == "First 100,000 rows" and chip.icon == "warning"

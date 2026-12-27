@@ -19,6 +19,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL, WebGLGuard
 from panel_flowdash.views.grid import GRID_ID
+from tests._helpers.view_sources import source_of
 
 from .util import serve_component, stable_box, wait_until
 
@@ -54,7 +55,7 @@ def test_lasso_updates_resident_charts_and_clears_in_place(page, projected, geom
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")
     from panel_flowdash import Predicate, Selection, from_geometry
-    from panel_flowdash.views import DeckGL, Grid, VegaLite
+    from panel_flowdash.views import Grid, VegaLite
 
     points = pl.DataFrame({"x": list(range(5)), "y": list(range(5))})
     chart = VegaLite(
@@ -155,7 +156,7 @@ def test_lasso_alone_dims_the_full_line_behind_the_selected_segment(page):
 def test_brush_updates_resident_map_and_grid_without_resending_data(page, filtered):
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")
-    from panel_flowdash.views import DeckGL, Grid, VegaLite
+    from panel_flowdash.views import Grid, VegaLite
 
     points = pl.DataFrame({"x": list(range(10)), "y": list(range(10))})
     source = VegaLite(
@@ -250,8 +251,6 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page, filter
 @pytest.mark.parametrize("mode", ["resident", "server"])
 def test_datashaded_map_brush_and_legend(page, mode):
     from PIL import Image
-
-    from panel_flowdash.views import DeckGL
 
     rng = np.random.default_rng(42)
     n = 4000
@@ -610,33 +609,9 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
         coords={"y": np.linspace(0.0, 3.0, 4), "x": np.linspace(0.0, 4.0, 5)},
     )
 
-    @register(
-        page=False,
-        component=True,
-        title="Points Source",
-        provides=[{"key": "data", "type": "Queryable"}],
-    )
-    class PointsSource(Viewer):
-        @param.output("data", param.Parameter)
-        def data_out(self):
-            return lazy_pts
+    PointsSource = source_of(lazy_pts, "Points Source", label="pts")
 
-        def __panel__(self):
-            return pn.pane.Str("pts")
-
-    @register(
-        page=False,
-        component=True,
-        title="Grid Source",
-        provides=[{"key": "data", "type": "Dataset"}],
-    )
-    class GridSource(Viewer):
-        @param.output("data", param.Parameter)
-        def data_out(self):
-            return ds
-
-        def __panel__(self):
-            return pn.pane.Str("grid")
+    GridSource = source_of(ds, "Grid Source", label="grid", type="Dataset")
 
     editor = FlowDash(
         {"Test/Points": PointsSource, "Test/Grid": GridSource},

@@ -292,7 +292,7 @@ def preview_editor(
         if name not in sampled:
             continue
         entry = nodes[name]
-        item, spec, state, node = sampled[name]
+        _, spec, state, node = sampled[name]
         if not full:
             outputs = {
                 port.name: sample_value(

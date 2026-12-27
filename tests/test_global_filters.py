@@ -518,12 +518,7 @@ class TestColumnTypes:
         assert typed.editor._global_filters.column_types() == {"state": "string", "year": "string"}
 
     def test_the_add_menu_reads_types_from_the_port_types_column_reader(self, typed):
-        from panel_flowdash.ui.global_filters import FilterBar
-
-        bar = FilterBar(filters=typed.editor._global_filters, editable=True)
-        bar.sync()
-        labels = {item["column"]: item["label"] for item in bar._add.items}
-        assert labels == {
+        assert _add_labels(typed.editor) == {
             "dimension": "dimension",
             "mw": ":material/numbers@color=fdmuted: mw",
             "state": ":material/text_fields@color=fdmuted: state",

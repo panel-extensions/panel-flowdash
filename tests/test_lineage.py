@@ -8,7 +8,6 @@ import getpass
 import time
 import weakref
 
-import panel as pn
 import pytest
 
 from panel_flowdash import lineage as lineage_module
@@ -385,24 +384,18 @@ class TestMarkup:
 
 
 @pytest.fixture
-def make_app(tmp_path):
-    from tests._helpers.fakes import FakeLocation
+def make_app(tmp_path, location):
     from tests._helpers.projects import project_package
 
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        with project_package(tmp_path) as (project_dir, package):
+    with project_package(tmp_path) as (project_dir, package):
 
-            async def make(store, **params):
-                app = FlowDashApp(project_dir=project_dir, package=package, store=store, **params)
-                await app._ensure_components_loaded()
-                app._notify = lambda *args, **kwargs: None
-                return app
+        async def make(store, **params):
+            app = FlowDashApp(project_dir=project_dir, package=package, store=store, **params)
+            await app._ensure_components_loaded()
+            app._notify = lambda *args, **kwargs: None
+            return app
 
-            yield make
-    finally:
-        pn.state._location = previous
+        yield make
 
 
 class TestApp:
