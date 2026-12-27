@@ -13,7 +13,7 @@ import typing as t
 
 import panel as pn
 import param
-from panel.widgets.base import CompositeWidget
+from panel.ui.widgets import CompositeWidget
 
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.number_widgets import _label
@@ -146,9 +146,9 @@ class ToolArguments(CompositeWidget):
         wire.param.watch(rewired, "value")
         title = name + (" *" if required else "")
         return pn.ui.Column(
-            pn.Row(
+            pn.ui.Row(
                 _label(title, prop.get("description")),
-                pn.Spacer(sizing_mode="stretch_width"),
+                pn.ui.Spacer(sizing_mode="stretch_width"),
                 wire,
                 margin=0,
                 sizing_mode="stretch_width",

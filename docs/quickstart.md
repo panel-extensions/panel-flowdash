@@ -60,7 +60,7 @@ def app(config):
     def title(company):
         return f"## Revenue for {company}"
 
-    return pn.pane.Markdown(pn.bind(title, config.param.company))
+    return pn.ui.Markdown(pn.bind(title, config.param.company))
 ```
 
 The `provides` list declares output ports and `requires` declares input ports.

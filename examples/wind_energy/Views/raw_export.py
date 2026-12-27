@@ -45,4 +45,4 @@ class app(pn.viewable.Viewer):
         # Released Panel warns about `button_style` when a Material FileDownload is
         # constructed with `variant`; drop once holoviz/panel#8752 is the minimum.
         download.variant = "outlined"
-        return pn.Column(heading("Raw data export", pn.bind(self._caption, turbines)), download)
+        return pn.ui.Column(heading("Raw data export", pn.bind(self._caption, turbines)), download)

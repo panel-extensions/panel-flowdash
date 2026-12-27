@@ -59,7 +59,7 @@ class app(pn.viewable.Viewer):
         return df.rename(columns=LABELS)
 
     def __panel__(self):
-        table = pn.widgets.Tabulator(
+        table = pn.ui.Tabulator(
             self._rows,
             formatters={"Year": {"type": "plaintext"}},
             disabled=True,
@@ -73,7 +73,7 @@ class app(pn.viewable.Viewer):
         )
         rows = table.param.value
         table.visible = pn.bind(has_rows, rows)
-        return pn.Column(
+        return pn.ui.Column(
             heading(
                 self.param.label,
                 pn.bind(lambda df: "" if df is None else f"{len(df):,} rows", rows),

@@ -73,7 +73,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         ranking = (self.param.by_state, self.param.metric, self.param.top_n)
-        return pn.Column(
+        return pn.ui.Column(
             heading("State ranking", pn.bind(self._caption, *ranking)),
             vega(pn.bind(self._spec, *ranking), visible=pn.bind(has_rows, self.param.by_state)),
             message("No states to rank.", visible=pn.bind(is_empty, self.param.by_state)),

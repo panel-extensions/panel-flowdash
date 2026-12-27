@@ -114,10 +114,10 @@ class CommentsPanel(Viewer):
             label="Viewers can comment", margin=(0, 0), visible=False
         )
         self._viewers_switch.param.watch(self._on_viewers_switch, "value")
-        self._threads = pn.Column(
+        self._threads = pn.ui.Column(
             sizing_mode="stretch_width",
             margin=0,
-            styles={"gap": "8px"},
+            sx={"gap": "8px"},
             css_classes=["fd-comment-threads"],
         )
         self._empty = pn.ui.Typography(
@@ -156,36 +156,36 @@ class CommentsPanel(Viewer):
             sx={"color": "text.secondary"},
             visible=False,
         )
-        self._composer = pn.Column(
-            pn.Row(self._context, pn.layout.HSpacer(), self._cancel_button, margin=0),
+        self._composer = pn.ui.Column(
+            pn.ui.Row(self._context, pn.ui.HSpacer(), self._cancel_button, margin=0),
             self.input,
-            pn.Row(
+            pn.ui.Row(
                 self.mention,
                 self.post_button,
                 margin=0,
-                styles={"gap": "8px", "align-items": "center"},
+                sx={"gap": "8px", "alignItems": "center"},
             ),
             sizing_mode="stretch_width",
             margin=0,
-            styles={"gap": "8px"},
+            sx={"gap": "8px"},
         )
-        self._layout = pn.Column(
-            pn.Row(self._title, pn.layout.HSpacer(), self.close_button, margin=0),
-            pn.Row(self._scope_text, pn.layout.HSpacer(), self._all_button, margin=0),
-            pn.Row(
+        self._layout = pn.ui.Column(
+            pn.ui.Row(self._title, pn.ui.HSpacer(), self.close_button, margin=0),
+            pn.ui.Row(self._scope_text, pn.ui.HSpacer(), self._all_button, margin=0),
+            pn.ui.Row(
                 self._resolved_switch,
                 self._viewers_switch,
                 margin=0,
-                styles={"flex-wrap": "wrap", "column-gap": "16px"},
+                sx={"flexWrap": "wrap", "columnGap": "16px"},
             ),
-            pn.Column(
+            pn.ui.Column(
                 self._empty, self._threads, sizing_mode="stretch_both", scroll=True, margin=0
             ),
             self._read_only,
             self._composer,
             sizing_mode="stretch_both",
             margin=(12, 16),
-            styles={"gap": "8px"},
+            sx={"gap": "8px"},
             css_classes=["fd-comments-panel"],
         )
 
@@ -266,7 +266,7 @@ class CommentsPanel(Viewer):
                 )
             )
         if actions:
-            objects.append(pn.Row(*actions, margin=(0, 0, 0, -8), styles={"gap": "2px"}))
+            objects.append(pn.ui.Row(*actions, margin=(0, 0, 0, -8), sx={"gap": "2px"}))
         classes = ["fd-comment-thread"]
         if thread.resolved:
             classes.append("fd-comment-resolved")
@@ -284,7 +284,7 @@ class CommentsPanel(Viewer):
             css_classes=classes,
         )
 
-    def _comment(self, comment: Comment, thread: Thread) -> pn.Column:
+    def _comment(self, comment: Comment, thread: Thread) -> pn.ui.Column:
         text = AssetHTML(
             comment_html(comment),
             margin=0,
@@ -304,9 +304,9 @@ class CommentsPanel(Viewer):
             actions.append(delete)
         objects: list = [text]
         if actions:
-            objects.append(pn.Row(*actions, margin=(0, 0, 0, -8), styles={"gap": "2px"}))
+            objects.append(pn.ui.Row(*actions, margin=(0, 0, 0, -8), sx={"gap": "2px"}))
         indent = 12 if comment.thread else 0
-        return pn.Column(*objects, margin=(0, 0, 0, indent), sizing_mode="stretch_width")
+        return pn.ui.Column(*objects, margin=(0, 0, 0, indent), sizing_mode="stretch_width")
 
     def _on_mention(self, event):
         name = event.new

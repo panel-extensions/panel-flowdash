@@ -203,7 +203,7 @@ class app(pn.viewable.Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         refresh = current_dashboard().param.refresh
-        self._table = pn.widgets.Tabulator(pn.bind(self._fetch, refresh), disabled=True)
+        self._table = pn.ui.Tabulator(pn.bind(self._fetch, refresh), disabled=True)
 
     def _fetch(self, _refresh):
         return load_orders()

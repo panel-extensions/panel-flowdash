@@ -50,7 +50,7 @@ import panel as pn
 
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
-heading = pn.Column(
+heading = pn.ui.Column(
     pn.ui.Typography("Sales by region", variant="subtitle2"),
     css_classes=[VIEW_HEADING_CLASS],
     stylesheets=[VIEW_HEADING_STYLESHEET],
@@ -133,7 +133,7 @@ class SalesTable(Viewer):
         return run_query(f"SELECT * FROM {self.table} WHERE {where}")
 
     def __panel__(self):
-        return pn.widgets.Tabulator(self._rows)
+        return pn.ui.Tabulator(self._rows)
 ```
 
 `__flowdash_columns__()` may also return a mapping of each column to its type,

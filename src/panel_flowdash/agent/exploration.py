@@ -141,7 +141,7 @@ class _ExplorationEditor:
         if exploration is None or node_state.name not in exploration.mirrors:
             return super()._instantiate_for_node(entry, node_state, config_state)
         exploration._bind(node_state.name, node_state)
-        return pn.Spacer(height=0)
+        return pn.ui.Spacer(height=0)
 
 
 _EDITOR_CLASSES: dict[type, type] = {}

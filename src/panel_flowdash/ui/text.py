@@ -2,7 +2,7 @@ r"""Render user- and data-supplied strings as literal text.
 
 ``pn.ui.Typography``, ``pn.ui.Alert`` and the Markdown panes render their object as
 Markdown with raw HTML allowed, so a dashboard title, a column name or an error
-message must be escaped before it reaches them. ``pn.pane.HTML`` takes HTML, so
+message must be escaped before it reaches them. ``pn.ui.HTML`` takes HTML, so
 text interpolated into its markup goes through ``html.escape`` instead.
 
 Markdown panes also typeset TeX found between ``\(``, ``\[``, ``$$`` or
@@ -66,24 +66,15 @@ def escape_markdown(text: t.Any) -> str:
     return _INDENT.sub(lambda m: "".join(f"&#{ord(c)};" for c in m.group(0)), text)
 
 
-class _NoMathMarkdown(pn.pane.Markdown):
+class _NoMathMarkdown(pn.ui.Markdown):
     # Panel's Markdown only applies disable_math to its own parser and never sends it
     # to the browser, where MathJax would still typeset \(...\), \[...\] and $$...$$.
     _rename: t.ClassVar[dict[str, str | None]] = {
-        **pn.pane.Markdown._rename,
+        **pn.ui.Markdown._rename,
         "disable_math": "disable_math",
     }
 
-    # Never chosen by pn.panel for arbitrary strings.
-    priority = 0
-
-
-class _NoMathAlert(pn.pane.Alert):
-    _rename: t.ClassVar[dict[str, str | None]] = {
-        **pn.pane.Alert._rename,
-        "disable_math": "disable_math",
-    }
-
+    # Never chosen by pn.ui.panel for arbitrary strings.
     priority = 0
 
 
@@ -97,7 +88,7 @@ def escape_html(text: t.Any) -> str:
     return _RAW.sub(lambda m: f"&#{ord(m.group(0))};", text)
 
 
-def markdown_pane(object: t.Any = "", **params) -> pn.pane.Markdown:
+def markdown_pane(object: t.Any = "", **params) -> pn.ui.Markdown:
     """Return a Markdown pane for FlowDash's own markup, with MathJax turned off in the browser.
 
     Interpolate user or data text into ``object`` only through :func:`escape_markdown`.
@@ -198,10 +189,11 @@ def markdown_renderer(
     return md
 
 
-def alert_pane(object: t.Any = "", **params) -> pn.pane.Alert:
-    """Return a Panel ``Alert`` pane with MathJax turned off in the browser, like :func:`markdown_pane`."""
-    params.setdefault("disable_math", True)
-    return _NoMathAlert(object, **params)
+def alert_pane(object: t.Any = "", **params) -> pn.ui.Alert:
+    """Render Markdown in the alert itself, without creating a child pane that runs MathJax."""
+    params.setdefault("margin", (5, 10))
+    params.setdefault("severity", "info")
+    return pn.ui.Alert(object=object, **params)
 
 
 def _escaped(text: t.Any) -> t.Any:
@@ -228,7 +220,7 @@ def text_alert(text: t.Any, **params) -> pn.ui.Alert:
     """Return a ``pn.ui.Alert`` whose message is ``text`` shown as literal text.
 
     The message goes to the alert's own ``object``: passed positionally a string
-    becomes a child pane chosen by ``pn.panel``, which renders a string ending in
+    becomes a child pane chosen by ``pn.ui.panel``, which renders a string ending in
     ``.png`` as a remote image and other strings as Markdown with math. Like
     :func:`text_typography`, ``text`` may be reactive.
     """

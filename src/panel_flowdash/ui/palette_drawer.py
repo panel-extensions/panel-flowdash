@@ -120,7 +120,7 @@ class PaletteDrawer(param.Parameterized):
         self.bridge = PaletteFoldBridge(uid=uid, on_open=lambda: self.toggle(True, focus=True))
         fold_button.on_click(lambda _event: self.toggle(False, focus=True))
         self.unfold_button.on_click(lambda _event: self.toggle(True, focus=True))
-        self.panel = pn.Column(
+        self.panel = pn.ui.Column(
             region,
             self.unfold_button,
             self.bridge,

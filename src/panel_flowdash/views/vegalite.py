@@ -14,7 +14,7 @@ import param
 from bokeh.events import DocumentReady
 from bokeh.models import ColumnDataSource
 from bokeh.util.serialization import convert_datetime_type, is_datetime_type
-from panel.pane.vega import ds_as_cds
+from panel.pane.vega import ds_as_cds  # Not exposed by panel.ui.
 
 from panel_flowdash.queryable import (
     ColumnMeta,
@@ -1216,7 +1216,7 @@ def _restore_brush(spec, previous):
     return restored
 
 
-class _LinkedVega(pn.pane.Vega):
+class _LinkedVega(pn.ui.Vega):
     brushes = None
     shapes = ()
     filters = None
@@ -1468,7 +1468,7 @@ class VegaLite(ChartView):
         spec: dict[str, t.Any],
         frame: nw.DataFrame[t.Any],
         queryable: Queryable,
-    ) -> pn.pane.Vega:
+    ) -> pn.ui.Vega:
         encoded, pane_theme = self._render_spec(spec, frame, for_export=False)
         self._export_spec = encoded
         restored = _restore_brush(encoded, self._pane)

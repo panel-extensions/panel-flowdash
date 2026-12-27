@@ -113,9 +113,9 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         turbines = self.param.turbines
-        return pn.Column(
+        return pn.ui.Column(
             heading("Turbine locations", pn.bind(self._caption, turbines, self.param.color_by)),
-            pn.pane.DeckGL(
+            pn.ui.DeckGL(
                 self._spec,
                 tooltips={
                     "html": "<b>{p_name}</b><br>{t_manu}, {t_cap} kW<br>Commissioned {p_year}"

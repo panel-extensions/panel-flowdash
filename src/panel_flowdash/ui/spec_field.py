@@ -29,9 +29,8 @@ from functools import partial
 
 import panel as pn
 import param
-from panel.layout import Column
-from panel.widgets import CodeEditor
-from panel.widgets.base import CompositeWidget
+from panel.ui import CodeEditor, Column
+from panel.ui.widgets import CompositeWidget
 
 from panel_flowdash.spec_settings import (
     SpecPathError,
@@ -205,13 +204,15 @@ class SpecEditor(CompositeWidget):
         )
         self.mode_toggle.link(self, value="mode", bidirectional=True)
         # The paths the form cannot show, each with a link to its lines in the text.
-        self.unshown = pn.Column(
+        self.unshown = pn.ui.Column(
             margin=m(t=4),
             sizing_mode="stretch_width",
             visible=False,
             css_classes=["fd-spec-unshown"],
         )
-        self.form = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["fd-spec-form"])
+        self.form = pn.ui.Column(
+            margin=0, sizing_mode="stretch_width", css_classes=["fd-spec-form"]
+        )
         self.editor = CodeEditor(
             value="",
             language=self.syntax,
@@ -241,15 +242,15 @@ class SpecEditor(CompositeWidget):
             visible=False,
             css_classes=["fd-spec-notes"],
         )
-        self.header = pn.Row(
+        self.header = pn.ui.Row(
             self._label,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self.mode_toggle,
             margin=m(b=3),
             sizing_mode="stretch_width",
             align="center",
         )
-        self.spec = pn.Column(
+        self.spec = pn.ui.Column(
             self.editor,
             self.status,
             self._goto,
@@ -289,8 +290,8 @@ class SpecEditor(CompositeWidget):
     def _layout_set(self, *_events):
         self._mode_set()
         if self.layout == "columns":
-            body = pn.Row(
-                pn.Column(self.form, margin=(0, 12, 0, 0), sizing_mode="stretch_width"),
+            body = pn.ui.Row(
+                pn.ui.Column(self.form, margin=(0, 12, 0, 0), sizing_mode="stretch_width"),
                 self.spec,
                 margin=0,
                 sizing_mode="stretch_width",
@@ -360,7 +361,7 @@ class SpecEditor(CompositeWidget):
             **common,
         )
 
-    def _row(self, setting: SpecSetting, control: t.Any) -> pn.Row:
+    def _row(self, setting: SpecSetting, control: t.Any) -> pn.ui.Row:
         """Lay a control out beside its label, as one row of the form."""
         label = text_typography(
             "" if setting.widget == "switch" else setting.title,
@@ -370,7 +371,9 @@ class SpecEditor(CompositeWidget):
             align="center",
             css_classes=["fd-spec-label"],
         )
-        return pn.Row(label, control, margin=m(2, 0), sizing_mode="stretch_width", align="center")
+        return pn.ui.Row(
+            label, control, margin=m(2, 0), sizing_mode="stretch_width", align="center"
+        )
 
     def _rebuild_form(self, *_events):
         groups: dict[str | None, list] = {}
@@ -621,7 +624,7 @@ class SpecEditor(CompositeWidget):
                 stylesheets=[AssetSheet("spec-paths")],
             )
             rows.append(
-                pn.Row(
+                pn.ui.Row(
                     label,
                     link,
                     margin=m(1, 0),

@@ -115,7 +115,7 @@ class HealthPopover(Viewer):
         self.banner._banner.margin = 0
         # The popup takes the chip beside it as its trigger, and the reveal
         # must stay mounted while the popup is closed.
-        self._view = pn.Row(
+        self._view = pn.ui.Row(
             self.chip,
             self.popup,
             self.banner._focus,

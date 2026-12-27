@@ -109,12 +109,12 @@ def plants(config):
     config.data = pd.DataFrame(
         {"state": ["CA", "TX", "CA"], "capacity": [120.5, 80.0, 42.25]}
     )
-    return pn.pane.Markdown("Power plants")
+    return pn.ui.Markdown("Power plants")
 
 
 @register(component=True, page=False, requires=[{"key": "value", "label": "Value"}])
 def kpi(config):
-    return pn.pane.Markdown(pn.bind(lambda value: f"## {value}", config.param.value))
+    return pn.ui.Markdown(pn.bind(lambda value: f"## {value}", config.param.value))
 
 
 editor = FlowDash({"Energy/plants": plants, "Energy/kpi": kpi})

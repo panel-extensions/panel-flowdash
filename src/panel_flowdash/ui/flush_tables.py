@@ -22,8 +22,8 @@ import typing as t
 
 from panel.io.resources import imported_stylesheet
 from panel.io.state import state
+from panel.ui import Tabulator
 from panel.viewable import Viewable
-from panel.widgets import Tabulator
 
 from panel_flowdash.ui.compiled import AssetSheet
 

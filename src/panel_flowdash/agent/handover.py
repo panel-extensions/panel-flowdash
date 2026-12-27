@@ -20,6 +20,7 @@ from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import host_limits
 from panel_flowdash.value_text import error_text
 
 from .chrome import _NOTICE_STYLES
@@ -77,7 +78,8 @@ class AddHandover:
                 "textOverflow": "ellipsis",
                 "whiteSpace": "nowrap",
             },
-            styles={"flex": "1 1 auto", "min-width": "0", "overflow": "hidden"},
+            styles={"flex": "1 1 auto", "overflow": "hidden"},
+            stylesheets=[host_limits(min_width="0")],
         )
         self.undo_button = pn.ui.Button(
             label="Undo",
@@ -113,8 +115,8 @@ class AddHandover:
             ),
             visible=False,
             margin=0,
-            styles={**_NOTICE_STYLES, "max-width": "calc(100vw - 32px)", "flex-wrap": "nowrap"},
-            stylesheets=[stylesheet("handover")],
+            styles={**_NOTICE_STYLES, "flex-wrap": "nowrap"},
+            stylesheets=[stylesheet("handover"), host_limits(max_width="calc(100vw - 32px)")],
             css_classes=["fd-added-notice"],
         )
         self._scroll = Reveal(settled=True, sticky_class=STICKY_CLASS)

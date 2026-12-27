@@ -98,7 +98,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         turbines = self.param.turbines
-        return pn.Column(
+        return pn.ui.Column(
             heading("Capacity over time", pn.bind(self._caption, turbines, self._unit)),
             vega(
                 pn.bind(self._spec, turbines, self.param.cumulative, self._unit, self._scheme),

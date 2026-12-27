@@ -3,8 +3,9 @@
   max-height: 100%; overflow-y: auto; }
 .fd-tool-caption { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
 .fd-tool-caption .fd-tool-mark { color: var(--fd-tool); }
+:host(.fd-tool-stale) .MuiBox-root { align-items: center; gap: 8px; flex-wrap: wrap; }
+:host(.fd-tool-stale) .child-wrapper > * { align-self: auto; }
 .fd-tool-stale {
-  align-items: center; gap: 8px; flex-wrap: wrap;
   padding: var(--fd-space-2, 4px) var(--fd-space-4, 12px); border-radius: var(--fd-radius-sm, 4px);
   background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
   color: var(--mui-palette-warning-dark, #b45309); font-size: 0.875rem;

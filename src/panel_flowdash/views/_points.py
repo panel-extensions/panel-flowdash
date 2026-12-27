@@ -32,7 +32,7 @@ from panel_flowdash.queryable import (
 from panel_flowdash.selection import Selection, from_geometry
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
-from panel_flowdash.ui.tokens import TYPE, m, px
+from panel_flowdash.ui.tokens import TYPE, aligned_children, m, px
 from panel_flowdash.value_text import is_finite_number
 
 try:
@@ -842,6 +842,7 @@ class PointMap:
             *controls,
             gap="6px",
             align_items="center",
+            sx=aligned_children(),
             margin=m(3),
             css_classes=[VIEW_HEADING_CLASS],
             stylesheets=[VIEW_HEADING_STYLESHEET],

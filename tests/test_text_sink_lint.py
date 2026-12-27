@@ -24,6 +24,8 @@ SAFE_BUILDERS = frozenset({"text_typography", "text_alert"})
 STRING_METHODS = frozenset({"strip", "rstrip", "lstrip", "capitalize", "title", "lower", "upper"})
 # FlowDash helpers that return a pane rather than a string.
 COMPONENT_BUILDERS = frozenset({"markdown_pane", "alert_pane"})
+# Bodies of those helpers, which hand their caller's Markdown to a sink on purpose.
+MARKUP_HELPERS = frozenset({("panel_flowdash/ui/text.py", "alert_pane")})
 NUMERIC_SPEC = set("bcdeEfFgGnoxX%,_")
 
 
@@ -480,13 +482,21 @@ def test_typography_and_alert_text_is_escaped():
     factories = {name for tree in trees.values() for name in sink_factories(tree)}
     attributes = {name for tree in trees.values() for name in sink_attributes(tree, factories)}
     found: list[str] = []
-    for path in trees:
-        found += unescaped_sinks(
-            path.read_text(encoding="utf-8"),
-            str(path.relative_to(SRC.parent)),
-            factories,
-            attributes,
-        )
+    for path, tree in trees.items():
+        filename = path.relative_to(SRC.parent).as_posix()
+        exempt = {
+            line
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and (filename, node.name) in MARKUP_HELPERS
+            for line in range(node.lineno, node.end_lineno + 1)
+        }
+        found += [
+            entry
+            for entry in unescaped_sinks(
+                path.read_text(encoding="utf-8"), filename, factories, attributes
+            )
+            if int(entry.split(":")[1]) not in exempt
+        ]
     assert not found, (
         "Pass user and data text to pn.ui.Typography / pn.ui.Alert through "
         "text_typography / text_alert or escape_markdown:\n" + "\n".join(found)

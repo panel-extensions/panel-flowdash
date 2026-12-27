@@ -17,4 +17,4 @@ def app(config):
         # The value comes from another component, so it is shown as text, not Markdown.
         return f"## Selected: {escape_markdown(category or 'nothing selected')}"
 
-    return pn.pane.Markdown(pn.bind(selected, config.param.category))
+    return pn.ui.Markdown(pn.bind(selected, config.param.category))

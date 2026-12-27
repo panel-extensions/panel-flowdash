@@ -242,8 +242,8 @@ class Table(pn.viewable.Viewer):
     @param.depends("data")
     def __panel__(self):
         if isinstance(self.data, param.ReactiveError):
-            return pn.pane.Alert(f"No data: {self.data.exception}", alert_type="danger")
-        return pn.pane.DataFrame(self.data)
+            return pn.ui.Alert(object=f"No data: {self.data.exception}", severity="error")
+        return pn.ui.DataFrame(self.data)
 ```
 
 The parameter behind a handling input must accept a failure, so it must be an

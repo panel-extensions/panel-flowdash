@@ -213,7 +213,7 @@ class TextEditor(Viewer):
             )
         else:
             self._make_editor()
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._view if self.inline else self._editor,
             margin=0,
             sizing_mode="stretch_width",

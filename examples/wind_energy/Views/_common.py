@@ -55,7 +55,7 @@ def heading(text, caption=None):
                 caption, variant="caption", sx={"color": "text.secondary"}, margin=(0, 10)
             )
         )
-    return pn.Column(
+    return pn.ui.Column(
         *parts,
         margin=0,
         sizing_mode="stretch_width",
@@ -100,7 +100,7 @@ def vega(spec, **params):
     the new values to the chart it already draws instead of drawing it again.
     """
     spec = _full_spec(spec) if isinstance(spec, dict) else pn.bind(_full_spec, spec)
-    return pn.pane.Vega(
+    return pn.ui.Vega(
         spec, sizing_mode="stretch_both", min_height=160, margin=(0, 10, 6, 10), **params
     )
 

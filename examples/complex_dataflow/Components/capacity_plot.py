@@ -33,7 +33,7 @@ class app(pn.viewable.Viewer):
     def _transform(self):
         df = self.filtered
         if df is None or df.empty or "p_year" not in df.columns:
-            return pn.pane.Markdown("*No data to plot.*")
+            return pn.ui.Markdown("*No data to plot.*")
 
         by_year = (
             df.groupby("p_year")["t_cap"]
@@ -68,7 +68,7 @@ class app(pn.viewable.Viewer):
             "height": "container",
         }
 
-        return pn.pane.Vega(spec, sizing_mode="stretch_both", min_width=300, min_height=300)
+        return pn.ui.Vega(spec, sizing_mode="stretch_both", min_width=300, min_height=300)
 
     def __panel__(self):
-        return pn.panel(self._transform)
+        return pn.ui.panel(self._transform)

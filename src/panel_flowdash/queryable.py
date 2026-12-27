@@ -1638,7 +1638,7 @@ def delivery_kind(
 ) -> DeliveryKind | None:
     """Return what an input port declaring *parameter*, *port_type* and *annotation* receives.
 
-    - ``param.DataFrame``, ``param.DataFrameLike`` (e.g. ``pn.widgets.Tabulator``),
+    - ``param.DataFrame``, ``param.DataFrameLike`` (e.g. ``pn.ui.Tabulator``),
       ``ClassSelector(class_=pd.DataFrame)``, and inputs typed or annotated as
       ``pd.DataFrame``: ``"pandas"``.
     - Inputs declaring ``Queryable``, ``nw.DataFrame``, ``nw.LazyFrame`` or an

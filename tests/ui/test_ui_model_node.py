@@ -93,6 +93,16 @@ def test_a_changed_input_marks_the_answer_stale_until_it_is_regenerated(page):
     expect(tile.get_by_text("Stale: data changed")).to_be_visible()
     expect(tile.get_by_text("Stored answer.")).to_be_visible()
     regenerate = tile.get_by_role("button", name="Regenerate · about $0.003")
+    expect(regenerate).to_be_visible()
+    bar = tile.locator(".fd-model-stale .MuiBox-root").first
+    expect(bar).to_have_css("flex-wrap", "wrap")
+    message, action = bar.locator(".child-wrapper > *").evaluate_all(
+        "items => items.map(item => item.getBoundingClientRect().toJSON())"
+    )
+    assert action["x"] - message["x"] - message["width"] == pytest.approx(8, abs=1)
+    assert message["y"] + message["height"] / 2 == pytest.approx(
+        action["y"] + action["height"] / 2, abs=1
+    )
     regenerate.click()
     expect(tile.get_by_text("Answer 1.")).to_be_visible()
     expect(tile.get_by_text("Stale: data changed")).to_be_hidden()

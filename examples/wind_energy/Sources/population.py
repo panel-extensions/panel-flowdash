@@ -26,9 +26,9 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         df = self.population()
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("State population", variant="subtitle2", margin=(4, 10, 0, 10)),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 f"**{len(df)}** states and territories, "
                 f"**{df['population_2023'].sum() / 1e6:,.1f} M** people in 2023.",
                 margin=(0, 10),

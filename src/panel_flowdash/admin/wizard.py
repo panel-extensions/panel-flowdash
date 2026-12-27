@@ -70,7 +70,7 @@ from panel_flowdash.secret_store import (
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import escape_markdown, text_alert, text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
+from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, host_limits, m
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -313,7 +313,7 @@ class WizardStep(Viewer):
 
     def view(self):
         """Return the step's page below its title."""
-        return pn.Column()
+        return pn.ui.Column()
 
     def __panel__(self):  # noqa: D105
         return self.view()
@@ -353,7 +353,7 @@ class FormStep(WizardStep):
         """Return the forms, or the body they were given with."""
         if self._body is not None:
             return self._body
-        return pn.Column(*self.forms, sizing_mode="stretch_width", margin=0)
+        return pn.ui.Column(*self.forms, sizing_mode="stretch_width", margin=0)
 
 
 class WelcomeStep(WizardStep):
@@ -423,7 +423,7 @@ class WelcomeStep(WizardStep):
         directory = _project_directory(self.project)
         path = Path(self.project.path) if self.project.path else None
         where = str(path) if path else (str(directory / PROJECT_FILE) if directory else None)
-        left = pn.Column(
+        left = pn.ui.Column(
             pn.ui.Typography("Project folder", variant="overline", margin=(0, 0, 4, 0)),
             AssetHTML(
                 f'<span class="folder">{esc(directory or "not saved to a folder")}</span>',
@@ -439,14 +439,15 @@ class WelcomeStep(WizardStep):
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"flex": "1 1 360px", "min-width": "0"},
+            styles={"flex": "1 1 360px"},
+            stylesheets=[host_limits(min_width="0")],
         )
         rows = "".join(
             f'<div class="row">{_icon(icon)}<div><div class="what">{esc(what)}</div>'
             f'<div class="detail">{esc(detail)}</div></div></div>'
             for icon, what, detail in self.found()
         )
-        right = pn.Column(
+        right = pn.ui.Column(
             pn.ui.Typography("Found when starting", variant="overline", margin=(0, 0, 4, 0)),
             AssetHTML(
                 f'<div class="found">{rows}</div>' if rows else "",
@@ -463,7 +464,8 @@ class WelcomeStep(WizardStep):
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"flex": "1 1 360px", "min-width": "0"},
+            styles={"flex": "1 1 360px"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["flowdash-wizard-found"],
         )
         return pn.ui.FlexBox(
@@ -510,7 +512,7 @@ class DataStep(WizardStep):
             if items
             else '<p class="k">No data files in the folder yet.</p>'
         )
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("Served data folder", variant="overline", margin=(0, 0, 4, 0)),
             AssetHTML(
                 f'<span class="folder">{esc(directory or "none")}</span>',
@@ -818,13 +820,14 @@ class AIStep(WizardStep):
             self._env,
             self._key,
             self._key_note,
-            pn.Row(self._test_button, margin=0),
+            pn.ui.Row(self._test_button, margin=0),
             self._check,
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
             sx={"p": 2, "bgcolor": SURFACE_CARD},
-            styles={"flex": "1 1 360px", "min-width": "0", "max-width": "520px"},
+            styles={"flex": "1 1 360px"},
+            stylesheets=[host_limits(min_width="0", max_width="520px")],
             css_classes=["flowdash-wizard-provider"],
         )
         models = list(getattr(self._app, "agent_models", None) or [])
@@ -840,7 +843,7 @@ class AIStep(WizardStep):
             if models
             else []
         )
-        model = pn.Column(
+        model = pn.ui.Column(
             pn.ui.Typography("Model people can pick", variant="overline", margin=(0, 0, 8, 0)),
             self._model,
             self._label,
@@ -854,7 +857,8 @@ class AIStep(WizardStep):
             *given,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"flex": "1 1 320px", "min-width": "0"},
+            styles={"flex": "1 1 320px"},
+            stylesheets=[host_limits(min_width="0")],
         )
         return pn.ui.FlexBox(
             key,
@@ -947,7 +951,7 @@ def people_step(project: Project, app: FlowDashApp | None = None) -> FormStep:
                 sizing_mode="stretch_width",
             )
         )
-    body = pn.Column(
+    body = pn.ui.Column(
         *parts,
         admins,
         policy,
@@ -1097,7 +1101,7 @@ class SetupWizard(Viewer):
         self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width"
         )
-        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
+        self._body = pn.ui.Column(sizing_mode="stretch_width", margin=0)
         self._confirm = pn.ui.Checkbox(
             label="I understand, finish anyway",
             value=False,
@@ -1124,14 +1128,14 @@ class SetupWizard(Viewer):
         self._cancel.on_click(lambda _event: self.cancel())
         self._skip.on_click(lambda _event: self.skip())
         self._next.on_click(lambda _event: self.next())
+        inner_limit = host_limits(max_width=f"var(--fd-width-reading, {WIDTH['reading']}px)")
         inner = {
-            "max-width": f"var(--fd-width-reading, {WIDTH['reading']}px)",
             "width": "100%",
             "margin-left": "auto",
             "margin-right": "auto",
         }
-        header = pn.Column(
-            pn.Row(
+        header = pn.ui.Column(
+            pn.ui.Row(
                 text_typography(title, variant="h6", margin=0, sx={"fontWeight": 500}),
                 pn.ui.Typography(
                     "Set up",
@@ -1140,9 +1144,13 @@ class SetupWizard(Viewer):
                     sx={"color": "text.secondary", "fontWeight": 400},
                 ),
                 margin=(0, 0, 12, 0),
-                styles={"gap": "16px", "align-items": "baseline", **inner},
+                sx={"gap": "16px", "alignItems": "baseline"},
+                styles=inner,
+                stylesheets=[inner_limit],
             ),
-            pn.Column(self._stepper, self._compact, margin=0, styles=inner),
+            pn.ui.Column(
+                self._stepper, self._compact, margin=0, styles=inner, stylesheets=[inner_limit]
+            ),
             sizing_mode="stretch_width",
             margin=0,
             styles={
@@ -1150,8 +1158,8 @@ class SetupWizard(Viewer):
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
         )
-        content = pn.Column(
-            pn.Column(
+        content = pn.ui.Column(
+            pn.ui.Column(
                 self._heading,
                 self._description,
                 self._alert,
@@ -1161,6 +1169,7 @@ class SetupWizard(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 styles=inner,
+                stylesheets=[inner_limit],
             ),
             sizing_mode="stretch_width",
             margin=0,
@@ -1170,7 +1179,7 @@ class SetupWizard(Viewer):
         footer = toolbar(
             self._back,
             self._cancel,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self._note,
             self._skip,
             self._next,
@@ -1181,14 +1190,14 @@ class SetupWizard(Viewer):
             },
             css_classes=["flowdash-wizard-footer"],
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             header,
             content,
             footer,
             sizing_mode="stretch_width",
             margin=0,
             # Grows with its step, so the page scrolls, and fills the window when shorter.
-            styles={"min-height": "calc(100vh - 61px)"},
+            stylesheets=[host_limits(min_height="calc(100vh - 61px)")],
             css_classes=["flowdash-wizard"],
         )
 
@@ -1353,7 +1362,7 @@ class SetupWizard(Viewer):
         return pn.ui.Paper(
             toolbar(
                 text_typography(step.title, variant="subtitle1", sx={"fontWeight": 500}, margin=0),
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 edit,
                 styles={"flex-wrap": "nowrap"},
             ),
@@ -1369,7 +1378,8 @@ class SetupWizard(Viewer):
             variant="outlined",
             margin=0,
             sx={"p": 2, "bgcolor": SURFACE_CARD},
-            styles={"flex": "1 1 220px", "min-width": "0"},
+            styles={"flex": "1 1 220px"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["flowdash-wizard-card", f"flowdash-wizard-card-{i}"],
         )
 
@@ -1404,10 +1414,10 @@ class SetupWizard(Viewer):
             f"{esc(where)}</b><span>what will be written</span></div>"
             + (f"<pre>{body}</pre>" if body else '<div class="empty">No changes to write.</div>')
             + "</div>",
-            stylesheets=[AssetSheet("admin-diff")],
+            stylesheets=[AssetSheet("admin-diff"), host_limits(min_width="0")],
             margin=0,
             sizing_mode="stretch_width",
-            styles={"flex": "1 1 420px", "min-width": "0"},
+            styles={"flex": "1 1 420px"},
             css_classes=["flowdash-wizard-diff"],
         )
         cards = pn.ui.FlexBox(
@@ -1420,7 +1430,8 @@ class SetupWizard(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             sx={"gap": "12px", "alignItems": "stretch"},
-            styles={"flex": "1 1 420px", "min-width": "0"},
+            styles={"flex": "1 1 420px"},
+            stylesheets=[host_limits(min_width="0")],
         )
         self._body[:] = [
             pn.ui.FlexBox(

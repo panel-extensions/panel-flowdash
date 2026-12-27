@@ -124,7 +124,7 @@ def _select(parameter: param.Parameter, options: dict[str, t.Any], current: t.An
 def choice_widget(
     parameter: param.Parameter, choices: Choices, current: t.Any
 ) -> dict[str, t.Any]:
-    """Return the ``pn.Param`` widget spec for a field with *choices* holding *current*.
+    """Return the ``pn.ui.Param`` widget spec for a field with *choices* holding *current*.
 
     A list field gets a multi-select, a field restricted to its choices a
     dropdown, and any other a text field suggesting them. A dropdown offers

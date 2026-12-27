@@ -481,7 +481,7 @@ distinct:
 @register(component=True, config_schema=TableConfig)
 def app(config, instance_config):
     # instance_config.title, instance_config.page_size ...
-    return pn.pane.Markdown(instance_config.param.title.rx())
+    return pn.ui.Markdown(instance_config.param.title.rx())
 ```
 
 `instance_config` is only injected when the function's signature includes it, so

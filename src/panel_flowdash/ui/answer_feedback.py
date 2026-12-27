@@ -103,11 +103,11 @@ class AnswerFeedback(Viewer):
             cancel=self.cancel,
             css_classes=["answer-feedback-dialog"],
         )
-        self._layout = pn.Row(
+        self._layout = pn.ui.Row(
             *self.buttons.values(),
             self.dialog,
             margin=0,
-            styles={"gap": "0px"},
+            sx={"gap": "0px"},
             css_classes=["answer-feedback"],
         )
         self._show()

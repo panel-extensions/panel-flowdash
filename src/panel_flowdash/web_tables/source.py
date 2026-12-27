@@ -44,7 +44,7 @@ def _editor(data, schema, *, id, type, on_patch):
         sx={"overflowWrap": "anywhere"},
     )
     if not service(editor):
-        return pn.Column(saved, pn.ui.Typography("Web table search is unavailable."))
+        return pn.ui.Column(saved, pn.ui.Typography("Web table search is unavailable."))
     query = pn.ui.TextInput(label="URL or search terms", sizing_mode="stretch_width")
     find = pn.ui.Button(label="Find tables", icon="search")
     refresh = pn.ui.Button(label="Refresh from the web", icon="refresh", visible=bool(snapshot))
@@ -118,7 +118,7 @@ def _editor(data, schema, *, id, type, on_patch):
     find.on_click(search)
     refresh.on_click(search)
     apply.on_click(use)
-    return pn.Column(
+    return pn.ui.Column(
         saved, refresh, query, find, choice, message, preview, apply, sizing_mode="stretch_width"
     )
 
@@ -165,6 +165,6 @@ class WebTable(pn.viewable.Viewer):
 
     def __panel__(self):
         """Show a preview when the source tile is visible."""
-        return pn.pane.DataFrame(
+        return pn.ui.DataFrame(
             self.param.table, index=False, max_rows=20, styles={"overflow": "auto"}
         )

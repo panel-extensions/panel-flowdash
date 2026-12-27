@@ -7,7 +7,6 @@ from contextlib import contextmanager
 import panel as pn
 import pytest
 from panel.command.serve import Serve as PanelServe
-from panel.layout import Panel  # Layout base class, not exposed by panel.ui.
 
 import panel_flowdash.command.serve as serve_module
 from panel_flowdash.app import FlowDashApp
@@ -67,8 +66,8 @@ def _shows_progress(app):
     return any(
         "flowdash-loading" in obj.css_classes
         for main in app._page.main
-        if isinstance(main, Panel)
-        for obj in main.select(Panel)
+        if isinstance(main, pn.ui.layout.ListLike)
+        for obj in main.select(pn.ui.layout.ListLike)
     )
 
 

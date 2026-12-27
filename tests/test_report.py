@@ -682,7 +682,7 @@ class TestAuthoringView:
         assert _blocks(author)[index - 1]["node"] == "solo"
 
     def _sized(self, layout):
-        return [o for o in layout.select(pn.Column) if "fd-report-sized" in o.css_classes]
+        return [o for o in layout.select(pn.ui.Column) if "fd-report-sized" in o.css_classes]
 
     def test_chart_table_and_data_blocks_get_a_resize_handle(self, author):
         view = author.report_view

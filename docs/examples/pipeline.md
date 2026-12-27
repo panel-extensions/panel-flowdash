@@ -63,7 +63,7 @@ def app(config):
         return [x**2 for x in numbers or []]
 
     config.result = pn.bind(square, config.param.numbers)
-    return pn.pane.Str(config.param.result)
+    return pn.ui.Str(config.param.result)
 ```
 
 An input typed `list` normally collects the values of every edge connected to
@@ -90,7 +90,7 @@ def app(config):
     def total(result):
         return f"**Sum:** {sum(result or [])}"
 
-    return pn.pane.Markdown(pn.bind(total, config.param.result))
+    return pn.ui.Markdown(pn.bind(total, config.param.result))
 ```
 
 A reduction this simple can also happen on the edge itself, with an

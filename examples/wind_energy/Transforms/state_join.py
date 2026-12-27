@@ -60,9 +60,9 @@ class app(pn.viewable.Viewer):
         return f"Joined **{len(joined)}** states{note}"
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("State join", variant="subtitle2", margin=(4, 10, 0, 10)),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.bind(self._summary, self.param.turbines, self.param.population),
                 margin=(0, 10),
             ),

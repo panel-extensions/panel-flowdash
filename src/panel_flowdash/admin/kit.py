@@ -10,7 +10,7 @@ from panel.util import edit_readonly
 
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import MUI_SPACING_UNIT
+from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, host_limits
 
 KIT_CSS = AssetSheet("admin-kit")
 
@@ -60,7 +60,7 @@ def lock(text: str, where: str | None = None) -> str:
     return f'<span class="lock" title="{esc(where or "Set in code")}">{LOCK_SVG}{esc(text)}</span>'
 
 
-def cell(markup: str, **params) -> pn.pane.HTML:
+def cell(markup: str, **params) -> pn.ui.HTML:
     """Return an HTML cell in the kit's style; *markup* must already be escaped."""
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
@@ -77,22 +77,31 @@ EDGE_INSET = MUI_SPACING_UNIT
 EDGE_BUTTON_SX = {"minWidth": 0, "px": f"{EDGE_INSET}px"}
 
 
-def toolbar(*objects, **params) -> pn.Row:
+def toolbar(*objects, **params) -> pn.ui.Row:
     """Return a row of *objects* centred on one line, wrapping when it runs out of room."""
-    styles = {"align-items": "center", "flex-wrap": "wrap", **params.pop("styles", {})}
+    styles = dict(params.pop("styles", {}))
+    sx = {
+        "alignItems": styles.pop("align-items", "center"),
+        "flexWrap": styles.pop("flex-wrap", "wrap"),
+    }
+    if "gap" in styles:
+        sx["gap"] = styles.pop("gap")
+    if "justify-content" in styles:
+        sx["justifyContent"] = styles.pop("justify-content")
+    sx.update(params.pop("sx", {}))
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
     params.setdefault("min_width", 0)
     stylesheets = [stylesheet("admin-center"), *params.pop("stylesheets", [])]
-    return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
+    return pn.ui.Row(*objects, sx=sx, styles=styles, stylesheets=stylesheets, **params)
 
 
-def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
+def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.ui.Row:
     """Return a section heading in overline style, with *aside* on the right."""
     return toolbar(
         text_typography(text, variant="overline", sx=HEADING_SX, margin=0),
-        pn.layout.HSpacer(),
+        pn.ui.HSpacer(),
         *aside,
         margin=margin,
         styles={"gap": "12px"},
@@ -108,7 +117,8 @@ def field_size(width: int) -> dict[str, t.Any]:
     return {
         "sizing_mode": "stretch_width",
         "max_width": width,
-        "styles": {"flex": f"0 1 {width}px", "min-width": "140px"},
+        "styles": {"flex": f"0 1 {width}px"},
+        "stylesheets": [host_limits(min_width=140)],
     }
 
 

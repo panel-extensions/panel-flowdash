@@ -290,7 +290,8 @@ class TestSections:
         project_module.register_section("broken", dict, title="Broken", settings_view=broken)
         page = _admin(_app(tmp_path))
         view = page.view("broken")
-        assert isinstance(view, pn.pane.Alert)
+        assert isinstance(view, pn.ui.Alert)
+        assert view.severity == "error"
         assert "no database" in view.object
 
 
@@ -687,15 +688,32 @@ def test_a_toolbar_centres_its_items_and_keeps_its_own_styles(served_stylesheets
     from panel_flowdash.admin.kit import heading, toolbar
 
     row = toolbar(
-        pn.pane.HTML("a"), pn.ui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
+        pn.ui.HTML("a"), pn.ui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
     )
     assert "/assets/admin-center.css" in row.stylesheets
-    assert row.styles == {"align-items": "center", "flex-wrap": "wrap", "gap": "8px"}
+    assert row.sx == {"alignItems": "center", "flexWrap": "wrap", "gap": "8px"}
     assert row.margin == (0, 0, 16, 0)
     assert row.sizing_mode == "stretch_width"
     assert row.min_width == 0
     # A heading's aside, such as a caption or a button, sits on the heading's line.
-    assert "/assets/admin-center.css" in heading("Models", pn.pane.HTML("note")).stylesheets
+    assert "/assets/admin-center.css" in heading("Models", pn.ui.HTML("note")).stylesheets
+
+
+def test_toolbar_merges_flex_styles_with_explicit_sx():
+    from panel_flowdash.admin.kit import toolbar
+
+    row = toolbar(
+        pn.ui.Button(label="Save"),
+        styles={"align-items": "baseline", "justify-content": "end", "padding": "4px"},
+        sx={"p": 1, "flexWrap": "nowrap"},
+    )
+    assert row.styles == {"padding": "4px"}
+    assert row.sx == {
+        "alignItems": "baseline",
+        "justifyContent": "end",
+        "flexWrap": "nowrap",
+        "p": 1,
+    }
 
 
 def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):

@@ -65,7 +65,7 @@ class app(pn.viewable.Viewer):
         return f"Top {len(table)} of {models:,} models; median kW, rotor and hub in metres"
 
     def __panel__(self):
-        table = pn.widgets.Tabulator(
+        table = pn.ui.Tabulator(
             self._models,
             formatters={"Since": {"type": "plaintext"}},
             disabled=True,
@@ -76,7 +76,7 @@ class app(pn.viewable.Viewer):
             margin=(0, 10, 10, 10),
             visible=pn.bind(has_rows, self.param.turbines),
         )
-        return pn.Column(
+        return pn.ui.Column(
             heading("Turbine models", pn.bind(self._caption, table.param.value)),
             table,
             message("No turbines to list.", visible=pn.bind(is_empty, self.param.turbines)),

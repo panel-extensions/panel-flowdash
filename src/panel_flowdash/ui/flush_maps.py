@@ -9,7 +9,8 @@ from weakref import WeakKeyDictionary, WeakSet
 from bokeh.models import MercatorTicker, Plot, TileRenderer
 from panel.io.resources import imported_stylesheet
 from panel.io.state import state
-from panel.pane import DeckGL, HoloViews
+from panel.pane import HoloViews as HoloViewsBase  # panel.ui only exports the subclass.
+from panel.ui import DeckGL
 from panel.viewable import Viewable
 
 from panel_flowdash.ui.compiled import AssetSheet
@@ -131,7 +132,7 @@ def _deck_types() -> tuple[type, ...]:
 
 
 def _map_pane(view: Viewable) -> bool:
-    return isinstance(view, (*_deck_types(), HoloViews))
+    return isinstance(view, (*_deck_types(), HoloViewsBase))
 
 
 def flush_framed_maps(view: Viewable, root: Model, changed: Viewable, old_models: t.Any) -> None:

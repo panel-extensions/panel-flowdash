@@ -325,8 +325,8 @@ class MoveProposalCard(Viewer):
         self.cancel.on_click(lambda _event: self.decide(False))
         self.change.on_click(lambda _event: self.decide(False, change=True))
         self.confirm.on_click(lambda _event: self.decide(True))
-        self.actions = pn.Row(
-            pn.layout.HSpacer(),
+        self.actions = pn.ui.Row(
+            pn.ui.HSpacer(),
             self.cancel,
             self.change,
             self.confirm,

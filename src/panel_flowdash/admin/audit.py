@@ -195,7 +195,7 @@ class AuditAdmin(Viewer):
         filters = toolbar(
             *self._selects.values(),
             self._since,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self._refresh,
             self._download,
             margin=(0, 0, 16, 0),
@@ -208,11 +208,11 @@ class AuditAdmin(Viewer):
             css_classes=["flowdash-admin-table", "flowdash-admin-audit"],
         )
         where = self._where()
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             filters,
             self._table,
-            pn.Row(self._count, margin=(8, 0, 0, 0)),
+            pn.ui.Row(self._count, margin=(8, 0, 0, 0)),
             caption(where, margin=(4, 0, 0, 0)),
             margin=0,
             sizing_mode="stretch_width",
