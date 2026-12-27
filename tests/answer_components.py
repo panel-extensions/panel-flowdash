@@ -21,6 +21,18 @@ def capacity_frame() -> pd.DataFrame:
     return pd.DataFrame({"year_online": YEARS, "new_capacity_mw": CAPACITY})
 
 
+def capacity_bars(data):
+    if data is None:
+        return "No data"
+    top = max(data.iloc[:, 1]) or 1
+    cells = "".join(
+        f'<div title="{x}" style="flex:1;margin:0 2px;height:{180 * y / top:.0f}px;'
+        f'background:var(--mui-palette-primary-main);opacity:.7;border-radius:3px 3px 0 0"></div>'
+        for x, y in zip(data.iloc[:, 0], data.iloc[:, 1], strict=True)
+    )
+    return f'<div style="display:flex;align-items:flex-end;height:200px">{cells}</div>'
+
+
 class _Table(param.Parameterized):
     table = param.String(default="turbines")
 
@@ -73,18 +85,7 @@ class _Chart(param.Parameterized):
     requires=[{"key": "data", "type": "DataFrame", "required": True}],
 )
 def line_chart(config):
-    def bars(data):
-        if data is None:
-            return "No data"
-        top = max(data.iloc[:, 1]) or 1
-        cells = "".join(
-            f'<div title="{x}" style="flex:1;margin:0 2px;height:{180 * y / top:.0f}px;'
-            f'background:var(--mui-palette-primary-main);opacity:.7;border-radius:3px 3px 0 0"></div>'
-            for x, y in zip(data.iloc[:, 0], data.iloc[:, 1], strict=True)
-        )
-        return f'<div style="display:flex;align-items:flex-end;height:200px">{cells}</div>'
-
-    return pn.pane.HTML(pn.bind(bars, config.param.data), sizing_mode="stretch_width")
+    return pn.ui.HTML(pn.bind(capacity_bars, config.param.data), sizing_mode="stretch_width")
 
 
 @register(
