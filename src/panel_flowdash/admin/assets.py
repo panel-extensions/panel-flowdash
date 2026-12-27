@@ -571,10 +571,6 @@ class AssetsAdmin(Viewer):
         self.selection.clear()
         self._render()
 
-    # ------------------------------------------------------------------
-    # Confirmation dialog
-    # ------------------------------------------------------------------
-
     def _build_dialog(self):
         self._pending: tuple[str, list[str]] | None = None
         self._dialog_text = cell("")
