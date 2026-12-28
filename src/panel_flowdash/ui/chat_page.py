@@ -274,7 +274,9 @@ class ChatOutline(Viewer):
         super().__init__(**params)
         self._on_pick = on_pick
         self.list = pn.ui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
-        self.list.param.watch(self._picked, "active")
+        # A click rather than a change of the active item, as the answer marked
+        # in view may only partly show or the feed may have scrolled since.
+        self.list.on_click(self._picked)
         self._layout = pn.Column(
             pn.ui.Typography(
                 "In this chat",
@@ -289,32 +291,21 @@ class ChatOutline(Viewer):
             css_classes=["fd-chat-outline"],
             stylesheets=[stylesheet("hide-below-lg")],
         )
-        self._syncing = False
         self._sync()
 
     @param.depends("items", "active", "folded", watch=True)
     def _sync(self):
-        self._syncing = True
-        try:
-            items = [
-                {"label": i["label"], "icon": i.get("icon") or "insights"} for i in self.items
-            ]
-            if self.list.items != items:
-                self.list.items = items
-            active = (
-                (self.active,) if self.active is not None and self.active < len(items) else None
-            )
-            if self.list.active != active:
-                self.list.active = active
-        finally:
-            self._syncing = False
+        items = [{"label": i["label"], "icon": i.get("icon") or "insights"} for i in self.items]
+        if self.list.items != items:
+            self.list.items = items
+        active = (self.active,) if self.active is not None and self.active < len(items) else None
+        if self.list.active != active:
+            self.list.active = active
         self._layout.visible = not self.folded and len(self.items) > 1
 
-    def _picked(self, event):
-        if self._syncing or event.new is None:
-            return
-        index = event.new[0] if isinstance(event.new, (list, tuple)) else event.new
-        if not isinstance(index, int) or not 0 <= index < len(self.items):
+    def _picked(self, item):
+        index = next((i for i, it in enumerate(self.list.items) if it is item), None)
+        if index is None or index >= len(self.items):
             return
         self.active = index
         if self._on_pick is not None:

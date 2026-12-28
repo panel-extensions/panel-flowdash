@@ -444,6 +444,11 @@ def _seed(store, asset_id, topics):
     store.save_asset(stored)
 
 
+#: Earlier pages in up to 30 answered turns, which the server builds and the feed renders as
+#: slowly as the chat's first view, see _long_chat.
+PAGE_IN_TIMEOUT = AGENT_RUN_TIMEOUT
+
+
 def _long_chat(page, monkeypatch, width=1280, height=480, drawer=False, topics=None):
     """Serve a saved chat of 70 turns, the 13th about the harbour, of which the latest 30 are shown.
 
@@ -522,7 +527,7 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page, monkeyp
     expect(count).to_have_text("1 earlier")
     page.locator(".fd-chat-find").get_by_role("button", name="Earlier").click()
     # The page holding the match and those after it come in, and the match is current.
-    expect(count).to_have_text("1 of 1", timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(count).to_have_text("1 of 1", timeout=PAGE_IN_TIMEOUT)
     wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
     expect(_marks(page)).to_have_count(60)
     expect(rail.locator(".position")).to_have_text("13/70")
@@ -610,7 +615,7 @@ def test_earlier_selects_the_latest_earlier_match_of_many(page, monkeypatch):
     expect(count).to_have_text("1 of 30 · 40 earlier")
     page.locator(".fd-chat-find").get_by_role("button", name="Earlier").click()
     # Question 39 is the latest of those paged out, the 30th hit of the 60 on the page.
-    expect(count).to_have_text("30 of 60 · 10 earlier", timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(count).to_have_text("30 of 60 · 10 earlier", timeout=PAGE_IN_TIMEOUT)
     expect(page.locator(".fd-chat-find .rail .position")).to_have_text("40/70")
     wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
 
@@ -626,7 +631,7 @@ def test_a_second_earlier_while_the_page_is_held_does_not_cancel_the_jump(page, 
     socket.hold("server")
     earlier.dblclick()
     socket.release()
-    expect(count).to_have_text("1 of 1", timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(count).to_have_text("1 of 1", timeout=PAGE_IN_TIMEOUT)
     expect(page.locator(".fd-chat-find .rail .position")).to_have_text("13/70")
     wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
 
@@ -645,7 +650,7 @@ def test_find_folds_case_alike_on_the_page_and_in_earlier_requests(page, monkeyp
         field.fill(query)
         expect(count).to_have_text("1 earlier")
         earlier.click()
-        expect(count).to_have_text("1 of 1", timeout=DASHBOARD_LOAD_TIMEOUT)
+        expect(count).to_have_text("1 of 1", timeout=PAGE_IN_TIMEOUT)
         field.fill(other)
         expect(count).to_have_text("No results")
         field.fill(query)
@@ -668,8 +673,8 @@ def test_earlier_selects_only_its_own_query_s_hit(page, monkeypatch):
     earlier.click()
     field.fill("question")
     socket.release()
-    expect(_marks(page)).to_have_count(60, timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(count).to_have_text("31 of 60 · 10 earlier", timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(_marks(page)).to_have_count(60, timeout=PAGE_IN_TIMEOUT)
+    expect(count).to_have_text("31 of 60 · 10 earlier", timeout=PAGE_IN_TIMEOUT)
 
     # A page that comes in without a hit of its query leaves nothing pending for the next one.
     feed = apps[0]._editor.explore_feed
@@ -679,7 +684,7 @@ def test_earlier_selects_only_its_own_query_s_hit(page, monkeypatch):
     field.fill("harbour")
     expect(count).to_have_text("1 of 1 · 1 earlier")
     earlier.click()
-    expect(_marks(page)).to_have_count(70, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(_marks(page)).to_have_count(70, timeout=PAGE_IN_TIMEOUT)
     expect(count).to_have_text("1 of 1")
     field.fill("question")
     expect(count).to_have_text(re.compile(r"^1 of \d+$"))

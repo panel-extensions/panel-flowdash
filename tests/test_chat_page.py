@@ -1133,8 +1133,11 @@ def test_the_outline_lists_answers_and_reports_the_one_picked():
     outline.items = [{"label": "Capacity", "key": "a"}, {"label": "Makers", "key": "b"}]
     outline.active = 1
     assert outline.__panel__().visible and outline.list.active == (1,)
-    outline.list.active = (0,)
+    outline.list._handle_msg({"type": "click", "item": 0})
     assert picked == [{"label": "Capacity", "key": "a"}] and outline.active == 0
+    # The answer already marked in view is still picked, e.g. to bring it fully into view.
+    outline.list._handle_msg({"type": "click", "item": 0})
+    assert len(picked) == 2
 
 
 def test_the_scope_chip_uses_the_icon_of_a_single_selection():
