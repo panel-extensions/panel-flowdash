@@ -633,16 +633,24 @@ export function render({model, el}) {
 
   // The rail keeps a gutter of its own at the feed's right edge, so it never
   // covers a card; a centred reading column only moves over by half of it.
-  let padded = null
+  // The composer takes the same gutter, so it keeps the turns' left and right edges.
+  // Its own padding is an inline style of Panel's, so that is put back when the rail goes.
+  let padded = new Map()
+  let gutterWidth = 0
   const gutter = (log, width) => {
-    if (padded && padded !== log) {
-      padded.style.paddingRight = ""
-      padded = null
+    const nodes = log && width
+      ? [log, deepFirst(explore()?.shadowRoot, ".chat-interface-input-container")].filter(Boolean)
+      : []
+    if (width === gutterWidth && nodes.length === padded.size && nodes.every(n => padded.has(n))) return
+    for (const [node, inline] of padded) node.style.paddingRight = inline
+    padded = new Map()
+    for (const node of nodes) {
+      const inline = node.style.paddingRight
+      const base = parseFloat(getComputedStyle(node).paddingRight) || 0
+      node.style.paddingRight = `${base + width}px`
+      padded.set(node, inline)
     }
-    if (!log) return
-    const value = width ? `${width}px` : ""
-    if (log.style.paddingRight !== value) log.style.paddingRight = value
-    padded = width ? log : null
+    gutterWidth = width
   }
 
   // A mark per turn, with what the turn is and asks; done when the feed's

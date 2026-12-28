@@ -21,7 +21,7 @@ from panel_flowdash.views.vegalite import VEGALITE_ID, VegaLite
 from tests._helpers.ui.answer_card import _chat
 
 from ..answer_components import COMPONENTS, TABLE_CALLS, TABLE_VIEW_CALLS, by_question
-from .test_ui_chat_page import _attachments
+from .test_ui_chat_page import _assert_edges_match, _attachments, _composer_box
 from .util import (
     AGENT_RUN_TIMEOUT,
     DASHBOARD_LOAD_TIMEOUT,
@@ -122,6 +122,7 @@ def _ask_all(page, apps, questions=QUESTIONS):
     explore = page.locator(".flowdash-explore")
     expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     feed = apps[0]._editor.explore_feed
+    asked = page.locator(".fd-question").count()
     for question in questions:
         before = len(feed.runner.state.runs) if feed.runner is not None else 0
         composer = explore.locator("textarea").first
@@ -136,7 +137,7 @@ def _ask_all(page, apps, questions=QUESTIONS):
             page,
             timeout=AGENT_RUN_TIMEOUT,
         )
-    expect(page.locator(".fd-question")).to_have_count(len(questions))
+    expect(page.locator(".fd-question")).to_have_count(asked + len(questions))
 
 
 def _serve_chat(page, width=1280, scheme="light"):
@@ -210,6 +211,42 @@ def test_the_rail_marks_each_turn_by_its_answer_and_jumps_to_it(page, scheme):
     expect(_current(page)).to_have_attribute("aria-label", f"Turn 2: {QUESTIONS[1]}")
     page.keyboard.press("Alt+ArrowUp")
     expect(_current(page)).to_have_attribute("aria-label", f"Turn 1: {QUESTIONS[0]}")
+
+
+def _assert_turns_share_the_composer_edges(page):
+    """The answer card, a text answer and a question's right edge line up with the composer."""
+    explore = page.locator(".flowdash-explore")
+    composer = _composer_box(explore)
+    bubble = explore.locator(".fd-question .MuiPaper-root").last
+    card = explore.locator(".pa-answer-card").last
+    text = explore.locator(".fd-turn-answer .fd-turn-markdown").last
+    _assert_edges_match("question bubble", bubble.bounding_box(), composer, check_left=False)
+    _assert_edges_match("answer card", card.bounding_box(), composer)
+    _assert_edges_match("answer text", text.bounding_box(), composer)
+
+
+@pytest.mark.parametrize("width", [1440, 1180, 900, 390])
+def test_the_turns_and_the_composer_share_edges_with_and_without_the_rail(page, width):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": width, "height": 800})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    rail = page.locator(".fd-chat-find .rail")
+
+    _ask_all(page, apps, QUESTIONS[:3])
+    expect(rail).to_be_hidden()
+    _assert_turns_share_the_composer_edges(page)
+
+    _ask_all(page, apps, QUESTIONS[3:])
+    if width > 400:
+        expect(rail).to_be_visible()
+        # The gutter is set once the rail is drawn; wait for the composer to take it too.
+        wait_until(lambda: _assert_turns_share_the_composer_edges(page) is None, page)
+        _shot(page, f"rail-aligned-{width}")
+    else:
+        expect(rail).to_be_hidden()
+        _assert_turns_share_the_composer_edges(page)
 
 
 _HIT_PLACES = """
@@ -329,9 +366,11 @@ def test_in_asks_drawer_the_rail_is_compact_and_hidden_at_360_px(page, scheme):
 
     apps[0]._editor._ask_dock.width = 480
     expect(rail).to_be_visible()
+    wait_until(lambda: _assert_turns_share_the_composer_edges(page) is None, page)
 
     apps[0]._editor._ask_dock.width = 360
     expect(rail).to_be_hidden()
+    wait_until(lambda: _assert_turns_share_the_composer_edges(page) is None, page)
     header.get_by_role("button", name="Find in chat (Ctrl+F)").click()
     expect(field).to_be_focused()
     field.press_sequentially("table")
