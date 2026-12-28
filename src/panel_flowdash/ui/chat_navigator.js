@@ -233,8 +233,10 @@ export function render({model, el}) {
   let previous = null
   let ringed = null
   let hovered = -1
-  // The turn a jump went to, which is the one being read until the reader scrolls.
-  let held = -1
+  // The question a jump or a find went to, which is the turn being read until
+  // the reader scrolls. Held by its element, as paging in older requests
+  // renumbers the turns.
+  let held = null
   // How many hits there were when older requests were asked for, so the first new one is current.
   let awaiting = -1
   let asked = null
@@ -302,7 +304,7 @@ export function render({model, el}) {
   const stopSettling = event => {
     if (event.defaultPrevented) return
     settling++
-    held = -1
+    held = null
   }
   const scrollFeed = (entry, shift) => {
     const log = feedLog()
@@ -330,6 +332,11 @@ export function render({model, el}) {
     const hit = hits[current]
     const log = feedLog()
     if (!hit || !log) return
+    const turn = turns[hit.turn]
+    if (turn && held !== turn.question) {
+      held = turn.question
+      drawRail()
+    }
     const box = hit.range.getBoundingClientRect()
     const view = log.getBoundingClientRect()
     if (box.top >= view.top + 24 && box.bottom <= view.bottom - 24) return
@@ -344,6 +351,10 @@ export function render({model, el}) {
   const status = () => {
     const text = query()
     const more = open && text && model.older_query.trim() === text ? model.older_hits : 0
+    // Hiding the focused Earlier button would drop focus to the page, and Escape with it.
+    if (!more && older.style.display !== "none" && hostAncestor(focused(), n => n === older)) {
+      input(field)?.focus({preventScroll: true})
+    }
     older.style.display = more ? "" : "none"
     if (more) {
       const label = deepFirst(older.shadowRoot || older, "button")
@@ -352,6 +363,17 @@ export function render({model, el}) {
     if (!text) count.textContent = ""
     else if (hits.length) count.textContent = `${current + 1} of ${hits.length}${more ? ` · ${more} earlier` : ""}`
     else count.textContent = more ? `${more} earlier` : "No results"
+    fit()
+  }
+
+  // Where the bar has no room for everything on one line, the count and
+  // Earlier move to a second line below the field and its buttons.
+  const fit = () => {
+    bar.classList.remove("stacked")
+    if (!open) return
+    const right = Math.min(window.innerWidth, bar.getBoundingClientRect().right)
+    const overflows = bar.scrollWidth > bar.clientWidth + 1 || close.getBoundingClientRect().right > right + 1
+    bar.classList.toggle("stacked", overflows)
   }
 
   const askOlder = text => {
@@ -478,7 +500,9 @@ export function render({model, el}) {
   // else the last one starting in the top third of the view, or the last
   // turn at the end of the feed, however short.
   const reading = (log, tops) => {
-    if (held !== -1 && held < turns.length) return held
+    const index = held ? turns.findIndex(t => t.question === held) : -1
+    if (index !== -1) return index
+    held = null
     if (log.scrollTop + log.clientHeight >= log.scrollHeight - 2) return tops.length - 1
     const lit = tops.findLastIndex(top => top <= log.clientHeight / 3)
     return lit === -1 ? 0 : lit
@@ -489,7 +513,8 @@ export function render({model, el}) {
     const turn = turns[index]
     if (!log || !turn) return
     scrollFeed(turn.question, () => -8)
-    held = active = index
+    held = turn.question
+    active = index
     drawRail()
   }
 
@@ -584,6 +609,8 @@ export function render({model, el}) {
     })
   }
 
+  // What the marks were last scrolled for; the reader may scroll them freely in between.
+  let scrolledFor = ""
   function drawRail() {
     const log = feedLog()
     const width = log?.clientWidth || 0
@@ -591,6 +618,7 @@ export function render({model, el}) {
       rail.classList.remove("shown")
       hideCard()
       gutter(log, 0)
+      scrolledFor = ""
       return
     }
     const compact = width < COMPACT_BELOW
@@ -631,7 +659,9 @@ export function render({model, el}) {
     rail.style.top = `${view.top + offset}px`
     // The rail stays within the feed; past that its marks scroll, keeping the turn being read in sight.
     scroller.style.maxHeight = `${Math.max(3 * pitch, height - offset - 40)}px`
-    if (active !== last || scroller.scrollHeight > scroller.clientHeight) {
+    const geometry = `${active} ${turns.length} ${pitch} ${scroller.clientHeight}`
+    if (active !== last || geometry !== scrolledFor) {
+      scrolledFor = geometry
       const top = active * pitch
       if (top < scroller.scrollTop) scroller.scrollTop = top
       else if (top + pitch > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top + pitch - scroller.clientHeight
@@ -706,7 +736,7 @@ export function render({model, el}) {
       }
     }
     turns = readTurns()
-    if (held >= turns.length) held = -1
+    if (held && !turns.some(t => t.question === held)) held = null
     updateMarks()
     if (open) search(true, false)
     else schedule()
@@ -717,6 +747,9 @@ export function render({model, el}) {
     if (shown() || open) refresh()
   }, 1500)
   window.addEventListener("resize", schedule)
+  // A drawer or header resizing changes the bar's room without resizing the window.
+  const sizer = new ResizeObserver(() => open && fit())
+  if (host) sizer.observe(host)
   phone.addEventListener("change", schedule)
   refresh()
 
@@ -726,6 +759,7 @@ export function render({model, el}) {
     for (const type of USER_SCROLLS) observed?.removeEventListener(type, stopSettling)
     observed?.removeEventListener("scroll", onScroll)
     window.removeEventListener("resize", schedule)
+    sizer.disconnect()
     phone.removeEventListener("change", schedule)
     document.removeEventListener("keydown", onKey, true)
     if (open && "highlights" in CSS) {

@@ -682,6 +682,28 @@ def test_find_counts_and_pages_in_requests_paged_out_above_the_feed(editor):
     assert navigator.older_hits == 1
 
 
+def test_find_in_older_requests_joins_a_streamed_message_but_not_separate_ones(editor):
+    from panel_agents import events as ev
+
+    def delta(message_id, text):
+        return ev.TextMessageContent(message_id=message_id, delta=text, run_id="r", timestamp=0.0)
+
+    feed = editor.explore_feed
+    feed._older = [
+        [
+            ev.RunStarted(run_id="r", agent_name="Ask", timestamp=0.0),
+            delta("r-q", "Where is the"),
+            delta("r-a", "The har"),
+            delta("r-a", "bour is busy."),
+        ]
+    ]
+    feed._older_titles = {"r": ["Ships by"]}
+    assert feed._older_matches("harbour") == [0]
+    assert feed._older_matches("the the") == [], "a question and its answer are not one text"
+    assert feed._older_matches("by the") == [], "a title and a message are not one text"
+    assert feed._older_matches("ships by") == [0]
+
+
 def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor, monkeypatch):
     from panel_flowdash.agent.step_text import NOTICES, ChatNotice
 

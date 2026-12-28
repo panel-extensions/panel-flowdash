@@ -2,6 +2,12 @@
 :host([data-open]) { flex: 1 1 auto; max-width: 360px; }
 .bar { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .bar > :first-child { flex: 1 1 auto; min-width: 96px; }
+/* Too narrow for one line: the field and its buttons, then the count and Earlier. */
+.bar.stacked { flex-wrap: wrap; }
+.bar.stacked > :first-child { flex-basis: 0; }
+.bar.stacked::after { content: ""; order: 1; flex: 0 0 100%; }
+.bar.stacked > .count, .bar.stacked > .count + * { order: 2; }
+.bar.stacked > .count { flex: 1 1 auto; padding-left: 4px; }
 .count {
   flex: 0 0 auto;
   padding: 0 8px;

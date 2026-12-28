@@ -1216,7 +1216,11 @@ class ExploreFeed(Viewer):
             return []
         found = []
         for i, events in enumerate(self._older):
-            parts = [e.delta for e in events if isinstance(e, ev.TextMessageContent)]
+            texts: dict[str, str] = {}
+            for event in events:
+                if isinstance(event, ev.TextMessageContent):
+                    texts[event.message_id] = texts.get(event.message_id, "") + event.delta
+            parts = list(texts.values())
             for event in events:
                 if isinstance(event, ev.RunStarted):
                     parts += self._older_titles.get(event.run_id, ())

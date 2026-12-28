@@ -398,16 +398,37 @@ def test_a_short_chat_steps_through_turns_without_a_rail_and_finds_across_case_f
     expect(page.locator(".fd-chat-find .count")).to_contain_text("1 of")
     texts = page.evaluate(_HIT_TEXTS)
     assert texts and set(texts) == {"zmir"}
+
+    # Jumped to the first turn and then found in the last, Alt+Up steps back from the last.
+    field.fill("smallest")
+    expect(page.locator(".fd-chat-find .count")).to_have_text("1 of 1")
+    field.press("Escape")
+    expect(field).to_be_hidden()
+    page.keyboard.press("Alt+ArrowUp")
+    wait_until(lambda: _in_view(page, second) and not _in_view(page, first), page)
     assert errors == []
 
 
-def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
+def _long_chat(page, width=1280, height=480, drawer=False):
+    """Serve a chat of 70 turns, the 13th about the harbour, of which the latest 30 are shown.
+
+    With *drawer* it is the chat of a dashboard, in Ask's drawer at its narrowest.
+    """
     store = MemoryAssetStore()
-    chat = _chat(store)
     apps = []
-    page.set_viewport_size({"width": 1280, "height": 480})
-    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    page.set_viewport_size({"width": width, "height": height})
+    if drawer:
+        fleet = store.create_asset(resolve_identity().user, "Fleet Overview")
+        _serve(page, store, f"/asset/{fleet.asset_id}", apps)
+        ask = ask_button(page)
+        expect(ask).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+        ask.click()
+    else:
+        chat = _chat(store)
+        _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    if drawer:
+        apps[0]._editor._ask_dock.width = 360
     editor = apps[0]._editor
     feed = editor.explore_feed
     # Reopened, a long chat shows its latest page only.
@@ -420,7 +441,34 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
     feed.page_size = 30
     feed._first = None
     feed.shown = True
-    expect(_marks(page)).to_have_count(30, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".fd-question")).to_have_count(30, timeout=DASHBOARD_LOAD_TIMEOUT)
+    return apps
+
+
+#: Records whether a Ctrl+F reached the page's end unhandled, i.e. left to the browser's own find.
+_WATCH_CTRL_F = """
+() => {
+  window.__ctrlF = []
+  window.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") window.__ctrlF.push(e.defaultPrevented)
+  })
+}
+"""
+
+#: Redraws the rail, as a scroll of the feed does, and resolves once it has.
+_REDRAW = f"""
+async () => {{
+{SHADOW_ALL}
+  const log = all(all(document, ".flowdash-explore")[0].shadowRoot, ".chat-feed-log")[0]
+  log.dispatchEvent(new Event("scroll"))
+  for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame)
+}}
+"""
+
+
+def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
+    _long_chat(page)
+    expect(_marks(page)).to_have_count(30)
     rail = page.locator(".fd-chat-find .rail")
     # Turns are numbered in the whole chat, counting those paged out.
     expect(rail.locator(".position")).to_contain_text("/70")
@@ -428,6 +476,10 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
         "aria-label", "Turn 41: Question 40 about topic 40"
     )
 
+    # Jumped to the last turn, the reader finds an earlier one.
+    _marks(page).last.click()
+    expect(rail.locator(".position")).to_have_text("70/70")
+    page.evaluate(_WATCH_CTRL_F)
     page.locator(".fd-question").last.click()
     page.keyboard.press("Control+f")
     field = page.locator(".fd-find-field input")
@@ -441,18 +493,65 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
     wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
     expect(_marks(page)).to_have_count(60)
     expect(rail.locator(".position")).to_have_text("13/70")
+    # Earlier goes once nothing earlier matches, and focus is back in the field.
+    expect(page.locator(".fd-chat-find").get_by_role("button", name="Earlier")).to_be_hidden()
+    expect(field).to_be_focused()
+    page.keyboard.press("Control+f")
+    assert page.evaluate("window.__ctrlF") == [True, False]
     page.keyboard.press("Escape")
+    expect(field).to_be_hidden()
 
-    # The rail stays within the feed and its marks scroll, so the last turn can be reached.
+    # Alt+Down steps on from the turn found, not the one jumped to before.
+    page.keyboard.press("Alt+ArrowDown")
+    expect(rail.locator(".position")).to_have_text("14/70")
+    question = page.locator(".fd-question", has_text="Question 13 about")
+    wait_until(lambda: _in_view(page, question), page)
+
+    # The rail stays within the feed and its marks scroll, so every turn can be reached.
     log = page.locator(".flowdash-explore .chat-feed-log").bounding_box()
     box = rail.bounding_box()
     assert box["y"] + box["height"] <= log["y"] + log["height"]
     marks = rail.locator(".marks-scroll")
     assert marks.evaluate("e => e.scrollHeight > e.clientHeight")
+    # Scrolled by the reader, the marks stay where they are when the rail redraws.
+    marks.evaluate("e => { e.scrollTop = e.scrollHeight }")
+    page.evaluate(_REDRAW)
+    assert marks.evaluate("e => e.scrollTop + e.clientHeight >= e.scrollHeight - 1")
     last = _marks(page).last
-    last.click()
+    box = last.bounding_box()
+    view = marks.bounding_box()
+    assert view["y"] <= box["y"] and box["y"] + box["height"] <= view["y"] + view["height"] + 1
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     expect(last).to_have_attribute("aria-current", "true")
     box = last.bounding_box()
     assert box["y"] + box["height"] <= log["y"] + log["height"]
     question = page.locator(".fd-question", has_text="Question 69 about")
     wait_until(lambda: _in_view(page, question), page)
+
+
+@pytest.mark.parametrize("width", [360, 390, "drawer"])
+def test_find_with_earlier_matches_keeps_close_in_reach_when_narrow(page, width):
+    if width == "drawer":
+        _long_chat(page, width=1440, height=900, drawer=True)
+        bar = page.locator(".explore-dock-header")
+        box = bar.bounding_box()
+        width = box["x"] + box["width"]
+    else:
+        _long_chat(page, width=width, height=844)
+        bar = page.locator(".fd-chat-bar")
+    bar.get_by_role("button", name="Find in chat (Ctrl+F)").click()
+    field = bar.locator(".fd-find-field input")
+    expect(field).to_be_focused()
+    field.press_sequentially("question")
+    count = page.locator(".fd-chat-find .count")
+    expect(count).to_have_text("1 of 30 · 40 earlier")
+    earlier = bar.get_by_role("button", name="Earlier")
+    close = bar.get_by_role("button", name="Close find")
+    for button in (earlier, close, field):
+        box = button.bounding_box()
+        assert 0 <= box["x"] and box["x"] + box["width"] <= width + 0.5, button
+    _shot(page, f"find-narrow-earlier-{width}")
+    # Away from the toggle it opened with, whose spot Next match's tooltip now covers.
+    page.mouse.move(0, 400)
+    close.click()
+    expect(field).to_be_hidden()
