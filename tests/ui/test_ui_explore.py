@@ -149,7 +149,9 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     assert memo in tile_layout.grid_tiles(editor)
     expect(page.locator(".flowdash-explore")).to_have_count(0)
     expect(ask_button(page)).to_have_attribute("aria-pressed", "true")
-    expect(page.locator(".fd-added-notice")).to_contain_text("Added memo to the dashboard")
+    expect(
+        page.locator(".pa-ns-row:visible", has_text="Added memo to the dashboard")
+    ).to_be_visible()
     assert editor.ask and session.drawer.open
 
     # Done brings Ask back beside the dashboard, where the card says where the answer went.
@@ -188,11 +190,19 @@ def test_an_approval_waiting_in_the_drawer_shows_a_notice_while_exploring(page):
     expect(explore.get_by_text("Save it")).to_have_count(0)
     expect(explore.get_by_role("button", name=re.compile("^Approve"))).to_have_count(0)
     # A notice says the approval waits, and its Review button goes back to the drawer.
-    notice = page.get_by_text(re.compile("^Ask is waiting for your approval"))
-    expect(notice.first).to_be_visible()
-    page.locator("button:visible", has_text=re.compile("^Review$")).first.click()
+    # On the docked feed's composer, the one on screen.
+    notice = page.locator(".pa-ns-row:visible", has_text="Ask is waiting for your approval")
+    expect(notice).to_be_visible()
+    composer = page.get_by_placeholder("Ask a question about this dashboard…")
+    assert (
+        notice.bounding_box()["y"] + notice.bounding_box()["height"]
+        <= composer.bounding_box()["y"]
+    )
+    notice.get_by_role("button", name="Review").click()
     wait_until(
-        lambda: session.drawer.open and not session.chrome.notice.visible, page, timeout=10000
+        lambda: session.drawer.open and "approval" not in session.drawer.notices,
+        page,
+        timeout=10000,
     )
     expect(page.locator(".flowdash-explore")).to_have_count(0)
 

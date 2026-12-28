@@ -12,11 +12,13 @@ import typing as t
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 
 import panel as pn
 from panel.util import edit_readonly
 from panel_agents import AgentDrawer, ApprovalQueue, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
+from panel_agents.artifacts.model import root_run_id
 from panel_agents.events import RunError, RunStarted, ToolCallStart
 from pydantic_ai.capabilities import AbstractCapability
 
@@ -28,18 +30,20 @@ from panel_flowdash.ai import (
     select_model,
 )
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.history import components_of
 from panel_flowdash.secret_store import SecretError
 from panel_flowdash.ui.ask_mode import ask_mode_bar
-from panel_flowdash.ui.chat_steps import WhatIDid, use_what_i_did
+from panel_flowdash.ui.chat_steps import (
+    ANSWER_NOTICE,
+    ChatNotices,
+    WhatIDid,
+    failed_notice,
+    use_what_i_did,
+)
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
-from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.util import confirm
-
-logger = logging.getLogger(__name__)
-
-from panel_flowdash.history import components_of
 from panel_flowdash.value_text import error_text
 
 from .actions import palette_actions
@@ -54,6 +58,7 @@ from .live import LiveDashboardOps
 from .models import agent_model_choice, model_id_of, same_model
 from .ops import DashboardOps, OperationError, ReportInsertion, read_revision
 from .starters import StarterQuestions
+from .step_text import ChatNotice
 from .tools import (
     ARTIFACT_KIND,
     PALETTE_PROFILES,
@@ -70,6 +75,17 @@ if t.TYPE_CHECKING:
     from pydantic_ai import Agent
 
     from panel_flowdash.app import FlowDashApp
+
+logger = logging.getLogger(__name__)
+
+# The ids of the notices a session shows above a composer, each about a state that lasts.
+WAITING_NOTICE = "waiting"
+HISTORY_NOTICE = "history"
+ACCESS_NOTICE = "access"
+MODEL_NOTICE = "model"
+MCP_NOTICE = "mcp-sign-in"
+#: The id of the notice of the drawer's latest answer, when it stopped with an error.
+FAILED_NOTICE = "answer:failed"
 
 
 def resolve_agent(agent: t.Any, model: str | None, **kwargs: t.Any) -> Agent | None:
@@ -314,7 +330,16 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
-        use_what_i_did(self.drawer.chat)
+        #: The notices above the drawer's input, see :class:`~panel_flowdash.ui.chat_steps.ChatNotices`.
+        self.notices = ChatNotices(self.drawer.notices)
+        # The root run whose failure the stack shows, until the next question or another workspace's runs.
+        self._failed_run: str | None = None
+        self._drawer_shown: dict[str, ChatNotice] = {}
+        self.drawer.state.param.watch(
+            lambda *_events: (self._sync_failed(), self._sync_drawer_notices()),
+            ["running", "runs"],
+        )
+        use_what_i_did(self.drawer.chat, self._sync_drawer_notices)
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
@@ -384,26 +409,7 @@ class AgentSession:
         editor.run_pending = self.run_pending
         editor.ask_report = self.ask_report
         editor.ask_report_models = self._report_ask_models
-        self._history_text = text_typography("", variant="body2", margin=0)
-        self.history_notice = pn.ui.Alert(
-            self._history_text,
-            severity="warning",
-            variant="outlined",
-            visible=False,
-            margin=(8, 12, 0, 12),
-        )
-        # Says that the assistant's request waits for the Explore view's to finish its edits.
-        self._wait_text = text_typography("", variant="body2", margin=0)
-        self.wait_notice = pn.ui.Alert(
-            self._wait_text,
-            severity="info",
-            variant="outlined",
-            visible=False,
-            margin=(8, 12, 0, 12),
-            css_classes=["flowdash-agent-waiting"],
-        )
         self._place_notice(ask_mode_bar(editor, editing=True))
-        self._place_notice(self.wait_notice)
         if self.chat_turns:
             self._place_notice(self.chat_turns.slots["assistant"])
             for runner in self.runners:
@@ -419,7 +425,6 @@ class AgentSession:
         if editor.history:
             editor.edit_history.on_load = self._on_history_loaded
             self.drawer.param.watch(self._on_drawer_open, "open")
-            self._place_notice(self.history_notice)
 
         self._workspace = None
         self._inserting_into = None
@@ -673,6 +678,7 @@ class AgentSession:
         app = self.app
         configs = app._mcp_configs()
         if not configs:
+            self.show_notice(surface, MCP_NOTICE, None)
             return []
         project = app._settings_project()
         directory = (
@@ -705,12 +711,47 @@ class AgentSession:
             oauth_manager=oauth_manager,
         )
         unconnected = [ts.config.name for ts in toolsets if ts.needs_oauth]
-        if unconnected and hasattr(app, "_notify"):
-            names = ", ".join(unconnected)
-            app._notify(
-                "info", f"Connect {names} in MCP settings to use its tools.", duration=8000
+        names = ", ".join(unconnected)
+        self.show_notice(
+            surface,
+            MCP_NOTICE,
+            ChatNotice(
+                "info",
+                f"Connect {names} to use its tools",
+                "Sign in to it in MCP settings.",
+                icon="key",
             )
+            if unconnected
+            else None,
+        )
         return toolsets
+
+    def surface_notices(self, surface: str) -> ChatNotices | None:
+        """Return the notices above the composer of *surface* (``"assistant"`` or ``"explore"``), or None."""
+        if surface == "assistant":
+            return self.notices
+        if surface == "explore":
+            editor = self.app._editor
+            return editor.explore_feed.notices if editor is not None else None
+        return None
+
+    def show_notice(self, surface: str, nid: str, notice: ChatNotice | None):
+        """Show *notice* about a state that lasts above the composer of *surface*, or with None clear it.
+
+        A surface without a composer, such as a report's insertion, says it
+        in a snackbar instead.
+        """
+        notices = self.surface_notices(surface)
+        if notices is None:
+            app = self.app
+            if notice is not None and hasattr(app, "_notify"):
+                text = f"{notice.title}. {notice.text}" if notice.text else notice.title
+                app._notify(notice.severity, text, duration=8000)
+            return
+        if notice is None:
+            notices.clear(nid)
+        else:
+            notices.show(nid, notice)
 
     def _extra_capabilities(self) -> list:
         """Return run-scoped capabilities, including dynamic `tool_authorize` when configured."""
@@ -1094,10 +1135,118 @@ class AgentSession:
         """Whether *run_id* is a run of the drawer's assistant, in this session or the stored history."""
         return run_id in self.runner.state.runs
 
+    def _latest_drawer_run(self) -> str | None:
+        """Return the latest root run shown in the drawer, of the open workspace and its current conversation."""
+        roots = [r.run_id for r in self.drawer.state.runs.values() if r.parent_run_id is None]
+        return roots[-1] if roots else None
+
+    def _sync_drawer_notices(self):
+        """Show the notices of the drawer's latest answer's steps in the stack, until another run takes over."""
+        latest = self._latest_drawer_run()
+        shown: dict[str, tuple[ChatNotice, WhatIDid, t.Any]] = {}
+        for group in self.drawer.chat._groups.values():
+            if isinstance(group, WhatIDid) and latest is not None and group.run_id == latest:
+                for view, (key, _) in zip(group.notice_views, group._notice_keys, strict=True):
+                    shown[f"{ANSWER_NOTICE}{key}"] = (view.notice, view)
+        for gone in self._drawer_shown.keys() - shown.keys():
+            self.notices.clear(gone)
+        for nid, (notice, view) in shown.items():
+            if self._drawer_shown.get(nid) != notice:
+                self.notices.show(
+                    nid,
+                    notice,
+                    group="needs_you",
+                    on_action=view.on_stack_action,
+                    run_id=latest,
+                )
+        self._drawer_shown = {nid: notice for nid, (notice, _) in shown.items()}
+
+    def _sync_failed(self):
+        """Show the drawer's latest answer in the stack while it is one that stopped with an error.
+
+        Only the drawer's own view counts: another workspace's runs and a reset conversation clear the row.
+        The drawer's chat still shows the error under the answer as well.
+        """
+        state = self.drawer.state
+        latest = self._latest_drawer_run()
+        run = state.runs.get(latest) if latest is not None else None
+        error = None
+        if run is not None and run.status == "error" and not state.running:
+            error = next(
+                (
+                    item
+                    for item in reversed(state.items)
+                    if getattr(item, "kind", None) == "error"
+                    and root_run_id(state.runs, item.run_id) == latest
+                ),
+                None,
+            )
+        if error is None:
+            if self._failed_run is not None:
+                self._failed_run = None
+                self.notices.clear(FAILED_NOTICE)
+            return
+        if self._failed_run == latest:
+            return
+        self._failed_run = latest
+        chat = self.drawer.chat
+        self.notices.show(
+            FAILED_NOTICE,
+            failed_notice(state, error, chat.models, chat.model_id),
+            group="needs_you",
+            on_action=partial(self._retry_failed, run_id=latest, workspace=self._workspace),
+            run_id=latest,
+        )
+
+    def _failed_question(self, run_id: str, workspace) -> str | None:
+        """Return the question of the failed answer *run_id* while the stack still offers it for *workspace*."""
+        state = self.drawer.state
+        if (
+            workspace != self._workspace
+            or run_id != self._failed_run
+            or run_id not in state.runs
+            or state.running
+        ):
+            return None
+        return next(
+            (
+                m.content
+                for m in state.messages.values()
+                if m.role == "user" and m.content and root_run_id(state.runs, m.run_id) == run_id
+            ),
+            None,
+        )
+
+    def _retry_failed(self, action, picked, *, run_id: str, workspace):
+        """Ask the failed answer's question again, on the model *picked* for Retry with another model.
+
+        The workspace may change before the scheduled retry runs, so it checks again then.
+        """
+        if action.action == "details" or self._failed_question(run_id, workspace) is None:
+            return
+        model_id = picked.get("model_id") if isinstance(picked, dict) else None
+
+        async def retry():
+            question = self._failed_question(run_id, workspace)
+            if question is None:
+                return
+            chat = self.drawer.chat
+            if action.action == "retry_with" and model_id:
+                chat.model_id = model_id
+            await chat.submit(question)
+
+        pn.state.execute(retry, schedule=True)
+
     def _on_drawer_wait(self, waiting: str | None):
-        if waiting is not None:
-            self._wait_text.object = f"Waiting for {escape_markdown(waiting)} to finish…"
-        self.wait_notice.visible = waiting is not None
+        """Say above the drawer's input that its request waits for *waiting*, or stop saying it."""
+        if waiting is None:
+            self.notices.clear(WAITING_NOTICE)
+            return
+        self.notices.show(
+            WAITING_NOTICE,
+            ChatNotice("info", f"Waiting for {waiting} to finish…", icon="hourglass_empty"),
+            dismissible=False,
+        )
 
     def _place_notice(self, notice):
         """Put a notice above the drawer's body, or leave it out if the drawer has changed.
@@ -1123,9 +1272,13 @@ class AgentSession:
 
     def _on_history_loaded(self):
         refused = self.app._editor.edit_history.refused
-        if refused:
-            self._history_text.object = escape_markdown(refused)
-        self.history_notice.visible = bool(refused)
+        if not refused:
+            self.notices.clear(HISTORY_NOTICE)
+            return
+        self.notices.show(
+            HISTORY_NOTICE,
+            ChatNotice("warning", "The edit history can't be shown", refused, icon="history"),
+        )
 
     def publish_user_edits(self):
         """Publish the open dashboard as a version if it changed since the agent last saw it.
@@ -1433,8 +1586,15 @@ class _SessionRunner(AgentRunner):
         app = self._session.app
         if not app._assistant_still_allowed():
             self._last_refusal = "You no longer have access to Ask."
-            app._notify("error", self._last_refusal, duration=8000)
+            self._session.show_notice(
+                self._surface,
+                ACCESS_NOTICE,
+                ChatNotice(
+                    "error", self._last_refusal, "Ask an admin to give it back.", icon="lock"
+                ),
+            )
             return None
+        self._session.show_notice(self._surface, ACCESS_NOTICE, None)
         if self._refuse_viewer():
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
@@ -1445,8 +1605,14 @@ class _SessionRunner(AgentRunner):
         if target is None:
             target = self._session.running_model(self._surface, self.agent)
         model_id, model_kwargs, note = self._session.plan_request(target, self._surface)
-        if note:
-            self._session.app._notify("warning" if model_id else "error", note, duration=8000)
+        # Said until a request plans without a note, e.g. once the month's limit is reset.
+        self._session.show_notice(
+            self._surface,
+            MODEL_NOTICE,
+            ChatNotice("warning" if model_id else "error", note, icon="smart_toy")
+            if note
+            else None,
+        )
         if model_id is None and note:
             self._last_refusal = note
             return None
@@ -1472,7 +1638,16 @@ class _SessionRunner(AgentRunner):
         except Exception as exc:
             logger.exception("The agent for %s could not be built", model_id)
             self._last_refusal = f"The model {model_id} cannot be used: {error_text(exc)}"
-            self._session.app._notify("error", self._last_refusal, duration=8000)
+            self._session.show_notice(
+                self._surface,
+                MODEL_NOTICE,
+                ChatNotice(
+                    "error",
+                    f"The model {model_id} cannot be used",
+                    error_text(exc),
+                    icon="smart_toy",
+                ),
+            )
             return None
         if agent is not None:
             self.agent = agent

@@ -487,10 +487,16 @@ async def test_the_model_hears_of_a_run_of_the_users_edits_once(store, monkeypat
     ]
 
 
-async def test_the_history_notice_sits_above_the_drawers_body(store, monkeypatch):
-    session = AgentSession(_app(store, monkeypatch), create_agent("test"))
-    content = session.drawer._content.objects
-    assert content.index(session.history_notice) == content.index(session.drawer._body) - 1
+async def test_a_refused_history_shows_in_the_drawers_notices(store, monkeypatch):
+    app = _app(store, monkeypatch)
+    session = AgentSession(app, create_agent("test"))
+    monkeypatch.setattr(type(app._editor.edit_history), "refused", "Saved by a newer FlowDash.")
+    session._on_history_loaded()
+    row = next(i for i in session.drawer.notices.items if i["id"] == "history")
+    assert row["severity"] == "warning" and row["text"] == "Saved by a newer FlowDash."
+    monkeypatch.setattr(type(app._editor.edit_history), "refused", None)
+    session._on_history_loaded()
+    assert "history" not in session.drawer.notices
 
 
 @pytest.mark.parametrize("layout", ["pane", "tuple", "no_body"])
@@ -511,7 +517,7 @@ async def test_the_assistant_starts_whatever_layout_its_drawer_has(store, monkey
     monkeypatch.setattr(AgentDrawer, "__init__", changed)
     session = AgentSession(_app(store, monkeypatch), create_agent("test"))
     if layout == "no_body":
-        assert session.drawer._content.objects[-1] is session.history_notice
+        assert session.drawer._content.objects[-1] is session.starters.view
 
 
 async def test_the_session_shares_its_runs_and_redacts_them_for_viewers(store, monkeypatch):

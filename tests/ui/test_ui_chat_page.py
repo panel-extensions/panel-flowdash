@@ -19,7 +19,7 @@ from panel_flowdash.ui.inspector_slot import InspectorAction
 from tests._helpers.agent import _streaming, scripted
 from tests._helpers.ui.chat import _ask, _note_agent, _serve_chat
 
-from .util import AGENT_RUN_TIMEOUT
+from .util import AGENT_RUN_TIMEOUT, _shot
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -511,11 +511,20 @@ def test_a_failed_run_offers_retry_and_says_nothing_changed(page):
     )
     explore, apps = _serve_chat(page, agent)
     _ask(page, explore, apps, "Write me a note")
-    notice = page.locator(".pa-notice.error")
-    expect(notice.get_by_text("The model didn't answer in time")).to_be_visible()
+    # The feed keeps a one-line marker; the notice with its actions is on the composer.
+    marker = page.locator(".pa-notice.error")
+    expect(marker.get_by_text("The model didn't answer in time")).to_be_visible()
+    expect(marker.get_by_role("button")).to_have_count(0)
+    notice = page.locator(".pa-ns-row.sev-error:visible")
     expect(notice).to_contain_text("Nothing in this chat was changed.")
+    composer = page.get_by_placeholder("Ask a follow-up…")
+    assert (
+        notice.bounding_box()["y"] + notice.bounding_box()["height"]
+        <= composer.bounding_box()["y"]
+    )
     notice.get_by_role("button", name="Show details").click()
-    expect(notice.locator(".pa-notice-details")).to_contain_text("timed out")
+    expect(page.locator(".pa-ns-details:visible")).to_contain_text("timed out")
+    _shot(page, "chat-failed-answer")
     asked = len(calls)
     notice.get_by_role("button", name="Retry").click()
     wait_until(lambda: len(calls) > asked, page, timeout=AGENT_RUN_TIMEOUT)

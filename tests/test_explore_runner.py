@@ -17,7 +17,7 @@ from panel_flowdash.agent.assistant import (
 )
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
-from tests._helpers.agent import _app
+from tests._helpers.agent import _app, _approval
 from tests._helpers.exploration import _exploring, _open as _seeded
 from tests._helpers.explore_runner import _adding, _gated, _open
 
@@ -305,10 +305,10 @@ async def test_an_assistant_approval_waiting_behind_explore_shows_a_notice(store
     editor.explore = True
     _ask_approval(session.runner.state, "run-a", "c1")
     assert not session.drawer.open
-    assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
+    assert _approval(session) is not None
+    assert _approval(session)["title"].startswith("Ask is waiting for your approval")
     chrome.review()
-    assert not editor.explore and session.drawer.open and not chrome.notice.visible
+    assert not editor.explore and session.drawer.open and _approval(session) is None
 
 
 async def test_an_explore_approval_left_behind_shows_a_notice(store, monkeypatch):
@@ -318,17 +318,17 @@ async def test_an_explore_approval_left_behind_shows_a_notice(store, monkeypatch
     editor.explore = True
     _ask_approval(session.explore_runner.state, "explore-a", "c2")
     # Answered in the feed while Explore is shown.
-    assert not chrome.notice.visible
+    assert _approval(session) is None
     editor.explore = False
-    assert chrome.notice.visible and not session.drawer.open
-    assert chrome._notice_text.object.startswith("Explore is waiting for your approval")
+    assert _approval(session) is not None and not session.drawer.open
+    assert _approval(session)["title"].startswith("Explore is waiting for your approval")
     chrome.review()
     # In view mode the feed comes back docked in Ask, beside the dashboard.
-    assert editor.feed_shown and not chrome.notice.visible
+    assert editor.feed_shown and _approval(session) is None
     assert editor.ask_docked
     session.explore_runner.state.resolve_approval("c2", False)
     editor.param.update(explore=False, ask=False)
-    assert not chrome.notice.visible
+    assert _approval(session) is None
 
 
 async def test_a_run_id_given_to_the_explore_runner_still_marks_it_as_explores(store, monkeypatch):
@@ -349,16 +349,16 @@ async def test_a_dismissed_approval_notice_stays_dismissed_and_counts_the_rest(s
     editor.explore = True
     _ask_approval(session.runner.state, "run-a", "c1")
     chrome.dismiss()
-    assert not chrome.notice.visible
+    assert _approval(session) is None
     editor.explore = False
     editor.explore = True
-    assert not chrome.notice.visible
+    assert _approval(session) is None
     # Another approval shows the notice again, counting the waiting ones it has not told of.
     _ask_approval(session.runner.state, "run-b", "c2")
-    assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
+    assert _approval(session) is not None
+    assert _approval(session)["title"].startswith("Ask is waiting for your approval")
     _ask_approval(session.runner.state, "run-c", "c3")
-    assert chrome._notice_text.object.startswith("Ask is waiting for 2 approvals")
+    assert _approval(session)["title"].startswith("Ask is waiting for 2 approvals")
 
 
 async def test_the_earlier_entry_stays_at_the_top_while_older_pages_are_hidden(store, monkeypatch):
@@ -486,9 +486,11 @@ async def test_review_opens_the_drawer_in_place_of_the_docked_feed(store, monkey
     chrome = session.chrome
     editor.param.update(editable=False, ask=True)
     _ask_approval(session.runner.state, "run-a", "c1")
-    assert editor.ask_docked and not session.drawer.open and chrome.notice.visible
+    assert editor.ask_docked and not session.drawer.open and _approval(session) is not None
+    # It is on the docked feed's composer, the one on screen, rather than floating.
+    assert "approval" in editor.explore_feed.notices and "approval" not in session.drawer.notices
     chrome.review()
-    assert session.drawer.open and not chrome.notice.visible
+    assert session.drawer.open and _approval(session) is None
     assert not editor.ask and not editor.ask_docked
 
 
@@ -554,3 +556,310 @@ async def test_an_explore_agent_passed_in_shows_the_configured_label_for_its_own
     )
     (shown,) = app._editor.explore_feed._chat_params["models"]
     assert shown.id == "function:other" and shown.label != "Luna"
+
+
+async def test_a_host_shows_and_clears_a_notice_above_the_explore_composer(store, monkeypatch):
+    from panel_flowdash.agent.step_text import NOTICE_ACTIONS, ChatNotice, NoticeAction
+
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    opened = []
+    # As register_notice_action("open_data", ...) does, undone after the test.
+    monkeypatch.setitem(
+        NOTICE_ACTIONS, "open_data", lambda arguments, **kw: opened.append((arguments, kw))
+    )
+    feed.notices.show(
+        "indexing",
+        ChatNotice(
+            "info",
+            "Indexing 3 of 5 PDFs",
+            actions=(NoticeAction("Open in Data", "open_data", {"source": "docs"}),),
+        ),
+    )
+    chat = feed.chat
+    (row,) = chat.notices.items
+    assert row["id"] == "indexing" and row["group"] == "environment"
+    chat.notices._handle_msg({"type": "action", "id": "indexing", "action": 0, "rev": row["rev"]})
+    assert opened == [({"source": "docs"}, {"picked": None, "run_id": None, "feed": feed})]
+    # Built anew, e.g. for a viewer turned editor, the chat shows the feed's notices still.
+    feed._chat_key = None
+    assert feed.chat is not chat and [i["id"] for i in feed.chat.notices.items] == ["indexing"]
+    feed.notices.clear("indexing")
+    assert not feed.chat.notices.items
+
+
+@pytest.mark.parametrize("surface", ["assistant", "explore"])
+async def test_an_mcp_server_to_sign_in_to_shows_above_the_composer_while_it_lasts(
+    store, monkeypatch, surface
+):
+    from types import SimpleNamespace
+
+    import panel_flowdash.agent.mcp as mcp
+
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    session = app._agent_session
+    toolsets = [SimpleNamespace(config=SimpleNamespace(name="Drive"), needs_oauth=True)]
+    monkeypatch.setattr(app, "_mcp_configs", lambda: [SimpleNamespace(is_oauth=False)])
+    monkeypatch.setattr(mcp, "build_mcp_toolsets", lambda configs, **kw: list(toolsets))
+    stack = session.surface_notices(surface).stack
+    session._mcp_toolsets(surface)
+    (row,) = stack.items
+    assert row["id"] == "mcp-sign-in" and row["title"] == "Connect Drive to use its tools"
+    toolsets[0].needs_oauth = False
+    session._mcp_toolsets(surface)
+    assert not stack.items
+
+
+def _answer_rows(feed):
+    return [i["id"] for i in feed.notices.stack.items if i["id"].startswith("answer:")]
+
+
+@pytest.fixture
+def _scope_notice():
+    """An ``add_node`` notice with an action, as a host registers with ``register_chat_notice``."""
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.step_text import (
+        NOTICE_ACTIONS,
+        NOTICES,
+        ChatNotice,
+        NoticeAction,
+        register_chat_notice,
+    )
+
+    saved = [(registry, dict(registry)) for registry in (NOTICES, NOTICE_ACTIONS)]
+    probe = SimpleNamespace(handled=[], raise_notice=True)
+    NOTICE_ACTIONS["probe"] = lambda arguments, **kw: probe.handled.append(kw)
+    register_chat_notice(
+        "add_node",
+        lambda args, result: (
+            ChatNotice("info", "Outside the scope", actions=(NoticeAction("Probe", "probe"),))
+            if probe.raise_notice
+            else None
+        ),
+    )
+    yield probe
+    for registry, before in saved:
+        registry.clear()
+        registry.update(before)
+
+
+async def _ask(app, question):
+    session = app._agent_session
+    feed = app._editor.explore_feed
+    await session.explore_runner.run(question)
+    feed.sync()
+    return session.explore_runner.run_id
+
+
+@pytest.mark.parametrize("other", ["empty", "clean answer"])
+async def test_an_answer_notice_leaves_with_its_workspace(
+    store, monkeypatch, _scope_notice, other
+):
+    from panel_flowdash.agent.step_text import ChatNotice
+
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    assert feed.chat.notices.source is feed.notices.stack
+    run_a = await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    feed.notices.show("indexing", ChatNotice("info", "Indexing 3 of 5 PDFs"))
+    late = feed.notices.stack._entries[nid].on_action
+
+    other_model = store.create_asset("alice", "Other")
+    app._load_dashboard_sync(other_model.asset_id)
+    assert not _answer_rows(feed)
+    feed.sync()
+    if other == "clean answer":
+        _scope_notice.raise_notice = False
+        await _ask(app, "Add another")
+    assert run_a not in feed.state.runs
+    assert not _answer_rows(feed) and not feed.chat.scope_notice
+    # A click the browser sent before the row went is not carried out for the new workspace.
+    late({"type": "action", "id": nid, "action": 0, "item": None})
+    assert _scope_notice.handled == []
+    assert [i["id"] for i in feed.notices.stack.items] == ["indexing"]
+
+
+async def test_a_click_on_a_left_workspaces_answer_notice_is_not_taken_for_the_same_row_now(
+    store, monkeypatch, _scope_notice
+):
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    stack = feed.notices.stack
+    await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    row_a = next(i for i in stack.items if i["id"] == nid)
+
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    feed.sync()
+    run_b = await _ask(app, "Add one")
+    assert _answer_rows(feed) == [nid]
+    row_b = next(i for i in stack.items if i["id"] == nid)
+    assert row_b["title"] == row_a["title"] and row_b["rev"] != row_a["rev"]
+
+    stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row_a["rev"]})
+    assert _scope_notice.handled == []
+    stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row_b["rev"]})
+    assert [kw["run_id"] for kw in _scope_notice.handled] == [run_b]
+
+
+async def test_an_answer_notice_comes_back_with_its_workspace_after_a_hidden_round_trip(
+    store, monkeypatch, _scope_notice
+):
+    from panel_flowdash.agent.step_text import NOTICES, ChatNotice, NoticeAction
+
+    NOTICES["add_node"] = lambda args, result: ChatNotice(
+        "info",
+        "Outside the scope",
+        actions=(NoticeAction("Probe", "probe"),),
+        highlight_scope=True,
+    )
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    a = app._editor.dashboard.asset_id
+    feed = app._editor.explore_feed
+    feed.shown = True
+    run_a = await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    assert feed.chat.scope_notice and feed.scope_chip.highlighted
+
+    feed.shown = False
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    assert not _answer_rows(feed) and not feed.chat.scope_notice
+    app._load_dashboard_sync(a)
+    feed.shown = True
+    feed.sync()
+    assert _answer_rows(feed) == [nid] and feed.chat.scope_notice and feed.scope_chip.highlighted
+    stack = feed.notices.stack
+    row = next(i for i in stack.items if i["id"] == nid)
+    stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row["rev"]})
+    assert [kw["run_id"] for kw in _scope_notice.handled] == [run_a]
+
+
+async def test_a_retry_scheduled_before_a_hidden_switch_is_not_asked_in_the_other_workspace(
+    store, monkeypatch, _scope_notice
+):
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    run_a = await _ask(app, "Add one")
+    scheduled = []
+    import inspect
+
+    import panel as pn
+
+    monkeypatch.setattr(pn.state, "execute", lambda fn, schedule=False: scheduled.append(fn))
+    asked = []
+
+    async def submit(text):
+        asked.append(text)
+
+    feed.chat.submit = submit
+    feed.chat._ask("Add one", run_a)
+    feed.shown = False
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    for fn in scheduled:
+        result = fn()
+        if inspect.isawaitable(result):
+            await result
+    assert asked == []
+
+
+async def test_a_rebuilt_chat_keeps_the_answer_notices_and_acts_on_them_once(
+    store, monkeypatch, _scope_notice
+):
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    old = feed.chat
+    run_id = await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    stale = feed.notices.stack._entries[nid].on_action
+
+    for read_only in (True, False):
+        app._editor.read_only = read_only
+        feed.sync()
+        chat = feed.chat
+        assert chat is not old
+        old = chat
+        if read_only:
+            assert not _answer_rows(feed)
+    # The chat on screen shows the feed's stack, the answer's notice in it.
+    assert [i["id"] for i in chat.notices.items] == [nid] == _answer_rows(feed)
+    row = next(i for i in chat.notices.items if i["id"] == nid)
+    chat.notices._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row["rev"]})
+    assert [(kw["run_id"], kw["feed"]) for kw in _scope_notice.handled] == [(run_id, feed)]
+    # The chats it replaced neither act nor write to the stack any more.
+    stale({"type": "action", "id": nid, "action": 0, "item": None})
+    assert len(_scope_notice.handled) == 1
+
+
+def _adding_per_question():
+    """An Explore agent adding a node for each question asked."""
+    from pydantic_ai.messages import ModelRequest, ToolCallPart, UserPromptPart
+
+    from tests._helpers.agent import _streaming
+
+    def model(messages, info):
+        parts = [p for m in messages if isinstance(m, ModelRequest) for p in m.parts]
+        if isinstance(parts[-1], UserPromptPart):
+            count = sum(isinstance(p, UserPromptPart) for p in parts)
+            args = {"component": "T/number", "name": f"n{count}"}
+            return ModelResponse(parts=[ToolCallPart("add_node", args, tool_call_id=f"c{count}")])
+        return ModelResponse(parts=[TextPart("Added.")])
+
+    return Agent(_streaming(model), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+
+
+@pytest.mark.parametrize("noticed", ["older", "latest"])
+async def test_showing_earlier_requests_keeps_the_latest_answers_notices(
+    store, monkeypatch, _scope_notice, noticed
+):
+    app, _ = _open(
+        store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding_per_question()
+    )
+    feed = app._editor.explore_feed
+    feed.page_size = 1
+    _scope_notice.raise_notice = noticed == "older"
+    await _ask(app, "Add one")
+    _scope_notice.raise_notice = noticed == "latest"
+    latest = await _ask(app, "Add another")
+    feed.shown = True
+    assert list(feed.state.runs) == [latest]
+    before = _answer_rows(feed)
+    assert len(before) == (noticed == "latest")
+    feed.show_earlier()
+    # The older request is shown above, the latest answer's notices stay and act for it.
+    assert len(feed.state.runs) == 2 and _answer_rows(feed) == before
+    stack = feed.notices.stack
+    for nid in before:
+        row = next(i for i in stack.items if i["id"] == nid)
+        stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row["rev"]})
+    assert [kw["run_id"] for kw in _scope_notice.handled] == [latest] * len(before)
+
+
+async def test_a_rebuilt_chat_keeps_the_scope_highlight_until_the_next_question(
+    store, monkeypatch, _scope_notice
+):
+    from panel_flowdash.agent.step_text import NOTICES, ChatNotice
+
+    NOTICES["add_node"] = lambda args, result: ChatNotice(
+        "info", "Outside the scope", highlight_scope=True
+    )
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    await _ask(app, "Add one")
+    assert feed.chat.scope_notice and feed.scope_chip.highlighted
+    for read_only in (True, False):
+        app._editor.read_only = read_only
+        feed.sync()
+        assert feed.chat.scope_notice == feed.scope_chip.highlighted
+    assert feed.scope_chip.highlighted
+    _scope_notice.raise_notice = False
+    NOTICES.pop("add_node")
+    await _ask(app, "Add another")
+    assert not feed.chat.scope_notice and not feed.scope_chip.highlighted

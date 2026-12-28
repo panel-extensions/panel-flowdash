@@ -573,8 +573,9 @@ async def test_adding_waits_for_the_assistants_edits(store, monkeypatch, ending)
     drawer = asyncio.ensure_future(session.runner.run("A please"))
     await _until(lambda: "a1" in _nodes(editor), drawer)
     adding = asyncio.ensure_future(session.add_answer(run, "twice"))
-    await _until(lambda: feed._waiting.visible, adding)
-    assert feed._waiting.object == "Waiting for the assistant's edit to finish…"
+    await _until(lambda: "waiting" in feed.notices, adding)
+    row = next(i for i in feed.notices.stack.items if i["id"] == "waiting")
+    assert row["title"] == "Waiting for the assistant's edit to finish…" and not row["dismissible"]
     assert _nodes(editor) == ["base", "a1"]
     if ending == "cancelled":
         drawer.cancel()
@@ -585,7 +586,7 @@ async def test_adding_waits_for_the_assistants_edits(store, monkeypatch, ending)
         a_end.set()
         await drawer
     assert await adding == "twice"
-    assert not feed._waiting.visible
+    assert "waiting" not in feed.notices
     a_nodes = ["a1", "a2"] if ending == "finished" else ["a1"]
     assert _nodes(editor) == ["base", *a_nodes, "twice"]
     a_run = session.runner.run_id
@@ -603,11 +604,12 @@ async def test_the_drawer_says_when_it_waits_for_an_answer_being_added(store, mo
     session = app._agent_session
     await session.edit_lock.acquire(model.asset_id, "add-x", ADD_LABEL)
     drawer = asyncio.ensure_future(session.runner.run("A please"))
-    await _until(lambda: session.wait_notice.visible, drawer)
-    assert session.wait_notice.objects[0].object == f"Waiting for {ADD_LABEL} to finish…"
+    await _until(lambda: "waiting" in session.drawer.notices, drawer)
+    row = next(i for i in session.drawer.notices.items if i["id"] == "waiting")
+    assert row["title"] == f"Waiting for {ADD_LABEL} to finish…" and not row["dismissible"]
     session.edit_lock.release("add-x")
     await drawer
-    assert not session.wait_notice.visible and _nodes(app._editor) == ["base", "a1"]
+    assert "waiting" not in session.drawer.notices and _nodes(app._editor) == ["base", "a1"]
 
 
 async def test_adding_while_the_assistant_edits_too_long_is_refused(store, monkeypatch):

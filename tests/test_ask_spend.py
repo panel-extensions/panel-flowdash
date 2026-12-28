@@ -64,9 +64,13 @@ def _app(tmp_path, monkeypatch, ai, **params):
         include_builtin_components=False,
         **params,
     )
-    notes = app._test_notes = []
-    monkeypatch.setattr(app, "_notify", lambda _severity, message, **_kw: notes.append(message))
     return app
+
+
+def _notes(app):
+    """What the notices above the Explore composer say, each as its title and text."""
+    stack = app._editor.explore_feed.notices.stack
+    return [" ".join(filter(None, (i["title"], i.get("text")))) for i in stack.items]
 
 
 def _single(tmp_path, monkeypatch, models, entry="monthly_limit: 1", **params):
@@ -111,7 +115,7 @@ async def test_an_explore_run_is_refused_at_the_monthly_limit(tmp_path, monkeypa
     ledger_for(tmp_path).add("fn:main", 1.0, user="someone-else")
     assert await app._agent_session.explore_runner.run("How many rows?") is None
     assert models.calls == []
-    assert "reached its monthly limit of $1.00" in app._test_notes[0]
+    assert "reached its monthly limit of $1.00" in _notes(app)[0]
 
 
 async def test_an_explore_run_is_refused_at_the_person_limit(tmp_path, monkeypatch):
@@ -124,7 +128,7 @@ async def test_an_explore_run_is_refused_at_the_person_limit(tmp_path, monkeypat
     ledger_for(tmp_path).add("fn:main", 1.0, user=ME)
     assert await runner.run("And now?") is None
     assert models.calls == ["main"]
-    assert "reached your monthly limit of $1.00" in app._test_notes[0]
+    assert "reached your monthly limit of $1.00" in _notes(app)[0]
 
 
 async def test_an_explore_run_over_the_limit_runs_on_the_fallback(tmp_path, monkeypatch):
@@ -147,7 +151,7 @@ async def test_an_explore_run_over_the_limit_runs_on_the_fallback(tmp_path, monk
     await app._agent_session.explore_runner.run("How many rows?", model=main)
     assert models.calls == ["cheap"]
     assert ledger.month("fn:cheap") == (COST, 1) and ledger.person_spent("fn:cheap", ME) == COST
-    assert "so this request uses fn:cheap" in app._test_notes[0]
+    assert "so this request uses fn:cheap" in _notes(app)[0]
 
 
 def _ready_made(tmp_path, monkeypatch, models):
