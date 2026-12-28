@@ -768,7 +768,6 @@ class Inspector(Viewer):
         self._body = pn.ui.Column(
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
-        self._node_dock_buttons = self._dock_buttons()
         self._actions = pn.ui.Row(
             pn.ui.HSpacer(),
             *self._dock_buttons(),
@@ -852,10 +851,7 @@ class Inspector(Viewer):
 
     def _dock_buttons(self):
         buttons = []
-        for position, icon, description in (
-            ("sidecar", "horizontal_split", "Dock at bottom"),
-            ("bottom", "view_sidebar", "Dock on right"),
-        ):
+        for position, (icon, description) in _DOCK_ACTIONS.items():
             button = pn.ui.IconButton(
                 icon=icon,
                 description=description,

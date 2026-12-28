@@ -2,6 +2,7 @@
 
 import panel as pn
 import pytest
+from bokeh.document import Document
 
 import panel_flowdash.ui as ui
 from panel_flowdash.ui.panel_header import (
@@ -145,3 +146,54 @@ def test_panel_header_follows_its_extras_visibility():
     assert header.visible_extras == [False]
     shown.visible = False
     assert header.visible_extras == [False]
+
+
+@pytest.mark.parametrize("cls", [IconActions, PanelHeader])
+def test_the_browser_cannot_enable_or_invent_actions(cls):
+    off = {"name": "off", "icon": "block", "label": "Off", "disabled": True}
+    obj = cls(actions=[off])
+    model = obj.get_root(Document())
+    chosen = []
+    obj.on_action(chosen.append)
+    obj._process_events(
+        {"actions": [{**off, "disabled": False}, {"name": "new", "icon": "x", "label": "New"}]}
+    )
+    for name in ("off", "new"):
+        obj._handle_msg({"type": "action", "name": name})
+    assert chosen == []
+    assert obj.actions == [off]
+
+    obj.actions = [{**off, "disabled": False}]
+    assert model.data.actions == [{**off, "disabled": False}]
+    obj._handle_msg({"type": "action", "name": "off"})
+    assert chosen == ["off"]
+
+
+def test_a_combined_update_is_checked_and_sent_once():
+    header = PanelHeader()
+    model = header.get_root(Document())
+    sent = []
+    header.param.watch(lambda event: sent.append(event.new), "meta")
+    header.param.update(meta=["a", ("edit", "b")], actions=ACTIONS[:1])
+    assert sent == [[{"text": "a"}, {"icon": "edit", "text": "b"}]]
+    assert model.data.meta == sent[0]
+    assert model.data.actions == ACTIONS[:1]
+
+
+@pytest.mark.parametrize(
+    ("cls", "name", "good", "bad"),
+    [
+        (IconActions, "actions", ACTIONS, [{"name": "bad"}]),
+        (PanelHeader, "actions", ACTIONS, [{"name": 1, "icon": "x", "label": "X"}]),
+        (MetaLine, "items", ["a"], [{"text": "a", "status": "busy"}]),
+        (PanelHeader, "meta", ["a"], [object()]),
+    ],
+)
+def test_a_rejected_change_leaves_the_prior_value(cls, name, good, bad):
+    obj = cls(**{name: good})
+    model = obj.get_root(Document())
+    before = list(getattr(obj, name))
+    with pytest.raises((TypeError, ValueError)):
+        setattr(obj, name, bad)
+    assert getattr(obj, name) == before
+    assert getattr(model.data, name) == before

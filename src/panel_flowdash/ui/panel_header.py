@@ -78,6 +78,8 @@ def action_items(actions: Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
         missing = {"name", "icon", "label"} - set(action)
         if missing - ({"icon"} if action.get("menu") else set()):
             raise ValueError(f"An action needs {sorted(missing)}: {action!r}")
+        if not isinstance(action.get("name"), str) or not action["name"]:
+            raise ValueError(f"An action's name is a non-empty string: {action!r}")
         if action["name"] in names:
             raise ValueError(f"Two actions are named {action['name']!r}")
         names.add(action["name"])
@@ -85,8 +87,30 @@ def action_items(actions: Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
     return out
 
 
+class MetaItems(param.List):
+    """A list of meta items, checked and normalised by :func:`meta_items` when assigned."""
+
+    __slots__ = []
+
+    def __set__(self, obj, val):
+        super().__set__(obj, meta_items(val))
+
+
+class Actions(param.List):
+    """A list of actions, checked by :func:`action_items` when assigned."""
+
+    __slots__ = []
+
+    def __set__(self, obj, val):
+        super().__set__(obj, action_items(val))
+
+
 class _Actionable:
-    """Calls back with the name of the action the person chose, from a component's ``actions``."""
+    """Calls back with the name of the action the person chose, from a component's ``actions``.
+
+    ``actions`` is owned by Python: the browser draws it but cannot change it,
+    so which actions :meth:`trigger` accepts is decided on the server.
+    """
 
     actions: list[dict[str, t.Any]]
 
@@ -106,6 +130,10 @@ class _Actionable:
         for callback in list(self._action_callbacks):
             callback(name)
 
+    def _process_property_change(self, props: dict[str, t.Any]) -> dict[str, t.Any]:
+        props = super()._process_property_change(props)
+        return {k: v for k, v in props.items() if k != "actions"}
+
     def _handle_msg(self, msg: t.Any):
         if (
             isinstance(msg, dict)
@@ -123,7 +151,7 @@ class MetaLine(CompiledComponent):
     the forms an item takes.
     """
 
-    items = param.List(default=[], doc="The items, as strings, (icon, text) pairs or dicts.")
+    items = MetaItems(default=[], doc="The items, as strings, (icon, text) pairs or dicts.")
 
     tone = param.Selector(default="secondary", objects=list(TONES), doc="The colour of the text.")
 
@@ -140,13 +168,7 @@ class MetaLine(CompiledComponent):
     def __init__(self, items: Iterable[MetaItem] = (), **params):
         params.setdefault("margin", 0)
         params.setdefault("sizing_mode", "stretch_width")
-        super().__init__(items=meta_items(items), **params)
-        self.param.watch(self._normalise, "items")
-
-    def _normalise(self, event):
-        normalised = meta_items(event.new)
-        if normalised != event.new:
-            self.param.update(items=normalised)
+        super().__init__(items=items, **params)
 
 
 class IconActions(_Actionable, CompiledComponent):
@@ -156,7 +178,7 @@ class IconActions(_Actionable, CompiledComponent):
     moves into the menu. See :func:`action_items` for an action's keys.
     """
 
-    actions = param.List(default=[], doc="The actions, as dicts.")
+    actions = Actions(default=[], doc="The actions, as dicts.")
 
     size = param.Selector(default="sm", objects=["sm", "md"], doc="The button pitch: 28 or 36 px.")
 
@@ -176,13 +198,7 @@ class IconActions(_Actionable, CompiledComponent):
 
     def __init__(self, actions: Iterable[dict] = (), **params):
         params.setdefault("margin", 0)
-        super().__init__(actions=action_items(actions), **params)
-        self.param.watch(self._normalise, "actions")
-
-    def _normalise(self, event):
-        checked = action_items(event.new)
-        if checked != event.new:
-            self.actions = checked
+        super().__init__(actions=actions, **params)
 
 
 class PanelHeader(_Actionable, CompiledComponent):
@@ -226,9 +242,9 @@ class PanelHeader(_Actionable, CompiledComponent):
         doc="The message's colour.",
     )
 
-    meta = param.List(default=[], doc="The items of a meta line under the title, see meta_items.")
+    meta = MetaItems(default=[], doc="The items of a meta line under the title, see meta_items.")
 
-    actions = param.List(default=[], doc="The trailing actions, see action_items.")
+    actions = Actions(default=[], doc="The trailing actions, see action_items.")
 
     menu_label = param.String(default="More actions", doc="The overflow menu button's label.")
 
@@ -275,20 +291,10 @@ class PanelHeader(_Actionable, CompiledComponent):
     def __init__(self, **params):
         params.setdefault("margin", 0)
         params.setdefault("sizing_mode", "stretch_width")
-        if "meta" in params:
-            params["meta"] = meta_items(params["meta"])
-        if "actions" in params:
-            params["actions"] = action_items(params["actions"])
         super().__init__(**params)
         self._extra_watchers: list = []
-        self.param.watch(self._normalise, ["meta", "actions"])
         self.param.watch(self._follow_extras, "extras")
         self._follow_extras()
-
-    def _normalise(self, event):
-        checked = meta_items(event.new) if event.name == "meta" else action_items(event.new)
-        if checked != event.new:
-            setattr(self, event.name, checked)
 
     def _follow_extras(self, *_events):
         for obj, watcher in self._extra_watchers:

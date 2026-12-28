@@ -32,9 +32,9 @@ def _background(locator):
     return locator.evaluate("el => getComputedStyle(el).backgroundColor")
 
 
-def _serve(page, obj, dark=False, width=600):
+def _serve(page, obj, dark=False, width=600, theme=None):
     page.set_viewport_size({"width": width, "height": 600})
-    serve_component(page, pn.ui.Page(main=[obj], dark_theme=dark))
+    serve_component(page, pn.ui.Page(main=[obj], dark_theme=dark, theme_config=theme or {}))
 
 
 def test_meta_line_renders_its_items_and_a_tooltip_when_clipped(page):
@@ -89,7 +89,11 @@ def test_icon_actions_call_back_and_fold_into_the_menu_when_narrow(page):
     wait_until(lambda: chosen == ["edit", "delete", "share"], timeout=TIMEOUT)
 
 
-def test_a_danger_action_is_drawn_in_the_error_colour(page):
+ERROR_MAIN = "#8E24AA"
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_a_danger_action_is_drawn_in_the_error_colour(page, dark):
     actions = IconActions(
         [
             {"name": "keep", "icon": "check", "label": "Keep"},
@@ -98,19 +102,40 @@ def test_a_danger_action_is_drawn_in_the_error_colour(page):
             {**ACTIONS[2], "name": "purge", "label": "Purge"},
         ]
     )
-    _serve(page, actions)
+    _serve(page, actions, dark=dark, theme={"palette": {"error": {"main": ERROR_MAIN}}})
     keep, delete = (
         page.get_by_role("button", name="Keep"),
         page.get_by_role("button", name="Delete"),
     )
     expect(delete).to_be_visible(timeout=TIMEOUT)
-    assert _color(delete) != _color(keep)
-    assert _color(delete).startswith("rgb(2")
+    assert _color(delete) == "rgb(142, 36, 170)"
+    assert _color(keep) != _color(delete)
 
     page.get_by_role("button", name="More actions").click()
     purge = page.get_by_role("menuitem", name="Purge")
     expect(purge).to_be_visible(timeout=TIMEOUT)
-    assert _color(purge) == _color(delete)
+    assert _color(purge) == "rgb(142, 36, 170)"
+
+
+MARKUP = '<img class="fd-injected" src=x onerror="document.title=1"> <b>bold</b>'
+
+
+def test_panel_header_shows_markup_in_its_text_as_literal_text(page):
+    header = PanelHeader(
+        title=MARKUP,
+        subtitle=MARKUP,
+        message=MARKUP,
+        meta=[MARKUP, ("schedule", MARKUP), {"text": MARKUP, "chip": True}],
+    )
+    _serve(page, pn.ui.Column(header, MetaLine([MARKUP])))
+    expect(page.locator(".fd-panel-header-title")).to_have_text(MARKUP, timeout=TIMEOUT)
+    expect(page.locator(".fd-panel-header-subtitle")).to_have_text(MARKUP)
+    expect(page.locator(".fd-panel-header-message")).to_have_text(MARKUP)
+    for line in page.locator(".fd-meta-line").all():
+        expect(line).to_contain_text(MARKUP)
+    expect(page.locator(".fd-meta-chip")).to_have_text(MARKUP)
+    expect(page.locator(".fd-injected")).to_have_count(0)
+    expect(page.locator(".fd-panel-header b, .fd-meta-line b")).to_have_count(0)
 
 
 def test_panel_header_renders_status_meta_and_actions(page):

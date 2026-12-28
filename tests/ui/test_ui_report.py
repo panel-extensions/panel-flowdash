@@ -125,6 +125,17 @@ def test_live_values_follow_a_control(page):
     expect(report.locator(".fd-report-meta .fd-meta-line")).to_contain_text("Level: 75")
 
 
+def test_a_control_label_in_the_meta_line_is_shown_as_text(page):
+    label = '<img class="fd-injected" src=x> <b>Level</b>'
+    editor = FlowDash({}, notifications=False, editable=False)
+    editor.import_dashboard(DOC.replace("label: Level", f"label: '{label}'") + REPORT)
+    editor.surface = "report"
+    serve_component(page, editor)
+    meta = _report(page).locator(".fd-report-meta .fd-meta-line")
+    expect(meta).to_contain_text(f"{label}: 40")
+    expect(meta.locator(".fd-injected, b")).to_have_count(0)
+
+
 _NOTE = (
     "Over budget: 170% of the hour budget is used. As a fixed-fee project, revenue stops "
     "at the fee while costs keep coming. Losing money: cost exceeds revenue"

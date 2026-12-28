@@ -10,7 +10,7 @@ from panel_flowdash.ui.panel_header import PanelHeader
 def headers(viewable) -> list[PanelHeader]:
     """Return the PanelHeaders under *viewable*, a view or a list of views."""
     if isinstance(viewable, list):
-        viewable = pn.Column(*viewable)
+        viewable = pn.ui.Column(*viewable)
     return list(viewable.select(PanelHeader))
 
 
