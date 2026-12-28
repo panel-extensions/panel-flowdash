@@ -412,6 +412,8 @@ _SQL_SECRET = "SELECT * FROM read_csv('s3://bucket/x.csv', s3_secret_access_key=
         ("add_node", {"config": {"url": "postgresql://ada:hunter22@db/x"}}),
         ("add_node", {"config": {"note": "Authorization: Bearer hunter22"}}),
         ("add_node", {"component": "Sources/api", "config": {"apiKey": "hunter22"}}),
+        ("add_node", {"config": {"urls": {"postgresql://ada:hunter22@db/x": "main"}}}),
+        ("add_node", {"config": {"nested": [{"Authorization: Bearer hunter22": 1}]}}),
         ("run_sql", {"sql": "SELECT * FROM postgres_scan('postgresql://ada:hunter22@db/x', 't')"}),
         ("run_sql", {"sql": _SQL_SECRET}),
     ],
@@ -431,6 +433,68 @@ def test_no_credential_reaches_the_step_data(tool, args, finished):
     assert "hunter22" not in repr(step)
     if tool == "run_sql":
         assert "code" not in step
+
+
+def _shown(group):
+    return repr(dict(group.view.param.values()))
+
+
+@pytest.mark.parametrize("plain", [False, True])
+@pytest.mark.parametrize("end", ["finish", "cancel"])
+def test_streaming_arguments_show_nothing_until_they_are_complete(plain, end):
+    import json
+
+    register_step_text(
+        {
+            "run_sql": lambda args, result: StepText(
+                f"Queried {args.get('sql', '')[:40]}", running="Running a query", sql=args["sql"]
+            )
+        }
+    )
+    sql = "SELECT * FROM postgres_scan('postgresql://ada:hunter22@db/x', 't')"
+    text = json.dumps({"sql": sql})
+    cut = text.index("@")
+    state = RunState(flush_interval=0)
+    state.apply_many(_run(finished=False))
+    state.apply(ev.ToolCallStart(tool_call_id="c1", tool_name="run_sql", run_id="r1", timestamp=0))
+    if plain:
+        chat = AgentChat(state, step_group=WhatIDid)
+        use_what_i_did(chat)
+    else:
+        chat = AnswerChat(state, layout="document")
+    (group,) = _groups(chat)
+    for delta in (text[: cut - 3], text[cut - 3 : cut]):
+        state.apply(ev.ToolCallArgs(tool_call_id="c1", delta=delta, run_id="r1", timestamp=0))
+        shown = _shown(group)
+        assert "hunter22" not in shown and "postgres_scan" not in shown
+        (step,) = group.view.steps
+        assert step["label"] == "Run sql…" and step["details"] == "run_sql"
+        assert "code" not in step and "detail" not in step
+    if end == "cancel":
+        state.apply(ev.RunError(message="Stopped", code="cancelled", run_id="r1", timestamp=1))
+        (step,) = group.view.steps
+        assert step["status"] == "stopped" and step["details"] == "run_sql"
+        assert "hunter22" not in _shown(group) and "postgres_scan" not in _shown(group)
+        return
+    state.apply_many(
+        [
+            ev.ToolCallArgs(tool_call_id="c1", delta=text[cut:], run_id="r1", timestamp=0),
+            ev.ToolCallEnd(tool_call_id="c1", run_id="r1", timestamp=0),
+        ]
+    )
+    assert "hunter22" not in _shown(group)
+    state.apply_many(
+        [
+            ev.ToolCallResult(tool_call_id="c1", content="ok", run_id="r1", timestamp=0.1),
+            *_answer("r1", "Done."),
+            ev.RunFinished(run_id="r1", timestamp=2.0),
+        ]
+    )
+    assert "hunter22" not in _shown(group)
+    clean = "SELECT * FROM turbines"
+    state2 = RunState(flush_interval=0)
+    state2.apply_many(_call("r2", "c2", "run_sql", {"sql": clean}))
+    assert step_data(state2.tool_calls["c2"], live=False)["code"] == clean
 
 
 def test_an_opaque_argument_is_named_by_its_type_rather_than_its_text():

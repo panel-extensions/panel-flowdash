@@ -156,7 +156,8 @@ def redact(
     ``Authorization``, ``private_key``, ``cookie``, ...) become ``"***"``;
     text has a URL's password, bearer tokens, secret assignments, private
     keys, AWS access key ids and the values of the server's secret
-    environment variables masked, and is cut to ``MAX_TEXT`` characters;
+    environment variables masked, and is cut to ``MAX_TEXT`` characters
+    (a mapping's keys are masked the same way but never cut);
     anything that is not plain data is named by its type. A *max_text*
     of None keeps text whole.
     """
@@ -166,7 +167,9 @@ def redact(
         _env = _secret_env_values()
     if isinstance(value, Mapping):
         return {
-            str(k): "***" if is_secret_name(k) else redact(v, depth + 1, _env, max_text=max_text)
+            _redact_text(str(k), _env): (
+                "***" if is_secret_name(k) else redact(v, depth + 1, _env, max_text=max_text)
+            )
             for k, v in list(value.items())[:50]
         }
     if isinstance(value, (list, tuple, set, frozenset)):

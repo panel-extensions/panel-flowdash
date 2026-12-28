@@ -31,15 +31,13 @@ def _serve(page, **params):
     events = []
     view.on_toggle(lambda opened: events.append(("toggle", opened)))
     view.on_action(lambda kind, msg: events.append((kind, msg)))
-    frames = []
-    page.on("websocket", lambda ws: ws.on("framereceived", lambda f: frames.append(len(f))))
     serve_component(page, pn.ui.Page(main=[view]))
-    return view, events, frames
+    return view, events
 
 
 def test_a_running_step_counts_up_in_the_browser_without_the_server(page):
     now = time.time()
-    view, _, _ = _serve(
+    view, _ = _serve(
         page,
         status="running",
         open=True,
@@ -68,7 +66,7 @@ def test_a_running_step_counts_up_in_the_browser_without_the_server(page):
 
 
 def test_opening_and_closing_happens_in_the_browser_and_tells_python(page):
-    _, events, _ = _serve(
+    _, events = _serve(
         page,
         summary="looked at turbines",
         duration=3.6,
@@ -94,7 +92,7 @@ def test_opening_and_closing_happens_in_the_browser_and_tells_python(page):
 
 
 def test_sql_and_trace_links_reach_python(page):
-    _, events, _ = _serve(
+    _, events = _serve(
         page,
         summary="Ran SQL",
         open=True,
@@ -139,7 +137,7 @@ def test_a_running_steps_sql_can_be_copied(page, context):
 
 
 def test_a_notice_shows_details_in_the_browser_and_sends_its_actions(page):
-    _, events, _ = _serve(page, show_steps=False, notices=[NOTICE])
+    _, events = _serve(page, show_steps=False, notices=[NOTICE])
     notice = page.locator(".pa-notice.error")
     expect(notice.get_by_text("The answer stopped with an error")).to_be_visible()
     expect(page.locator(".pa-log")).to_have_count(0)

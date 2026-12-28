@@ -40,6 +40,7 @@ from panel_flowdash.agent.step_text import (
     format_duration,
     notice_for,
     summary_parts,
+    tool_text,
 )
 from panel_flowdash.agent.steps import RETRIED, RETRY_FAILED, RETRYING
 from panel_flowdash.audit import is_secret_name, redact, redact_text
@@ -101,6 +102,13 @@ def _may_hold_credential(text: str) -> bool:
     return redact_text(text) != text or is_secret_name(text)
 
 
+def _args_complete(call: ToolCallState) -> bool:
+    # While arguments stream ("pending") or after a run stopped mid-stream ("not_run"), they
+    # may end inside a credential the scrubbers can't recognise yet, e.g. a URL cut before its
+    # "@", so nothing derived from them is shown until they are complete.
+    return call.status not in ("pending", "not_run")
+
+
 def _withhold(value: t.Any) -> t.Any:
     if isinstance(value, dict):
         return {k: _withhold(v) for k, v in value.items()}
@@ -114,7 +122,7 @@ def _withhold(value: t.Any) -> t.Any:
 def _details(call: ToolCallState) -> str:
     """Return the tool and its arguments, as a step's row opens to them."""
     args = call.args or {}
-    if not args:
+    if not args or not _args_complete(call):
         return call.tool_name
     # Credentials are masked by key and by value, and opaque values named by their type,
     # before serializing; text still naming a credential is withheld.
@@ -132,7 +140,9 @@ def _split_note(error: str) -> tuple[str, str]:
 
 def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) -> dict:
     """Return what :class:`StepList` shows for the step *call*; *live* while its run runs."""
-    text = describe(call)
+    complete = _args_complete(call)
+    # Until its arguments are complete a step is named by its tool alone.
+    text = describe(call) if complete else tool_text(call.tool_name)
     status = _status(call)
     if not live and status in ("running", "pending"):
         # The run stopped before the step ended.
@@ -166,7 +176,7 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         if key in step:
             step[key] = redact_text(step[key])
     # Masked SQL would not run, so SQL holding a credential is not offered for copying at all.
-    if text.sql and not _may_hold_credential(text.sql):
+    if complete and text.sql and not _may_hold_credential(text.sql):
         step["code"] = text.sql
         step["code_label"] = "Copy the SQL"
     if sql_link:
