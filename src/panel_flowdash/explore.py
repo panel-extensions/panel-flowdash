@@ -267,6 +267,15 @@ WAITING_NOTICE = "waiting"
 _STALE_REQUEST = "That request is no longer waiting for a decision."
 
 
+def _same_request(kind: str, shown, request) -> bool:
+    """Whether the runner's *request* is the one the feed shows as *shown*."""
+    if shown.run_id != request.run_id or request.status != "pending":
+        return False
+    if kind == "approval":
+        return shown.tool_name == request.tool_name and shown.args == request.args
+    return shown.request_id == request.request_id and shown.questions == request.questions
+
+
 class _FeedState(RunState):
     """The feed's copy of the Explore runner's runs, whose decisions go to the runner.
 
@@ -279,8 +288,15 @@ class _FeedState(RunState):
     def __init__(self, **params):
         super().__init__(**params)
         self.decide: t.Callable[..., None] | None = None
+        # The runner state whose edits an approval card checks before they are sent.
+        self.source: RunState | None = None
+        self._decision_check = self._check_source
         # Set while the feed redraws the same conversation, e.g. docked or not: what waits for it stays.
         self.redrawing = False
+
+    def _check_source(self, *args):
+        check = getattr(self.source, "_decision_check", None)
+        return None if check is None else check(*args)
 
     def _forward(self, kind: str, tool_call_id: str, **decision):
         if self.decide is None:
@@ -314,6 +330,11 @@ class _FeedChat(AnswerChat):
     def _forget_queue(self, *events):
         if not getattr(self.state, "redrawing", False):
             super()._forget_queue(*events)
+
+    def _on_decision(self, event):
+        # A redraw replays decisions already taken; only a new denial holds the queue.
+        if not getattr(self.state, "redrawing", False):
+            super()._on_decision(event)
 
     def _update_running(self, *events):
         # A redraw empties the state for a moment; a follow-up must not be sent while it looks idle.
@@ -400,6 +421,9 @@ class ExploreFeed(Viewer):
         self.state.decide = self._decide
         # The runner and dashboard whose conversation the feed shows; a rebuild for another one starts anew.
         self._conversation: tuple | None = None
+        # Each waiting request the feed shows, by kind and call: the copy shown, and the runner and
+        # request it came from. Only that request, on that runner, is decided from the feed.
+        self._bound: dict[tuple[str, str], tuple[t.Any, t.Any, t.Any]] = {}
         # The answers' cards, by run and node, while they are shown.
         self._cards: dict[tuple[str, str], AnswerCard] = {}
         self._refreshing = False
@@ -979,9 +1003,10 @@ class ExploreFeed(Viewer):
         }
         source = self.runner.state if self.runner is not None else None
         if source is not None and request.tool_call_id in source.approvals:
+            # Decided through the feed, which rechecks the runner, request and rights at that moment.
             return ChatApprovalCard(
                 request=source.approvals[request.tool_call_id],
-                state=source,
+                state=self.state,
                 asked_by=you,
                 **params,
             )
@@ -997,13 +1022,26 @@ class ExploreFeed(Viewer):
         runner = self.runner
         approval = kind == "approval"
         shown = (self.state.approvals if approval else self.state.questions).get(tool_call_id)
-        if runner is None or shown is None or shown.status != "pending":
+        bound = self._bound.get(("approval" if approval else "question", tool_call_id))
+        if (
+            runner is None
+            or shown is None
+            or shown.status != "pending"
+            or bound is None
+            or bound[0] is not shown
+            or bound[1] is not runner
+        ):
             raise ValueError(_STALE_REQUEST)
         if self.editor.read_only:
             raise PermissionError("You can only view this dashboard, so you cannot decide this.")
+        user = decision.get("user")
+        if user is not None and self.editor.user is not None and user != self.editor.user:
+            raise PermissionError("Only the person who asked can decide this.")
         source = runner.state
-        request = (source.approvals if approval else source.questions).get(tool_call_id)
-        if request is None or request.run_id != shown.run_id or request.status != "pending":
+        request = bound[2]
+        if (source.approvals if approval else source.questions).get(
+            tool_call_id
+        ) is not request or request.status != "pending":
             raise ValueError(_STALE_REQUEST)
         try:
             if approval:
@@ -1020,6 +1058,35 @@ class ExploreFeed(Viewer):
             ) from None
         # The runner's event reaches the feed through its subscription; shown now rather than after the coalescing.
         self.sync()
+
+    def _bind_requests(self):
+        """Remember which runner request each newly shown waiting request stands for.
+
+        A request is bound once, when it first shows, to the current runner's
+        request for the same call, run and content; one the runner does not
+        have, e.g. replayed from history, is bound to nothing and cannot be decided.
+        """
+        runner = self.runner
+        source = runner.state if runner is not None else None
+        bound = {}
+        for kind, shown_requests, attr in (
+            ("approval", self.state.approvals, "approvals"),
+            ("question", self.state.questions, "questions"),
+        ):
+            for call_id, shown in shown_requests.items():
+                if shown.status != "pending":
+                    continue
+                key = (kind, call_id)
+                old = self._bound.get(key)
+                if old is not None and old[0] is shown:
+                    bound[key] = old
+                    continue
+                request = getattr(source, attr, {}).get(call_id) if source is not None else None
+                if request is None or not _same_request(kind, shown, request):
+                    bound[key] = (shown, None, None)
+                else:
+                    bound[key] = (shown, runner, request)
+        self._bound = bound
 
     def _attachment_title(self, value: str) -> str | None:
         """Return the title of the answer card *value* names, by its node's id or name."""
@@ -1080,6 +1147,7 @@ class ExploreFeed(Viewer):
         self._chat_params = dict(chat_params or {})
         self._model_chat = model_chat
         self.runner = runner
+        self.state.source = runner.state
         self._unsubscribe = runner.state.subscribe(self._on_event)
         if self.shown:
             self.sync()
@@ -1485,6 +1553,7 @@ class ExploreFeed(Viewer):
                 if self._published.get(aid) != event:
                     self.state.apply(event)
                     self._published[aid] = event
+        self._bind_requests()
         if isinstance(self._chat, AnswerChat):
             self._chat.reconcile_answer_notices()
         hidden = self._hidden
@@ -1556,6 +1625,7 @@ class ExploreFeed(Viewer):
                 self._chat._update_running()
         else:
             self._conversation = conversation
+            self._bound = {}
             self.state.reset()
             self.state.apply_many([*timeline, *cells.values()])
         self._applied = list(timeline)

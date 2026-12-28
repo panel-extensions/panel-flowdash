@@ -496,12 +496,39 @@ async def test_a_follow_up_queued_in_the_drawer_is_not_sent_in_another_workspace
     first = asyncio.create_task(chat.submit("How many turbines?"))
     await asyncio.wait_for(gate[0].wait(), 10)
     await chat.submit("And by year?")
+    scheduled = _scheduled(monkeypatch)
     session.app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
     assert chat.queued == [] and not session.drawer.notices.items
     gate[1].set()
     await first
-    for _ in range(5):
-        await asyncio.sleep(0)
+    await scheduled.run()
+    assert _drawer_asked(session) == ["How many turbines?"]
+
+
+@pytest.mark.parametrize("change", ["new_conversation", "leave_and_return"])
+async def test_a_drawer_question_waiting_for_the_runner_is_dropped_when_the_conversation_changes(
+    monkeypatch, change
+):
+    gate = (asyncio.Event(), asyncio.Event())
+    session, store, failing = _failing_session(monkeypatch, gate)
+    failing[0] = False
+    app, chat, lock = session.app, session.drawer.chat, session.runner._run_lock
+    first = asyncio.create_task(chat.submit("How many turbines?"))
+    await asyncio.wait_for(gate[0].wait(), 10)
+    a = app._current_dashboard.asset_id
+    b = store.create_asset("alice", "B").asset_id
+    app._load_dashboard_sync(b)
+    # B's question waits for A's answer to release the runner.
+    second = asyncio.create_task(chat.submit("And in B?"))
+    await async_wait_until(lambda: bool(lock._waiters))
+    if change == "new_conversation":
+        session.drawer.new_conversation()
+    else:
+        app._load_dashboard_sync(a)
+        app._load_dashboard_sync(b)
+    gate[1].set()
+    await first
+    await second
     assert _drawer_asked(session) == ["How many turbines?"]
 
 
