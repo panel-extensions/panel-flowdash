@@ -135,7 +135,7 @@ def test_the_tile_menu_shows_it_and_a_viewer_sees_their_own_request_in_full(page
     wait_until(lambda: editor._span_view not in (None, shown), page, timeout=8000)
     expect(sheet.locator(".sv-question")).to_have_text("Add another note")
     page.get_by_role("button", name="Close inspector").click()
-    wait_until(lambda: not editor._inspect_dialog.open, page, timeout=8000)
+    wait_until(lambda: not editor._inspect_dialog.opened, page, timeout=8000)
     expect(sheet.locator(".sv-question")).to_be_hidden()
     # In view mode the bar's Ask docks the Explore feed, so the drawer is opened as a
     # link's ?open=history opens it.
@@ -156,7 +156,7 @@ def test_the_side_sheet_closes_when_editing_starts(page):
     # has rendered the editor.
     expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(sheet.locator(".sv-question")).to_be_hidden(timeout=DASHBOARD_LOAD_TIMEOUT)
-    assert not editor._inspect_dialog.open
+    assert not editor._inspect_dialog.opened
     # Save and Done are no longer covered, and the workspace has its width back.
     page.get_by_role("button", name="Done").click(trial=True)
     expect(page.locator(".flowdash-inspecting")).to_have_count(0)
@@ -221,16 +221,19 @@ def test_the_caption_lines_up_with_the_request_in_the_history_tab(page, width):
     wait_until(lambda: _left_edges_match(caption, content), page, timeout=5000)
 
 
-@pytest.mark.parametrize("width", [1280, 420])
+# A column and an overlay; a phone's sheet puts its back arrow before the title.
+@pytest.mark.parametrize("width", [1280, 800])
 def test_the_title_lines_up_with_the_request_in_the_side_sheet(page, width):
     editor, added = _ask_for_a_note(page)
     _leave_edit(page, editor)
     page.set_viewport_size({"width": width, "height": 900})
 
     sheet = _how_was_this_made(page)
-    header = sheet.locator(".flowdash-inspect-header")
-    title = header.get_by_text(editor._instance_title(added), exact=True)
-    caption = header.get_by_text("How this was made", exact=True)
+    header = sheet.locator("header")
+    title = header.locator("h2")
+    expect(title).to_have_text(editor._instance_title(added))
+    caption = header.locator(".caption")
+    expect(caption).to_have_text("How this was made")
     content = sheet.locator(".span-view .sv-question")
     expect(content).to_be_visible()
     wait_until(lambda: _left_edges_match(caption, title, content), page, timeout=5000)
@@ -280,7 +283,7 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
     # Click "How was this made?" under "Answered by the assistant".
     report.locator(".fd-report-how-made").click()
 
-    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    paper = page.locator(".flowdash-inspect-sheet dialog")
     expect(paper).to_be_visible(timeout=8000)
     expect(paper.get_by_text("How this was made", exact=True)).to_be_visible()
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
@@ -325,7 +328,7 @@ def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
     in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     in_session(page, editor, lambda: editor.show_how_made("output"))
-    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    paper = page.locator(".flowdash-inspect-sheet dialog")
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
 
     # Edit leaves Explore for the workspace, whose sidecar takes over what the sheet showed.
@@ -345,7 +348,7 @@ def test_editing_a_report_from_explore_keeps_the_open_sheet(page):
     in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     in_session(page, editor, lambda: editor.show_how_made("output"))
-    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    paper = page.locator(".flowdash-inspect-sheet dialog")
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
 
     # A report is edited in the Report view, which has no sidecar, so the sheet stays open.
@@ -390,7 +393,7 @@ def test_how_was_this_made_works_from_explore_and_dashboard_surfaces(page):
     page.set_viewport_size({"width": 1280, "height": 900})
     serve_component(page, editor)
 
-    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    paper = page.locator(".flowdash-inspect-sheet dialog")
 
     # Dashboard surface via the tile menu.
     _how_was_this_made(page)

@@ -14,6 +14,12 @@ from panel_flowdash.project import PROJECT_FILE
 from tests._helpers.agent import Factory
 
 
+def _model_notice(stack):
+    """The title and text of the notice about the model above a composer, or None."""
+    row = next((i for i in stack.items if i["id"] == "model"), None)
+    return (row["title"], row.get("text", "")) if row is not None else None
+
+
 def _app(tmp_path, monkeypatch, ai="", user="ana", groups=(), **params):
     identity = Identity(user=user, groups=frozenset(groups))
     monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
@@ -179,27 +185,25 @@ async def test_a_factory_that_fails_for_a_pick_turns_the_request_away(tmp_path, 
         return factory(model, choice)
 
     app = _app(tmp_path, monkeypatch, agent_models=["test:a", "test:b"], agent_factory=flaky)
-    notes = []
-    monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
     runner = app._agent_session.runner
     runner.model = "test:b"
     assert await runner.run("Hi") is None
-    assert notes == ["The model test:b cannot be used: no key for b"]
+    notice = _model_notice(app._agent_session.drawer.notices)
+    assert notice == ("The model test:b cannot be used", "no key for b")
     assert factory.answered == []
 
 
-async def test_a_failing_factory_keeps_credentials_out_of_the_toast(tmp_path, monkeypatch):
+async def test_a_failing_factory_keeps_credentials_out_of_the_notice(tmp_path, monkeypatch):
     def leaky(model, choice):
         if choice.id == "test:b":
             raise RuntimeError("cannot reach https://user:hunter2@example.com")
         return Factory()(model, choice)
 
     app = _app(tmp_path, monkeypatch, agent_models=["test:a", "test:b"], agent_factory=leaky)
-    notes = []
-    monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
     app._agent_session.runner.model = "test:b"
     assert await app._agent_session.runner.run("Hi") is None
-    assert "hunter2" not in notes[0]
+    notice = _model_notice(app._agent_session.drawer.notices)
+    assert notice is not None and "hunter2" not in " ".join(notice)
 
 
 def test_a_model_string_as_agent_is_the_default_the_factory_builds(tmp_path, monkeypatch):
@@ -265,12 +269,11 @@ async def test_an_explore_factory_that_fails_for_a_pick_turns_the_request_away(
         agent_factory=Factory(),
         explore_agent_factory=flaky,
     )
-    notes = []
-    monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
     runner = app._agent_session.explore_runner
     runner.model = "test:b"
     assert await runner.run("What is there?") is None
-    assert notes == ["The model test:b cannot be used: no key for b"]
+    notice = _model_notice(app._editor.explore_feed.notices.stack)
+    assert notice == ("The model test:b cannot be used", "no key for b")
     assert explorers.answered == []
 
 

@@ -3,7 +3,9 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 import asyncio
+import inspect
 
+import panel as pn
 import param
 from panel_agents import events as ev
 from panel_agents.adapters.pydantic_ai import AgentRunner
@@ -270,3 +272,28 @@ async def _request(surface="report", **params):
     finally:
         editor.dispose()
     return seen
+
+
+def _approval(session):
+    """The row of an approval waiting out of sight, in the drawer's or the Explore feed's stack, or None."""
+    stacks = [session.drawer.notices, session.app._editor.explore_feed.notices.stack]
+    return next((i for s in stacks for i in s.items if i["id"] == "approval"), None)
+
+
+class Scheduled(list):
+    """The callbacks handed to ``pn.state.execute``, run when the test says so."""
+
+    async def run(self):
+        while self:
+            result = self.pop(0)()
+            if inspect.isawaitable(result):
+                await result
+
+
+def _scheduled(monkeypatch) -> Scheduled:
+    """Hold what is handed to ``pn.state.execute`` from now on, see :class:`Scheduled`."""
+    scheduled = Scheduled()
+    monkeypatch.setattr(
+        pn.state, "execute", lambda callback, schedule="auto": scheduled.append(callback)
+    )
+    return scheduled

@@ -298,7 +298,11 @@ class NoticeAction:
 
 @dataclass(frozen=True)
 class ChatNotice:
-    """A notice under an answer, e.g. that the data asked about is outside the chat's scope.
+    """A notice above the chat's input, e.g. that the data asked about is outside the chat's scope.
+
+    An answer's notices (see :func:`register_chat_notice`) show there until
+    the next question is asked, the answer keeping a one-line marker of
+    each; a host shows others with ``ExploreFeed.notices``.
 
     Attributes
     ----------
@@ -313,6 +317,8 @@ class ChatNotice:
     highlight_scope
         Whether the composer's scope chip is highlighted while the notice is
         the latest, so it is clear where to change the scope.
+    icon
+        A Material icon name in place of the severity's.
     """
 
     severity: str
@@ -321,6 +327,7 @@ class ChatNotice:
     actions: tuple[NoticeAction, ...] = ()
     details: str = ""
     highlight_scope: bool = False
+    icon: str = ""
 
 
 #: The notices a tool's call may raise, by tool name: callables taking the
@@ -333,7 +340,11 @@ NOTICE_ACTIONS: dict[str, t.Callable[..., t.Any]] = {}
 
 
 def register_chat_notice(tool: str, notice: t.Callable[..., ChatNotice | None]) -> None:
-    """Show a notice under an answer whose step called *tool*, when *notice* returns one.
+    """Show a notice for an answer whose step called *tool*, when *notice* returns one.
+
+    The latest answer's notices show above the chat's input, with their
+    actions, until the next question is asked; the answer keeps a one-line
+    marker of each.
 
     *notice* is called with the call's arguments and its result once it
     finished, e.g. to say that a table is outside the chat's scope::

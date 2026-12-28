@@ -1009,7 +1009,7 @@ def test_inline_ask_ai_inserts_text_and_node_without_prompt_and_undoes_as_one(pa
     _pick(page, 1, "How was this made?")
     sheet = page.locator(".flowdash-inspect-sheet")
     expect(sheet.locator(".sv-question")).to_have_text(prompt_text)
-    assert editor._inspect_dialog.open
+    assert editor._inspect_dialog.opened
     assert editor._turn_how_made_shown is not None
     page.get_by_role("button", name="Close inspector").click()
     expect(sheet.locator(".sv-question")).to_be_hidden()

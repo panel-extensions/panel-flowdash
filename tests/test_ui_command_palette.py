@@ -460,7 +460,7 @@ class TestRun:
         item = editor._tile_items[0]
         editor._grid_view(item, editor._tile_objects[0])
         app._command_palette.run(f"inspect:{item['instance_id']}")
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
         assert editor._inspected_id == item["instance_id"]
 
     async def test_actions_without_a_dashboard_do_nothing(self, app):

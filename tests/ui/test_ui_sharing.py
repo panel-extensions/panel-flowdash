@@ -96,6 +96,6 @@ def test_viewer_inspects_only_when_the_dashboard_allows_it(page, allowed):
     button = page.get_by_role("button", name=re.compile("^Inspect data for "))
     if allowed:
         button.click()
-        page.locator(".MuiDrawer-paper").get_by_text("9", exact=True).wait_for()
+        page.locator(".flowdash-inspect-sheet dialog").get_by_text("9", exact=True).wait_for()
     else:
         expect(button).to_be_hidden()

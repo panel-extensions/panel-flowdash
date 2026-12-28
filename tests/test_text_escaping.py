@@ -17,7 +17,7 @@ from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.failure_overlay import FailureMessage, FailureOverlay
 from panel_flowdash.placeholders import Placeholder, broken_edges_panel, placeholder_view
-from panel_flowdash.ui.inspect_sheet import dataframe_preview, facts, sheet_header
+from panel_flowdash.ui.inspect_sheet import dataframe_preview, facts
 from panel_flowdash.ui.pipeline import Stage, _stage_chip
 from panel_flowdash.ui.states import access_denied, dashboard_not_found, page_not_found
 from panel_flowdash.ui.text import code_block, escape_markdown, text_alert, text_typography
@@ -130,9 +130,7 @@ class TestEditorSurfaces:
         header = editor._inspector._header("widgets", editor._instance_title(instance_id), None)
         _assert_shown_as_text(header)
 
-    def test_inspect_sheet_title_facts_and_column_chips(self, editor):
-        instance_id = editor.add_component("Test/titled", config={"title": PAYLOAD})
-        _assert_shown_as_text(sheet_header(editor._instance_title(instance_id), lambda: None))
+    def test_inspect_sheet_facts_and_column_chips(self):
         _assert_shown_as_text(facts([("Comes from", PAYLOAD)]))
         _assert_shown_as_text(dataframe_preview(pd.DataFrame({PAYLOAD: [1]}), "out"))
 
