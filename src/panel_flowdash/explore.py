@@ -263,8 +263,62 @@ _UNSET = object()
 WAITING_NOTICE = "waiting"
 
 
+#: Said in the dock when a decision no longer has a waiting run to go to.
+_STALE_REQUEST = "That request is no longer waiting for a decision."
+
+
+class _FeedState(RunState):
+    """The feed's copy of the Explore runner's runs, whose decisions go to the runner.
+
+    The feed applies the runner's events to a state of its own, so an
+    approval or question decided in the chat's dock is handed to *decide*,
+    which asks the runner; the runner's own event then updates the copy.
+    Replayed history only applies events, so it never decides anything.
+    """
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.decide: t.Callable[..., None] | None = None
+        # Set while the feed redraws the same conversation, e.g. docked or not: what waits for it stays.
+        self.redrawing = False
+
+    def _forward(self, kind: str, tool_call_id: str, **decision):
+        if self.decide is None:
+            raise ValueError(_STALE_REQUEST)
+        self.decide(kind, tool_call_id, **decision)
+
+    def resolve_approval(self, tool_call_id, approved, args=None, reason=None, user=None):
+        self._forward(
+            "approval", tool_call_id, approved=approved, args=args, reason=reason, user=user
+        )
+
+    def answer_question(self, tool_call_id, answers, user=None):
+        self._forward("answer", tool_call_id, answers=answers, user=user)
+
+    def cancel_question(self, tool_call_id, reason=None, user=None):
+        self._forward("cancel", tool_call_id, reason=reason, user=user)
+
+    def redraw(self, events: t.Iterable[ev.Event]):
+        """Apply *events* anew without starting another conversation."""
+        self.redrawing = True
+        try:
+            self.reset()
+            self.apply_many(events)
+        finally:
+            self.redrawing = False
+
+
 class _FeedChat(AnswerChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
+
+    def _forget_queue(self, *events):
+        if not getattr(self.state, "redrawing", False):
+            super()._forget_queue(*events)
+
+    def _update_running(self, *events):
+        # A redraw empties the state for a moment; a follow-up must not be sent while it looks idle.
+        if not getattr(self.state, "redrawing", False):
+            super()._update_running(*events)
 
     async def submit(self, text: str):
         if self.state.running and self.notice_feed.chat_turns is not None:
@@ -342,8 +396,10 @@ class ExploreFeed(Viewer):
 
     def __init__(self, editor: FlowDash, **params):
         super().__init__(editor=editor, **params)
-        self.state = RunState(flush_interval=0)
-        self.state.subscribe(self._pass_on_decision)
+        self.state = _FeedState(flush_interval=0)
+        self.state.decide = self._decide
+        # The runner and dashboard whose conversation the feed shows; a rebuild for another one starts anew.
+        self._conversation: tuple | None = None
         # The answers' cards, by run and node, while they are shown.
         self._cards: dict[tuple[str, str], AnswerCard] = {}
         self._refreshing = False
@@ -931,39 +987,39 @@ class ExploreFeed(Viewer):
             )
         return ChatApprovalCard(request=request, state=state, **params)
 
-    def _pass_on_decision(self, event: ev.Event):
-        """Decide on the runner what was decided in the feed's copy of its runs, e.g. in the chat's dock.
+    def _decide(self, kind: str, tool_call_id: str, **decision):
+        """Make a decision taken in the feed, e.g. in the chat's dock, on the runner's own request.
 
-        The feed shows the runner's events applied to a state of its own, so
-        an approval or question decided there would never reach the run. A
-        decision the runner already holds is the runner's own, applied here
-        as the feed catches up, and is left alone.
+        Only the request the feed shows is decided: the same call of the
+        same run, still waiting on the current runner, by someone who may
+        ask here. Anything else is refused with a message for the card.
         """
         runner = self.runner
-        if runner is None or not isinstance(event, ev.ApprovalResolved | ev.QuestionAnswered):
-            return
-        source, call = runner.state, event.tool_call_id
+        approval = kind == "approval"
+        shown = (self.state.approvals if approval else self.state.questions).get(tool_call_id)
+        if runner is None or shown is None or shown.status != "pending":
+            raise ValueError(_STALE_REQUEST)
+        if self.editor.read_only:
+            raise PermissionError("You can only view this dashboard, so you cannot decide this.")
+        source = runner.state
+        request = (source.approvals if approval else source.questions).get(tool_call_id)
+        if request is None or request.run_id != shown.run_id or request.status != "pending":
+            raise ValueError(_STALE_REQUEST)
         try:
-            if isinstance(event, ev.ApprovalResolved):
-                request = source.approvals.get(call)
-                if request is None or request.status != "pending":
-                    return
-                source.resolve_approval(
-                    call, event.approved, args=event.args, reason=event.reason, user=event.user
-                )
-                return
-            request = source.questions.get(call)
-            if request is None or request.status != "pending":
-                return
-            if event.cancelled:
-                source.cancel_question(call, reason=event.reason, user=event.user)
+            if approval:
+                source.resolve_approval(tool_call_id, **decision)
+            elif kind == "answer":
+                source.answer_question(tool_call_id, **decision)
             else:
-                source.answer_question(call, event.answers, user=event.user)
-        except (ValueError, PermissionError) as error:
-            # The run still waits: show it waiting again rather than decided.
-            logger.warning("The run refused the decision on %s: %s", call, error)
-            if self.shown:
-                self._rebuild(*self.project())
+                source.cancel_question(tool_call_id, **decision)
+        except ValueError as error:
+            # The runner's message may quote the arguments; the card only says what to do.
+            invalid = str(error).startswith("Invalid")
+            raise ValueError(
+                "The changed arguments are not valid for this step." if invalid else _STALE_REQUEST
+            ) from None
+        # The runner's event reaches the feed through its subscription; shown now rather than after the coalescing.
+        self.sync()
 
     def _attachment_title(self, value: str) -> str | None:
         """Return the title of the answer card *value* names, by its node's id or name."""
@@ -1416,6 +1472,7 @@ class ExploreFeed(Viewer):
         ):
             self._rebuild(timeline, cells)
         else:
+            self._conversation = self._conversation_key()
             for i, (old, new) in enumerate(zip(applied, prefix, strict=True)):
                 if old != new:
                     # A projected change list grew; its message is ours, so it is changed in place.
@@ -1485,13 +1542,22 @@ class ExploreFeed(Viewer):
             return ("summary", event.message_id)
         return event
 
+    def _conversation_key(self) -> tuple:
+        return (id(self.runner), self._dashboard_id())
+
     def _rebuild(self, timeline: list[ev.Event], cells: dict[str, ev.ArtifactPublished]):
         self._notes.clear()
         self._cards.clear()
         self._release_values()
-        self.state.reset()
-        self.state.apply_many(timeline)
-        self.state.apply_many(cells.values())
+        conversation = self._conversation_key()
+        if conversation == self._conversation:
+            self.state.redraw([*timeline, *cells.values()])
+            if isinstance(self._chat, _FeedChat):
+                self._chat._update_running()
+        else:
+            self._conversation = conversation
+            self.state.reset()
+            self.state.apply_many([*timeline, *cells.values()])
         self._applied = list(timeline)
         self._published = dict(cells)
         self._cards_docked = self.docked

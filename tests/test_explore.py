@@ -3,6 +3,7 @@ import asyncio
 import panel as pn
 import pytest
 from panel.io.state import set_curdoc
+from panel.tests.util import async_wait_until
 from panel_agents import RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
@@ -39,10 +40,14 @@ def editor():
 
 
 class _Runner:
-    """Stands in for an AgentRunner: the feed only reads its state."""
+    """Stands in for an AgentRunner: its state, whose requests the feed decides, and the questions sent to it."""
 
     def __init__(self):
         self.state = RunState(flush_interval=0)
+        self.asked = []
+
+    def run(self, prompt):
+        self.asked.append(prompt)
 
 
 def _feed(editor, runner=None) -> ExploreFeed:
@@ -408,24 +413,23 @@ def test_approvals_are_decided_on_the_agent_sessions_request(editor):
     assert feed.state.approvals["c6"].status == "approved"
 
 
-def _waiting(runner, kind: str):
-    call = ev.ToolCallStart(tool_call_id="c7", tool_name="save_dashboard", run_id="run-7")
+def _waiting(runner, kind: str, run_id: str = "run-7"):
+    """Start *run_id* on *runner*, waiting on the call c7 for an approval or an answer."""
+    tool = "save_dashboard" if kind == "approval" else "ask_user"
     if kind == "approval":
-        asked = ev.ApprovalRequested(
-            tool_call_id="c7", tool_name="save_dashboard", args={}, run_id="run-7"
-        )
+        asked = ev.ApprovalRequested(tool_call_id="c7", tool_name=tool, args={}, run_id=run_id)
     else:
         asked = ev.QuestionAsked(
             tool_call_id="c7",
-            tool_name="ask_user",
+            tool_name=tool,
             questions=[{"header": "Year", "question": "Which year?", "options": []}],
-            run_id="run-7",
+            run_id=run_id,
         )
     runner.state.apply_many(
         [
-            ev.RunStarted(run_id="run-7"),
-            call,
-            ev.ToolCallEnd(tool_call_id="c7", run_id="run-7"),
+            ev.RunStarted(run_id=run_id),
+            ev.ToolCallStart(tool_call_id="c7", tool_name=tool, run_id=run_id),
+            ev.ToolCallEnd(tool_call_id="c7", run_id=run_id),
             asked,
         ]
     )
@@ -454,20 +458,105 @@ def test_a_question_answered_in_the_feed_reaches_the_run(editor, cancelled):
         feed.state.answer_question("c7", [{"header": "Year", "custom_answer": "2020"}])
     request = runner.state.questions["c7"]
     assert request.status == ("cancelled" if cancelled else "answered")
+    assert feed.state.questions["c7"].status == request.status
     if not cancelled:
         assert request.answers[0]["custom_answer"] == "2020"
 
 
-def test_a_decision_the_run_refuses_shows_the_request_waiting_again(editor):
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_replaying_a_decision_never_decides_a_later_run_reusing_its_call_id(editor, kind):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, kind, "run-7")
+    if kind == "approval":
+        feed.state.resolve_approval("c7", True, reason="first", user="alice")
+    else:
+        feed.state.answer_question("c7", [{"header": "Year", "custom_answer": "2020"}])
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    _waiting(runner, kind, "run-8")
+    decided = []
+    runner.state.subscribe(
+        lambda e: (
+            decided.append(e) if isinstance(e, ev.ApprovalResolved | ev.QuestionAnswered) else None
+        )
+    )
+    # Docking redraws the feed from history, the first run's decision included.
+    feed.docked = not feed.docked
+    assert decided == []
+    if kind == "approval":
+        assert runner.state.approvals["c7"].run_id == "run-8"
+        assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_a_decision_on_a_request_the_run_no_longer_waits_on_is_refused(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval", "run-7")
+    # The feed still shows run-7's call while the runner's c7 now belongs to run-8.
+    feed.shown = False
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    _waiting(runner, "approval", "run-8")
+    with pytest.raises(ValueError, match="no longer waiting"):
+        feed.state.resolve_approval("c7", True, user="alice")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_a_refused_decision_tells_the_card_and_leaves_the_request_waiting(editor, caplog):
     runner = _Runner()
     feed = _feed(editor, runner)
     _waiting(runner, "approval")
     runner.state._decision_check = lambda request, user, args, approved: (
         None if user == "alice" else "Only alice decides."
     )
-    feed.state.resolve_approval("c7", True, user="bob")
+    card = ApprovalCard(request=feed.state.approvals["c7"], state=feed.state, user="bob")
+    card.approve("why")
+    assert card.error == "Only alice decides."
     assert runner.state.approvals["c7"].status == "pending"
     assert feed.state.approvals["c7"].status == "pending"
+    assert not caplog.records
+
+
+def test_a_read_only_viewer_cannot_decide_in_the_feed(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    editor.read_only = True
+    with pytest.raises(PermissionError):
+        feed.state.resolve_approval("c7", True, user="alice")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+async def test_a_follow_up_queued_during_an_answer_survives_docking_and_is_sent_once(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    runner.state.apply(ev.RunStarted(run_id="run-7"))
+    chat = feed.chat
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"]
+    feed.docked = not feed.docked
+    assert feed.chat is chat and chat.queued == ["And by year?"]
+    assert runner.asked == []
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    await async_wait_until(lambda: runner.asked == ["And by year?"])
+    assert chat.queued == []
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert runner.asked == ["And by year?"]
+
+
+async def test_a_follow_up_queued_in_one_dashboard_is_not_sent_in_another(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    runner.state.apply(ev.RunStarted(run_id="run-7"))
+    chat = feed.chat
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"]
+    editor.new_dashboard("Other")
+    assert chat.queued == []
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert runner.asked == []
 
 
 def test_the_composer_needs_an_agent_and_edit_rights(editor):

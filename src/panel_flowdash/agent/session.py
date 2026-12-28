@@ -315,6 +315,9 @@ class AgentSession:
         chat_params["approval_factory"] = move_approvals(editor)
         # Each run's steps fold into FlowDash's "What I did" block, as in Explore.
         chat_params["step_group"] = WhatIDid
+        # A follow-up typed during an answer waits as a "Next: …" row, unless private chat
+        # policy is on: a question queued now would be sent under whatever scope is current then.
+        chat_params["queue_while_running"] = not self.chat_turns
         preferences = editor._split_view.preferences
         # Resized within the same bounds as Ask's panel in view mode.
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}

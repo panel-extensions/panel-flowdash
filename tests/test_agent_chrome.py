@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
+from panel.tests.util import async_wait_until
 from panel_agents import events as ev
 from pydantic_ai import Agent
 
@@ -460,3 +461,98 @@ async def test_view_mode_gets_ask_back_after_the_assistant_edits_from_the_drawer
     assert editor.ask and drawer.open
     editor.editable = False
     assert editor.ask and not drawer.open
+
+
+def _drawer_asked(session):
+    """Every question sent to the drawer's runner, in any workspace, in order."""
+    state = session.runner.state
+    return [m.content for m in state.messages.values() if m.role == "user" and m.content]
+
+
+async def test_a_follow_up_typed_during_a_drawer_answer_is_sent_once_after_it(monkeypatch):
+    gate = (asyncio.Event(), asyncio.Event())
+    session, _, failing = _failing_session(monkeypatch, gate)
+    failing[0] = False
+    chat = session.drawer.chat
+    first = asyncio.create_task(chat.submit("How many turbines?"))
+    await asyncio.wait_for(gate[0].wait(), 10)
+    assert chat.state.running
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"]
+    assert [i["title"] for i in session.drawer.notices.items] == ["Next: And by year?"]
+    gate[1].set()
+    await first
+    await async_wait_until(lambda: _drawer_asked(session)[-1:] == ["And by year?"])
+    await async_wait_until(lambda: not chat.state.running)
+    assert _drawer_asked(session) == ["How many turbines?", "And by year?"]
+    assert chat.queued == []
+
+
+async def test_a_follow_up_queued_in_the_drawer_is_not_sent_in_another_workspace(monkeypatch):
+    gate = (asyncio.Event(), asyncio.Event())
+    session, store, failing = _failing_session(monkeypatch, gate)
+    failing[0] = False
+    chat = session.drawer.chat
+    first = asyncio.create_task(chat.submit("How many turbines?"))
+    await asyncio.wait_for(gate[0].wait(), 10)
+    await chat.submit("And by year?")
+    session.app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    assert chat.queued == [] and not session.drawer.notices.items
+    gate[1].set()
+    await first
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert _drawer_asked(session) == ["How many turbines?"]
+
+
+def _waiting_approval(source, run_id="r1"):
+    source.apply_many(
+        [
+            ev.RunStarted(run_id=run_id),
+            ev.ToolCallStart(tool_call_id="c1", tool_name="save_dashboard", run_id=run_id),
+            ev.ToolCallEnd(tool_call_id="c1", run_id=run_id),
+            ev.ApprovalRequested(
+                tool_call_id="c1", tool_name="save_dashboard", args={}, run_id=run_id
+            ),
+        ]
+    )
+
+
+async def test_a_denial_in_the_session_holds_the_drawers_follow_ups():
+    from panel_agents import AgentChat, RunState
+
+    from panel_flowdash.agent.workspace import WorkspaceState
+
+    source = RunState(flush_interval=0)
+    state = WorkspaceState(source)
+    state.select("A")
+    chat = AgentChat(state, callback=lambda text: None, queue_while_running=True)
+    _waiting_approval(source)
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"] and not chat.paused
+    source.resolve_approval("c1", False, user="alice")
+    assert chat.paused and chat.queued == ["And by year?"]
+
+
+@pytest.mark.parametrize("change", ["new conversation", "other workspace"])
+async def test_the_drawers_queued_follow_ups_belong_to_its_conversation(change):
+    from panel_agents import AgentChat, RunState
+
+    from panel_flowdash.agent.workspace import WorkspaceState
+
+    source = RunState(flush_interval=0)
+    state = WorkspaceState(source)
+    state.select("A")
+    chat = AgentChat(state, callback=lambda text: None, queue_while_running=True)
+    _waiting_approval(source)
+    await chat.submit("And by year?")
+    source.resolve_approval("c1", False, user="alice")
+    source.apply(ev.RunFinished(run_id="r1"))
+    assert chat.paused and chat.queued == ["And by year?"]
+    state.select("A")
+    assert chat.queued == ["And by year?"]
+    if change == "new conversation":
+        state.reset()
+    else:
+        state.select("B")
+    assert chat.queued == [] and not chat.paused
