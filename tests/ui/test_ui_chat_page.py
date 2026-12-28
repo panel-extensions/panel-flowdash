@@ -66,7 +66,7 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     expect(page.get_by_text("Model", exact=True)).to_have_count(0)
     summary.click()
     steps = page.locator(".pa-log [role='list']")
-    expect(steps.get_by_role("listitem", name="Added note. as memo")).to_be_visible()
+    expect(steps.get_by_role("button", name="Added note. as memo")).to_be_visible()
     expect(page.get_by_role("button", name="Show model calls")).to_be_visible()
     page.get_by_role("button", name="Show model calls").click()
     expect(page.locator(".pa-model-call-list")).to_contain_text("in ·")

@@ -6,9 +6,11 @@ instead of a row per call. The block is panel-agents' compact ``StepList``:
 collapsed, one line ("Worked for 3.6 s · 2 steps · looked at turbines, drew a
 chart") with any failed step pinned under it with its reason; open, a row per
 step in plain words (see :mod:`panel_flowdash.agent.step_text`) with what it
-touched and its time, and the model and call count at its foot, with the model
-calls and the trace one click further. It opens itself while the answer is
-made. Tokens and cost are never shown under an answer.
+touched and its time, each opening to the tool's arguments, SQL and reason,
+and the model and call count at its foot, with the model calls and the trace
+one click further. It opens itself while the answer is made. Tokens and cost
+are never shown under an answer. :func:`use_what_i_did` gives another chat,
+e.g. the dashboard drawer's, the same block.
 
 A step can raise a notice (:class:`~panel_flowdash.agent.step_text.ChatNotice`),
 shown under the block with its actions, e.g. data outside the chat's scope;
@@ -18,8 +20,12 @@ model and Show details.
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import re
 import time
 import typing as t
+from collections.abc import Mapping
 
 import panel as pn
 import param
@@ -29,15 +35,19 @@ from panel_agents.components.model_picker import ModelChoice
 from panel_agents.state import MessageState, ModelCallState, ToolCallState
 
 from panel_flowdash.agent.step_text import (
+    NOTICE_ACTIONS,
     STORED_STEP_TOOL,
     ChatNotice,
     NoticeAction,
+    StepText,
     describe,
     format_duration,
     notice_for,
     summary_parts,
+    tool_text,
 )
-from panel_flowdash.agent.steps import RETRIED
+from panel_flowdash.agent.steps import RETRIED, RETRY_FAILED, RETRYING
+from panel_flowdash.audit import is_secret_name, redact, redact_text
 from panel_flowdash.ui.chat_turn import (
     CHAT_GUTTER_CSS,
     COMPACT_GUTTER_CSS,
@@ -56,6 +66,11 @@ _STEP_TYPES = (ToolCallState, ModelCallState)
 _EDITING_TOOLS = frozenset(
     {"add_node", "set_config", "connect", "disconnect", "remove_node", "set_transform"}
 )
+
+_RETRY_NOTES = (RETRYING, RETRIED, RETRY_FAILED)
+
+#: The longest tool arguments a step opens to, in characters.
+MAX_DETAILS = 2000
 
 _STATUSES = frozenset({"success", "failed", "denied", "running", "pending", "stopped"})
 _NOTICE_ICONS = {"info": "filter_alt", "warning": "lock", "error": "error_outline"}
@@ -90,9 +105,117 @@ def approval_text(call: ToolCallState) -> str | None:
     return text
 
 
+#: What a step shows instead of text that names a credential, e.g. SQL creating a secret.
+WITHHELD = "*** (withheld: it may hold a credential)"
+
+
+def _may_hold_credential(text: str) -> bool:
+    # Free text naming a credential (``CREATE SECRET``, ``s3_secret_access_key='…'``) is
+    # withheld whole rather than trusted to the text scrubber, which knows only some forms.
+    return redact_text(text) != text or is_secret_name(text)
+
+
+def _args_complete(call: ToolCallState) -> bool:
+    # While arguments stream ("pending"), after a run stopped mid-stream ("not_run"), or when
+    # the model ended the call inside its JSON (the state keeps a best-effort partial parse),
+    # they may end inside a credential the scrubbers can't recognise yet, e.g. a URL cut
+    # before its "@", so nothing derived from them is shown until they are complete.
+    if call.status in ("pending", "not_run"):
+        return False
+    if not call.args_text:
+        return True
+    try:
+        return isinstance(json.loads(call.args_text), dict)
+    except ValueError:
+        return False
+
+
+#: The field names a mapping key may show as is; any other key naming a credential is withheld.
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
+
+
+def _withhold_keys(value: t.Any) -> t.Any:
+    if isinstance(value, Mapping):
+        safe: dict[t.Any, t.Any] = {}
+        for i, (k, v) in enumerate(value.items()):
+            plain = isinstance(k, str) and _FIELD_NAME.fullmatch(k)
+            key = f"{WITHHELD} #{i + 1}" if not plain and _may_hold_credential(str(k)) else k
+            safe[key] = _withhold_keys(v)
+        return safe
+    if isinstance(value, (list, tuple)):
+        return [_withhold_keys(v) for v in value]
+    return value
+
+
+def _withhold(value: t.Any) -> t.Any:
+    if isinstance(value, dict):
+        return {k: _withhold(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_withhold(v) for v in value]
+    if isinstance(value, str) and is_secret_name(value):
+        return WITHHELD
+    return value
+
+
+def safe_args(call: ToolCallState) -> dict:
+    """Return *call*'s arguments as a step may show them, or {} while they are incomplete.
+
+    Free-form mapping keys naming a credential are withheld, values under
+    credential-like field names masked, text scrubbed and still naming a
+    credential withheld, and opaque values named by their type.
+    """
+    if not call.args or not _args_complete(call):
+        return {}
+    return _withhold(redact(_withhold_keys(call.args), max_text=None))
+
+
+@dataclasses.dataclass(frozen=True)
+class _ShownCall:
+    # What step text is derived from: the call with its arguments made safe to show.
+    tool_name: str
+    args: dict
+    result: t.Any
+    status: str
+
+
+def _describe(call: ToolCallState) -> StepText:
+    """Return :func:`describe` for *call*, derived from its safe arguments.
+
+    Text a step derives by cutting its arguments short could otherwise end
+    inside a credential where the scrubbers no longer recognise it.
+    """
+    if not _args_complete(call):
+        return tool_text(call.tool_name)
+    shown = _ShownCall(call.tool_name, safe_args(call), call.result, call.status)
+    return describe(t.cast(ToolCallState, shown))
+
+
+def _details(call: ToolCallState) -> str:
+    """Return the tool and its arguments, as a step's row opens to them."""
+    args = safe_args(call)
+    if not args:
+        return call.tool_name
+    text = json.dumps(args, indent=2, ensure_ascii=False)
+    if len(text) > MAX_DETAILS:
+        text = text[: MAX_DETAILS - 1].rstrip() + "…"
+    return f"{call.tool_name}\n{text}"
+
+
+#: The reason a step shows when its arguments were cut short, instead of an error echoing them.
+INCOMPLETE_ARGS = "The model sent incomplete arguments."
+
+
+def _split_note(error: str) -> tuple[str, str]:
+    """Split the note on a retry that :func:`~panel_flowdash.agent.steps.mark_refusals` adds off *error*."""
+    head, _, last = error.rpartition("\n")
+    return (head, last) if head and last in _RETRY_NOTES else (error, "")
+
+
 def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) -> dict:
     """Return what :class:`StepList` shows for the step *call*; *live* while its run runs."""
-    text = describe(call)
+    complete = _args_complete(call)
+    # Until its arguments are complete a step is named by its tool alone.
+    text = _describe(call)
     status = _status(call)
     if not live and status in ("running", "pending"):
         # The run stopped before the step ended.
@@ -104,11 +227,21 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         title = text.failed
     else:
         title = text.title
-    step: dict[str, t.Any] = {"id": call.tool_call_id, "status": status, "label": title}
+    step: dict[str, t.Any] = {
+        "id": call.tool_call_id,
+        "status": status,
+        "label": title,
+        "details": _details(call),
+    }
     if text.detail:
         step["detail"] = text.detail
     if status in ("failed", "denied") and call.error:
-        step["error"] = call.error
+        step["error"], note = _split_note(call.error)
+        if note:
+            step["note"] = note
+        if not complete:
+            # A validation error would echo the incomplete input.
+            step["error"] = INCOMPLETE_ARGS
     if (decision := approval_text(call)) is not None:
         step["approval"] = decision
     if call.tool_name != STORED_STEP_TOOL:
@@ -116,8 +249,13 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
             step["duration"] = call.ended_at - call.started_at
         elif running and call.started_at is not None:
             step["started"] = call.started_at
-    if running and text.sql:
-        step["code"] = text.sql
+    for key in ("label", "detail", "error", "note", "approval"):
+        if key in step:
+            step[key] = redact_text(step[key])
+    # Masked SQL would not run, so SQL holding a credential is not offered for copying at all.
+    sql = describe(call).sql if complete else ""
+    if sql and not _may_hold_credential(sql):
+        step["code"] = sql
         step["code_label"] = "Copy the SQL"
     if sql_link:
         step["action_label"] = "SQL on the card"
@@ -224,8 +362,10 @@ class WhatIDid:
     open. Elapsed times count up in the browser.
     """
 
-    def __init__(self, chat: AnswerChat, user: str):
+    def __init__(self, chat: AgentChat, user: str):
         self.chat = chat
+        # A plain AgentChat, e.g. the dashboard drawer's, has no SQL link, trace or chat scope.
+        self._answers = isinstance(chat, AnswerChat)
         self.calls: list = []
         self.expanded = False
         self.open = False
@@ -280,7 +420,7 @@ class WhatIDid:
     def _on_action(self, kind: str, msg: dict):
         if kind == "trace":
             self.chat.open_trace(self.run_id)
-        elif kind == "step_action" and self.chat.on_show_sql is not None:
+        elif kind == "step_action" and self._answers and self.chat.on_show_sql is not None:
             step = msg.get("step")
             call = next((c for c in self.tool_calls if c.tool_call_id == step), None)
             if call is not None:
@@ -337,11 +477,16 @@ class WhatIDid:
         summary = ""
         if not running:
             done = [c for c in self.tool_calls if c.status == "success"]
-            parts = summary_parts(done)
+            shown = [
+                _ShownCall(c.tool_name, safe_args(c), c.result, c.status)
+                for c in done
+                if _args_complete(c)
+            ]
+            parts = summary_parts(t.cast(list[ToolCallState], shown))
             if not parts and done:
                 # No step said what it adds to the summary: the first one's title stands for them.
-                parts = [describe(done[0]).title]
-            summary = ", ".join(parts)
+                parts = [_describe(done[0]).title]
+            summary = redact_text(", ".join(parts))
         note = ""
         if failed and not running:
             retried = [c for c in failed if RETRIED in (c.error or "")]
@@ -355,7 +500,7 @@ class WhatIDid:
     def _sync(self):
         running = self._running()
         failed = bool(self._failed())
-        # A closed block keeps its failed steps in sight with their reason.
+        # Failed steps stay in sight with their reason on the closed block.
         expanded = self._chosen if self._chosen is not None else running
         self.open = expanded
         summary, note = self._summary()
@@ -363,7 +508,7 @@ class WhatIDid:
         status = "running" if running else ("failed" if failed else "success")
         if run is not None and run.status in ("error", "cancelled"):
             status = "stopped"
-        sql = self.chat.on_show_sql is not None
+        sql = self._answers and self.chat.on_show_sql is not None
         models = self.model_calls_of
         names = sorted({c.model for c in models if c.model})
         calls = f"{len(models)} model call{'s' * (len(models) != 1)}"
@@ -378,13 +523,15 @@ class WhatIDid:
             clock=time.time(),
             steps=[
                 step_data(
-                    c, running, sql_link=sql and c.status == "success" and bool(describe(c).sql)
+                    c, running, sql_link=sql and c.status == "success" and bool(_describe(c).sql)
                 )
                 for c in self.tool_calls
             ],
             model_label=" · ".join([*names[:2], calls]) if models else "",
             model_calls=[_model_line(c) for c in models],
-            show_trace=self.chat.can_trace(self.run_id) and not self._stored_only(),
+            show_trace=self._answers
+            and self.chat.can_trace(self.run_id)
+            and not self._stored_only(),
             notices=[
                 notice_data(view.notice, key)
                 for view, (key, _) in zip(self.notice_views, self._notice_keys, strict=True)
@@ -393,7 +540,8 @@ class WhatIDid:
         )
 
     def _sync_notices(self):
-        run_id, feed = self.run_id, self.chat.notice_feed
+        run_id = self.run_id
+        feed = self.chat.notice_feed if self._answers else None
         found = [
             (c.tool_call_id, n)
             for c in self.tool_calls
@@ -404,18 +552,75 @@ class WhatIDid:
         self._notice_keys = found
         self.notice_views = [
             Notice(
-                n, lambda action, item, run=self.run_id: self.chat.notice_action(action, run, item)
+                n if self._answers else _drawer_notice(n),
+                lambda action, item, run=self.run_id: self._notice_action(action, run, item),
             )
             for _, n in found
         ]
-        self.chat._sync_scope_notice()
+        if self._answers:
+            self.chat._sync_scope_notice()
+
+    def _notice_action(self, action: NoticeAction, run_id: str | None, picked: t.Any = None):
+        if self._answers:
+            self.chat.notice_action(action, run_id, picked)
+        elif action.action == "ask" and action.arguments.get("question"):
+            if self.chat.readonly:
+                return
+            question = str(action.arguments["question"])
+
+            async def ask():
+                await self.chat.submit(question)
+
+            pn.state.execute(ask, schedule=True)
+        elif action.action in NOTICE_ACTIONS:
+            NOTICE_ACTIONS[action.action](
+                dict(action.arguments), picked=picked, run_id=run_id, feed=None
+            )
+
+
+def _drawer_notice(notice: ChatNotice) -> ChatNotice:
+    """Return *notice* with only the actions a plain chat, e.g. the drawer's, can carry out."""
+    actions = tuple(
+        a
+        for a in notice.actions
+        if a.action == "details"
+        or (a.action == "ask" and a.arguments.get("question"))
+        or a.action in NOTICE_ACTIONS
+    )
+    return notice if actions == notice.actions else dataclasses.replace(notice, actions=actions)
 
 
 def _folds_into_what_i_did(item) -> bool:
-    if isinstance(item, ToolCallState) and item.approval is not None:
-        # An approval waits on its own card; once decided it is a step like the others.
-        return item.approval.status != "pending"
+    if isinstance(item, ToolCallState):
+        if item.question is not None:
+            # A question and its answer are part of the conversation, as in AgentChat.
+            return False
+        if item.approval is not None:
+            # An approval waits on its own card; once decided it is a step like the others.
+            return item.approval.status != "pending"
     return True
+
+
+def _fold_runs(chat: AgentChat, items: list) -> list[list]:
+    runs: dict[str, list] = {}
+    for item in items:
+        if isinstance(item, _STEP_TYPES) and _folds_into_what_i_did(item):
+            runs.setdefault(root_run_id(chat.state.runs, item.run_id), []).append(item)
+    return [calls for calls in runs.values() if any(isinstance(c, ToolCallState) for c in calls)]
+
+
+def use_what_i_did(chat: AgentChat) -> None:
+    """Fold each run of *chat* into one :class:`WhatIDid` block, as :class:`AnswerChat` does.
+
+    For a chat built elsewhere, e.g. by ``AgentDrawer``, created with
+    ``step_group=WhatIDid``. A refused or failed step is then a row of the
+    block with its reason, rather than a card of its own.
+    """
+    if chat.step_group is not WhatIDid:
+        raise ValueError("use_what_i_did needs a chat created with step_group=WhatIDid.")
+    # AgentDrawer builds a plain AgentChat and takes no chat class, so its folding is set here.
+    chat.fold_steps = lambda items: _fold_runs(chat, items)
+    chat._regroup()
 
 
 class AnswerChat(AgentChat):
@@ -609,13 +814,7 @@ class AnswerChat(AgentChat):
 
     def fold_steps(self, items: list) -> list[list]:
         """Fold every step of a run, its sub-runs' too, into the run's block once it has a tool call."""
-        runs: dict[str, list] = {}
-        for item in items:
-            if isinstance(item, _STEP_TYPES) and _folds_into_what_i_did(item):
-                runs.setdefault(root_run_id(self.state.runs, item.run_id), []).append(item)
-        return [
-            calls for calls in runs.values() if any(isinstance(c, ToolCallState) for c in calls)
-        ]
+        return _fold_runs(self, items)
 
     def _scroll(self):
         # The question stays where it is while its answer streams in below it.
@@ -779,4 +978,4 @@ class AnswerChat(AgentChat):
             self.on_trace(run_id)
 
 
-__all__ = ["AnswerChat", "Notice", "WhatIDid"]
+__all__ = ["AnswerChat", "Notice", "WhatIDid", "use_what_i_did"]
