@@ -1,3 +1,4 @@
+import re
 import time
 
 import panel as pn
@@ -30,17 +31,14 @@ def _serve(page, **params):
     events = []
     view.on_toggle(lambda opened: events.append(("toggle", opened)))
     view.on_action(lambda kind, msg: events.append((kind, msg)))
-    frames = []
-    page.on("websocket", lambda ws: ws.on("framereceived", lambda f: frames.append(len(f))))
     serve_component(page, pn.ui.Page(main=[view]))
-    return view, events, frames
+    return view, events
 
 
 def test_a_running_step_counts_up_in_the_browser_without_the_server(page):
     now = time.time()
-    _, _, frames = _serve(
+    view, _ = _serve(
         page,
-        summary="Working · step 1",
         status="running",
         open=True,
         started=now - 5,
@@ -51,30 +49,35 @@ def test_a_running_step_counts_up_in_the_browser_without_the_server(page):
     step = page.get_by_role("listitem", name="Add kpi…")
     expect(step).to_be_visible()
     expect(page.locator(".pa-answer-placeholder")).to_be_visible()
-    first = step.locator(".pa-step-time").inner_text()
-    header = page.locator(".pa-step-list-summary button").inner_text()
-    sent = len(frames)
+    header = page.locator(".pa-log-head")
+    expect(header).to_contain_text("Working")
+    first = step.locator(".pa-row-time").inner_text()
+    clock = header.locator(".pa-log-clock").inner_text()
+    # Unrelated messages may cross the socket; the step and timer fields must not change.
+    changed = []
+    view.param.watch(
+        lambda event: changed.append(event.name),
+        ["steps", "started", "duration", "clock", "status", "summary"],
+    )
 
-    page.wait_for_timeout(1200)
-
-    assert step.locator(".pa-step-time").inner_text() != first
-    assert page.locator(".pa-step-list-summary button").inner_text() != header
-    assert len(frames) == sent
+    wait_until(lambda: step.locator(".pa-row-time").inner_text() != first, page)
+    wait_until(lambda: header.locator(".pa-log-clock").inner_text() != clock, page)
+    assert changed == []
 
 
 def test_opening_and_closing_happens_in_the_browser_and_tells_python(page):
-    _, events, _ = _serve(
+    _, events = _serve(
         page,
-        summary="Looked at turbines",
+        summary="looked at turbines",
         duration=3.6,
         steps=[{"id": "c1", "status": "success", "label": "Looked at turbines", "duration": 0.1}],
         model_label="gpt-test · 1 model call",
         model_calls=["gpt-test · 50 in · 8 out"],
     )
-    summary = page.locator(".pa-step-list-summary button")
-    expect(summary).to_contain_text("Looked at turbines · 3.6 s")
+    summary = page.locator(".pa-log-head")
+    expect(summary).to_have_text(re.compile("Worked for 3.6 s · 1 step · looked at turbines"))
     expect(summary).to_have_attribute("aria-expanded", "false")
-    expect(page.get_by_role("list", name="Looked at turbines")).to_have_count(0)
+    expect(page.get_by_role("list", name="looked at turbines")).to_have_count(0)
 
     summary.click()
     expect(page.get_by_role("listitem", name="Looked at turbines")).to_contain_text("100 ms")
@@ -84,12 +87,12 @@ def test_opening_and_closing_happens_in_the_browser_and_tells_python(page):
     expect(page.locator(".pa-model-call-list")).to_have_text("gpt-test · 50 in · 8 out")
 
     summary.click()
-    expect(page.get_by_role("list", name="Looked at turbines")).to_have_count(0)
+    expect(page.get_by_role("list", name="looked at turbines")).to_have_count(0)
     wait_until(lambda: events[-1] == ("toggle", False), page)
 
 
 def test_sql_and_trace_links_reach_python(page):
-    _, events, _ = _serve(
+    _, events = _serve(
         page,
         summary="Ran SQL",
         open=True,
@@ -104,7 +107,8 @@ def test_sql_and_trace_links_reach_python(page):
             }
         ],
     )
-    page.locator(".pa-step-link button").click()
+    page.get_by_role("button", name="Ran SQL", exact=True).click()
+    page.get_by_role("button", name="SQL on the card").click()
     wait_until(lambda: ("step_action", {"type": "step_action", "step": "c7"}) in events, page)
     page.get_by_role("button", name="Open the trace").click()
     wait_until(lambda: ("trace", {"type": "trace"}) in events, page)
@@ -114,7 +118,6 @@ def test_a_running_steps_sql_can_be_copied(page, context):
     context.grant_permissions(["clipboard-read", "clipboard-write"])
     _serve(
         page,
-        summary="Working · step 1",
         status="running",
         open=True,
         clock=time.time(),
@@ -128,15 +131,16 @@ def test_a_running_steps_sql_can_be_copied(page, context):
             }
         ],
     )
+    page.get_by_role("button", name="Run SQL…", exact=True).click()
     page.get_by_role("button", name="Copy the SQL").click()
     wait_until(lambda: page.evaluate("navigator.clipboard.readText()") == "SELECT 1", page)
 
 
 def test_a_notice_shows_details_in_the_browser_and_sends_its_actions(page):
-    _, events, _ = _serve(page, show_steps=False, notices=[NOTICE])
+    _, events = _serve(page, show_steps=False, notices=[NOTICE])
     notice = page.locator(".pa-notice.error")
     expect(notice.get_by_text("The answer stopped with an error")).to_be_visible()
-    expect(page.locator(".pa-step-list")).to_have_count(0)
+    expect(page.locator(".pa-log")).to_have_count(0)
 
     notice.get_by_role("button", name="Show details").click()
     expect(notice.locator(".pa-notice-details")).to_contain_text("timed out")
@@ -190,10 +194,10 @@ def test_text_from_the_model_and_hosts_is_shown_as_text(page):
             }
         ],
     )
-    block = page.locator(".pa-step-list")
-    expect(block.locator(".pa-step-label")).to_have_text(hostile)
-    expect(block.locator(".pa-step-detail")).to_have_text(hostile)
-    expect(block.locator(".pa-step-error")).to_have_text(hostile)
+    block = page.locator(".pa-log")
+    expect(block.locator(".pa-row-label")).to_have_text(hostile)
+    expect(block.locator(".pa-row-detail")).to_have_text(hostile)
+    expect(block.locator(".pa-row-error")).to_have_text(hostile)
     expect(block.locator(".pa-model-label")).to_have_text(hostile)
     page.get_by_role("button", name="Show model calls").click()
     expect(block.locator(".pa-model-call-list")).to_have_text(hostile)
@@ -206,5 +210,5 @@ def test_text_from_the_model_and_hosts_is_shown_as_text(page):
     notice.get_by_role("button", name="Pick").click()
     expect(page.get_by_role("menuitem")).to_have_text(hostile)
 
-    expect(page.locator(".pa-step-list img, .pa-notice img, .MuiMenu-paper img")).to_have_count(0)
+    expect(page.locator(".pa-log img, .pa-notice img, .MuiMenu-paper img")).to_have_count(0)
     assert page.evaluate("window.__pwned") is None

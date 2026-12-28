@@ -180,6 +180,16 @@ def _humanise(name: str) -> str:
     return words[:1].upper() + words[1:] if words else "A step"
 
 
+def _couldnt(label: str) -> str:
+    return f"Couldn't {label[:1].lower()}{label[1:]}"
+
+
+def tool_text(tool_name: str) -> StepText:
+    """Return a step's text from its tool's name alone, e.g. while its arguments stream."""
+    label = _humanise(tool_name)
+    return StepText(label, running=label, failed=_couldnt(label))
+
+
 def _label(call: ToolCallState) -> str:
     from .chrome import TOOL_LABELS
 
@@ -193,8 +203,15 @@ def _label(call: ToolCallState) -> str:
     return str(label) if label else _humanise(call.tool_name)
 
 
+#: Synthetic tool name used when replaying saved turn summaries as collapsed steps.
+STORED_STEP_TOOL = "_stored_step"
+
+
 def describe(call: ToolCallState) -> StepText:
     """Return what the tool call *call* did, or is doing, in plain words."""
+    if call.tool_name == STORED_STEP_TOOL:
+        label = str((call.args or {}).get("label") or "Recorded step")
+        return StepText(title=label, summary=label)
     described = STEP_TEXT.get(call.tool_name)
     result = call.result if call.status == "success" else None
     text: StepText | str | None = None
@@ -214,7 +231,7 @@ def describe(call: ToolCallState) -> StepText:
         text = replace(
             text,
             running=text.running or label,
-            failed=text.failed or f"Couldn't {label[:1].lower()}{label[1:]}",
+            failed=text.failed or _couldnt(label),
         )
     return text
 
@@ -433,4 +450,5 @@ __all__ = [
     "register_notice_action",
     "register_step_text",
     "summary_parts",
+    "tool_text",
 ]

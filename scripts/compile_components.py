@@ -82,6 +82,7 @@ STYLESHEETS = (
     "chart-preview.css",
     "chat-bar.css",
     "chat-split.css",
+    "chat-turn.css",
     "code-consumers.css",
     "code-footer.css",
     "code-frame.css",

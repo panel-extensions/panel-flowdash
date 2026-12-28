@@ -16,7 +16,7 @@ from panel_flowdash.auth import resolve_identity
 from tests._helpers.agent import scripted
 from tests._helpers.ui.shell import _serve_app, _store_with
 
-from .util import SHOTS, _shot, ask_button, open_assistant
+from .util import AGENT_RUN_TIMEOUT, SHOTS, _shot, ask_button, open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -119,3 +119,28 @@ def test_a_failed_request_shows_its_error_in_the_drawer(page):
         timeout=20000
     )
     expect(chat).to_be_enabled()
+
+
+def test_the_drawer_shows_what_i_did_with_a_refused_step_as_one_row(page):
+    store, (dash,) = _store_with("Plant")
+    agent = create_agent(
+        scripted(
+            ("add_node", {"component": "Test/note", "name": "memo"}),
+            ("remove_node", {"name": "missing_tile"}),
+        )
+    )
+    _serve_app(page, store, f"/asset/{dash}", agent=agent)
+    open_assistant(page)
+    composer = page.get_by_placeholder(re.compile("^Ask the agent")).filter(visible=True)
+    composer.fill("Add a memo and remove missing_tile")
+    composer.press("Enter")
+
+    head = page.locator(".pa-log-head").filter(visible=True)
+    expect(head).to_contain_text("Worked for", timeout=AGENT_RUN_TIMEOUT)
+    expect(head).to_contain_text("2 steps · added note")
+    expect(head).to_contain_text("1 failed")
+    # Closed, the refused step stays in sight as one row with its reason, not a card of its own.
+    pinned = page.locator(".pa-log-pinned .pa-row.failed")
+    expect(pinned.locator(".pa-row-label")).to_have_text("Couldn't remove missing_tile")
+    expect(pinned.locator(".pa-row-error")).to_contain_text("No node 'missing_tile'")
+    expect(page.get_by_text("Failed", exact=True)).to_have_count(0)
