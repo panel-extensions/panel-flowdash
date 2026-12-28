@@ -1019,7 +1019,7 @@ async def test_restored_and_live_turns_produce_the_same_component_structure(monk
     assert restored_q.placement == "right" and restored_q.show_timestamp is True
     assert restored_q.timestamp is not None
     assert isinstance(restored_steps.object, StepList) and restored_steps.object.open is False
-    assert restored_steps.object.summary == "Read a passage · Checked a quote"
+    assert restored_steps.object.summary == "read a passage, checked a quote"
     assert restored_answer.object.margin == (4, 0, 4, 0)
     # Direct vertical children of host-provided views lose Panel's default 10px horizontal margin.
     inner_col, caption = restored_view.object.objects

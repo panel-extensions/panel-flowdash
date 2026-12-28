@@ -467,7 +467,7 @@ class WhatIDid:
         return max(ends) - min(starts) if starts and ends else None
 
     def _summary(self) -> tuple[str, str]:
-        """Return what the steps did, e.g. "drew a chart, adjusted it", and the failure note.
+        """Return what the steps did, e.g. "looked at turbines, drew a chart", and the failure note.
 
         The ``StepList`` reads it after the run's time and step count; while
         the run runs it shows the step it is on instead.

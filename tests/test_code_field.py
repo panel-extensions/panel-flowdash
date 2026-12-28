@@ -3,9 +3,11 @@
 import panel as pn
 import param
 import pytest
+from panel.tests.util import async_wait_until
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.component_spec import build_component_spec
+from panel_flowdash.config_check import CHECK_TIMEOUT
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.choice_widgets import plain_widget
@@ -17,7 +19,6 @@ from tests._helpers.code_field import (
     Query,
     schema_query,
 )
-from tests._helpers.config_choices import _settle
 
 
 @pytest.fixture
@@ -32,6 +33,16 @@ async def editor():
     editor.new_dashboard("Queries")
     yield editor
     editor.dispose()
+
+
+# Checks share a thread pool, so on a loaded runner one can wait for a slot up to the
+# check's own timeout before it starts.
+_CHECK_WAIT = (CHECK_TIMEOUT + 5) * 1000
+
+
+async def _check_done(field, status):
+    """Wait until the config check shows *status* under *field*."""
+    await async_wait_until(lambda: field.check_status == status, timeout=_CHECK_WAIT)
 
 
 def _field(editor, node_id, name):
@@ -117,8 +128,7 @@ class TestInspector:
         calls = []
         editor.open_code_panel = lambda *args: calls.append(args) or False
         field = _field(editor, node, "Sql")
-        await _settle()
-        assert field.check_status == ("ok", "Check passed")
+        await _check_done(field, ("ok", "Check passed"))
         field.edit_button.clicks += 1
         assert calls == [(node, "sql")] and field._dialog.open
 
@@ -134,19 +144,16 @@ class TestInspector:
     async def test_a_checked_field_applies_once_the_check_passes(self, editor):
         node = editor.add_component("D/checked")
         field = _field(editor, node, "SQL")
-        await _settle()
-        assert field.check_status == ("ok", "Check passed")
+        await _check_done(field, ("ok", "Check passed"))
         assert "Check passed" in field._status_html.object
         field._large.value = "DROP TABLE t"
-        await _settle()
+        await _check_done(field, ("error", "1 problem"))
         assert editor._component_instances[node].sql == "SELECT 1"
         assert editor._inspector._status_dot.title == "Edit not applied"
-        assert field.check_status == ("error", "1 problem")
         assert "1 problem" in field._status_html.object
         field._large.value = "SELECT 2"
-        await _settle()
+        await _check_done(field, ("ok", "Check passed"))
         assert editor._component_instances[node].sql == "SELECT 2"
-        assert field.check_status == ("ok", "Check passed")
 
     async def test_an_unset_optional_field_shows_empty_and_undo_unsets_it(self, editor):
         node = editor.add_component("D/query")
@@ -207,13 +214,12 @@ class TestInspector:
         node = editor.add_component("D/checked")
         editor.save()
         field = _field(editor, node, "SQL")
-        await _settle()
+        await _check_done(field, ("ok", "Check passed"))
         field._large.value = "SELECT 42 -- SLOW"
         editor._save_from_button()
-        await _settle(0.1)
-        assert editor._save_button.loading, "Save shows it waits for the check"
-        await _settle(0.8)
-        assert not editor._save_button.loading
+        # The check sleeps, so Save shows it waits for it before the save goes through.
+        await async_wait_until(lambda: editor._save_button.loading)
+        await async_wait_until(lambda: not editor._save_button.loading, timeout=_CHECK_WAIT)
         stored = editor.store.load_asset(editor.user, editor.dashboard.asset_id)
         assert stored.items[0].config["sql"] == "SELECT 42 -- SLOW"
         assert not editor.dirty
