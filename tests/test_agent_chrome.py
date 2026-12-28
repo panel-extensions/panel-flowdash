@@ -14,7 +14,7 @@ from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.ui.chat_steps import AnswerChat
-from tests._helpers.agent import _app, _approval, scripted
+from tests._helpers.agent import _app, _approval, _scheduled, scripted
 
 
 @pytest.fixture
@@ -191,22 +191,20 @@ async def test_an_approval_pending_when_entering_full_screen_shows_the_notice(se
     assert _approval(session) is None
 
 
-async def test_a_question_asked_while_the_assistant_is_busy_is_sent_after(session):
+async def test_a_question_asked_while_the_assistant_is_busy_is_sent_after(session, monkeypatch):
     sent = []
 
     async def submit(text):
         sent.append(text)
 
     session.drawer.chat.submit = submit
+    scheduled = _scheduled(monkeypatch)
     state = session.runner.state
     state.running = True
     session.chrome.ask("And the table?")
-    for _ in range(5):
-        await asyncio.sleep(0)
-    assert sent == [] and session.drawer.open
+    assert not scheduled and session.drawer.open
     state.running = False
-    for _ in range(5):
-        await asyncio.sleep(0)
+    await scheduled.run()
     assert sent == ["And the table?"]
 
 
@@ -214,7 +212,9 @@ def _drawer_row(session, nid):
     return next((i for i in session.drawer.notices.items if i["id"] == nid), None)
 
 
-async def test_a_question_waiting_for_the_busy_assistant_is_next_and_can_be_dropped(session):
+async def test_a_question_waiting_for_the_busy_assistant_is_next_and_can_be_dropped(
+    session, monkeypatch
+):
     from panel_flowdash.agent.chrome import QUEUED_NOTICE
 
     sent = []
@@ -223,6 +223,7 @@ async def test_a_question_waiting_for_the_busy_assistant_is_next_and_can_be_drop
         sent.append(text)
 
     session.drawer.chat.submit = submit
+    scheduled = _scheduled(monkeypatch)
     editor = session.app._editor
     editor.running_pending = ["turn"]
     state = session.runner.state
@@ -236,32 +237,48 @@ async def test_a_question_waiting_for_the_busy_assistant_is_next_and_can_be_drop
     assert editor.running_pending == []
     assert _drawer_row(session, QUEUED_NOTICE)["title"] == "Next: And the chart?"
     state.running = False
-    for _ in range(5):
-        await asyncio.sleep(0)
+    await scheduled.run()
     assert sent == ["And the chart?"]
     assert _drawer_row(session, QUEUED_NOTICE) is None
 
 
-async def test_a_failed_drawer_answer_shows_in_the_stack_until_the_next_question(monkeypatch):
-    from pydantic_ai.models.function import FunctionModel
+def _failing_session(monkeypatch, gate=None):
+    """A session on a dashboard *A*, whose drawer's model fails while ``failing[0]`` is true.
 
-    from panel_flowdash.agent.session import FAILED_NOTICE
+    With *gate*, a pair of events, the model sets the first once asked and fails once the second is set.
+    """
+    from pydantic_ai.models.function import FunctionModel
 
     failing = [True]
 
     async def fail(messages, info):
+        if gate is not None:
+            gate[0].set()
+            await gate[1].wait()
         if failing[0]:
             raise RuntimeError("The model failed")
         yield "Added."
 
     store = MemoryAssetStore()
-    model = store.create_asset("alice", "Plant")
+    model = store.create_asset("alice", "A")
     agent = Agent(
         FunctionModel(stream_function=fail), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()]
     )
     app = _app(store, monkeypatch, agent=agent)
     app._load_dashboard_sync(model.asset_id)
-    session = app._agent_session
+    return app._agent_session, store, failing
+
+
+def _asked(session):
+    """The questions the drawer shows, in order."""
+    state = session.drawer.state
+    return [m.content for m in state.messages.values() if m.role == "user" and m.content]
+
+
+async def test_a_failed_drawer_answer_shows_in_the_stack_until_the_next_question(monkeypatch):
+    from panel_flowdash.agent.session import FAILED_NOTICE
+
+    session, _, failing = _failing_session(monkeypatch)
     chat = session.drawer.chat
     await chat.submit("How many turbines?")
     row = _drawer_row(session, FAILED_NOTICE)
@@ -269,33 +286,76 @@ async def test_a_failed_drawer_answer_shows_in_the_stack_until_the_next_question
     assert row["group"] == "needs_you"
     assert [a["label"] for a in row["actions"]] == ["Retry", "Show details"]
 
-    asked = []
-    retry = chat.submit
-
-    async def submit(text):
-        asked.append(text)
-        await retry(text)
-
-    chat.submit = submit
+    scheduled = _scheduled(monkeypatch)
     late = session.drawer.notices._entries[FAILED_NOTICE].on_action
     session.drawer.notices._handle_msg(
         {"type": "action", "id": FAILED_NOTICE, "action": 0, "rev": row["rev"]}
     )
-    for _ in range(50):
-        if asked and not session.runner.state.running:
-            break
-        await asyncio.sleep(0.01)
-    assert asked == ["How many turbines?"]
+    await scheduled.run()
+    assert _asked(session) == ["How many turbines?", "How many turbines?"]
     # The retry failed as well and shows in its place; a late click on the first one is dropped.
     assert _drawer_row(session, FAILED_NOTICE) is not None
     late({"type": "action", "id": FAILED_NOTICE, "action": 0, "item": None})
-    for _ in range(5):
-        await asyncio.sleep(0)
-    assert asked == ["How many turbines?"]
+    assert not scheduled
 
     failing[0] = False
     await chat.submit("Then add a note")
     assert _drawer_row(session, FAILED_NOTICE) is None
+
+
+@pytest.mark.parametrize("order", ["click, then switch", "switch, then click"])
+async def test_a_failed_drawer_answer_is_not_retried_in_another_workspace(monkeypatch, order):
+    from panel_flowdash.agent.session import FAILED_NOTICE
+
+    session, store, _ = _failing_session(monkeypatch)
+    app = session.app
+    await session.drawer.chat.submit("Question from A")
+    row = _drawer_row(session, FAILED_NOTICE)
+    on_action = session.drawer.notices._entries[FAILED_NOTICE].on_action
+    scheduled = _scheduled(monkeypatch)
+    if order == "click, then switch":
+        session.drawer.notices._handle_msg(
+            {"type": "action", "id": FAILED_NOTICE, "action": 0, "rev": row["rev"]}
+        )
+        assert len(scheduled) == 1
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    assert _drawer_row(session, FAILED_NOTICE) is None
+    if order == "switch, then click":
+        on_action({"type": "action", "id": FAILED_NOTICE, "action": 0, "item": None})
+    await scheduled.run()
+    assert _asked(session) == [] and not session.drawer.state.runs
+
+
+async def test_a_drawer_answer_failing_after_leaving_its_workspace_stays_with_it(monkeypatch):
+    from panel_flowdash.agent.session import FAILED_NOTICE
+
+    asked, release = asyncio.Event(), asyncio.Event()
+    session, store, _ = _failing_session(monkeypatch, gate=(asked, release))
+    app = session.app
+    a = app._current_dashboard.asset_id
+    answer = asyncio.ensure_future(session.drawer.chat.submit("Question from A"))
+    await asked.wait()
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    release.set()
+    await answer
+    (run,) = session.runner.state.runs.values()
+    assert run.status == "error"
+    assert _drawer_row(session, FAILED_NOTICE) is None
+    app._load_dashboard_sync(a)
+    assert _drawer_row(session, FAILED_NOTICE) is not None
+
+
+async def test_a_new_conversation_takes_the_failed_answer_out_of_the_stack(monkeypatch):
+    from panel_flowdash.agent.session import FAILED_NOTICE
+
+    session, _, _ = _failing_session(monkeypatch)
+    await session.drawer.chat.submit("How many turbines?")
+    on_action = session.drawer.notices._entries[FAILED_NOTICE].on_action
+    scheduled = _scheduled(monkeypatch)
+    session.drawer.state.reset()
+    assert _drawer_row(session, FAILED_NOTICE) is None
+    on_action({"type": "action", "id": FAILED_NOTICE, "action": 0, "item": None})
+    assert not scheduled
 
 
 async def test_steps_are_labelled_and_a_narrow_window_overlays_the_drawer(session):

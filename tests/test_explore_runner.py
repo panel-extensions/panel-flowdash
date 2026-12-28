@@ -616,7 +616,7 @@ def _answer_rows(feed):
 
 
 @pytest.fixture
-def _scope_notice(monkeypatch):
+def _scope_notice():
     """An ``add_node`` notice with an action, as a host registers with ``register_chat_notice``."""
     from types import SimpleNamespace
 
@@ -628,11 +628,9 @@ def _scope_notice(monkeypatch):
         register_chat_notice,
     )
 
+    saved = [(registry, dict(registry)) for registry in (NOTICES, NOTICE_ACTIONS)]
     probe = SimpleNamespace(handled=[], raise_notice=True)
-    for tool, notice in list(NOTICES.items()):
-        monkeypatch.setitem(NOTICES, tool, notice)
-    monkeypatch.delitem(NOTICES, "add_node", raising=False)
-    monkeypatch.setitem(NOTICE_ACTIONS, "probe", lambda arguments, **kw: probe.handled.append(kw))
+    NOTICE_ACTIONS["probe"] = lambda arguments, **kw: probe.handled.append(kw)
     register_chat_notice(
         "add_node",
         lambda args, result: (
@@ -641,7 +639,10 @@ def _scope_notice(monkeypatch):
             else None
         ),
     )
-    return probe
+    yield probe
+    for registry, before in saved:
+        registry.clear()
+        registry.update(before)
 
 
 async def _ask(app, question):
@@ -709,3 +710,71 @@ async def test_a_rebuilt_chat_keeps_the_answer_notices_and_acts_on_them_once(
     # The chats it replaced neither act nor write to the stack any more.
     stale({"type": "action", "id": nid, "action": 0, "item": None})
     assert len(_scope_notice.handled) == 1
+
+
+def _adding_per_question():
+    """An Explore agent adding a node for each question asked."""
+    from pydantic_ai.messages import ModelRequest, ToolCallPart, UserPromptPart
+
+    from tests._helpers.agent import _streaming
+
+    def model(messages, info):
+        parts = [p for m in messages if isinstance(m, ModelRequest) for p in m.parts]
+        if isinstance(parts[-1], UserPromptPart):
+            count = sum(isinstance(p, UserPromptPart) for p in parts)
+            args = {"component": "T/number", "name": f"n{count}"}
+            return ModelResponse(parts=[ToolCallPart("add_node", args, tool_call_id=f"c{count}")])
+        return ModelResponse(parts=[TextPart("Added.")])
+
+    return Agent(_streaming(model), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+
+
+@pytest.mark.parametrize("noticed", ["older", "latest"])
+async def test_showing_earlier_requests_keeps_the_latest_answers_notices(
+    store, monkeypatch, _scope_notice, noticed
+):
+    app, _ = _open(
+        store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding_per_question()
+    )
+    feed = app._editor.explore_feed
+    feed.page_size = 1
+    _scope_notice.raise_notice = noticed == "older"
+    await _ask(app, "Add one")
+    _scope_notice.raise_notice = noticed == "latest"
+    latest = await _ask(app, "Add another")
+    feed.shown = True
+    assert list(feed.state.runs) == [latest]
+    before = _answer_rows(feed)
+    assert len(before) == (noticed == "latest")
+    feed.show_earlier()
+    # The older request is shown above, the latest answer's notices stay and act for it.
+    assert len(feed.state.runs) == 2 and _answer_rows(feed) == before
+    stack = feed.notices.stack
+    for nid in before:
+        row = next(i for i in stack.items if i["id"] == nid)
+        stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row["rev"]})
+    assert [kw["run_id"] for kw in _scope_notice.handled] == [latest] * len(before)
+
+
+async def test_a_rebuilt_chat_keeps_the_scope_highlight_until_the_next_question(
+    store, monkeypatch, _scope_notice
+):
+    from panel_flowdash.agent.step_text import NOTICES, ChatNotice
+
+    NOTICES["add_node"] = lambda args, result: ChatNotice(
+        "info", "Outside the scope", highlight_scope=True
+    )
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    await _ask(app, "Add one")
+    assert feed.chat.scope_notice and feed.scope_chip.highlighted
+    for read_only in (True, False):
+        app._editor.read_only = read_only
+        feed.sync()
+        assert feed.chat.scope_notice == feed.scope_chip.highlighted
+    assert feed.scope_chip.highlighted
+    _scope_notice.raise_notice = False
+    NOTICES.pop("add_node")
+    await _ask(app, "Add another")
+    assert not feed.chat.scope_notice and not feed.scope_chip.highlighted

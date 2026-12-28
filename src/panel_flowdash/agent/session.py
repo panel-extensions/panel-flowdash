@@ -326,7 +326,7 @@ class AgentSession:
         self.notices = ChatNotices(self.drawer.notices)
         # The root run whose failure the stack shows, until the next question or another workspace's runs.
         self._failed_run: str | None = None
-        self.runner.state.param.watch(lambda _event: self._sync_failed(), ["running", "runs"])
+        self.drawer.state.param.watch(lambda *_events: self._sync_failed(), ["running", "runs"])
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
@@ -1123,15 +1123,17 @@ class AgentSession:
         return run_id in self.runner.state.runs
 
     def _latest_drawer_run(self) -> str | None:
-        roots = [r.run_id for r in self.runner.state.runs.values() if r.parent_run_id is None]
+        """Return the latest root run shown in the drawer, of the open workspace and its current conversation."""
+        roots = [r.run_id for r in self.drawer.state.runs.values() if r.parent_run_id is None]
         return roots[-1] if roots else None
 
     def _sync_failed(self):
         """Show the drawer's latest answer in the stack while it is one that stopped with an error.
 
+        Only the drawer's own view counts: another workspace's runs and a reset conversation clear the row.
         The drawer's chat still shows the error under the answer as well.
         """
-        state = self.runner.state
+        state = self.drawer.state
         latest = self._latest_drawer_run()
         run = state.runs.get(latest) if latest is not None else None
         error = None
@@ -1158,17 +1160,20 @@ class AgentSession:
             FAILED_NOTICE,
             failed_notice(state, error, chat.models, chat.model_id),
             group="needs_you",
-            on_action=lambda action, picked, run_id=latest: self._retry_failed(
-                action, picked, run_id
-            ),
+            on_action=partial(self._retry_failed, run_id=latest, workspace=self._workspace),
         )
 
-    def _retry_failed(self, action, picked, run_id: str):
-        """Ask the failed answer's question again, on the model *picked* for Retry with another model."""
-        state = self.runner.state
-        if action.action == "details" or run_id != self._failed_run or state.running:
-            return
-        question = next(
+    def _failed_question(self, run_id: str, workspace) -> str | None:
+        """Return the question of the failed answer *run_id* while the stack still offers it for *workspace*."""
+        state = self.drawer.state
+        if (
+            workspace != self._workspace
+            or run_id != self._failed_run
+            or run_id not in state.runs
+            or state.running
+        ):
+            return None
+        return next(
             (
                 m.content
                 for m in state.messages.values()
@@ -1176,12 +1181,26 @@ class AgentSession:
             ),
             None,
         )
-        if not question:
+
+    def _retry_failed(self, action, picked, *, run_id: str, workspace):
+        """Ask the failed answer's question again, on the model *picked* for Retry with another model.
+
+        The workspace may change before the scheduled retry runs, so it checks again then.
+        """
+        if action.action == "details" or self._failed_question(run_id, workspace) is None:
             return
-        chat = self.drawer.chat
-        if action.action == "retry_with" and isinstance(picked, dict) and picked.get("model_id"):
-            chat.model_id = picked["model_id"]
-        pn.state.execute(partial(chat.submit, question), schedule=True)
+        model_id = picked.get("model_id") if isinstance(picked, dict) else None
+
+        async def retry():
+            question = self._failed_question(run_id, workspace)
+            if question is None:
+                return
+            chat = self.drawer.chat
+            if action.action == "retry_with" and model_id:
+                chat.model_id = model_id
+            await chat.submit(question)
+
+        pn.state.execute(retry, schedule=True)
 
     def _on_drawer_wait(self, waiting: str | None):
         """Say above the drawer's input that its request waits for *waiting*, or stop saying it."""

@@ -588,6 +588,8 @@ class ExploreFeed(Viewer):
             self._chat = self._build_chat(composer=key[0])
             if isinstance(self._chat, AnswerChat):
                 self._chat.param.watch(self._on_scope_notice, "scope_notice")
+            # The new chat may have raised its answer's notices while it was built, before the watcher.
+            self.scope_chip.highlighted = getattr(self._chat, "scope_notice", False)
             self._chat.feed._chat_log.param.watch(self._sync_outline_active, "visible_range")
             self._frame_chat()
         return self._chat

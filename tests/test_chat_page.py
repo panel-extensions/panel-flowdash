@@ -635,6 +635,26 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     assert chat.model_id == "gpt-other"
 
 
+@pytest.mark.parametrize("then", ["kept", "replaced", "retired"])
+async def test_a_retry_is_asked_only_while_the_chat_still_shows_the_failed_answer(
+    monkeypatch, then
+):
+    asked, scheduled = [], []
+    monkeypatch.setattr(
+        pn.state, "execute", lambda callback, schedule="auto": scheduled.append(callback)
+    )
+    _, chat = _chat(_run(error="Boom", question="Question from A"), callback=asked.append)
+    _click(chat, "answer:failed:r1", 0)
+    (retry,) = scheduled
+    # E.g. another workspace's runs, between the click and the scheduled ask.
+    if then == "replaced":
+        chat.state.param.update(runs={}, items=[], messages={})
+    elif then == "retired":
+        chat.retire()
+    await retry()
+    assert asked == (["Question from A"] if then == "kept" else [])
+
+
 def test_a_read_only_chat_offers_no_retry_and_asks_nothing():
     _, chat = _chat(
         _run(error="Boom"), readonly=True, models=["gpt-test", "gpt-other"], model_id="gpt-test"

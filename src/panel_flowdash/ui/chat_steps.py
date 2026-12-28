@@ -683,8 +683,22 @@ class AnswerChat(AgentChat):
         await super()._dispatch(text)
 
     def _latest_run(self) -> str | None:
-        roots = [run for run in self.state.runs.values() if run.parent_run_id is None]
-        return roots[-1].run_id if roots else None
+        """Return the root run whose entries the chat shows last.
+
+        Not the last in ``state.runs``: older runs paged in later, e.g. by
+        Explore's "Show earlier requests", are added to it after the newer ones.
+        A root run without entries yet is one just started.
+        """
+        runs = self.state.runs
+        roots = [run.run_id for run in runs.values() if run.parent_run_id is None]
+        if not roots:
+            return None
+        order: dict[str, int] = {}
+        for item in self.state.items:
+            root = root_run_id(runs, getattr(item, "run_id", None))
+            if root is not None:
+                order.setdefault(root, len(order))
+        return max(reversed(roots), key=lambda run_id: (run_id not in order, order.get(run_id, 0)))
 
     def _sync_answer_notices(self):
         """Show the latest answer's notices in the stack, until the next question is asked."""
@@ -854,11 +868,17 @@ class AnswerChat(AgentChat):
             return
         if action.action == "retry_with" and isinstance(picked, dict) and picked.get("model_id"):
             self.model_id = picked["model_id"]
+        self._ask(question, root_run_id(self.state.runs, item.run_id))
 
-        self._ask(question)
+    def _ask(self, question: str, run_id: str | None = None):
+        """Ask *question*, unless the chat no longer shows *run_id* by the time it is sent.
 
-    def _ask(self, question: str):
+        The runs may be replaced, e.g. by another workspace's, between the click and the scheduled ask.
+        """
+
         async def run():
+            if run_id is not None and (self._retired or run_id not in self.state.runs):
+                return
             await self.submit(question)
 
         pn.state.execute(run, schedule=True)
@@ -871,7 +891,7 @@ class AnswerChat(AgentChat):
         """Carry out a notice's *action*, or hand it to ``on_notice_action``."""
         if action.action == "ask" and action.arguments.get("question"):
             if not self.readonly:
-                self._ask(str(action.arguments["question"]))
+                self._ask(str(action.arguments["question"]), root_run_id(self.state.runs, run_id))
             return
         if self.on_notice_action is not None:
             self.on_notice_action(action, run_id, picked)
