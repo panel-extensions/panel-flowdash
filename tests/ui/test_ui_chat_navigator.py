@@ -1,5 +1,7 @@
 """UI tests of find in a chat and the turn rail, on the chat page, in Ask's drawer and on a phone."""
 
+import re
+
 import pytest
 from panel.tests.util import wait_until
 
@@ -12,11 +14,14 @@ from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.editor import FlowDash
+from panel_flowdash.explore import ExploreFeed
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.views.vegalite import VEGALITE_ID, VegaLite
 from tests._helpers.ui.answer_card import _chat
 
 from ..answer_components import COMPONENTS, TABLE_CALLS, TABLE_VIEW_CALLS, by_question
+from .test_ui_chat_page import _attachments
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, SHADOW_ALL, _shot, ask_button
 
 pytest.importorskip("playwright")
@@ -409,38 +414,55 @@ def test_a_short_chat_steps_through_turns_without_a_rail_and_finds_across_case_f
     assert errors == []
 
 
-def _long_chat(page, width=1280, height=480, drawer=False):
-    """Serve a chat of 70 turns, the 13th about the harbour, of which the latest 30 are shown.
+def _seed(store, asset_id, topics):
+    """Store 70 asked turns on asset *asset_id*, the i-th about ``topics.get(i)``, as a chat stores its answers."""
+    seeder = FlowDash(
+        components=COMPONENTS,
+        notifications=False,
+        include_builtin_components=False,
+        user=resolve_identity().user,
+    )
+    seeder.new_dashboard("Seed")
+    for i in range(70):
+        seeder.end_turn()
+        topic = topics.get(i, f"topic {i}")
+        with agent_edits(run=f"explore-seed-{i}", question=f"Question {i} about {topic}"):
+            seeder.add_component("Test/kpi", instance_id=f"k{i}")
+    seeded = seeder.to_model()
+    seeder.dispose()
+    stored = store._load_any(asset_id)
+    stored.replace_nodes(seeded.nodes(), seeded.all_edges())
+    stored.turns = seeded.turns
+    store.save_asset(stored)
+
+
+def _long_chat(page, monkeypatch, width=1280, height=480, drawer=False, topics=None):
+    """Serve a saved chat of 70 turns, the 13th about the harbour, of which the latest 30 are shown.
 
     With *drawer* it is the chat of a dashboard, in Ask's drawer at its narrowest.
     """
+    topics = {12: "the harbour"} if topics is None else topics
+    monkeypatch.setattr(ExploreFeed.param.page_size, "default", 30)
     store = MemoryAssetStore()
     apps = []
     page.set_viewport_size({"width": width, "height": height})
     if drawer:
         fleet = store.create_asset(resolve_identity().user, "Fleet Overview")
+        _seed(store, fleet.asset_id, topics)
         _serve(page, store, f"/asset/{fleet.asset_id}", apps)
         ask = ask_button(page)
         expect(ask).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
         ask.click()
     else:
         chat = _chat(store)
+        _seed(store, chat.asset_id, topics)
         _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     if drawer:
         apps[0]._editor._ask_dock.width = 360
-    editor = apps[0]._editor
-    feed = editor.explore_feed
-    # Reopened, a long chat shows its latest page only.
-    feed.shown = False
-    for i in range(70):
-        editor.end_turn()
-        topic = "the harbour" if i == 12 else f"topic {i}"
-        with agent_edits(run=f"explore-seed-{i}", question=f"Question {i} about {topic}"):
-            editor.add_component("Test/kpi", instance_id=f"k{i}")
-    feed.page_size = 30
-    feed._first = None
-    feed.shown = True
+    feed = apps[0]._editor.explore_feed
+    # The server pages out the 40 oldest; only then is the page checked.
+    wait_until(lambda: len(feed._older) == 40, page, timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(page.locator(".fd-question")).to_have_count(30, timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps
 
@@ -466,8 +488,8 @@ async () => {{
 """
 
 
-def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
-    _long_chat(page)
+def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page, monkeypatch):
+    _long_chat(page, monkeypatch)
     expect(_marks(page)).to_have_count(30)
     rail = page.locator(".fd-chat-find .rail")
     # Turns are numbered in the whole chat, counting those paged out.
@@ -530,14 +552,14 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page):
 
 
 @pytest.mark.parametrize("width", [360, 390, "drawer"])
-def test_find_with_earlier_matches_keeps_close_in_reach_when_narrow(page, width):
+def test_find_with_earlier_matches_keeps_close_in_reach_when_narrow(page, monkeypatch, width):
     if width == "drawer":
-        _long_chat(page, width=1440, height=900, drawer=True)
+        _long_chat(page, monkeypatch, width=1440, height=900, drawer=True)
         bar = page.locator(".explore-dock-header")
         box = bar.bounding_box()
         width = box["x"] + box["width"]
     else:
-        _long_chat(page, width=width, height=844)
+        _long_chat(page, monkeypatch, width=width, height=844)
         bar = page.locator(".fd-chat-bar")
     bar.get_by_role("button", name="Find in chat (Ctrl+F)").click()
     field = bar.locator(".fd-find-field input")
@@ -555,3 +577,119 @@ def test_find_with_earlier_matches_keeps_close_in_reach_when_narrow(page, width)
     page.mouse.move(0, 400)
     close.click()
     expect(field).to_be_hidden()
+
+
+#: Records each Ctrl+F and Alt+arrow that reached the page's end, and whether it was handled.
+_WATCH_KEYS = """
+() => {
+  window.__keys = []
+  window.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") window.__keys.push(`f:${e.defaultPrevented}`)
+    if (e.altKey && e.key.startsWith("Arrow")) window.__keys.push(`${e.key}:${e.defaultPrevented}`)
+  })
+}
+"""
+
+
+def test_find_folds_case_alike_on_the_page_and_in_earlier_requests(page, monkeypatch):
+    _long_chat(page, monkeypatch, topics={5: "İzmir", 8: "Straße"})
+    page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
+    field = page.locator(".fd-find-field input")
+    count = page.locator(".fd-chat-find .count")
+    earlier = page.locator(".fd-chat-find").get_by_role("button", name="Earlier")
+
+    # Paged out, then paged in: the same query finds the same, as "ß" is not "ss" nor "İ" "i".
+    for query, other in (("STRAßE", "strasse"), ("İZMIR", "izmir")):
+        field.fill(other)
+        expect(count).to_have_text("No results")
+        field.fill(query)
+        expect(count).to_have_text("1 earlier")
+        earlier.click()
+        expect(count).to_have_text("1 of 1", timeout=DASHBOARD_LOAD_TIMEOUT)
+        field.fill(other)
+        expect(count).to_have_text("No results")
+        field.fill(query)
+        expect(count).to_have_text("1 of 1")
+
+
+def test_earlier_selects_only_its_own_query_s_hit(page, monkeypatch):
+    apps = _long_chat(page, monkeypatch)
+    page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
+    field = page.locator(".fd-find-field input")
+    count = page.locator(".fd-chat-find .count")
+    earlier = page.locator(".fd-chat-find").get_by_role("button", name="Earlier")
+
+    # Asked for another query while Earlier pages in, find keeps that query's
+    # first hit, on question 40, rather than jumping to the latest paged in.
+    field.fill("harbour")
+    expect(count).to_have_text("1 earlier")
+    earlier.click()
+    field.fill("question")
+    expect(_marks(page)).to_have_count(60, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(count).to_have_text("31 of 60 · 10 earlier", timeout=DASHBOARD_LOAD_TIMEOUT)
+
+    # A page that comes in without a hit of its query leaves nothing pending for the next one.
+    feed = apps[0]._editor.explore_feed
+    monkeypatch.setattr(
+        feed, "_older_matches", lambda query: [len(feed._older) - 1] if feed._older else []
+    )
+    field.fill("harbour")
+    expect(count).to_have_text("1 of 1 · 1 earlier")
+    earlier.click()
+    expect(_marks(page)).to_have_count(70, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(count).to_have_text("1 of 1")
+    field.fill("question")
+    expect(count).to_have_text(re.compile(r"^1 of \d+$"))
+
+
+def test_after_the_outline_scrolls_alt_arrows_go_on_from_its_turn(page):
+    _serve_chat(page, width=1440)
+    outline = page.locator(".fd-chat-outline")
+    expect(outline.get_by_text("In this chat")).to_be_visible()
+    position = page.locator(".fd-chat-find .rail .position")
+    page.locator(".fd-question").last.click()
+    page.keyboard.press("Control+f")
+    field = page.locator(".fd-find-field input")
+    field.press_sequentially("Anything else")
+    expect(page.locator(".fd-chat-find .count")).to_have_text("1 of 1")
+    field.press("Escape")
+    expect(position).to_have_text("5/5")
+
+    # The outline brings the first answer into view, which is the turn being read.
+    outline.locator(".MuiListItemButton-root").first.click()
+    expect(position).to_have_text("1/5")
+    page.keyboard.press("Alt+ArrowDown")
+    expect(position).to_have_text("2/5")
+    second = page.locator(".fd-question", has_text=QUESTIONS[1])
+    wait_until(lambda: _in_view(page, second), page)
+
+
+def test_the_inspector_sheet_on_a_phone_keeps_its_keys(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 390, "height": 800})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True, configure_layout=_attachments)
+    _ask_all(page, apps)
+    page.evaluate(_WATCH_KEYS)
+    attach = page.locator(".flowdash-explore").get_by_role("button", name="Attach file")
+    attach.click()
+    dialog = page.get_by_role("dialog", name="Attachment")
+    close = dialog.get_by_role("button", name="Close inspector")
+    expect(close).to_be_focused()
+    field = page.locator(".fd-find-field input")
+
+    # In the sheet, Ctrl+F is the browser's find and Alt+arrows are left alone.
+    page.keyboard.press("Control+f")
+    page.keyboard.press("Alt+ArrowUp")
+    expect(close).to_be_focused()
+    expect(field).to_be_hidden()
+    assert page.evaluate("window.__keys") == ["f:false", "ArrowUp:false"]
+
+    # Closed, the chat has them again.
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(attach).to_be_focused()
+    page.keyboard.press("Control+f")
+    expect(field).to_be_focused()
+    assert page.evaluate("window.__keys")[-1] == "f:true"

@@ -56,8 +56,17 @@ function editable(node) {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!node?.isContentEditable
 }
 
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+// Lower-cases *text* one character at a time, as fold() in explore.py does for
+// the requests paged out above the feed, so both match alike. A character whose
+// lower case is longer, e.g. "İ", stays as it is: the folded text keeps the
+// original's length, and a match's offsets are those of the text node.
+function fold(text) {
+  let out = ""
+  for (const char of text) {
+    const lower = char.toLowerCase()
+    out += lower.length === char.length && [...lower].length === 1 ? lower : char
+  }
+  return out
 }
 
 function input(child) {
@@ -237,8 +246,10 @@ export function render({model, el}) {
   // the reader scrolls. Held by its element, as paging in older requests
   // renumbers the turns.
   let held = null
-  // How many hits there were when older requests were asked for, so the first new one is current.
-  let awaiting = -1
+  // The Earlier asked for: its query, the first turn shown then and, once the
+  // server has paged them in, how many questions came in above it. The latest
+  // hit above that turn is current once they are all on the page.
+  let pending = null
   let asked = null
 
   const explore = () => hostAncestor(host, n => n.classList?.contains("flowdash-explore"))
@@ -383,23 +394,42 @@ export function render({model, el}) {
     model.send_msg({find_older: text})
   }
 
-  // Case-insensitive on the original text, so a hit's offsets are those of
-  // the node even where lower-casing changes a string's length.
+  // The latest hit paged in by Earlier, once its page is in; -1 while it is
+  // not, and null when there is none or Earlier was given up.
+  const pagedIn = text => {
+    if (!pending) return null
+    if (pending.query !== text || !open || (pending.top && !pending.top.isConnected)) {
+      pending = null
+      return null
+    }
+    if (pending.added === null) return -1
+    const above = pending.top ? turns.findIndex(t => t.question === pending.top) : turns.length
+    if (above < pending.added) return -1
+    const index = hits.findLastIndex(h => h.turn < above)
+    // The feed renders the entries it pages in a few at a time, so without a
+    // hit among them yet it waits until their questions are all on the page.
+    if (index === -1 && !turns.slice(0, above).every(t => textOf(t.question))) return -1
+    pending = null
+    return index === -1 ? null : index
+  }
+
+  // Case-insensitive on the original text, see fold().
   const search = (keep = false, read = true) => {
     const text = open ? query() : ""
     const at = hits[current]?.range
     hits = []
     if (text) {
       if (read) turns = readTurns()
-      const pattern = new RegExp(escapeRegExp(text), "giu")
+      const needle = fold(text)
       turns.forEach((turn, index) => {
         for (const entry of turn.hosts) {
           for (const root of searchRoots(entry)) {
             for (const node of textNodes(root, [])) {
-              for (const match of node.data.matchAll(pattern)) {
+              const hay = fold(node.data)
+              for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) {
                 const range = new Range()
-                range.setStart(node, match.index)
-                range.setEnd(node, match.index + match[0].length)
+                range.setStart(node, i)
+                range.setEnd(node, i + needle.length)
                 hits.push({range, turn: index})
               }
             }
@@ -407,10 +437,9 @@ export function render({model, el}) {
         }
       })
     }
-    if (awaiting !== -1 && hits.length > awaiting) {
-      // The latest of the hits paged in, just above those there were.
-      current = hits.length - awaiting - 1
-      awaiting = -1
+    const found = pagedIn(text)
+    if (found !== null && found !== -1) {
+      current = found
       keep = false
     } else if (keep && at) {
       const same = hits.findIndex(h => h.range.startContainer === at.startContainer && h.range.startOffset === at.startOffset)
@@ -427,6 +456,7 @@ export function render({model, el}) {
 
   const step = delta => {
     if (!hits.length) return
+    pending = null
     current = (current + delta + hits.length) % hits.length
     status()
     paint()
@@ -451,7 +481,7 @@ export function render({model, el}) {
     } else {
       hits = []
       current = -1
-      awaiting = -1
+      pending = null
       status()
       paint()
       drawRail()
@@ -463,8 +493,21 @@ export function render({model, el}) {
   bar.style.display = "none"
   older.style.display = "none"
   older.addEventListener("click", () => {
-    awaiting = hits.length
+    pending = {query: query(), top: turns[0]?.question || null, added: null}
     model.send_msg({show_older: query()})
+  })
+  model.on("msg:custom", msg => {
+    // Earlier's page is in on the server, or nothing came in for it.
+    if (typeof msg?.paged === "string" && pending?.query === msg.paged) {
+      if (msg.added > 0) {
+        pending.added = msg.added
+        if (open) search(true)
+      } else {
+        pending = null
+      }
+    }
+    // The server scrolled the feed to an entry, e.g. for the outline: that is the turn being read now.
+    if (Array.isArray(msg?.scrolled)) followed(msg.scrolled)
   })
   model.on(["older_hits", "older_query"], status)
   model.on("earlier", () => {
@@ -515,6 +558,18 @@ export function render({model, el}) {
     scrollFeed(turn.question, () => -8)
     held = turn.question
     active = index
+    drawRail()
+  }
+
+  // Takes the turn of the entry the server scrolled to as the one being read,
+  // and stops settling on the turn a jump or find went to before.
+  const followed = ids => {
+    settling++
+    turns = readTurns()
+    const root = feedLog()?.shadowRoot
+    const wrapper = ids.map(id => root?.querySelector(`[data-feed-child-id="${CSS.escape(String(id))}"]`)).find(Boolean)
+    const turn = wrapper && turns.find(t => t.hosts.some(h => hostAncestor(h, n => n === wrapper)))
+    held = turn ? turn.question : null
     drawRail()
   }
 
@@ -676,7 +731,11 @@ export function render({model, el}) {
     const target = focused()
     // Anywhere in the open find bar, the field or one of its buttons.
     const mine = open && !!hostAncestor(target, n => n === bar)
-    const here = inside(target) || (model.main_view && !hostAncestor(target, n => n.tagName === "DIALOG" || n.getAttribute?.("role") === "dialog"))
+    // A dialog, e.g. the inspector's sheet on a phone, keeps its keys even inside Explore.
+    const modal = !hostAncestor(target, n => n === el) && !!hostAncestor(target, n => (
+      n.tagName === "DIALOG" ? n.matches(":modal") : n.getAttribute?.("role") === "dialog" || n.getAttribute?.("aria-modal") === "true"
+    ))
+    const here = !modal && (inside(target) || model.main_view)
     if (mine && event.key === "Escape") {
       event.preventDefault()
       event.stopPropagation()

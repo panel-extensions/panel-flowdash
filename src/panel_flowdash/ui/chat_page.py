@@ -428,8 +428,19 @@ class ChatNavigator(CompiledJSComponent):
             self.param.update(older_hits=hits, older_query=query)
         query = msg.get("show_older")
         if isinstance(query, str) and None not in (self._on_show_older, self._on_find_older):
+            before = self.earlier
             self._on_show_older(query)
             self.param.update(older_hits=self._on_find_older(query), older_query=query)
+            # How many questions came in, so the browser knows when they are all on the page.
+            self._send_msg({"paged": query, "added": max(0, before - self.earlier)})
+
+    def scrolled(self, entry_ids: t.Iterable[str]):
+        """Say the feed was scrolled to the entry rendered as *entry_ids*, e.g. from the outline.
+
+        The turn rail and Alt+arrows then go on from that entry's turn, not
+        from one a jump or find went to before.
+        """
+        self._send_msg({"scrolled": list(entry_ids)})
 
 
 class ComposerAction(CompiledJSComponent):

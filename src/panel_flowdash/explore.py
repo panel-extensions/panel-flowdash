@@ -281,6 +281,24 @@ class _FeedChat(AnswerChat):
         return cell
 
 
+def fold(text: str) -> str:
+    """Return *text* lower-cased one character at a time, as find in chat_navigator.js does.
+
+    A character whose lower case is longer, e.g. "İ", or leaves the Basic
+    Multilingual Plane, stays as it is, so the text keeps its length and a
+    match's offsets are those of the original on both sides. "ß" thus does
+    not match "ss", nor "i" match "İ", whether the request is on the page or
+    paged out above it.
+    """
+    out = []
+    for char in text:
+        lower = char.lower()
+        if len(lower) == 1 and (ord(lower) > 0xFFFF) == (ord(char) > 0xFFFF):
+            char = lower
+        out.append(char)
+    return "".join(out)
+
+
 class ExploreFeed(Viewer):
     """The Explore view of a :class:`~panel_flowdash.editor.FlowDash` editor.
 
@@ -1150,10 +1168,16 @@ class ExploreFeed(Viewer):
         self._first = min(self._first, max(0, len(entries) - 1))
         self._hidden = self._first
         self._older = [events for _, events in entries[: self._first]]
+        older_runs = {
+            e.run_id for events in self._older for e in events if isinstance(e, ev.RunStarted)
+        }
         self._older_titles = {}
         for event in cells.values():
-            if event.title:
-                self._older_titles.setdefault(event.run_id, []).append(event.title)
+            value = event.value or {}
+            if event.run_id in older_runs and "exploration" in value:
+                title = self._card_title(exploration, value["exploration"], value.get("node"))
+                if title:
+                    self._older_titles.setdefault(event.run_id, []).append(title)
         entries = pinned + entries[self._first :]
         shown = {
             event.run_id
@@ -1250,8 +1274,9 @@ class ExploreFeed(Viewer):
 
         Only what the feed would show once the entries are paged in is
         searched, i.e. the same projection, and it never leaves the server.
+        It matches as find does on the page, see :func:`fold`.
         """
-        query = query.strip().casefold()
+        query = fold(query.strip())
         if not query:
             return []
         found = []
@@ -1264,7 +1289,7 @@ class ExploreFeed(Viewer):
             for event in events:
                 if isinstance(event, ev.RunStarted):
                     parts += self._older_titles.get(event.run_id, ())
-            if any(query in part.casefold() for part in parts):
+            if any(query in fold(part) for part in parts):
                 found.append(i)
         return found
 
@@ -1535,6 +1560,28 @@ class ExploreFeed(Viewer):
         """Return the card shown for the answer *node* of run *run_id*, e.g. to show its SQL tab."""
         return self._cards.get((run_id, node))
 
+    def _card_title(
+        self, exploration, run_id: str, node: str | None, names: dict[str, str] | None = None
+    ) -> str | None:
+        """Return the title the card of the answer *node* of run *run_id* shows, or None without a card."""
+        items = exploration._items() if exploration is not None else {}
+        if node not in items:
+            return None
+        editor = exploration.editor
+        item = items[node]
+        component = item["component_id"]
+        entry = editor._component_entries.get(component)
+        record = self.explorations.answer(self._dashboard_id(), run_id, node)
+        question = record.question if record is not None else None
+        names = self._names(editor) if names is None else names
+        runs = exploration.runs()
+        return answer_title(
+            item.get("config"),
+            question,
+            names.get(node, node),
+            follow_up=bool(runs) and run_id != runs[0],
+        ) or (entry.title if entry is not None else component)
+
     def _answer_card(self, exploration, run_id: str, node: str) -> AnswerCard:
         editor = exploration.editor
         items = exploration._items()
@@ -1580,16 +1627,7 @@ class ExploreFeed(Viewer):
                 )
                 if p
             )
-        runs = exploration.runs()
-        title = (
-            answer_title(
-                item.get("config"),
-                question,
-                names.get(node, node),
-                follow_up=bool(runs) and run_id != runs[0],
-            )
-            or entry_title
-        )
+        title = self._card_title(exploration, run_id, node, names=names)
         builds_on = self._builds_on(question, node, title)
         answer = (run_id, node)
         may_add = self._answer_placement(answer) is not None
@@ -2687,6 +2725,7 @@ class ExploreFeed(Viewer):
         for i, obj in enumerate(objects):
             if row is not None and obj is row.message:
                 feed._chat_log.scroll_to(i)
+                self.navigator.scrolled(model.ref["id"] for model, _ in obj._models.values())
                 return
 
     def _show_on_dashboard(self, name: str) -> str:

@@ -720,6 +720,17 @@ def test_the_bar_says_how_many_answers_and_when():
     assert answers_meta(0, None, False, now) == ""
 
 
+def test_find_sits_after_the_privacy_badge_and_before_make():
+    find = pn.ui.IconButton(icon="search")
+    make = pn.ui.Button(label="Make a dashboard")
+    bar = ChatBar(make, find=find, privacy="Private")
+    objects = bar._layout.objects
+    assert bar.privacy_badge.visible and bar.privacy_badge.label == "Private"
+    badge, find_at = objects.index(bar.privacy_badge), objects.index(find)
+    assert isinstance(objects[badge + 1], pn.ui.HSpacer)
+    assert badge + 1 < find_at == objects.index(make) - 1
+
+
 def test_the_title_is_renamed_in_place():
     renamed = []
     bar = ChatBar(pn.ui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")

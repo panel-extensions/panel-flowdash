@@ -704,6 +704,35 @@ def test_find_in_older_requests_joins_a_streamed_message_but_not_separate_ones(e
     assert feed._older_matches("ships by") == [0]
 
 
+@pytest.mark.parametrize(
+    ("text", "query", "found"),
+    [
+        ("Straße", "strasse", False),
+        ("Straße", "STRAßE", True),
+        ("İzmir", "izmir", False),
+        ("İzmir", "İZMIR", True),
+        ("Σοφία", "ΣΟΦΊΑ", True),
+    ],
+)
+def test_find_in_older_requests_folds_case_as_find_on_the_page_does(editor, text, query, found):
+    from panel_agents import events as ev
+
+    from panel_flowdash.explore import fold
+
+    feed = editor.explore_feed
+    feed._older = [
+        [
+            ev.RunStarted(run_id="r", agent_name="Ask", timestamp=0.0),
+            ev.TextMessageContent(
+                message_id="q", delta=f"Ships in {text}", run_id="r", timestamp=0.0
+            ),
+        ]
+    ]
+    assert (feed._older_matches(query) == [0]) is found
+    # One character for one, so offsets into the original text hold.
+    assert len(fold(text)) == len(text)
+
+
 def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor, monkeypatch):
     from panel_flowdash.agent.step_text import NOTICES, ChatNotice
 
