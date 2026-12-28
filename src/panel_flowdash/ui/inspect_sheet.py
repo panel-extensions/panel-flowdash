@@ -1,4 +1,4 @@
-"""The side sheet that shows what a tile's outputs currently hold."""
+"""What the tiles' inspector shows: what a tile's outputs currently hold."""
 
 from __future__ import annotations
 
@@ -11,14 +11,13 @@ import panel as pn
 
 from panel_flowdash.ui.column_types import column_icon_html
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.inspector_slot import InspectorSlot
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile import status_chip_sx
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import is_plain, object_label, safe_frame
 
 if t.TYPE_CHECKING:
-    from collections.abc import Callable
-
     from panel.viewable import Viewable
 
 SHEET_WIDTH = 420
@@ -43,58 +42,27 @@ _CHIP_SX = {
 _STATUS_COLORS = {"Computed": "success", "Failed": "error", "No value yet": "info"}
 
 
-def make_inspect_sheet() -> pn.ui.Drawer:
-    """Create the persistent right sheet: beside the tiles on wide screens, full screen on phones."""
-    return pn.ui.Drawer(
-        anchor="right",
-        variant="persistent",
-        open=False,
-        size=SHEET_WIDTH,
+def make_inspect_sheet() -> InspectorSlot:
+    """Create the tiles' inspector: a column at the window's edge when wide, else an overlay or sheet."""
+    return InspectorSlot(
+        anchor="edge",
+        beside="fd-ask-dock",
+        width=0,
+        height=0,
+        sizing_mode="fixed",
         css_classes=["flowdash-inspect-sheet"],
-        sx={
-            "borderColor": "divider",
-            "boxSizing": "border-box",
-            "p": 2,
-            "width": {"xs": "100%", "sm": SHEET_WIDTH},
-            # Below the page's app bar, whose actions stay in reach, e.g. Edit, and
-            # above the page's drawers.
-            "top": "var(--fd-header-height, 0px)",
-            "height": "calc(100% - var(--fd-header-height, 0px))",
-            "zIndex": 1202,
-        },
+        styles={"--fd-inspect-sheet-width": f"{SHEET_WIDTH}px"},
     )
 
 
-def reserve_space(layout: pn.layout.ListLike, sheet_open: bool):
-    """Pad *layout* by the sheet's width on wide screens, so no tile sits under the sheet."""
+def reserve_space(layout: Viewable, column: bool):
+    """Pad *layout* by the column's width while the inspector is a column, so no tile sits under it."""
     reserve = stylesheet("inspect-reserve")
     if reserve not in layout.stylesheets:
         layout.styles = {**layout.styles, "--fd-inspect-sheet-width": f"{SHEET_WIDTH}px"}
         layout.stylesheets = [*layout.stylesheets, reserve]
     classes = [c for c in layout.css_classes if c != "flowdash-inspecting"]
-    layout.css_classes = [*classes, "flowdash-inspecting"] if sheet_open else classes
-
-
-def sheet_header(
-    title: str, on_close: Callable[[], None], caption: str = "Inspect data"
-) -> pn.Row:
-    """Title the sheet with what is inspected, and offer to close it."""
-    close = pn.ui.IconButton(
-        icon="close", description="Close inspector", size="small", margin=0, align="start"
-    )
-    close.on_click(lambda _event: on_close())
-    return pn.Row(
-        pn.Column(
-            text_typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
-            text_typography(title, variant="h6", margin=0),
-            margin=0,
-            sizing_mode="stretch_width",
-        ),
-        close,
-        css_classes=["flowdash-inspect-header"],
-        margin=(0, 0, 8, 0),
-        sizing_mode="stretch_width",
-    )
+    layout.css_classes = [*classes, "flowdash-inspecting"] if column else classes
 
 
 def value_status(value: t.Any, failed: bool) -> str:

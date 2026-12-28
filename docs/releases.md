@@ -10,6 +10,12 @@ hide:
 - Editors and the assistant can [import web tables](how-to/web-tables.md)
   as snapshots and review changes before refreshing them. Web access is
   off by default.
+- Inspectors are placed by the room the page has: a column beside the
+  page when it can spare one, a panel over the page with a scrim in a
+  smaller window, and a full-screen sheet with a back arrow on a phone.
+  This applies to the chat's inspector, a tile's **Inspect data** and
+  **How was this made?**, and views opened from a dashboard's Ask panel.
+  `ExploreFeed.open_inspector` takes a `caption` and header `actions`.
 
 ## 0.1.0
 

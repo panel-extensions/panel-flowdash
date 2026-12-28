@@ -20,7 +20,6 @@
     "TileDrag": "ui/tile_drag.js"
   },
   "Explore": {
-    "ChatInspector": "ui/chat_inspector.js",
     "ComposerAction": "ui/composer_action.js",
     "DropSlot": "drop_slot.js",
     "SlotBridge": "ui/slot_bridge.js"
@@ -42,6 +41,7 @@
     "DialogFocus": "ui/dialogs_focus.js",
     "EditorShortcuts": "ui/editor_shortcuts.js",
     "FontLoader": "admin/sections_font_loader.js",
+    "InspectorSlot": "ui/inspector_slot.js",
     "NavigationProgress": "ui/navigation_progress.js",
     "UrlOpener": "ui/url_opener.js"
   },

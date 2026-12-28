@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         icon_only_below,
     )
     from panel_flowdash.ui.data_table import DataTable
+    from panel_flowdash.ui.inspector_slot import InspectorAction
     from panel_flowdash.ui.lineage import used_by_icons, what_breaks_markup, what_breaks_pane
     from panel_flowdash.ui.node_preview import (
         PREVIEW_KIND_KEY,
@@ -58,6 +59,7 @@ _NAMES = {
     "DataTable": "data_table",
     "EDIT_COMPACT_BREAKPOINT": "dashboard_bar",
     "ICON_ONLY_WHEN_COMPACT": "dashboard_bar",
+    "InspectorAction": "inspector_slot",
     "MUI_SPACING_UNIT": "tokens",
     "PREVIEW_KIND_KEY": "node_preview",
     "RADIUS": "tokens",
@@ -117,6 +119,7 @@ __all__ = [
     "VIEW_HEADING_STYLESHEET",
     "WIDTH",
     "DataTable",
+    "InspectorAction",
     "PreviewCaller",
     "SpacingError",
     "TypeStep",

@@ -243,23 +243,23 @@ class TestInspectPermission:
         tile = self._tile(editor)
         assert not tile.inspectable
         tile._on_inspect()
-        assert not editor._inspect_dialog.open
+        assert not editor._inspect_dialog.opened
 
         editor.settings.viewers_can_inspect = True
         assert tile.inspectable
         tile._on_inspect()
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
 
     async def test_revoking_closes_an_open_dialog(self):
         editor = self._editor()
         tile = self._tile(editor)
         assert tile.inspectable
         tile._on_inspect()
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
 
         editor.read_only = True
         assert not tile.inspectable
-        assert not editor._inspect_dialog.open
+        assert not editor._inspect_dialog.opened
 
     async def test_granting_skips_bounded_tiles_without_outputs(self):
         editor = FlowDash(COMPONENTS, notifications=False, inspect_outputs=True, read_only=True)
