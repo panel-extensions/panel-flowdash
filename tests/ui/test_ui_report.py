@@ -122,7 +122,7 @@ def test_live_values_follow_a_control(page):
     editor._component_instances["level"].value = 75
     expect(value).to_have_text("75")
     expect(report.get_by_text("75 MW")).to_be_visible()
-    expect(report.locator(".fd-report-meta")).to_contain_text("Level: 75")
+    expect(report.locator(".fd-report-meta .fd-meta-line")).to_contain_text("Level: 75")
 
 
 _NOTE = (

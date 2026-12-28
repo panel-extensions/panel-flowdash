@@ -5,6 +5,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.panel_header import MetaLine, PanelHeader
 
 
 @register(
@@ -78,6 +79,11 @@ def _texts(viewables) -> list[str]:
                 value = getattr(obj, name, None) if name in obj.param else None
                 if isinstance(value, str) and value:
                     texts.append(value)
+            if isinstance(obj, PanelHeader):
+                texts.extend(text for text in (obj.title, obj.subtitle) if text)
+            if isinstance(obj, (PanelHeader, MetaLine)):
+                meta = obj.meta if isinstance(obj, PanelHeader) else obj.items
+                texts.extend(item["text"] for item in meta if item.get("text"))
     return texts
 
 

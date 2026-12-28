@@ -254,7 +254,7 @@ def test_the_dragged_split_survives_switching_nodes_and_collapsing(page):
     dragged = _drag_split(page, editor)
     page.locator(".react-flow__controls-fitview").click()
     page.locator(f".react-flow__node[data-id='{other}']").click()
-    expect(page.locator(".fd-inspector-title")).to_contain_text(
+    expect(page.locator(".fd-inspector-header .fd-panel-header-title")).to_contain_text(
         editor.node_name(other), timeout=15000
     )
     wait_until(lambda: abs(code.bounding_box()["width"] - dragged) <= 2, timeout=15000)

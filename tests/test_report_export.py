@@ -1384,7 +1384,7 @@ class TestControlsAndParameters:
     def test_the_report_view_lists_the_label(self, energy):
         energy.surface = "report"
         energy.report_view.sync()
-        assert "Metric: CO₂ per person" in energy.report_view._meta.object
+        assert "Metric: CO₂ per person" in [i["text"] for i in energy.report_view._meta.items]
 
     def test_a_parameter_left_at_its_default_shows_the_default(self, energy):
         energy.declare_parameter("first_year", "metric", "first_year", type="integer")

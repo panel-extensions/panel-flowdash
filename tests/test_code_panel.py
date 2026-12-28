@@ -29,6 +29,7 @@ from tests._helpers.code_panel import (
     make_opaque_editor,
     settle,
 )
+from tests._helpers.panel_header import header_action
 
 
 def rows(editor, node):
@@ -316,9 +317,9 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = header_action(body, "edit")
         assert button.description == "Edit spec"
-        button.clicks += 1
+        button.press()
         assert editor.code_panel_open
         assert editor.code_panel.field == "expr"
 
@@ -332,8 +333,8 @@ class TestInspector:
         def header_button(node):
             select_on_canvas(editor._flow, node_id=node)
             body = pn.Column(*editor._inspector._body)
-            found = [b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes]
-            return found[0].description if found else None
+            found = header_action(body, "edit")
+            return found.description if found else None
 
         assert header_button(query) == "Edit spec"
         assert header_button(defined) == "Show definition"
@@ -388,8 +389,8 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
-        button.clicks += 1
+        button = header_action(body, "edit")
+        button.press()
         assert editor.mode == "wiring"
         assert active_tab(editor) == "Spec"
         assert spec_tab(editor).objects == [editor.code_panel._layout]

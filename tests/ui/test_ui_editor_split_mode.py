@@ -505,7 +505,9 @@ def test_split_on_report_links_selection_and_scrolls(page):
     expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
 
     expect(handle).to_be_visible()
-    expect(page.locator(".fd-inspector-title")).to_contain_text(editor.node_name(chart_id))
+    expect(page.locator(".fd-inspector-header .fd-panel-header-title")).to_contain_text(
+        editor.node_name(chart_id)
+    )
 
     # Closing split clears the selection outline and disables click-to-select in full-width Report edit mode.
     page.get_by_role("button", name=SPLIT_BUTTON).click()
