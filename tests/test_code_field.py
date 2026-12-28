@@ -3,6 +3,7 @@
 import panel as pn
 import param
 import pytest
+from panel.tests.util import async_wait_until
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.component_spec import build_component_spec
@@ -210,10 +211,9 @@ class TestInspector:
         await _settle()
         field._large.value = "SELECT 42 -- SLOW"
         editor._save_from_button()
-        await _settle(0.1)
-        assert editor._save_button.loading, "Save shows it waits for the check"
-        await _settle(0.8)
-        assert not editor._save_button.loading
+        # The check sleeps, so Save shows it waits for it before the save goes through.
+        await async_wait_until(lambda: editor._save_button.loading)
+        await async_wait_until(lambda: not editor._save_button.loading)
         stored = editor.store.load_asset(editor.user, editor.dashboard.asset_id)
         assert stored.items[0].config["sql"] == "SELECT 42 -- SLOW"
         assert not editor.dirty

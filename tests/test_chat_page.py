@@ -283,9 +283,9 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
     )
     (group,) = _groups(chat)
     view = group.view
-    assert group._label == "Looked at turbines · drew a chart · 3.6 s"
+    assert len(view.steps) == 2
     assert (view.summary, view.duration, view.status) == (
-        "Looked at turbines · drew a chart",
+        "looked at turbines, drew a chart",
         3.6,
         "success",
     )
@@ -355,7 +355,7 @@ def test_a_runs_steps_fold_into_one_block_across_its_messages_and_stay_out_of_th
     assert len(lone.tool_calls) == 1
 
 
-def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
+def test_a_failed_step_stays_in_sight_and_says_it_was_fixed():
     from panel_flowdash.agent.steps import mark_refusals
 
     events = _run(
@@ -371,7 +371,8 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     state.apply_many(events)
     chat = AnswerChat(state, layout="document")
     (group,) = _groups(chat)
-    assert group.open
+    # The closed block keeps the failed step in sight with its reason.
+    assert not group.open
     assert group.view.note == "1 failed and was fixed" and group.view.status == "failed"
     failed = group.view.steps[0]
     assert failed["label"] == "Couldn't connect a to b"
@@ -389,7 +390,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     state, chat = _chat(events)
     (group,) = _groups(chat)
     view = group.view
-    assert view.summary == "Working · step 2" and group._label.startswith("Working · step 2 · ")
+    assert view.summary == "" and len(view.steps) == 2
     assert group.open and view.placeholder and view.status == "running"
     # The browser counts the time up from when the run started.
     assert view.started == 0.0 and view.duration is None
@@ -408,7 +409,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
         ]
     )
     assert not view.placeholder and not group.open
-    assert group._label == "Looked at turbines · drew a chart · 2.0 s"
+    assert view.summary == "looked at turbines, drew a chart" and view.status == "success"
     assert view.started is None and view.duration == 2.0
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
@@ -583,7 +584,7 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     # Show details opens in the browser, without a round trip.
     assert shown["actions"][2]["details"] and "60 s" in shown["details"]
     (group,) = _groups(chat)
-    assert group._label.startswith("Stopped after 1 step") and group.view.status == "stopped"
+    assert (group.view.status, group.view.duration, len(group.view.steps)) == ("stopped", 3.0, 1)
 
     view = notice.__panel__()
     for forged in [
@@ -646,7 +647,7 @@ def test_a_tool_error_saying_succeeded_is_not_read_as_fixed():
         )
     )
     (group,) = _groups(chat)
-    assert group._note == "1 failed"
+    assert group.view.note == "1 failed"
 
 
 async def test_a_notice_pointing_at_the_scope_highlights_it_until_the_next_question():

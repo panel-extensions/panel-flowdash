@@ -2,12 +2,13 @@
 
 :class:`AnswerChat` is panel-agents' ``AgentChat`` in its document layout,
 with each run's tool and model calls folded into one :class:`WhatIDid` block
-instead of a row per call. Collapsed, the block is one sentence built from the
-steps ("Looked at turbines · drew a chart · 3.6 s"); open, it lists each step
-in plain words (see :mod:`panel_flowdash.agent.step_text`) with what it
+instead of a row per call. The block is panel-agents' compact ``StepList``:
+collapsed, one line ("Worked for 3.6 s · 2 steps · looked at turbines, drew a
+chart") with any failed step pinned under it with its reason; open, a row per
+step in plain words (see :mod:`panel_flowdash.agent.step_text`) with what it
 touched and its time, and the model and call count at its foot, with the model
 calls and the trace one click further. It opens itself while the answer is
-made and when a step failed. Tokens and cost are never shown under an answer.
+made. Tokens and cost are never shown under an answer.
 
 A step can raise a notice (:class:`~panel_flowdash.agent.step_text.ChatNotice`),
 shown under the block with its actions, e.g. data outside the chat's scope;
@@ -252,18 +253,6 @@ class WhatIDid:
     def model_calls_of(self) -> list[ModelCallState]:
         return [c for c in self.calls if isinstance(c, ModelCallState)]
 
-    @property
-    def _label(self) -> str:
-        """The sentence the block reads with its time as of now, as the browser shows it (for tests)."""
-        summary, _ = self._summary()
-        duration = format_duration(self._seconds(time.time()))
-        return f"{summary} · {duration}" if duration else summary
-
-    @property
-    def _note(self) -> str:
-        """What failed, e.g. "1 failed and was fixed", or "" (for tests)."""
-        return self._summary()[1]
-
     def update(self, calls: list):
         for call in calls:
             if id(call) not in self._watched:
@@ -338,31 +327,21 @@ class WhatIDid:
         return max(ends) - min(starts) if starts and ends else None
 
     def _summary(self) -> tuple[str, str]:
-        """Return the sentence the block reads, without its time, and the failure note."""
-        run = self._run()
-        tools = self.tool_calls
+        """Return what the steps did, e.g. "looked at turbines, drew a chart", and the failure note.
+
+        The ``StepList`` reads it after the run's time and step count; while
+        the run runs it shows the step it is on instead.
+        """
         failed = self._failed()
         running = self._running()
-        if running:
-            n = len(tools)
-            parts = ["Working", f"step {n}" if n else "thinking"]
-        elif run is not None and run.status in ("error", "cancelled"):
-            n = len(tools)
-            parts = [f"Stopped after {n} step{'s' * (n != 1)}"]
-        else:
-            done = [c for c in tools if c.status == "success"]
+        summary = ""
+        if not running:
+            done = [c for c in self.tool_calls if c.status == "success"]
             parts = summary_parts(done)
             if not parts and done:
                 # No step said what it adds to the summary: the first one's title stands for them.
-                more = len(done) - 1
-                parts = [
-                    describe(done[0]).title
-                    + (f" and {more} more step{'s' * (more != 1)}" if more else "")
-                ]
-            elif not parts:
-                n = len(tools)
-                parts = [f"{n} step{'s' * (n != 1)}"]
-            parts[0] = parts[0][:1].upper() + parts[0][1:]
+                parts = [describe(done[0]).title]
+            summary = ", ".join(parts)
         note = ""
         if failed and not running:
             retried = [c for c in failed if RETRIED in (c.error or "")]
@@ -371,12 +350,13 @@ class WhatIDid:
                 note = f"{n} failed and {'was' if n == 1 else 'were'} fixed"
             else:
                 note = f"{n} failed"
-        return " · ".join(parts), note
+        return summary, note
 
     def _sync(self):
         running = self._running()
         failed = bool(self._failed())
-        expanded = self._chosen if self._chosen is not None else (running or failed)
+        # A closed block keeps its failed steps in sight with their reason.
+        expanded = self._chosen if self._chosen is not None else running
         self.open = expanded
         summary, note = self._summary()
         run = self._run()
