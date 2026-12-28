@@ -623,6 +623,18 @@ def test_a_question_keeps_its_own_card_beside_the_compact_steps(plain):
     assert [c.tool_call_id for c in group.tool_calls] == ["c1"]
 
 
+def test_a_docked_question_keeps_the_docks_placeholder_while_the_answer_runs():
+    state, chat = _chat(_run(calls=[_ask_events()], finished=False), callback=lambda text: None)
+    assert chat.pending_dock.answering == "q1"
+    widget = chat.feed._widget
+    assert widget.loading and widget.placeholder not in (
+        chat.waiting_placeholder,
+        chat.approval_placeholder,
+    )
+    state.answer_question("q1", [{"header": "Year", "custom_answer": "2020"}])
+    assert widget.placeholder == chat.waiting_placeholder
+
+
 def test_the_drawer_offers_only_the_notice_actions_it_can_carry_out():
     from panel_flowdash.agent.step_text import register_notice_action
 
@@ -753,13 +765,13 @@ async def test_a_question_asked_while_answering_waits_and_is_asked_after():
     asked = []
     state, chat = _chat(_run(finished=False), callback=lambda text: asked.append(text))
     await chat.submit("And by state?")
-    assert chat.queued == "And by state?" and asked == []
+    assert chat.queued == ["And by state?"] and asked == []
     # It waits as the stack's "Next: …" row, whose dismiss button would cancel it.
     assert [i["title"] for i in chat.notices.items] == ["Next: And by state?"]
     state.apply_many([*_answer("r1", "Done."), ev.RunFinished(run_id="r1", timestamp=2.0)])
-    assert chat.queued is None and not chat.notices.items
     await async_wait_until(lambda: bool(asked))
     assert asked == ["And by state?"]
+    assert chat.queued == [] and not chat.notices.items
 
 
 def test_a_follow_up_has_a_divider_and_every_question_keeps_its_time():
@@ -995,7 +1007,7 @@ async def test_a_read_only_chat_never_adds_a_question():
     state, chat = _chat(_run(), readonly=True)
     before = len(state.messages)
     await chat.submit("And by state?")
-    assert len(state.messages) == before and chat.queued is None
+    assert len(state.messages) == before and chat.queued == []
 
 
 def test_a_tool_error_saying_succeeded_is_not_read_as_fixed():

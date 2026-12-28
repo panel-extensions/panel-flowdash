@@ -408,6 +408,68 @@ def test_approvals_are_decided_on_the_agent_sessions_request(editor):
     assert feed.state.approvals["c6"].status == "approved"
 
 
+def _waiting(runner, kind: str):
+    call = ev.ToolCallStart(tool_call_id="c7", tool_name="save_dashboard", run_id="run-7")
+    if kind == "approval":
+        asked = ev.ApprovalRequested(
+            tool_call_id="c7", tool_name="save_dashboard", args={}, run_id="run-7"
+        )
+    else:
+        asked = ev.QuestionAsked(
+            tool_call_id="c7",
+            tool_name="ask_user",
+            questions=[{"header": "Year", "question": "Which year?", "options": []}],
+            run_id="run-7",
+        )
+    runner.state.apply_many(
+        [
+            ev.RunStarted(run_id="run-7"),
+            call,
+            ev.ToolCallEnd(tool_call_id="c7", run_id="run-7"),
+            asked,
+        ]
+    )
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_an_approval_decided_in_the_feed_reaches_the_run(editor, approved):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    feed.state.resolve_approval("c7", approved, reason="why", user="alice")
+    request = runner.state.approvals["c7"]
+    assert request.status == ("approved" if approved else "denied")
+    assert (request.reason, request.user) == ("why", "alice")
+    assert feed.state.approvals["c7"].status == request.status
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_a_question_answered_in_the_feed_reaches_the_run(editor, cancelled):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "question")
+    if cancelled:
+        feed.state.cancel_question("c7", reason="not now")
+    else:
+        feed.state.answer_question("c7", [{"header": "Year", "custom_answer": "2020"}])
+    request = runner.state.questions["c7"]
+    assert request.status == ("cancelled" if cancelled else "answered")
+    if not cancelled:
+        assert request.answers[0]["custom_answer"] == "2020"
+
+
+def test_a_decision_the_run_refuses_shows_the_request_waiting_again(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    runner.state._decision_check = lambda request, user, args, approved: (
+        None if user == "alice" else "Only alice decides."
+    )
+    feed.state.resolve_approval("c7", True, user="bob")
+    assert runner.state.approvals["c7"].status == "pending"
+    assert feed.state.approvals["c7"].status == "pending"
+
+
 def test_the_composer_needs_an_agent_and_edit_rights(editor):
     feed = _feed(editor)
     assert feed.chat.readonly

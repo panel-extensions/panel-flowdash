@@ -61,8 +61,8 @@ panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
 panel_tiles = ">=0.8.0"
-# 0.3.0 has NoticeStack, which holds the chat's notices above its input, and StepList's compact work log rows.
-panel-agents = ">=0.3.0"
+# 0.3.1 has the PendingDock above the chat input, beside the NoticeStack, for approvals, questions and queued follow-ups.
+panel-agents = ">=0.3.1rc0"
 panel-mde = ">=0.1.0"
 # Taken from PyPI because conda-forge's ruamel.yaml 0.19.1 still pulls ruamel.yaml.clib,
 # which enables the GIL on free-threaded Python; PyPI 0.19+ is pure Python.
@@ -138,7 +138,7 @@ test-coverage = { cmd = "pytest -n logical --cov=panel_flowdash --cov-report=xml
 
 [feature.agent.pypi-dependencies]
 # The floor follows the base dependency's.
-panel-agents = { version = ">=0.3.0", extras = ["mcp", "pydantic-ai"] }
+panel-agents = { version = ">=0.3.1rc0", extras = ["mcp", "pydantic-ai"] }
 pydantic-ai-slim = { version = "*", extras = ["mcp"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
 fastmcp-slim = { version = ">=3.3.0", extras = ["server"] }

@@ -343,6 +343,7 @@ class ExploreFeed(Viewer):
     def __init__(self, editor: FlowDash, **params):
         super().__init__(editor=editor, **params)
         self.state = RunState(flush_interval=0)
+        self.state.subscribe(self._pass_on_decision)
         # The answers' cards, by run and node, while they are shown.
         self._cards: dict[tuple[str, str], AnswerCard] = {}
         self._refreshing = False
@@ -929,6 +930,40 @@ class ExploreFeed(Viewer):
                 **params,
             )
         return ChatApprovalCard(request=request, state=state, **params)
+
+    def _pass_on_decision(self, event: ev.Event):
+        """Decide on the runner what was decided in the feed's copy of its runs, e.g. in the chat's dock.
+
+        The feed shows the runner's events applied to a state of its own, so
+        an approval or question decided there would never reach the run. A
+        decision the runner already holds is the runner's own, applied here
+        as the feed catches up, and is left alone.
+        """
+        runner = self.runner
+        if runner is None or not isinstance(event, ev.ApprovalResolved | ev.QuestionAnswered):
+            return
+        source, call = runner.state, event.tool_call_id
+        try:
+            if isinstance(event, ev.ApprovalResolved):
+                request = source.approvals.get(call)
+                if request is None or request.status != "pending":
+                    return
+                source.resolve_approval(
+                    call, event.approved, args=event.args, reason=event.reason, user=event.user
+                )
+                return
+            request = source.questions.get(call)
+            if request is None or request.status != "pending":
+                return
+            if event.cancelled:
+                source.cancel_question(call, reason=event.reason, user=event.user)
+            else:
+                source.answer_question(call, event.answers, user=event.user)
+        except (ValueError, PermissionError) as error:
+            # The run still waits: show it waiting again rather than decided.
+            logger.warning("The run refused the decision on %s: %s", call, error)
+            if self.shown:
+                self._rebuild(*self.project())
 
     def _attachment_title(self, value: str) -> str | None:
         """Return the title of the answer card *value* names, by its node's id or name."""
