@@ -9,6 +9,7 @@ accordions and notices share one left edge, one right edge and one component tre
 from __future__ import annotations
 
 import math
+import re
 import typing as t
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -264,6 +265,11 @@ def _normalize_steps(
     return coerce_steps(steps)
 
 
+def _as_clause(text: str) -> str:
+    # Lowers a leading capital, but not one starting an acronym or a name such as "SQL".
+    return text[0].lower() + text[1:] if re.match(r"[A-Z][a-z]", text) else text
+
+
 def steps_message(
     summary: str | None = None,
     *,
@@ -278,11 +284,9 @@ def steps_message(
     step_dicts = _normalize_steps(steps)
     heading = (summary or "").strip()
     if not heading and step_dicts:
-        labels = [s["label"] for s in step_dicts if s.get("label")]
-        if len(labels) <= 3:
-            heading = " · ".join(labels)
-        else:
-            heading = f"{labels[0]} · and {len(labels) - 1} more steps"
+        # StepList reads the heading as a clause after the time and step count.
+        labels = [_as_clause(s["label"]) for s in step_dicts if s.get("label")]
+        heading = ", ".join(labels) if len(labels) <= 3 else f"{labels[0]} and more"
     view = StepList(
         summary=heading,
         status=status,

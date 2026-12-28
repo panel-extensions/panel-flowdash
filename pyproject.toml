@@ -55,8 +55,8 @@ dependencies = [
     # 1.12 connects ReactComponent child views on build (holoviz/panel#9281), keeps threaded
     # changes from echoing back (#9282) and fixes Tabulator styling and paging (#9304, #9313).
     "panel >=1.12.0",
-    # 0.3.0 has NoticeStack, which holds the chat's notices above its input; the edit
-    # history builds on RunState undo and redo.
+    # 0.3.0 has NoticeStack, which holds the chat's notices above its input, and StepList's
+    # compact work log rows; the edit history builds on RunState undo and redo.
     "panel-agents >=0.3.0",
     # 0.18 has NavigationRail with menus and sections, which the rail is built on, the
     # Table that fd's tables subclass (with the admin handlers' row and edit messages), the

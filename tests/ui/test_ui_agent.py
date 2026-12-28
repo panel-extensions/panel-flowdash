@@ -140,9 +140,9 @@ def test_the_full_screen_notice_shows_a_tools_description_as_text(page):
     session = apps[0]._agent_session
     wait_until(lambda: bool(session.runner.state.pending_approvals), page, timeout=30000)
     page.get_by_role("button", name="Full screen").first.click()
-    notice = page.get_by_text(re.compile("^Ask is waiting for your approval"))
+    notice = page.get_by_text(re.compile("^Ask is waiting for your approval")).first
     expect(notice).to_be_visible(timeout=10000)
-    expect(notice).to_contain_text("<img")
+    expect(page.get_by_text("<img src=x").first).to_be_visible()
     page.wait_for_timeout(500)
     assert page.evaluate("() => window.__pwned || []") == []
     assert requests == []
@@ -170,17 +170,24 @@ def test_a_refused_step_shows_its_reason_and_the_retry_that_followed(page, monke
     ask_agent(page, "Fetch the rows")
 
     page.get_by_text("Done: Fetched 3 rows.").wait_for(timeout=20000)
-    # The refused step is not folded into the run's steps: it opens on its reason and its retry.
-    refused = page.locator(".tc-label-text", has_text="Fetch 500 rows")
-    expect(refused).to_be_visible()
-    expect(page.get_by_text("Failed", exact=True)).to_have_count(1)
-    reason = page.get_by_text("Not applied: limit must be at most 100.")
-    expect(reason).to_be_visible()
-    expect(reason).to_contain_text("Retried in a later step, which succeeded.")
-    expect(reason).not_to_contain_text("Ask for fewer")
-    # The retry that followed succeeded, so it folds into the steps after the refused one.
-    page.get_by_role("button", name=re.compile(r"^\d+ steps?\b.*expand$")).click()
-    expect(page.locator(".tc-label-text", has_text="Fetch 100 rows")).to_be_visible()
+    head = page.locator(".pa-log-head").filter(visible=True)
+    expect(head).to_contain_text("2 steps")
+    expect(head).to_contain_text("1 failed and was fixed")
+    # Closed, the refused step stays pinned as one row with its reason and the retry note.
+    pinned = page.locator(".pa-log-pinned .pa-row.failed").filter(visible=True)
+    expect(pinned).to_have_count(1)
+    expect(pinned.locator(".pa-row-label")).to_contain_text("500 rows")
+    reason = pinned.locator(".pa-row-error")
+    expect(reason).to_have_text("Not applied: limit must be at most 100.")
+    expect(pinned).not_to_contain_text("Ask for fewer")
+    expect(pinned.locator(".pa-row-note")).to_have_text(
+        "Retried in a later step, which succeeded."
+    )
+    expect(page.get_by_text("Failed", exact=True)).to_have_count(0)
+    # Opened, the log lists the retry that followed and succeeded.
+    head.click()
+    retried = page.locator(".pa-row.success .pa-row-label").filter(visible=True)
+    expect(retried).to_have_text(["Fetch 100 rows"])
 
 
 def test_a_build_on_the_canvas_ends_fitted_at_no_more_than_100_percent(page):

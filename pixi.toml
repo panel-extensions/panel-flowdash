@@ -61,7 +61,7 @@ panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
 panel_tiles = ">=0.8.0"
-# 0.3.0 adds NoticeStack, which holds the chat's notices above its input.
+# 0.3.0 has NoticeStack, which holds the chat's notices above its input, and StepList's compact work log rows.
 panel-agents = ">=0.3.0"
 panel-mde = ">=0.1.0"
 # Taken from PyPI because conda-forge's ruamel.yaml 0.19.1 still pulls ruamel.yaml.clib,

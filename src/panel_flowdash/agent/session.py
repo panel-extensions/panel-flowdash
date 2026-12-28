@@ -33,7 +33,13 @@ from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
 from panel_flowdash.history import components_of
 from panel_flowdash.secret_store import SecretError
 from panel_flowdash.ui.ask_mode import ask_mode_bar
-from panel_flowdash.ui.chat_steps import ChatNotices, failed_notice
+from panel_flowdash.ui.chat_steps import (
+    ANSWER_NOTICE,
+    ChatNotices,
+    WhatIDid,
+    failed_notice,
+    use_what_i_did,
+)
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
@@ -307,6 +313,8 @@ class AgentSession:
             chat_params["remember_model"] = MODEL_KEY
         # The agent's Move to… and Copy to… proposals are confirmed in a card of their own.
         chat_params["approval_factory"] = move_approvals(editor)
+        # Each run's steps fold into FlowDash's "What I did" block, as in Explore.
+        chat_params["step_group"] = WhatIDid
         preferences = editor._split_view.preferences
         # Resized within the same bounds as Ask's panel in view mode.
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
@@ -326,7 +334,12 @@ class AgentSession:
         self.notices = ChatNotices(self.drawer.notices)
         # The root run whose failure the stack shows, until the next question or another workspace's runs.
         self._failed_run: str | None = None
-        self.drawer.state.param.watch(lambda *_events: self._sync_failed(), ["running", "runs"])
+        self._drawer_shown: dict[str, ChatNotice] = {}
+        self.drawer.state.param.watch(
+            lambda *_events: (self._sync_failed(), self._sync_drawer_notices()),
+            ["running", "runs"],
+        )
+        use_what_i_did(self.drawer.chat, self._sync_drawer_notices)
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
@@ -1126,6 +1139,27 @@ class AgentSession:
         """Return the latest root run shown in the drawer, of the open workspace and its current conversation."""
         roots = [r.run_id for r in self.drawer.state.runs.values() if r.parent_run_id is None]
         return roots[-1] if roots else None
+
+    def _sync_drawer_notices(self):
+        """Show the notices of the drawer's latest answer's steps in the stack, until another run takes over."""
+        latest = self._latest_drawer_run()
+        shown: dict[str, tuple[ChatNotice, WhatIDid, t.Any]] = {}
+        for group in self.drawer.chat._groups.values():
+            if isinstance(group, WhatIDid) and latest is not None and group.run_id == latest:
+                for view, (key, _) in zip(group.notice_views, group._notice_keys, strict=True):
+                    shown[f"{ANSWER_NOTICE}{key}"] = (view.notice, view)
+        for gone in self._drawer_shown.keys() - shown.keys():
+            self.notices.clear(gone)
+        for nid, (notice, view) in shown.items():
+            if self._drawer_shown.get(nid) != notice:
+                self.notices.show(
+                    nid,
+                    notice,
+                    group="needs_you",
+                    on_action=view.on_stack_action,
+                    run_id=latest,
+                )
+        self._drawer_shown = {nid: notice for nid, (notice, _) in shown.items()}
 
     def _sync_failed(self):
         """Show the drawer's latest answer in the stack while it is one that stopped with an error.

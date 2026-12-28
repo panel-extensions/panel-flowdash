@@ -80,7 +80,7 @@ def test_only_the_verified_answer_reaches_the_browser(page, monkeypatch, surface
     try:
         expect(slot).to_contain_text("Checking the sources", timeout=AGENT_RUN_TIMEOUT)
         expect(slot.get_by_role("button", name="Cancel")).to_be_visible()
-        expect(page.locator(".pa-step-list-summary")).to_have_count(0)
+        expect(page.locator(".pa-log")).to_have_count(0)
     finally:
         release.set()
     footer = slot.get_by_text("Verified against the May report")
@@ -369,7 +369,7 @@ def test_restored_private_turn_matches_live_alignment_in_explore_split_and_phone
             ".chat-interface-input-container .MuiOutlinedInput-root"
         ).first.bounding_box()
         bubble = container.locator(".fd-question .MuiPaper-root").first.bounding_box()
-        steps = container.locator(".pa-step-list").first.bounding_box()
+        steps = container.locator(".pa-log").first.bounding_box()
         answer = container.locator(".fd-turn-answer .fd-turn-markdown").first.bounding_box()
         paragraph = container.get_by_text(
             "Based only on the passages I could check:"
@@ -417,8 +417,8 @@ def test_restored_private_turn_matches_live_alignment_in_explore_split_and_phone
     expect(restored.get_by_text("Private", exact=True)).to_have_count(0)
 
     # Stored steps summary renders collapsed through the same StepList component.
-    step_btn = restored.locator(".pa-step-list-summary button")
-    expect(step_btn).to_contain_text("Read a passage")
+    step_btn = restored.locator(".pa-log-head")
+    expect(step_btn).to_contain_text("read a passage")
     expect(step_btn).to_have_attribute("aria-expanded", "false")
 
     check_alignment(restored, split=False, width=1280)
