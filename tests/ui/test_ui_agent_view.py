@@ -93,8 +93,13 @@ def test_the_agent_gets_a_picture_of_the_dashboard_and_the_user_keeps_their_view
     wait_until(lambda: apps[0]._editor.mode == "wiring", page)
 
     page.get_by_text("I looked at it.").wait_for(timeout=AGENT_RUN_TIMEOUT)
-    page.get_by_role("button", name=re.compile(r"^\d+ steps?\b.*expand$")).click()
-    card = page.locator(".tool-call-card", has_text="view_dashboard").first
+    head = page.locator(".pa-log-head").filter(visible=True)
+    expect(head).to_contain_text("1 step")
+    # The compact row holds the arguments; the run's Details hold the picture it returned.
+    page.get_by_role("button", name=re.compile("^How this answer was made")).filter(
+        visible=True
+    ).click()
+    card = page.locator(".tool-call-card", has_text="view_dashboard").filter(visible=True).first
     expect(card).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
     card.get_by_role("button", name="show more").click()
     expect(page.locator("img[src^='data:image/png']").first).to_be_visible(timeout=20000)

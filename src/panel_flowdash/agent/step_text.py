@@ -180,6 +180,16 @@ def _humanise(name: str) -> str:
     return words[:1].upper() + words[1:] if words else "A step"
 
 
+def _couldnt(label: str) -> str:
+    return f"Couldn't {label[:1].lower()}{label[1:]}"
+
+
+def tool_text(tool_name: str) -> StepText:
+    """Return a step's text from its tool's name alone, e.g. while its arguments stream."""
+    label = _humanise(tool_name)
+    return StepText(label, running=label, failed=_couldnt(label))
+
+
 def _label(call: ToolCallState) -> str:
     from .chrome import TOOL_LABELS
 
@@ -221,7 +231,7 @@ def describe(call: ToolCallState) -> StepText:
         text = replace(
             text,
             running=text.running or label,
-            failed=text.failed or f"Couldn't {label[:1].lower()}{label[1:]}",
+            failed=text.failed or _couldnt(label),
         )
     return text
 
@@ -440,4 +450,5 @@ __all__ = [
     "register_notice_action",
     "register_step_text",
     "summary_parts",
+    "tool_text",
 ]
