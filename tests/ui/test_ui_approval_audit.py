@@ -146,8 +146,9 @@ def test_a_denied_call_shows_in_what_i_did(page):
     explore.get_by_role("button", name="Deny", exact=True).click()
     wait_until(lambda: not runner.state.running, page, timeout=AGENT_RUN_TIMEOUT)
     assert posted == []
-    # "What I did" opens on a step that did not run, and says who denied it.
-    expect(explore.locator(".pa-step-approval.denied")).to_have_text(f"Denied by {user}")
+    # "What I did" keeps the step that did not run in sight, and says who denied it.
+    denied = explore.locator(".pa-log-pinned .pa-row.denied")
+    expect(denied.locator(".pa-row-error")).to_have_text(f"Denied by {user}")
 
 
 def _write_log(tmp_path):

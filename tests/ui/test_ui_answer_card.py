@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -10,14 +11,18 @@ pytest.importorskip("pydantic_ai")
 
 
 from panel_flowdash import MemoryAssetStore
-from panel_flowdash.asset_store import REPORT_KIND
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
+from panel_flowdash.ui.answer_card import AddTarget, AnswerCard
 from tests._helpers.ui.answer_card import _ask, _chat, _serve, expect
 
 from ..answer_components import (
     FOLLOW_UP_CALLS,
+    SQL,
     TABLE_CALLS,
     TABLE_VIEW_CALLS,
+    capacity_bars,
+    capacity_frame,
 )
 from .util import (
     AGENT_RUN_TIMEOUT,
@@ -301,58 +306,57 @@ def test_a_step_that_ran_sql_opens_the_cards_sql_tab(page):
     tabs = card.locator(".pa-answer-card-tabs")
     expect(tabs.get_by_role("button", name="Chart")).to_have_attribute("aria-pressed", "true")
 
-    page.locator(".pa-step-list-summary button").click()
-    page.locator(".pa-step-link button").first.click()
+    page.locator(".pa-log-head").click()
+    page.locator(".pa-row.success .pa-row-head", has_text="Ran a query").first.click()
+    page.get_by_role("button", name="SQL on the card").first.click()
 
     expect(tabs.get_by_role("button", name="SQL")).to_have_attribute("aria-pressed", "true")
     expect(card.locator(".pa-answer-card-sql")).to_contain_text("GROUP BY p_year")
 
 
-def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page):
-    store = MemoryAssetStore()
-    user = resolve_identity().user
-    for i in range(8):
-        store.create_asset(user, f"Dashboard {i}")
-    for i in range(4):
-        store.create_asset(user, f"Report {i}", kind=REPORT_KIND)
-    chat = _chat(store)
-    apps = []
-    page.set_viewport_size({"width": 1280, "height": 620})
-    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page)
+def _capacity_card():
+    def targets():
+        return [
+            *(AddTarget(f"d{i}", DASHBOARD_KIND, f"Dashboard {i}", "Yours") for i in range(8)),
+            *(AddTarget(f"r{i}", REPORT_KIND, f"Report {i}", "Yours") for i in range(4)),
+        ]
 
-    card.get_by_role("button", name="Add to…").click()
-    menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
-    expect(menu).to_be_visible()
-    search = menu.locator(".fd-add-to-search input")
-    expect(search).to_be_visible()
-    box, field = menu.bounding_box(), search.bounding_box()
-    # The search sits inside the visible menu, at its foot, not scrolled out of it.
-    assert box["y"] <= field["y"] and field["y"] + field["height"] <= box["y"] + box["height"] + 1
-    # The list scrolls on its own instead.
-    scrolls = menu.evaluate(
-        """el => {
-          const walk = (root) => [...root.querySelectorAll('*')].some(n =>
-            (n.scrollHeight > n.clientHeight + 4 && getComputedStyle(n).overflowY === 'auto')
-            || (n.shadowRoot && walk(n.shadowRoot)));
-          return walk(el);
-        }"""
+    return AnswerCard(
+        title="New capacity by year online",
+        kind="chart",
+        main=pn.ui.HTML(capacity_bars(capacity_frame()), sizing_mode="stretch_width"),
+        data=capacity_frame,
+        sql=SQL,
+        targets=targets,
+        add=lambda target: None,
     )
-    assert scrolls
+
+
+def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page, mount_component):
+    mount_component(_capacity_card, width=1280, height=620, dark=True)
+    page.get_by_role("button", name="Add to…").click()
+    destinations = page.get_by_role("listbox", name="Add to")
+    options = destinations.get_by_role("option")
+    search = page.get_by_role("combobox", name="Find another dashboard or report")
+    expect(search).to_be_in_viewport(ratio=1)
+    expect(options.first).to_be_in_viewport()
+    expect(options.last).not_to_be_in_viewport()
+    destinations.hover()
+    page.mouse.wheel(0, 620)
+    expect(options.last).to_be_in_viewport()
+    expect(options.first).not_to_be_in_viewport()
+    expect(search).to_be_in_viewport(ratio=1)
     search.fill("Report 3")
-    expect(menu.get_by_text("Report 3", exact=True)).to_be_visible()
+    expect(options).to_have_count(1)
+    expect(options).to_contain_text("Report 3")
+    expect(options).to_be_in_viewport()
 
 
-def test_copy_and_download_fetch_the_rows_when_clicked(page):
-    store = MemoryAssetStore()
-    chat = _chat(store)
-    apps = []
+def test_copy_and_download_fetch_the_rows_when_clicked(page, mount_component):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
-    page.set_viewport_size({"width": 1440, "height": 900})
-    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page)
+    mount_component(_capacity_card, width=1440, height=900)
 
-    card.get_by_role("button", name="Copy data").click()
+    page.get_by_role("button", name="Copy data").click()
     wait_until(
         # Windows' clipboard hands text back with CRLF line endings.
         lambda: (
@@ -363,7 +367,7 @@ def test_copy_and_download_fetch_the_rows_when_clicked(page):
         page,
     )
     with page.expect_download() as info:
-        card.get_by_role("button", name="Download CSV").click()
+        page.get_by_role("button", name="Download CSV").click()
     download = info.value
     assert download.suggested_filename.endswith(".csv")
     text = Path(download.path()).read_text()
