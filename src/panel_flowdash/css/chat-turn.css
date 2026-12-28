@@ -1,0 +1,33 @@
+/* Shared layout rules for one chat turn column: live, restored, and private. */
+:host(.fd-turn-centered) {
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+:host(.fd-turn-answer) .MuiPaper-root,
+:host(.fd-turn-view) .MuiPaper-root,
+:host(.fd-turn-progress) .MuiPaper-root,
+:host(.fd-unavailable-turn) .MuiPaper-root,
+:host(.fd-run-failed) .MuiPaper-root {
+  width: 100%;
+}
+:host(.fd-turn-answer) .chat-message-meta {
+  margin-left: 0;
+}
+:host(.fd-turn-markdown) {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+.MuiAccordion-root.MuiPaper-elevation0 {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+.MuiAccordion-root.MuiPaper-elevation0 .MuiAccordionSummary-root {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+.MuiAccordion-root.MuiPaper-elevation0 .MuiAccordionDetails-root {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}

@@ -84,6 +84,7 @@ STYLESHEETS = (
     "chat-inspector.css",
     "chat-navigator.css",
     "chat-split.css",
+    "chat-turn.css",
     "code-consumers.css",
     "code-footer.css",
     "code-frame.css",

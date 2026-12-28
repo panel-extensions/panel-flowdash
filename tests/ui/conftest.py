@@ -2,9 +2,10 @@
 
 import pathlib
 
+import panel as pn
 import pytest
 
-from .util import ModuleServer, serve_module_app
+from .util import ModuleServer, serve_component, serve_module_app
 
 _HERE = pathlib.Path(__file__).parent
 
@@ -68,6 +69,18 @@ def new_cached_context(new_context):
 @pytest.fixture
 def context(new_cached_context):
     return new_cached_context()
+
+
+@pytest.fixture
+def mount_component(page):
+    """Build one component per Panel session, with matching browser and Material themes."""
+
+    def mount(factory, *, width, height, dark=False):
+        page.set_viewport_size({"width": width, "height": height})
+        page.emulate_media(color_scheme="dark" if dark else "light")
+        serve_component(page, lambda: pn.ui.Page(main=[factory()], dark_theme=dark))
+
+    return mount
 
 
 @pytest.fixture(scope="module")
