@@ -1120,3 +1120,35 @@ def test_the_scope_chip_adds_and_takes_out_data():
     chip._picked({"chip": None})
     assert changes[-1] == []
     assert not ScopeChip().button.visible
+
+
+def test_a_settled_block_is_not_redrawn_for_later_turns_but_follows_its_own_run(monkeypatch):
+    state, chat = _chat(_run(calls=[_call("r1", "c1", "add_node", {"component": "Views/kpi"})]))
+    (first,) = _groups(chat)
+    synced = []
+    original = WhatIDid._sync
+
+    def counting(self):
+        synced.append(self)
+        original(self)
+
+    monkeypatch.setattr(WhatIDid, "_sync", counting)
+    for i in range(2, 5):
+        run = f"r{i}"
+        state.apply_many(
+            _run(run, calls=[_call(run, f"{run}-c", "add_node", {"component": "Views/kpi"})])
+        )
+    # Every later turn regroups the chat, which leaves the first, settled block alone.
+    assert len(_groups(chat)) == 4
+    assert first not in synced
+
+    # A block whose run stops after its steps settled still shows that it stopped.
+    state.apply_many(
+        _run(
+            "r5", calls=[_call("r5", "c5", "add_node", {"component": "Views/kpi"})], finished=False
+        )
+    )
+    last = _groups(chat)[-1]
+    assert last.view.status == "running"
+    state.apply(ev.RunError(message="boom", run_id="r5", timestamp=3.0))
+    assert last.view.status == "stopped"

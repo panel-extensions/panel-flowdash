@@ -29,6 +29,7 @@ from .util import (
     HeldSocket,
     _shot,
     ask_button,
+    wait_for_page,
 )
 
 pytest.importorskip("playwright")
@@ -93,7 +94,7 @@ RUNS = {
 }
 
 
-def _serve(page, store, suffix, apps, **params):
+def _serve(page, store, suffix, apps, wait=True, **params):
     from .util import serve_component
 
     components = {**COMPONENTS, VEGALITE_ID: VegaLite}
@@ -113,7 +114,7 @@ def _serve(page, store, suffix, apps, **params):
         apps.append(app)
         return app
 
-    serve_component(page, {"/asset/[^/]+": factory, "/": factory}, suffix=suffix)
+    serve_component(page, {"/asset/[^/]+": factory, "/": factory}, suffix=suffix, wait=wait)
 
 
 def _ask_all(page, apps, questions=QUESTIONS):
@@ -453,6 +454,8 @@ def _long_chat(page, monkeypatch, width=1280, height=480, drawer=False, topics=N
     store = MemoryAssetStore()
     apps = []
     page.set_viewport_size({"width": width, "height": height})
+    # Building 30 answered turns takes several seconds on a desktop and over 20 s on a CI
+    # runner, so the first view of the chat gets as long as an agent run.
     if drawer:
         fleet = store.create_asset(resolve_identity().user, "Fleet Overview")
         _seed(store, fleet.asset_id, topics)
@@ -463,8 +466,9 @@ def _long_chat(page, monkeypatch, width=1280, height=480, drawer=False, topics=N
     else:
         chat = _chat(store)
         _seed(store, chat.asset_id, topics)
-        _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+        _serve(page, store, f"/asset/{chat.asset_id}", apps, wait=False, chats=True)
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
+    wait_for_page(page)
     if drawer:
         apps[0]._editor._ask_dock.width = 360
     feed = apps[0]._editor.explore_feed

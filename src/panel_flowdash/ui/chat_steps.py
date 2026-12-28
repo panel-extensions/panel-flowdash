@@ -401,7 +401,20 @@ class WhatIDid:
                 if isinstance(call, ModelCallState):
                     names = ["status", "output_tokens", "ended_at"]
                 self.chat._watch(call, lambda *_: self._sync(), names)
+        same = [id(c) for c in calls] == [id(c) for c in self.calls]
         self.calls = list(calls)
+        run = self._run()
+        watch_run = run is not None and id(run) not in self._watched
+        if watch_run:
+            self._watched.add(id(run))
+            self.chat._watch(
+                run, lambda *_: self._sync(), ["status", "started_at", "ended_at", "notices"]
+            )
+        # The chat regroups every block whenever any item comes in, so in a long chat a
+        # settled block would redraw once per later item. Its own calls and run are
+        # watched, so it only redraws when they change.
+        if same and self.calls and not watch_run and not self._running():
+            return
         self._sync()
 
     def toggle(self):
