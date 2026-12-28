@@ -96,7 +96,8 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     explore, apps = _serve_chat(page, agent)
     _ask(page, explore, apps, "Write me notes")
     summary = page.locator(".pa-log-head")
-    expect(summary).to_contain_text("added note")
+    # The browser can trail the finished run on a slow runner, so wait for the head to settle.
+    expect(summary).to_contain_text("added note", timeout=AGENT_RUN_TIMEOUT)
     summary.click()
     expect(page.locator(".pa-log [role='list']")).to_be_attached()
     page.get_by_role("button", name="4 earlier steps").click()
