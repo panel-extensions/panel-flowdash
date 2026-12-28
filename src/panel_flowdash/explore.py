@@ -1304,11 +1304,23 @@ class ExploreFeed(Viewer):
         """Return how many paged-out entries match *query*."""
         return len(self._older_matches(query))
 
-    def _show_older_match(self, query: str):
-        """Page in the entries from the latest paged-out one matching *query* on."""
+    def _show_older_match(self, query: str) -> int:
+        """Page in the entries from the latest paged-out one matching *query* on.
+
+        Returns how many questions came in ahead of the matching entry, as
+        the page also holds the entries before it when it is wider than that.
+        """
         found = self._older_matches(query)
-        if found:
-            self.show_earlier(to=found[-1])
+        if not found:
+            return 0
+        target = found[-1]
+        start = max(0, min(self._first - self.page_size, target))
+        ahead = sum(
+            any(isinstance(e, ev.TextMessageStart) and e.role == "user" for e in events)
+            for events in self._older[start:target]
+        )
+        self.show_earlier(to=target)
+        return ahead
 
     def _earlier_run(self, earlier: list[str]) -> list[ev.Event]:
         count = len(earlier)

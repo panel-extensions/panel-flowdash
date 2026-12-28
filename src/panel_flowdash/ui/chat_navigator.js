@@ -405,12 +405,15 @@ export function render({model, el}) {
     if (pending.added === null) return -1
     const above = pending.top ? turns.findIndex(t => t.question === pending.top) : turns.length
     if (above < pending.added) return -1
-    const index = hits.findLastIndex(h => h.turn < above)
-    // The feed renders the entries it pages in a few at a time, so without a
-    // hit among them yet it waits until their questions are all on the page.
-    if (index === -1 && !turns.slice(0, above).every(t => textOf(t.question))) return -1
+    // The server pages in from the latest entry that matches, or from a page
+    // before it, so the hit is in the turn after those it says come ahead.
+    // The feed renders its entries a few at a time and their questions before
+    // their text, so wait for that hit rather than settling on the first one rendered.
+    const target = above - pending.added + pending.ahead
+    const index = hits.findIndex(h => h.turn === target)
+    if (index === -1) return -1
     pending = null
-    return index === -1 ? null : index
+    return index
   }
 
   // Case-insensitive on the original text, see fold().
@@ -492,15 +495,20 @@ export function render({model, el}) {
 
   bar.style.display = "none"
   older.style.display = "none"
+  let requests = 0
   older.addEventListener("click", () => {
-    pending = {query: query(), top: turns[0]?.question || null, added: null}
-    model.send_msg({show_older: query()})
+    const text = query()
+    // A second activation while the page is on its way would replace the first.
+    if (pending && pending.query === text) return
+    pending = {query: text, id: ++requests, top: turns[0]?.question || null, added: null}
+    model.send_msg({show_older: text, id: pending.id})
   })
   model.on("msg:custom", msg => {
     // Earlier's page is in on the server, or nothing came in for it.
-    if (typeof msg?.paged === "string" && pending?.query === msg.paged) {
+    if (typeof msg?.paged === "string" && pending?.id === msg.id && pending.query === msg.paged) {
       if (msg.added > 0) {
         pending.added = msg.added
+        pending.ahead = msg.ahead || 0
         if (open) search(true)
       } else {
         pending = null

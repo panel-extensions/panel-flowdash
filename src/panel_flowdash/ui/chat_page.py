@@ -377,7 +377,7 @@ class ChatNavigator(CompiledJSComponent):
         self,
         on_jump: t.Callable[[str], t.Any] | None = None,
         on_find_older: t.Callable[[str], int] | None = None,
-        on_show_older: t.Callable[[str], t.Any] | None = None,
+        on_show_older: t.Callable[[str], int | None] | None = None,
         **params,
     ):
         button = {"size": "small", "margin": 0}
@@ -429,10 +429,17 @@ class ChatNavigator(CompiledJSComponent):
         query = msg.get("show_older")
         if isinstance(query, str) and None not in (self._on_show_older, self._on_find_older):
             before = self.earlier
-            self._on_show_older(query)
+            ahead = self._on_show_older(query)
             self.param.update(older_hits=self._on_find_older(query), older_query=query)
             # How many questions came in, so the browser knows when they are all on the page.
-            self._send_msg({"paged": query, "added": max(0, before - self.earlier)})
+            self._send_msg(
+                {
+                    "paged": query,
+                    "id": msg.get("id"),
+                    "added": max(0, before - self.earlier),
+                    "ahead": ahead if isinstance(ahead, int) else 0,
+                }
+            )
 
     def scrolled(self, entry_ids: t.Iterable[str]):
         """Say the feed was scrolled to the entry rendered as *entry_ids*, e.g. from the outline.

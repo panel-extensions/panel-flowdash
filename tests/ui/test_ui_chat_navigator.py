@@ -22,7 +22,14 @@ from tests._helpers.ui.answer_card import _chat
 
 from ..answer_components import COMPONENTS, TABLE_CALLS, TABLE_VIEW_CALLS, by_question
 from .test_ui_chat_page import _attachments
-from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, SHADOW_ALL, _shot, ask_button
+from .util import (
+    AGENT_RUN_TIMEOUT,
+    DASHBOARD_LOAD_TIMEOUT,
+    SHADOW_ALL,
+    HeldSocket,
+    _shot,
+    ask_button,
+)
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -591,6 +598,35 @@ _WATCH_KEYS = """
 """
 
 
+def test_earlier_selects_the_latest_earlier_match_of_many(page, monkeypatch):
+    _long_chat(page, monkeypatch)
+    page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
+    page.locator(".fd-find-field input").fill("Question")
+    count = page.locator(".fd-chat-find .count")
+    expect(count).to_have_text("1 of 30 · 40 earlier")
+    page.locator(".fd-chat-find").get_by_role("button", name="Earlier").click()
+    # Question 39 is the latest of those paged out, the 30th hit of the 60 on the page.
+    expect(count).to_have_text("30 of 60 · 10 earlier", timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".fd-chat-find .rail .position")).to_have_text("40/70")
+    wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
+
+
+def test_a_second_earlier_while_the_page_is_held_does_not_cancel_the_jump(page, monkeypatch):
+    socket = HeldSocket(page)
+    _long_chat(page, monkeypatch)
+    page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
+    page.locator(".fd-find-field input").fill("harbour")
+    count = page.locator(".fd-chat-find .count")
+    earlier = page.locator(".fd-chat-find").get_by_role("button", name="Earlier")
+    expect(count).to_have_text("1 earlier")
+    socket.hold("server")
+    earlier.dblclick()
+    socket.release()
+    expect(count).to_have_text("1 of 1", timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".fd-chat-find .rail .position")).to_have_text("13/70")
+    wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
+
+
 def test_find_folds_case_alike_on_the_page_and_in_earlier_requests(page, monkeypatch):
     _long_chat(page, monkeypatch, topics={5: "İzmir", 8: "Straße"})
     page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
@@ -613,6 +649,7 @@ def test_find_folds_case_alike_on_the_page_and_in_earlier_requests(page, monkeyp
 
 
 def test_earlier_selects_only_its_own_query_s_hit(page, monkeypatch):
+    socket = HeldSocket(page)
     apps = _long_chat(page, monkeypatch)
     page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
     field = page.locator(".fd-find-field input")
@@ -623,8 +660,10 @@ def test_earlier_selects_only_its_own_query_s_hit(page, monkeypatch):
     # first hit, on question 40, rather than jumping to the latest paged in.
     field.fill("harbour")
     expect(count).to_have_text("1 earlier")
+    socket.hold("server")
     earlier.click()
     field.fill("question")
+    socket.release()
     expect(_marks(page)).to_have_count(60, timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(count).to_have_text("31 of 60 · 10 earlier", timeout=DASHBOARD_LOAD_TIMEOUT)
 
