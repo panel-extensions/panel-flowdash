@@ -249,6 +249,21 @@ def test_the_turns_and_the_composer_share_edges_with_and_without_the_rail(page, 
         _assert_turns_share_the_composer_edges(page)
 
 
+def test_the_composer_keeps_the_turns_edges_when_the_width_crosses_the_gutter_breakpoint(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 880, "height": 800})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    _ask_all(page, apps, QUESTIONS)
+    expect(page.locator(".fd-chat-find .rail")).to_be_visible()
+    wait_until(lambda: _assert_turns_share_the_composer_edges(page) is None, page)
+    for width in (1180, 880, 1180):
+        page.set_viewport_size({"width": width, "height": 800})
+        expect(page.locator(".fd-chat-find .rail")).to_be_visible()
+        wait_until(lambda: _assert_turns_share_the_composer_edges(page) is None, page)
+
+
 _HIT_PLACES = """
 () => {
   const places = []

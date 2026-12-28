@@ -646,8 +646,9 @@ export function render({model, el}) {
     padded = new Map()
     for (const node of nodes) {
       const inline = node.style.paddingRight
-      const base = parseFloat(getComputedStyle(node).paddingRight) || 0
-      node.style.paddingRight = `${base + width}px`
+      // Keep an inline expression such as var(--fd-gutter) live, so a breakpoint still moves it.
+      const base = inline || `${parseFloat(getComputedStyle(node).paddingRight) || 0}px`
+      node.style.paddingRight = `calc(${base} + ${width}px)`
       padded.set(node, inline)
     }
     gutterWidth = width
