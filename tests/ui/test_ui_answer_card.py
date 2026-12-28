@@ -306,8 +306,9 @@ def test_a_step_that_ran_sql_opens_the_cards_sql_tab(page):
     tabs = card.locator(".pa-answer-card-tabs")
     expect(tabs.get_by_role("button", name="Chart")).to_have_attribute("aria-pressed", "true")
 
-    page.locator(".pa-step-list-summary button").click()
-    page.locator(".pa-step-link button").first.click()
+    page.locator(".pa-log-head").click()
+    page.locator(".pa-row.success .pa-row-head", has_text="Ran a query").first.click()
+    page.get_by_role("button", name="SQL on the card").first.click()
 
     expect(tabs.get_by_role("button", name="SQL")).to_have_attribute("aria-pressed", "true")
     expect(card.locator(".pa-answer-card-sql")).to_contain_text("GROUP BY p_year")

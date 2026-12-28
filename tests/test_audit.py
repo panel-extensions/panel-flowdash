@@ -463,3 +463,11 @@ def test_an_explore_run_through_an_mcp_approval_is_logged(cwd, monkeypatch):
     assert approval["person"] == "alice" and approval["asset"] == model.asset_id
     call = next(e for e in entries if e["kind"] == "tool_call")
     assert call["tool"] == "mcp_slack__post_message" and call["args"]["channel"] == "#ops"
+
+
+def test_redact_masks_credentials_in_mapping_keys():
+    value = {"urls": {"postgresql://ada:hunter22@db/x": "main"}, "password": "hunter22"}
+    redacted = redact(value)
+    assert "hunter22" not in repr(redacted)
+    assert redacted["urls"] == {"postgresql://ada:***@db/x": "main"}
+    assert redacted["password"] == "***"
