@@ -299,12 +299,12 @@ screen the same way.
 FlowDash draws the inspector's header. `open_inspector` takes `caption=` for
 a line above the title and `actions=` for buttons beside **Close inspector**,
 each an `InspectorAction(icon, label, callback)` from
-`panel_flowdash.ui.inspector_slot`. On a phone the first two stay buttons and,
+`panel_flowdash.ui`. On a phone the first two stay buttons and,
 from four actions on, the rest go into a menu; a third action alone stays a
 button. The menu leaves out disabled actions:
 
 ```python
-from panel_flowdash.ui.inspector_slot import InspectorAction
+from panel_flowdash.ui import InspectorAction
 
 feed.open_inspector(
     view,
