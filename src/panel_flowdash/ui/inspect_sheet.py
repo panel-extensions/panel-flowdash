@@ -46,6 +46,7 @@ def make_inspect_sheet() -> InspectorSlot:
     """Create the tiles' inspector: a column at the window's edge when wide, else an overlay or sheet."""
     return InspectorSlot(
         anchor="edge",
+        beside="fd-ask-dock",
         width=0,
         height=0,
         sizing_mode="fixed",
@@ -54,7 +55,7 @@ def make_inspect_sheet() -> InspectorSlot:
     )
 
 
-def reserve_space(layout: pn.layout.ListLike, column: bool):
+def reserve_space(layout: Viewable, column: bool):
     """Pad *layout* by the column's width while the inspector is a column, so no tile sits under it."""
     reserve = stylesheet("inspect-reserve")
     if reserve not in layout.stylesheets:

@@ -15,6 +15,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import DataChip
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.ui.chat_page import OUTLINE_BREAKPOINT, READING_WIDTH
+from panel_flowdash.ui.inspector_slot import InspectorAction
 from tests._helpers.agent import _streaming, scripted
 from tests._helpers.ui.chat import _ask, _note_agent, _serve_chat
 
@@ -363,6 +364,50 @@ def test_the_inspector_is_a_column_an_overlay_or_a_sheet_by_width(page):
     page.mouse.click(100, 400)
     expect(dialog).to_be_hidden()
     expect(preview).to_be_focused()
+
+
+def test_the_phone_menu_runs_the_chosen_action_and_leaves_out_disabled_ones(page):
+    called = []
+
+    def configure(app, content, route):
+        feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
+        actions = [
+            InspectorAction("star", label, lambda i=i: called.append(i), disabled=disabled)
+            for i, (label, disabled) in enumerate(
+                [
+                    ("First", False),
+                    ("Second", False),
+                    ("Copy", False),
+                    ("Off", True),
+                    ("Copy", False),
+                ]
+            )
+        ]
+        preview = pn.ui.Button(label="Preview")
+        preview.on_click(
+            lambda _: feed.open_inspector(pn.ui.Markdown("x"), title="Source", actions=actions)
+        )
+        feed.configure_chat(inspector=True, composer_action=preview)
+
+    explore, _ = _serve_chat(page, _note_agent(), configure_layout=configure)
+    page.set_viewport_size({"width": 390, "height": 800})
+    explore.get_by_role("button", name="Preview", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Source")
+    expect(dialog).to_have_attribute("data-placement", "sheet")
+    more = dialog.get_by_role("button", name="More actions")
+    expect(dialog.get_by_role("button", name="Off")).to_have_count(0)
+
+    more.click()
+    items = page.get_by_role("menuitem")
+    expect(items).to_have_count(2)
+    expect(items).to_contain_text(["Copy", "Copy"])
+    items.first.click()
+    wait_until(lambda: called == [2], page)
+    more.click()
+    page.get_by_role("menuitem").nth(1).click()
+    wait_until(lambda: called == [2, 4], page)
 
 
 def test_retiring_the_session_clears_the_open_inspector(page):

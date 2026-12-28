@@ -6,6 +6,19 @@ const OVERLAY_WIDTH = 460
 // Narrower than this beside a docked panel, the overlay opens from the window's edge instead.
 const OVERLAY_MIN = 360
 
+// Finds the first element with *cls* in the document or any shadow root.
+function findDeep(cls) {
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    const found = roots[i].querySelector(`.${cls}`)
+    if (found) return found
+    for (const node of roots[i].querySelectorAll("*")) {
+      if (node.shadowRoot) roots.push(node.shadowRoot)
+    }
+  }
+  return null
+}
+
 function focused() {
   let node = document.activeElement
   while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement
@@ -84,6 +97,16 @@ export function render({ el, model }) {
 
   let split = null
   let gutter = null
+  let beside = null
+  const besidePanel = () => {
+    if (!model.beside) return null
+    if (!beside?.isConnected) {
+      beside = findDeep(model.beside)
+      // Opening, closing or dragging the panel changes the page's region.
+      if (beside) observer.observe(beside)
+    }
+    return beside
+  }
   // The element laying out the slot's host: the docked panel for a dock anchor.
   const region = () => el.getRootNode().host?.getRootNode()?.host ?? null
   const place = () => {
@@ -93,7 +116,12 @@ export function render({ el, model }) {
     if (model.anchor === "split") room = split?.clientWidth ?? 0
     else if (model.anchor === "edge") {
       const host = el.getRootNode().host
-      room = window.innerWidth - Math.max(0, host?.getBoundingClientRect().left ?? 0)
+      // A panel docked beside the page, such as Ask, takes its width from the page's region.
+      const panel = besidePanel()
+      const start = Math.max(
+        0, host?.getBoundingClientRect().left ?? 0, panel?.getBoundingClientRect().right ?? 0
+      )
+      room = window.innerWidth - start
     }
     return room >= model.column_from ? "column" : "overlay"
   }

@@ -2621,7 +2621,8 @@ GATED = "Demo/gated"
 def _texts(sheet):
     """The sheet's title and the text of every pane in it, in document order."""
     title = [sheet.title] if isinstance(sheet, InspectorSlot) else []
-    return [*title, *(str(pane.object) for pane in sheet.select(pn.pane.base.PaneBase))]
+    panes = sheet.select(lambda obj: hasattr(obj, "object"))
+    return [*title, *(str(pane.object) for pane in panes)]
 
 
 def _shown(sheet):

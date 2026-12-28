@@ -59,10 +59,37 @@ def test_a_phone_shows_two_actions_and_puts_the_rest_in_a_menu():
     assert [item["label"] for item in menu.items] == ["Open in Data", "Download"]
 
     buttons[1].clicks += 1
-    for callback in menu._on_click_callbacks:
-        callback(menu.items[1])
+    menu._handle_msg({"type": "click", "item": 1})
     slot.actions[2].clicks += 1
     assert called == ["Next source", "Download", "Open in Data"]
+
+
+def test_the_phone_menu_runs_the_chosen_action_and_never_a_disabled_one():
+    slot = InspectorSlot()
+    called = []
+    actions = [
+        InspectorAction("star", label, lambda i=i: called.append(i), disabled=disabled)
+        for i, (label, disabled) in enumerate(
+            [("A", False), ("B", False), ("Same", False), ("Off", True), ("Same", False)]
+        )
+    ]
+    slot.show(pn.ui.Typography("x"), actions=actions)
+    *_, menu = slot.compact_actions
+    assert [item["label"] for item in menu.items] == ["Same", "Same"]
+
+    menu._handle_msg({"type": "click", "item": 0})
+    menu._handle_msg({"type": "click", "item": 1})
+    menu._handle_msg({"type": "click", "item": 7})
+    assert called == [2, 4]
+
+
+def test_a_menu_of_only_disabled_actions_is_left_out():
+    slot = InspectorSlot()
+    actions = [
+        InspectorAction("star", f"Action {i}", lambda: None, disabled=i >= 2) for i in range(4)
+    ]
+    slot.show(pn.ui.Typography("x"), actions=actions)
+    assert _labels(slot.compact_actions) == ["Action 0", "Action 1"]
 
 
 def test_a_third_action_alone_stays_a_button_rather_than_a_menu_of_one():

@@ -60,6 +60,12 @@ def plain_editor():
     editor.dispose()
 
 
+def _text(obj) -> str:
+    """The text of *obj* and everything inside it, in document order."""
+    own = str(getattr(obj, "object", "") or getattr(obj, "label", "") or "")
+    return "\n".join([own, *(_text(child) for child in getattr(obj, "objects", []))])
+
+
 def _blocks(editor):
     return editor.report["blocks"]
 
@@ -982,15 +988,16 @@ class TestAuthoringView:
         assert author._inspect_dialog.opened
         assert author._turn_how_made_shown is not None
         assert author._turn_how_made_shown[0] == turn_id
+        shown = _text(author._inspect_dialog.body)
+        assert "Secret quarterly question" in shown
         # Read-only viewer who did not run the request gets redacted provenance.
         author._close_inspection_dialog()
         author.read_only = True
         author.show_turn_how_made(turn_id, title="Highlights")
         assert author._inspect_dialog.opened
-        rendered = " ".join(
-            str(getattr(obj, "object", "")) for obj in author._inspect_dialog.body.objects
-        )
+        rendered = _text(author._inspect_dialog.body)
         assert "Secret quarterly question" not in rendered
+        assert "Made by the assistant" in rendered
         # Disabling provenance removes the view-mode row as well.
         author.provenance = False
         view.sync()

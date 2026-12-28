@@ -678,7 +678,8 @@ class ExploreFeed(Viewer):
 
         In a chat it is a column beside the chat when there is room, otherwise
         an overlay or, on a phone, a full-screen sheet. In the dock it opens
-        beside the dock.
+        beside the dock, and on the full-page Explore view of a dashboard or
+        report as an overlay or a phone's sheet.
         """
         inspector = self.inspector
         if inspector is None or not self.shown:
@@ -687,6 +688,8 @@ class ExploreFeed(Viewer):
             self._anchor_inspector("split")
         elif self.docked:
             self._anchor_inspector("dock")
+        elif self.editor.surface == "explore":
+            self._anchor_inspector("page")
         else:
             return
         self.outline.folded = True
@@ -700,8 +703,8 @@ class ExploreFeed(Viewer):
         inspector = self.inspector
         if inspector.anchor == anchor:
             return
-        # Beside the dock it only overlays, so it takes no room in the dock's column.
-        if anchor == "dock":
+        # Outside a chat it only overlays, so it takes no room in the feed's column.
+        if anchor in ("dock", "page"):
             inspector.param.update(anchor=anchor, sizing_mode="fixed", width=0, height=0)
         else:
             inspector.param.update(anchor=anchor, sizing_mode="stretch_both")
@@ -1362,8 +1365,8 @@ class ExploreFeed(Viewer):
                 content = [self._mode_bar, *content]
             if self.docked:
                 content = [self._dock_header(), *content]
-                if self.inspector is not None and self.inspector.anchor == "dock":
-                    content.append(self.inspector)
+            if self.inspector is not None and self.inspector.anchor in ("dock", "page"):
+                content.append(self.inspector)
         content.append(self._trace)
         if self._mount_snackbar:
             content.append(self.snackbar)

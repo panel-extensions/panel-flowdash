@@ -3431,7 +3431,7 @@ class FlowDash(Viewer):
 
     def _show_sheet(self, objects: list[Viewable], title: str, caption: str, *, reopen=True):
         """Show *objects* in the inspector, or only replace what it shows when *reopen* is false."""
-        content = pn.Column(*objects, margin=0, sizing_mode="stretch_width")
+        content = pn.ui.Column(*objects, margin=0, sizing_mode="stretch_width")
         if reopen:
             self._inspect_dialog.show(content, title=title, caption=caption)
         else:
@@ -5004,7 +5004,7 @@ class FlowDash(Viewer):
             "Arrange tiles", "fd-layout-sheet", "70dvh"
         )
         self._inspector_sheet = inspector_sheet()
-        # Close, Escape and a tap outside fold the inspector; the selection stays.
+        # Close and Escape fold the inspector; the selection stays.
         self._inspector_sheet.on_dismiss = lambda: setattr(self._inspector, "collapsed", True)
         self._add_button = sheet_button("add", "Add component", "fd-add-component")
         self._add_button.on_click(lambda _event: setattr(self._palette_sheet, "open", True))

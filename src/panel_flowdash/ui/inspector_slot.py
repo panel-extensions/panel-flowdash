@@ -9,7 +9,8 @@ page has:
 - ``overlay``: the window is at least ``compact_below`` wide but a column would
   squeeze the page. A panel over the page with a scrim; the page doesn't reflow.
 - ``sheet``: a phone. A full-screen sheet with a back arrow, which the
-  phone's Back also closes, with the actions beyond two in a menu.
+  phone's Back also closes. From four actions on, those beyond two go into
+  a menu; a third alone stays a button.
 - ``docked``: asked for by the host (``docked=True``), e.g. the editor's node
   inspector on a phone: a sheet at the bottom that leaves the page above it usable.
 
@@ -36,7 +37,7 @@ if t.TYPE_CHECKING:
 
     from panel.viewable import Viewable
 
-#: The region a column needs: the column's 440 px and at least 560 px left for the page.
+#: The region a column needs to leave the page usable beside it, in px.
 COLUMN_FROM = 1000
 
 #: Below this window width the inspector is a full-screen sheet.
@@ -71,6 +72,12 @@ def _button(action: InspectorAction) -> pn.ui.IconButton:
     return button
 
 
+def _dispatch(overflow: dict[str, InspectorAction], item: t.Any) -> None:
+    action = overflow.get(item.get("id")) if isinstance(item, dict) else None
+    if action is not None and not action.disabled:
+        action.callback()
+
+
 def _row(*objects: Viewable) -> pn.ui.Row:
     return pn.ui.Row(*objects, margin=0, sx={"alignItems": "center", "gap": "2px"})
 
@@ -92,11 +99,19 @@ class InspectorSlot(CompiledJSComponent):
 
     anchor = param.Selector(
         default="split",
-        objects=["split", "edge", "dock"],
+        objects=["split", "edge", "dock", "page"],
         doc="""
         Where the inspector sits beside the page: ``split`` in the second pane of
-        a split, ``edge`` at the window's right edge, below the app bar, or
-        ``dock`` next to a docked panel (e.g. Ask), as an overlay only.""",
+        a split, ``edge`` at the window's right edge, below the app bar,
+        ``dock`` next to a docked panel (e.g. Ask), as an overlay only, or
+        ``page`` over a full page from the window's edge, as an overlay only.""",
+    )
+
+    beside = param.String(
+        default="",
+        doc="""
+        The CSS class of a panel docked beside the page, such as Ask, whose
+        width an ``edge`` anchored inspector leaves out of the page's region.""",
     )
 
     docked = param.Boolean(
@@ -169,7 +184,10 @@ class InspectorSlot(CompiledJSComponent):
         if len(rest) == 1:
             shown, rest = actions, []
         compact: list[Viewable] = [_button(a) for a in shown]
-        if rest:
+        # The menu cannot show an entry as disabled, so a disabled action is
+        # left out of it rather than offered and refused.
+        overflow = {f"action-{i}": a for i, a in enumerate(rest) if not a.disabled}
+        if overflow:
             menu = pn.ui.MenuButton(
                 label="",
                 icon="more_vert",
@@ -179,12 +197,13 @@ class InspectorSlot(CompiledJSComponent):
                 size="small",
                 margin=0,
                 description="More actions",
-                items=[{"label": a.label, "icon": a.icon} for a in rest],
+                items=[
+                    {"id": key, "label": a.label, "icon": a.icon} for key, a in overflow.items()
+                ],
                 sx={"minWidth": 0, "px": 1, "& .MuiButton-endIcon": {"display": "none"}},
                 stylesheets=menu_stylesheets(),
             )
-            callbacks = {a.label: a.callback for a in rest}
-            menu.on_click(lambda item: callbacks[item["label"]]() if item else None)
+            menu.on_click(lambda item: _dispatch(overflow, item))
             compact.append(menu)
         self.compact_actions.objects = compact
 

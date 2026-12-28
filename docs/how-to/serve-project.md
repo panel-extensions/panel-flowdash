@@ -293,12 +293,15 @@ window it is a panel over the chat with a scrim; click the scrim to dismiss
 it. On a phone it fills the screen, with a back arrow, and Android's Back
 closes it too. In a dashboard's Ask panel the view opens beside the panel.
 In every layout, use **Close inspector**, press Escape inside the view, or
-call `feed.close_inspector()`.
+call `feed.close_inspector()`. On a phone's full-page Ask, the view fills the
+screen the same way.
 
-FlowDash draws the inspector's header. Pass `caption=` for a line above the
-title and `actions=` for buttons beside **Close inspector**, each an
-`InspectorAction(icon, label, callback)` from `panel_flowdash.ui.inspector_slot`.
-On a phone the first two stay buttons and the rest go into a menu:
+FlowDash draws the inspector's header. `open_inspector` takes `caption=` for
+a line above the title and `actions=` for buttons beside **Close inspector**,
+each an `InspectorAction(icon, label, callback)` from
+`panel_flowdash.ui.inspector_slot`. On a phone the first two stay buttons and,
+from four actions on, the rest go into a menu; a third action alone stays a
+button. The menu leaves out disabled actions:
 
 ```python
 from panel_flowdash.ui.inspector_slot import InspectorAction
@@ -311,6 +314,7 @@ feed.open_inspector(
         InspectorAction("chevron_left", "Previous source", show_previous),
         InspectorAction("chevron_right", "Next source", show_next),
         InspectorAction("open_in_new", "Open in Data", open_in_data),
+        InspectorAction("download", "Download", download),
     ],
 )
 ```
