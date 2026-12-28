@@ -493,8 +493,8 @@ class ExploreFeed(Viewer):
         self._protected_loaded = False
         switched = event.old is not None and event.old.asset_id != self._dashboard_id()
         if switched and isinstance(self._chat, AnswerChat):
-            # The chat's runs are replaced by the next sync; until then its notices act on the old one.
-            self._chat.clear_answer_notices()
+            # The chat's runs are replaced by the next visible sync; until then its notices act on the old one.
+            self._chat.invalidate_answer_notices()
         if self.inspector is not None and switched:
             self.close_inspector()
         self._first = None
@@ -1307,6 +1307,8 @@ class ExploreFeed(Viewer):
                 if self._published.get(aid) != event:
                     self.state.apply(event)
                     self._published[aid] = event
+        if isinstance(self._chat, AnswerChat):
+            self._chat.reconcile_answer_notices()
         hidden = self._hidden
         self._earlier.param.update(
             visible=bool(hidden),

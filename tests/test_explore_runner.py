@@ -683,6 +683,91 @@ async def test_an_answer_notice_leaves_with_its_workspace(
     assert [i["id"] for i in feed.notices.stack.items] == ["indexing"]
 
 
+async def test_a_click_on_a_left_workspaces_answer_notice_is_not_taken_for_the_same_row_now(
+    store, monkeypatch, _scope_notice
+):
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    stack = feed.notices.stack
+    await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    row_a = next(i for i in stack.items if i["id"] == nid)
+
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    feed.sync()
+    run_b = await _ask(app, "Add one")
+    assert _answer_rows(feed) == [nid]
+    row_b = next(i for i in stack.items if i["id"] == nid)
+    assert row_b["title"] == row_a["title"] and row_b["rev"] != row_a["rev"]
+
+    stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row_a["rev"]})
+    assert _scope_notice.handled == []
+    stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row_b["rev"]})
+    assert [kw["run_id"] for kw in _scope_notice.handled] == [run_b]
+
+
+async def test_an_answer_notice_comes_back_with_its_workspace_after_a_hidden_round_trip(
+    store, monkeypatch, _scope_notice
+):
+    from panel_flowdash.agent.step_text import NOTICES, ChatNotice, NoticeAction
+
+    NOTICES["add_node"] = lambda args, result: ChatNotice(
+        "info",
+        "Outside the scope",
+        actions=(NoticeAction("Probe", "probe"),),
+        highlight_scope=True,
+    )
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    a = app._editor.dashboard.asset_id
+    feed = app._editor.explore_feed
+    feed.shown = True
+    run_a = await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    assert feed.chat.scope_notice and feed.scope_chip.highlighted
+
+    feed.shown = False
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    assert not _answer_rows(feed) and not feed.chat.scope_notice
+    app._load_dashboard_sync(a)
+    feed.shown = True
+    feed.sync()
+    assert _answer_rows(feed) == [nid] and feed.chat.scope_notice and feed.scope_chip.highlighted
+    stack = feed.notices.stack
+    row = next(i for i in stack.items if i["id"] == nid)
+    stack._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row["rev"]})
+    assert [kw["run_id"] for kw in _scope_notice.handled] == [run_a]
+
+
+async def test_a_retry_scheduled_before_a_hidden_switch_is_not_asked_in_the_other_workspace(
+    store, monkeypatch, _scope_notice
+):
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    run_a = await _ask(app, "Add one")
+    scheduled = []
+    import inspect
+
+    import panel as pn
+
+    monkeypatch.setattr(pn.state, "execute", lambda fn, schedule=False: scheduled.append(fn))
+    asked = []
+
+    async def submit(text):
+        asked.append(text)
+
+    feed.chat.submit = submit
+    feed.chat._ask("Add one", run_a)
+    feed.shown = False
+    app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    for fn in scheduled:
+        result = fn()
+        if inspect.isawaitable(result):
+            await result
+    assert asked == []
+
+
 async def test_a_rebuilt_chat_keeps_the_answer_notices_and_acts_on_them_once(
     store, monkeypatch, _scope_notice
 ):

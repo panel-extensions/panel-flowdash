@@ -326,6 +326,33 @@ async def test_a_failed_drawer_answer_is_not_retried_in_another_workspace(monkey
     assert _asked(session) == [] and not session.drawer.state.runs
 
 
+async def test_a_click_on_a_left_workspaces_failed_answer_is_not_taken_for_the_same_row_now(
+    monkeypatch,
+):
+    from panel_flowdash.agent.session import FAILED_NOTICE
+
+    session, store, _ = _failing_session(monkeypatch)
+    await session.drawer.chat.submit("How many turbines?")
+    row_a = _drawer_row(session, FAILED_NOTICE)
+    session.app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    await session.drawer.chat.submit("How many turbines?")
+    row_b = _drawer_row(session, FAILED_NOTICE)
+    assert {k: v for k, v in row_b.items() if k not in ("rev", "key")} == {
+        k: v for k, v in row_a.items() if k not in ("rev", "key")
+    }
+
+    scheduled = _scheduled(monkeypatch)
+    session.drawer.notices._handle_msg(
+        {"type": "action", "id": FAILED_NOTICE, "action": 0, "rev": row_a["rev"]}
+    )
+    assert not scheduled
+    session.drawer.notices._handle_msg(
+        {"type": "action", "id": FAILED_NOTICE, "action": 0, "rev": row_b["rev"]}
+    )
+    await scheduled.run()
+    assert _asked(session) == ["How many turbines?"] * 2
+
+
 async def test_a_drawer_answer_failing_after_leaving_its_workspace_stays_with_it(monkeypatch):
     from panel_flowdash.agent.session import FAILED_NOTICE
 

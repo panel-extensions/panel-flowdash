@@ -19,6 +19,7 @@ one-line marker of each, without buttons.
 
 from __future__ import annotations
 
+import dataclasses
 import time
 import typing as t
 
@@ -202,7 +203,9 @@ class ChatNotices:
         """Show *notice* under *id* in *group*, replacing the one shown under *id*.
 
         *run_id* is handed to the chat's handler with an action, as for an
-        answer's notice. *on_dismiss* is called when the person dismisses it.
+        answer's notice, and is part of the row's identity: a click the browser
+        sends for the same notice of another run is ignored. *on_dismiss* is
+        called when the person dismisses it.
         """
 
         def clicked(payload: dict):
@@ -221,6 +224,10 @@ class ChatNotices:
                 self._act(action, run_id, picked)
 
         shown = StackNotice.coerce(notice_data(notice))
+        if run_id is not None:
+            shown = dataclasses.replace(
+                shown, key=f"{shown.key}@{run_id}" if shown.key else f"@{run_id}"
+            )
         self.stack.show(
             id,
             shown,
@@ -613,6 +620,10 @@ class AnswerChat(AgentChat):
         self._answer_shown: dict[str, tuple[ChatNotice, str]] = {}
         self._asked_after: str | None = None
         self._retired = False
+        # Set while the runs shown may belong to a workspace that was left, until the next sync.
+        self._stale = False
+        # Counts the workspace switches, so an ask scheduled before one is dropped.
+        self._generation = 0
         # The notice of each failed run, by root run id, with what its actions do.
         self._failed: dict[str, tuple[ChatNotice, t.Callable[[NoticeAction, t.Any], None]]] = {}
         super().__init__(state, **params)
@@ -708,7 +719,7 @@ class AnswerChat(AgentChat):
         self._failed = {
             run: failed for run, failed in self._failed.items() if run in self.state.runs
         }
-        current = latest is not None and latest != self._asked_after
+        current = not self._stale and latest is not None and latest != self._asked_after
         groups = [
             group
             for group in self._groups.values()
@@ -745,6 +756,7 @@ class AnswerChat(AgentChat):
         def guarded(action: NoticeAction, picked: t.Any):
             if (
                 not self._retired
+                and not self._stale
                 and run_id in self.state.runs
                 and run_id == self._latest_run()
                 and run_id != self._asked_after
@@ -754,14 +766,28 @@ class AnswerChat(AgentChat):
         return guarded
 
     def clear_answer_notices(self):
-        """Take the latest answer's notices and the queued question out of the stack.
-
-        For a chat whose runs are about to be replaced, e.g. by another
-        workspace's: a late click on one of them does nothing.
-        """
+        """Take the latest answer's notices and the queued question out of the stack for good."""
         self.cancel_queued()
         self._asked_after = self._latest_run()
         self._sync_answer_notices()
+
+    def invalidate_answer_notices(self):
+        """Hide the answer's notices and drop the queued question while the runs shown may be another workspace's.
+
+        A late click on one of them, or an ask already scheduled, does nothing.
+        :meth:`reconcile_answer_notices` shows the notices of the answer then
+        current once the runs shown are the current workspace's again.
+        """
+        self.cancel_queued()
+        self._stale = True
+        self._generation += 1
+        self._sync_answer_notices()
+
+    def reconcile_answer_notices(self):
+        """Show the current answer's notices again after :meth:`invalidate_answer_notices`."""
+        if self._stale:
+            self._stale = False
+            self._sync_answer_notices()
 
     def retire(self):
         """Stop showing notices, for a chat replaced by another on the same stack."""
@@ -875,8 +901,11 @@ class AnswerChat(AgentChat):
 
         The runs may be replaced, e.g. by another workspace's, between the click and the scheduled ask.
         """
+        generation = self._generation
 
         async def run():
+            if self._stale or generation != self._generation:
+                return
             if run_id is not None and (self._retired or run_id not in self.state.runs):
                 return
             await self.submit(question)

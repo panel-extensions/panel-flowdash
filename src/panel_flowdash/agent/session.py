@@ -1161,6 +1161,7 @@ class AgentSession:
             failed_notice(state, error, chat.models, chat.model_id),
             group="needs_you",
             on_action=partial(self._retry_failed, run_id=latest, workspace=self._workspace),
+            run_id=latest,
         )
 
     def _failed_question(self, run_id: str, workspace) -> str | None:
