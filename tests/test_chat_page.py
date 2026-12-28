@@ -283,7 +283,7 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
     )
     (group,) = _groups(chat)
     view = group.view
-    assert group._label == "Worked for 3.6 s · 2 steps · looked at turbines, drew a chart"
+    assert len(view.steps) == 2
     assert (view.summary, view.duration, view.status) == (
         "looked at turbines, drew a chart",
         3.6,
@@ -396,6 +396,149 @@ def test_a_steps_details_show_its_arguments_with_secrets_masked():
     assert "sk-live-123" not in details
 
 
+class _Opaque:
+    def __str__(self):
+        return "postgresql://ada:hunter22@db/x"
+
+
+_SQL_SECRET = "SELECT * FROM read_csv('s3://bucket/x.csv', s3_secret_access_key='hunter22')"
+
+
+@pytest.mark.parametrize(
+    "tool, args",
+    [
+        ("add_node", {"config": {"headers": {"Cookie": "session=hunter22"}}}),
+        ("add_node", {"config": {"nested": [{"private_key": "hunter22"}]}}),
+        ("add_node", {"config": {"url": "postgresql://ada:hunter22@db/x"}}),
+        ("add_node", {"config": {"note": "Authorization: Bearer hunter22"}}),
+        ("add_node", {"component": "Sources/api", "config": {"apiKey": "hunter22"}}),
+        ("run_sql", {"sql": "SELECT * FROM postgres_scan('postgresql://ada:hunter22@db/x', 't')"}),
+        ("run_sql", {"sql": _SQL_SECRET}),
+    ],
+)
+@pytest.mark.parametrize("finished", [False, True])
+def test_no_credential_reaches_the_step_data(tool, args, finished):
+    register_step_text(
+        {
+            "run_sql": lambda args, result: StepText(
+                "Ran a query", running="Running a query", sql=args.get("sql", "")
+            )
+        }
+    )
+    state = RunState(flush_interval=0)
+    state.apply_many(_call("r1", "c1", tool, args, result="ok" if finished else None))
+    step = step_data(state.tool_calls["c1"], live=not finished)
+    assert "hunter22" not in repr(step)
+    if tool == "run_sql":
+        assert "code" not in step
+
+
+def test_an_opaque_argument_is_named_by_its_type_rather_than_its_text():
+    state = RunState(flush_interval=0)
+    state.apply_many(_call("r1", "c1", "add_node", {"name": "s"}))
+    state.tool_calls["c1"].args = {"name": "s", "engine": _Opaque()}
+    details = step_data(state.tool_calls["c1"])["details"]
+    assert '"engine": "<_Opaque>"' in details and "hunter22" not in details
+
+
+def test_ordinary_sql_is_offered_whole_for_copying():
+    register_step_text(
+        {"run_sql": lambda args, result: StepText("Ran a query", sql=args.get("sql", ""))}
+    )
+    sql = "SELECT state, SUM(capacity) AS total\nFROM turbines\nGROUP BY state\n" + "-- x\n" * 200
+    state = RunState(flush_interval=0)
+    state.apply_many(_call("r1", "c1", "run_sql", {"sql": sql}))
+    step = step_data(state.tool_calls["c1"], live=False)
+    assert step["code"] == sql and step["code_label"] == "Copy the SQL"
+
+
+def _ask_events(run="r1", cid="q1"):
+    return [
+        ev.ToolCallStart(tool_call_id=cid, tool_name="ask_user", run_id=run, timestamp=0.5),
+        ev.ToolCallEnd(tool_call_id=cid, run_id=run, timestamp=0.5),
+        ev.QuestionAsked(
+            tool_call_id=cid,
+            tool_name="ask_user",
+            questions=[{"header": "Year", "question": "Which year?", "options": []}],
+            run_id=run,
+            timestamp=0.5,
+        ),
+    ]
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_a_question_keeps_its_own_card_beside_the_compact_steps(plain):
+    events = _run(
+        calls=[
+            _call("r1", "c1", "add_node", {"component": "Sources/turbines", "name": "t"}),
+            _ask_events(),
+        ],
+        finished=False,
+    )
+    state = RunState(flush_interval=0)
+    state.apply_many(events)
+    if plain:
+        chat = AgentChat(state, step_group=WhatIDid)
+        use_what_i_did(chat)
+    else:
+        chat = AnswerChat(state, layout="document")
+    (group,) = _groups(chat)
+    assert [c.tool_call_id for c in group.tool_calls] == ["c1"]
+    question = state.tool_calls["q1"]
+    assert chat._messages[id(question)].visible
+    state.answer_question("q1", [{"header": "Year", "custom_answer": "2020"}])
+    assert question.question.answers and chat._messages[id(question)].visible
+    assert [c.tool_call_id for c in group.tool_calls] == ["c1"]
+
+
+def test_the_drawer_offers_only_the_notice_actions_it_can_carry_out():
+    from panel_flowdash.agent.step_text import register_notice_action
+
+    done = []
+    register_notice_action("open_table", lambda arguments, **kw: done.append(arguments))
+    register_chat_notice(
+        "list_tables",
+        lambda args, result: ChatNotice(
+            "info",
+            "Outside the scope",
+            actions=(
+                NoticeAction("Add it", "add_to_scope", {"chip": {"id": "t"}}, primary=True),
+                NoticeAction("Open t", "open_table", {"table": "t"}),
+                NoticeAction("Ask in a new chat", "new_chat", {"question": "q"}),
+                NoticeAction("Ask by state", "ask", {"question": "By state?"}),
+            ),
+        ),
+    )
+    state = RunState(flush_interval=0)
+    state.apply_many(_run(calls=[_call("r1", "c1", "list_tables", {})]))
+    chat = AgentChat(state, step_group=WhatIDid)
+    use_what_i_did(chat)
+    (group,) = _groups(chat)
+    (shown,) = group.view.notices
+    assert [a["label"] for a in shown["actions"]] == ["Open t", "Ask by state"]
+    assert [a.label for a in group.notice_views[0].notice.actions] == ["Open t", "Ask by state"]
+    group._on_action("notice", {"notice": 0, "key": "c1", "action": 0})
+    assert done == [{"table": "t"}]
+
+
+def test_a_read_only_drawer_does_not_ask_a_notices_question(monkeypatch):
+    register_chat_notice(
+        "list_tables",
+        lambda args, result: ChatNotice(
+            "info", "More", actions=(NoticeAction("Ask", "ask", {"question": "By state?"}),)
+        ),
+    )
+    state = RunState(flush_interval=0)
+    state.apply_many(_run(calls=[_call("r1", "c1", "list_tables", {})]))
+    chat = AgentChat(state, step_group=WhatIDid, readonly=True)
+    use_what_i_did(chat)
+    scheduled = []
+    monkeypatch.setattr(pn.state, "execute", lambda *a, **kw: scheduled.append(a))
+    (group,) = _groups(chat)
+    group._on_action("notice", {"notice": 0, "key": "c1", "action": 0})
+    assert scheduled == []
+
+
 def test_a_plain_chat_folds_a_refused_step_into_what_i_did_with_its_reason():
     # The dashboard drawer's AgentChat: a refused call is a row of the block, not a card of its own.
     from panel_flowdash.agent.steps import mark_refusals
@@ -431,7 +574,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     state, chat = _chat(events)
     (group,) = _groups(chat)
     view = group.view
-    assert view.summary == "" and group._label == "Working · step 2"
+    assert view.summary == "" and len(view.steps) == 2
     assert group.open and view.placeholder and view.status == "running"
     # The browser counts the time up from when the run started.
     assert view.started == 0.0 and view.duration is None
@@ -450,7 +593,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
         ]
     )
     assert not view.placeholder and not group.open
-    assert group._label == "Worked for 2.0 s · 2 steps · looked at turbines, drew a chart"
+    assert view.summary == "looked at turbines, drew a chart" and view.status == "success"
     assert view.started is None and view.duration == 2.0
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
@@ -625,9 +768,7 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     # Show details opens in the browser, without a round trip.
     assert shown["actions"][2]["details"] and "60 s" in shown["details"]
     (group,) = _groups(chat)
-    assert (
-        group._label.startswith("Stopped after 3.0 s · 1 step") and group.view.status == "stopped"
-    )
+    assert (group.view.status, group.view.duration, len(group.view.steps)) == ("stopped", 3.0, 1)
 
     view = notice.__panel__()
     for forged in [
@@ -690,7 +831,7 @@ def test_a_tool_error_saying_succeeded_is_not_read_as_fixed():
         )
     )
     (group,) = _groups(chat)
-    assert group._note == "1 failed"
+    assert group.view.note == "1 failed"
 
 
 async def test_a_notice_pointing_at_the_scope_highlights_it_until_the_next_question():

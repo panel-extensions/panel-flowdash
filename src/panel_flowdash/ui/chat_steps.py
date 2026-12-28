@@ -20,6 +20,7 @@ model and Show details.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import time
 import typing as t
@@ -41,9 +42,9 @@ from panel_flowdash.agent.step_text import (
     summary_parts,
 )
 from panel_flowdash.agent.steps import RETRIED, RETRY_FAILED, RETRYING
+from panel_flowdash.audit import is_secret_name, redact, redact_text
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.value_text import redact_secrets
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
 
@@ -90,12 +91,34 @@ def approval_text(call: ToolCallState) -> str | None:
     return text
 
 
+#: What a step shows instead of text that names a credential, e.g. SQL creating a secret.
+WITHHELD = "*** (withheld: it may hold a credential)"
+
+
+def _may_hold_credential(text: str) -> bool:
+    # Free text naming a credential (``CREATE SECRET``, ``s3_secret_access_key='…'``) is
+    # withheld whole rather than trusted to the text scrubber, which knows only some forms.
+    return redact_text(text) != text or is_secret_name(text)
+
+
+def _withhold(value: t.Any) -> t.Any:
+    if isinstance(value, dict):
+        return {k: _withhold(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_withhold(v) for v in value]
+    if isinstance(value, str) and is_secret_name(value):
+        return WITHHELD
+    return value
+
+
 def _details(call: ToolCallState) -> str:
     """Return the tool and its arguments, as a step's row opens to them."""
     args = call.args or {}
     if not args:
         return call.tool_name
-    text = redact_secrets(json.dumps(args, indent=2, default=str, ensure_ascii=False))
+    # Credentials are masked by key and by value, and opaque values named by their type,
+    # before serializing; text still naming a credential is withheld.
+    text = json.dumps(_withhold(redact(args, max_text=None)), indent=2, ensure_ascii=False)
     if len(text) > MAX_DETAILS:
         text = text[: MAX_DETAILS - 1].rstrip() + "…"
     return f"{call.tool_name}\n{text}"
@@ -139,7 +162,11 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         step["duration"] = call.ended_at - call.started_at
     elif running and call.started_at is not None:
         step["started"] = call.started_at
-    if text.sql:
+    for key in ("label", "detail", "error", "note", "approval"):
+        if key in step:
+            step[key] = redact_text(step[key])
+    # Masked SQL would not run, so SQL holding a credential is not offered for copying at all.
+    if text.sql and not _may_hold_credential(text.sql):
         step["code"] = text.sql
         step["code_label"] = "Copy the SQL"
     if sql_link:
@@ -277,27 +304,6 @@ class WhatIDid:
     @property
     def model_calls_of(self) -> list[ModelCallState]:
         return [c for c in self.calls if isinstance(c, ModelCallState)]
-
-    @property
-    def _label(self) -> str:
-        """The line the block reads as of now, as the browser shows it, without a running clock (for tests)."""
-        summary, _ = self._summary()
-        n = len(self.tool_calls)
-        if self._running():
-            return f"Working · step {n}" if n else "Working"
-        run = self._run()
-        stopped = run is not None and run.status in ("error", "cancelled")
-        duration = format_duration(self._seconds(time.time()))
-        lead = f"{'Stopped after' if stopped else 'Worked for'} {duration}" if duration else ""
-        rest = [f"{n} step{'s' * (n != 1)}"] if n else []
-        if summary:
-            rest.append(summary[:1].lower() + summary[1:] if lead or rest else summary)
-        return " · ".join([lead, *rest] if lead else rest)
-
-    @property
-    def _note(self) -> str:
-        """What failed, e.g. "1 failed and was fixed", or "" (for tests)."""
-        return self._summary()[1]
 
     def update(self, calls: list):
         for call in calls:
@@ -444,7 +450,10 @@ class WhatIDid:
             return
         self._notice_keys = found
         self.notice_views = [
-            Notice(n, lambda action, item, run=self.run_id: self._notice_action(action, run, item))
+            Notice(
+                n if self._answers else _drawer_notice(n),
+                lambda action, item, run=self.run_id: self._notice_action(action, run, item),
+            )
             for _, n in found
         ]
         if self._answers:
@@ -454,6 +463,8 @@ class WhatIDid:
         if self._answers:
             self.chat.notice_action(action, run_id, picked)
         elif action.action == "ask" and action.arguments.get("question"):
+            if self.chat.readonly:
+                return
             question = str(action.arguments["question"])
 
             async def ask():
@@ -466,10 +477,26 @@ class WhatIDid:
             )
 
 
+def _drawer_notice(notice: ChatNotice) -> ChatNotice:
+    """Return *notice* with only the actions a plain chat, e.g. the drawer's, can carry out."""
+    actions = tuple(
+        a
+        for a in notice.actions
+        if a.action == "details"
+        or (a.action == "ask" and a.arguments.get("question"))
+        or a.action in NOTICE_ACTIONS
+    )
+    return notice if actions == notice.actions else dataclasses.replace(notice, actions=actions)
+
+
 def _folds_into_what_i_did(item) -> bool:
-    if isinstance(item, ToolCallState) and item.approval is not None:
-        # An approval waits on its own card; once decided it is a step like the others.
-        return item.approval.status != "pending"
+    if isinstance(item, ToolCallState):
+        if item.question is not None:
+            # A question and its answer are part of the conversation, as in AgentChat.
+            return False
+        if item.approval is not None:
+            # An approval waits on its own card; once decided it is a step like the others.
+            return item.approval.status != "pending"
     return True
 
 

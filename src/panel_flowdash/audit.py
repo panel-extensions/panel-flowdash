@@ -138,7 +138,18 @@ def _redact_text(value: str, env_values: list[str]) -> str:
     return text
 
 
-def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any:
+def redact_text(value: str) -> str:
+    """Return *value* with the credentials :func:`redact` masks in text masked, never cut short."""
+    return _redact_text(value, _secret_env_values())
+
+
+def redact(
+    value: t.Any,
+    depth: int = 0,
+    _env: list[str] | None = None,
+    *,
+    max_text: int | None = MAX_TEXT,
+) -> t.Any:
     """Return a copy of *value* safe to log: secrets masked, long text cut short.
 
     A mapping's values under a credential-like key (``password``, ``api_key``,
@@ -146,7 +157,8 @@ def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any
     text has a URL's password, bearer tokens, secret assignments, private
     keys, AWS access key ids and the values of the server's secret
     environment variables masked, and is cut to ``MAX_TEXT`` characters;
-    anything that is not plain data is named by its type.
+    anything that is not plain data is named by its type. A *max_text*
+    of None keeps text whole.
     """
     if depth > 6:
         return "…"
@@ -154,15 +166,15 @@ def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any
         _env = _secret_env_values()
     if isinstance(value, Mapping):
         return {
-            str(k): "***" if is_secret_name(k) else redact(v, depth + 1, _env)
+            str(k): "***" if is_secret_name(k) else redact(v, depth + 1, _env, max_text=max_text)
             for k, v in list(value.items())[:50]
         }
     if isinstance(value, (list, tuple, set, frozenset)):
-        items = [redact(v, depth + 1, _env) for v in list(value)[:50]]
+        items = [redact(v, depth + 1, _env, max_text=max_text) for v in list(value)[:50]]
         return [*items, "…"] if len(value) > 50 else items
     if isinstance(value, str):
         text = _redact_text(value, _env)
-        return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+        return text if max_text is None or len(text) <= max_text else text[: max_text - 1] + "…"
     if value is None or isinstance(value, (bool, int, float)):
         return value
     return f"<{type(value).__name__}>"

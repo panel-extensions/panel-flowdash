@@ -39,7 +39,7 @@ def _serve(page, **params):
 
 def test_a_running_step_counts_up_in_the_browser_without_the_server(page):
     now = time.time()
-    _, _, frames = _serve(
+    view, _, _ = _serve(
         page,
         status="running",
         open=True,
@@ -55,11 +55,16 @@ def test_a_running_step_counts_up_in_the_browser_without_the_server(page):
     expect(header).to_contain_text("Working")
     first = step.locator(".pa-row-time").inner_text()
     clock = header.locator(".pa-log-clock").inner_text()
-    sent = len(frames)
+    # Unrelated messages may cross the socket; the step and timer fields must not change.
+    changed = []
+    view.param.watch(
+        lambda event: changed.append(event.name),
+        ["steps", "started", "duration", "clock", "status", "summary"],
+    )
 
     wait_until(lambda: step.locator(".pa-row-time").inner_text() != first, page)
     wait_until(lambda: header.locator(".pa-log-clock").inner_text() != clock, page)
-    assert len(frames) == sent
+    assert changed == []
 
 
 def test_opening_and_closing_happens_in_the_browser_and_tells_python(page):
