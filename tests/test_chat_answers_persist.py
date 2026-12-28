@@ -282,3 +282,19 @@ async def test_a_reopened_chat_preselects_the_answers_already_added(store, monke
     assert dialog.picked.value == [f"{run}:twice"]
     # The answers stored are kept when the chat notes where one went.
     assert _nodes(store._load_any(chat_id)) == ["again", "n", "twice"]
+
+
+async def test_a_reopened_chat_shows_stored_steps_collapsed_and_aligned_cards(store, monkeypatch):
+    from panel_flowdash.ui.chat_steps import WhatIDid
+
+    _, chat_id, run = await _ask(store, monkeypatch)
+    _, feed = _open(store, monkeypatch, chat_id)
+    groups = [g for g in feed.chat._groups.values() if isinstance(g, WhatIDid)]
+    assert len(groups) == 1
+    step_list = groups[0].view
+    assert step_list.open is False
+    assert step_list.show_trace is False
+    assert step_list.duration is None
+    assert "Added n" in step_list.summary
+    assert all("duration" not in step for step in step_list.steps)
+    assert feed.chat._cell_rows[run].flex.margin == 0
