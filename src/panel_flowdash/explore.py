@@ -491,11 +491,11 @@ class ExploreFeed(Viewer):
     def _on_dashboard(self, event):
         self._protected.clear()
         self._protected_loaded = False
-        if (
-            self.inspector is not None
-            and event.old is not None
-            and event.old.asset_id != self._dashboard_id()
-        ):
+        switched = event.old is not None and event.old.asset_id != self._dashboard_id()
+        if switched and isinstance(self._chat, AnswerChat):
+            # The chat's runs are replaced by the next sync; until then its notices act on the old one.
+            self._chat.clear_answer_notices()
+        if self.inspector is not None and switched:
             self.close_inspector()
         self._first = None
         self._made_models = None
@@ -580,10 +580,8 @@ class ExploreFeed(Viewer):
         if self._chat is None or self._chat_key != key:
             self._chat_key = key
             if isinstance(self._chat, AnswerChat):
-                # The old chat's question and answer no longer show.
-                self._chat.cancel_queued()
-                for nid in self._chat._answer_ids:
-                    self.notices.clear(nid)
+                # The old chat's queued question and answer notices leave the shared stack with it.
+                self._chat.retire()
             # Shown by the next sync, once it holds the feed's runs and cards: added to a chat
             # already on the page, each card is a patch of its own, and under load the
             # browser can miss some of them.
@@ -703,6 +701,7 @@ class ExploreFeed(Viewer):
         if composer:
             params.update(
                 runner=self.runner,
+                answer_notices=self.notices,
                 placeholder="Ask a follow-up…"
                 if in_chat
                 else "Ask a question about this report…"

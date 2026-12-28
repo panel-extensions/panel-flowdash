@@ -17,16 +17,9 @@ from panel_flowdash.agent.assistant import (
 )
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
-from tests._helpers.agent import _app
+from tests._helpers.agent import _app, _approval
 from tests._helpers.exploration import _exploring, _open as _seeded
 from tests._helpers.explore_runner import _adding, _gated, _open
-
-
-def _approval(session):
-    """The row of an approval waiting out of sight, in the drawer's or the Explore feed's stack, or None."""
-    stacks = [session.drawer.notices, session.app._editor.explore_feed.notices.stack]
-    return next((i for s in stacks for i in s.items if i["id"] == "approval"), None)
-
 
 HISTORY_RUN = "dashboard-earlier"
 HISTORY_CELL = f"{HISTORY_RUN}:nodes"
@@ -616,3 +609,103 @@ async def test_an_mcp_server_to_sign_in_to_shows_above_the_composer_while_it_las
     toolsets[0].needs_oauth = False
     session._mcp_toolsets(surface)
     assert not stack.items
+
+
+def _answer_rows(feed):
+    return [i["id"] for i in feed.notices.stack.items if i["id"].startswith("answer:")]
+
+
+@pytest.fixture
+def _scope_notice(monkeypatch):
+    """An ``add_node`` notice with an action, as a host registers with ``register_chat_notice``."""
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.step_text import (
+        NOTICE_ACTIONS,
+        NOTICES,
+        ChatNotice,
+        NoticeAction,
+        register_chat_notice,
+    )
+
+    probe = SimpleNamespace(handled=[], raise_notice=True)
+    for tool, notice in list(NOTICES.items()):
+        monkeypatch.setitem(NOTICES, tool, notice)
+    monkeypatch.delitem(NOTICES, "add_node", raising=False)
+    monkeypatch.setitem(NOTICE_ACTIONS, "probe", lambda arguments, **kw: probe.handled.append(kw))
+    register_chat_notice(
+        "add_node",
+        lambda args, result: (
+            ChatNotice("info", "Outside the scope", actions=(NoticeAction("Probe", "probe"),))
+            if probe.raise_notice
+            else None
+        ),
+    )
+    return probe
+
+
+async def _ask(app, question):
+    session = app._agent_session
+    feed = app._editor.explore_feed
+    await session.explore_runner.run(question)
+    feed.sync()
+    return session.explore_runner.run_id
+
+
+@pytest.mark.parametrize("other", ["empty", "clean answer"])
+async def test_an_answer_notice_leaves_with_its_workspace(
+    store, monkeypatch, _scope_notice, other
+):
+    from panel_flowdash.agent.step_text import ChatNotice
+
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    assert feed.chat.notices.source is feed.notices.stack
+    run_a = await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    feed.notices.show("indexing", ChatNotice("info", "Indexing 3 of 5 PDFs"))
+    late = feed.notices.stack._entries[nid].on_action
+
+    other_model = store.create_asset("alice", "Other")
+    app._load_dashboard_sync(other_model.asset_id)
+    assert not _answer_rows(feed)
+    feed.sync()
+    if other == "clean answer":
+        _scope_notice.raise_notice = False
+        await _ask(app, "Add another")
+    assert run_a not in feed.state.runs
+    assert not _answer_rows(feed) and not feed.chat.scope_notice
+    # A click the browser sent before the row went is not carried out for the new workspace.
+    late({"type": "action", "id": nid, "action": 0, "item": None})
+    assert _scope_notice.handled == []
+    assert [i["id"] for i in feed.notices.stack.items] == ["indexing"]
+
+
+async def test_a_rebuilt_chat_keeps_the_answer_notices_and_acts_on_them_once(
+    store, monkeypatch, _scope_notice
+):
+    app, _ = _open(store, monkeypatch, agent=_adding("drawn"), explore_agent=_adding("explored"))
+    feed = app._editor.explore_feed
+    feed.shown = True
+    old = feed.chat
+    run_id = await _ask(app, "Add one")
+    (nid,) = _answer_rows(feed)
+    stale = feed.notices.stack._entries[nid].on_action
+
+    for read_only in (True, False):
+        app._editor.read_only = read_only
+        feed.sync()
+        chat = feed.chat
+        assert chat is not old
+        old = chat
+        if read_only:
+            assert not _answer_rows(feed)
+    # The chat on screen shows the feed's stack, the answer's notice in it.
+    assert [i["id"] for i in chat.notices.items] == [nid] == _answer_rows(feed)
+    row = next(i for i in chat.notices.items if i["id"] == nid)
+    chat.notices._handle_msg({"type": "action", "id": nid, "action": 0, "rev": row["rev"]})
+    assert [(kw["run_id"], kw["feed"]) for kw in _scope_notice.handled] == [(run_id, feed)]
+    # The chats it replaced neither act nor write to the stack any more.
+    stale({"type": "action", "id": nid, "action": 0, "item": None})
+    assert len(_scope_notice.handled) == 1

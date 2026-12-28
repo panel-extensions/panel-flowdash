@@ -129,3 +129,26 @@ def test_asks_notices_sit_on_its_input_in_a_narrow_drawer_and_float_while_it_is_
     rows.nth(0).get_by_role("button", name="Dismiss").click()
     wait_until(lambda: [i["id"] for i in session.drawer.notices.items] == ["answer:c1"], page)
     expect(rows).to_have_count(1)
+
+
+def test_a_failed_answer_in_the_drawer_shows_on_its_input_with_retry(page):
+    from panel_agents import events as ev
+
+    apps = _serve(page)
+    editor, session = apps[0]._editor, apps[0]._agent_session
+
+    def fail():
+        editor.editable = True
+        session.drawer.param.update(open=True, width=360)
+        state = session.runner.state
+        state.apply(ev.RunStarted(run_id="r1", timestamp=1.0))
+        state.apply(ev.RunError(run_id="r1", message="The model failed", timestamp=2.0))
+
+    in_session(page, editor, fail)
+    assistant = page.get_by_placeholder("Ask the agent…")
+    expect(assistant).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    rows = _rows(page)
+    expect(rows).to_have_count(1)
+    expect(rows.nth(0)).to_contain_text("The answer stopped with an error")
+    expect(rows.nth(0).get_by_role("button", name="Retry")).to_be_visible()
+    _assert_on(rows.nth(0), assistant)

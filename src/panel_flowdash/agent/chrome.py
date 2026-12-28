@@ -122,6 +122,9 @@ def register_tool_labels(labels: dict[str, str | t.Callable[[dict], str]]) -> No
 #: The id of the notice of an approval waiting out of sight.
 APPROVAL_NOTICE = "approval"
 
+#: The id of the "Next: …" notice of the questions asked from the palette while the assistant is busy.
+QUEUED_NOTICE = "palette-queued"
+
 #: How far above the foot of a phone's screen notices float, clear of its floating buttons
 #: such as the Layout tab's Arrange tiles.
 PHONE_NOTICE_BOTTOM = 120
@@ -155,7 +158,8 @@ class SessionChrome:
       open but out of sight, its notices float at the foot of the editor
       (:attr:`detached`), as the drawer floats them itself while closed.
     - The command palette offers to ask the assistant whatever was typed. A
-      question asked while the assistant is busy is sent once it is done.
+      question asked while the assistant is busy waits as the "Next: …" row
+      above its input, whose close button drops it, and is sent once it is done.
     """
 
     def __init__(self, session: AgentSession):
@@ -243,6 +247,7 @@ class SessionChrome:
         drawer.param.update(open=True, tab="chat")
         if self.session.runner.state.running:
             self._queued.append((text, turn))
+            self._sync_queued()
             return
         self._submit(text, turn)
 
@@ -251,7 +256,35 @@ class SessionChrome:
             if turn is not None:
                 self.session.pending_done(turn)
         self._queued.clear()
+        self._sync_queued()
         self.dismiss()
+
+    def _sync_queued(self):
+        """Show the next question asked from the palette above the drawer's input; dismissing it drops it."""
+        notices = self.session.notices
+        if not self._queued:
+            notices.clear(QUEUED_NOTICE)
+            return
+        text, _ = self._queued[0]
+        more = len(self._queued) - 1
+        notices.show(
+            QUEUED_NOTICE,
+            ChatNotice(
+                "info",
+                f"Next: {text}",
+                f"{more} more after it" if more else "",
+                icon="schedule",
+            ),
+            group="needs_you",
+            on_dismiss=self._drop_queued,
+        )
+
+    def _drop_queued(self):
+        if self._queued:
+            _, turn = self._queued.pop(0)
+            if turn is not None:
+                self.session.pending_done(turn)
+        self._sync_queued()
 
     def _submit(self, text: str, turn: str | None = None):
         chat = self.session.drawer.chat
@@ -271,6 +304,7 @@ class SessionChrome:
     def _on_running(self, event):
         if not event.new and self._queued:
             self._submit(*self._queued.pop(0))
+            self._sync_queued()
 
     # ------------------------------------------------------------------
     # Full screen
@@ -352,9 +386,9 @@ class SessionChrome:
         )
         # The description may come from a third-party tool: the stack shows it as plain text.
         summary = _summary(waiting[-1])
-        target = self._target()
-        self._clear_notice(keep=target)
-        target.show(
+        stack = self._target()
+        self._clear_notice(keep=stack)
+        stack.show(
             APPROVAL_NOTICE,
             ChatNotice(
                 "info",

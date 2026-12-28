@@ -124,12 +124,12 @@ def _model_line(call: ModelCallState) -> str:
     return " · ".join(parts)
 
 
-def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
-    """Return what :class:`StepList` shows for *notice*.
+def notice_data(notice: ChatNotice) -> dict:
+    """Return the ``NoticeStack`` row for *notice*: its text, icon and action buttons.
 
-    A *key* comes back with the notice's actions, so a click on a notice
-    that was replaced since it was drawn is dropped rather than sent to
-    whichever notice now has its place.
+    A click on a row comes back with the action's index and, for a menu
+    action, the index of the item picked; :class:`ChatNotices` turns them
+    back into the :class:`~panel_flowdash.agent.step_text.NoticeAction`.
     """
     actions = []
     for action in notice.actions:
@@ -143,7 +143,7 @@ def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
         if action.action == "details":
             item["details"] = True
         actions.append(item)
-    data = {
+    return {
         "severity": notice.severity,
         "title": notice.title,
         "text": notice.text,
@@ -151,9 +151,6 @@ def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
         "icon": notice.icon or _NOTICE_ICONS.get(notice.severity, ""),
         "actions": actions,
     }
-    if key is not None:
-        data["key"] = key
-    return data
 
 
 def marker_data(notice: ChatNotice) -> dict:
@@ -242,6 +239,58 @@ class ChatNotices:
         return id in self.stack
 
 
+def failed_notice(
+    state,
+    item: MessageState,
+    models: t.Sequence = (),
+    model_id: str | None = None,
+    readonly: bool = False,
+) -> ChatNotice:
+    """Return the notice of a run that stopped with the error *item*: Retry, Retry with another model and Show details.
+
+    Retrying is offered with the *models* other than *model_id* unless the chat is *readonly*.
+    """
+    error = item.content or ""
+    lowered = error.lower()
+    timeout = "timeout" in lowered or "timed out" in lowered
+    run_id = root_run_id(state.runs, item.run_id)
+    model = next(
+        (
+            c.model
+            for c in state.model_calls.values()
+            if c.model and root_run_id(state.runs, c.run_id) == run_id
+        ),
+        None,
+    )
+    who = model or "The model"
+    changed = any(
+        call.status == "success" and call.tool_name in _EDITING_TOOLS
+        for call in state.tool_calls.values()
+        if root_run_id(state.runs, call.run_id) == run_id
+    )
+    title = "The model didn't answer in time" if timeout else "The answer stopped with an error"
+    text = (
+        f"{who} stopped responding before the answer was done."
+        if timeout
+        else f"{who} ran into a problem before the answer was done."
+    )
+    text += " The steps it finished are kept." if changed else " Nothing in this chat was changed."
+    others = [
+        {"label": choice.name, "model_id": choice.id}
+        for choice in (ModelChoice.coerce(m) for m in models)
+        if choice.id != model_id
+    ]
+    actions = []
+    if not readonly:
+        actions.append(NoticeAction("Retry", "retry", icon="refresh", primary=True))
+        if others:
+            actions.append(
+                NoticeAction("Retry with another model", "retry_with", menu=tuple(others))
+            )
+    actions.append(NoticeAction("Show details", "details", quiet=True))
+    return ChatNotice("error", title, text, tuple(actions), details=error)
+
+
 class Notice(pn.viewable.Viewer):
     """A notice of an answer: what happened, and what to do about it.
 
@@ -258,22 +307,6 @@ class Notice(pn.viewable.Viewer):
         self._on_action = on_action
         self._view: StepList | None = None
 
-    def act(self, index: t.Any, item: t.Any = None):
-        """Carry out the notice's action at *index*, with the menu *item* picked.
-
-        Both come from the browser: an index that isn't one of the actions, or
-        a menu action without a valid *item*, does nothing.
-        """
-        if not _valid_index(index, len(self.notice.actions)) or self._on_action is None:
-            return
-        action = self.notice.actions[index]
-        picked = None
-        if action.menu:
-            if not _valid_index(item, len(action.menu)):
-                return
-            picked = dict(action.menu[item])
-        self._on_action(action, picked)
-
     def __panel__(self):
         """Render it."""
         if self._view is None:
@@ -281,7 +314,7 @@ class Notice(pn.viewable.Viewer):
         return self._view
 
     def on_stack_action(self, action: NoticeAction, picked: t.Any):
-        """Carry out *action* clicked in the stack, as :meth:`act` does by index."""
+        """Carry out *action* clicked in the stack, with the menu item *picked*."""
         if self._on_action is not None:
             self._on_action(action, picked)
 
@@ -575,9 +608,11 @@ class AnswerChat(AgentChat):
         params.setdefault("step_group", WhatIDid)
         # A question asked while an answer is made waits as the stack's "Next: …" row.
         params.setdefault("queue_while_running", True)
-        # The notices shown for the latest answer, by id, and the run whose notices left on asking again.
-        self._answer_ids: set[str] = set()
+        # The notices shown for the latest answer, by id, with the notice and run each was shown for,
+        # and the run whose notices left on asking again.
+        self._answer_shown: dict[str, tuple[ChatNotice, str]] = {}
         self._asked_after: str | None = None
+        self._retired = False
         # The notice of each failed run, by root run id, with what its actions do.
         self._failed: dict[str, tuple[ChatNotice, t.Callable[[NoticeAction, t.Any], None]]] = {}
         super().__init__(state, **params)
@@ -585,6 +620,10 @@ class AnswerChat(AgentChat):
             self.answer_notices = ChatNotices(self.notices, self.notice_action)
         # The answers rendered while the chat was built raised their notices before it had a stack.
         self._sync_answer_notices()
+        # A run started or the runs were replaced, e.g. by another workspace's.
+        self._runs_watcher = self.state.param.watch(
+            lambda _event: self._sync_answer_notices(), "runs"
+        )
         if self.column_width and not self.readonly:
             widget = self._feed._widget
             widget.param.update(
@@ -649,31 +688,74 @@ class AnswerChat(AgentChat):
 
     def _sync_answer_notices(self):
         """Show the latest answer's notices in the stack, until the next question is asked."""
-        latest = self._latest_run()
-        if latest is None:
+        if self._retired:
             return
+        latest = self._latest_run()
+        self._failed = {
+            run: failed for run, failed in self._failed.items() if run in self.state.runs
+        }
+        current = latest is not None and latest != self._asked_after
         groups = [
             group
             for group in self._groups.values()
-            if isinstance(group, WhatIDid) and group.run_id == latest
+            if current and isinstance(group, WhatIDid) and group.run_id == latest
         ]
-        self.scope_notice = latest != self._asked_after and any(
+        self.scope_notice = any(
             notice.highlight_scope for group in groups for _, notice in group._notice_keys
         )
         if self.answer_notices is None or self.readonly:
             return
         shown: dict[str, tuple[ChatNotice, t.Callable[[NoticeAction, t.Any], None]]] = {}
-        if latest != self._asked_after:
-            for group in groups:
-                for view, (key, _) in zip(group.notice_views, group._notice_keys, strict=True):
-                    shown[f"{ANSWER_NOTICE}{key}"] = (view.notice, view.on_stack_action)
-            if latest in self._failed:
-                shown[f"{ANSWER_NOTICE}failed:{latest}"] = self._failed[latest]
-        for gone in self._answer_ids - shown.keys():
+        for group in groups:
+            for view, (key, _) in zip(group.notice_views, group._notice_keys, strict=True):
+                shown[f"{ANSWER_NOTICE}{key}"] = (view.notice, view.on_stack_action)
+        if current and latest in self._failed:
+            shown[f"{ANSWER_NOTICE}failed:{latest}"] = self._failed[latest]
+        for gone in self._answer_shown.keys() - shown.keys():
             self.answer_notices.clear(gone)
         for nid, (notice, act) in shown.items():
-            self.answer_notices.show(nid, notice, group="needs_you", on_action=act, run_id=latest)
-        self._answer_ids = set(shown)
+            if self._answer_shown.get(nid) == (notice, latest):
+                continue
+            self.answer_notices.show(
+                nid,
+                notice,
+                group="needs_you",
+                on_action=self._guard(latest, act),
+                run_id=latest,
+            )
+        self._answer_shown = {nid: (notice, latest) for nid, (notice, _) in shown.items()}
+
+    def _guard(self, run_id: str, act: t.Callable[[NoticeAction, t.Any], None]):
+        """Return *act*, dropped once *run_id* is no longer the chat's latest answer."""
+
+        def guarded(action: NoticeAction, picked: t.Any):
+            if (
+                not self._retired
+                and run_id in self.state.runs
+                and run_id == self._latest_run()
+                and run_id != self._asked_after
+            ):
+                act(action, picked)
+
+        return guarded
+
+    def clear_answer_notices(self):
+        """Take the latest answer's notices and the queued question out of the stack.
+
+        For a chat whose runs are about to be replaced, e.g. by another
+        workspace's: a late click on one of them does nothing.
+        """
+        self.cancel_queued()
+        self._asked_after = self._latest_run()
+        self._sync_answer_notices()
+
+    def retire(self):
+        """Stop showing notices, for a chat replaced by another on the same stack."""
+        self.clear_answer_notices()
+        self._retired = True
+        self.state.param.unwatch(self._runs_watcher)
+        self.answer_notices = None
+        self.notices.source = None
 
     # ------------------------------------------------------------------
     # Folding every step of a run into its block
@@ -750,49 +832,7 @@ class AnswerChat(AgentChat):
         return super()._build(item)
 
     def _failed_notice(self, item: MessageState) -> ChatNotice:
-        error = item.content or ""
-        lowered = error.lower()
-        timeout = "timeout" in lowered or "timed out" in lowered
-        run_id = root_run_id(self.state.runs, item.run_id)
-        model = next(
-            (
-                c.model
-                for c in self.state.model_calls.values()
-                if c.model and root_run_id(self.state.runs, c.run_id) == run_id
-            ),
-            None,
-        )
-        who = model or "The model"
-        changed = any(
-            call.status == "success" and call.tool_name in _EDITING_TOOLS
-            for call in self.state.tool_calls.values()
-            if root_run_id(self.state.runs, call.run_id) == run_id
-        )
-        title = (
-            "The model didn't answer in time" if timeout else "The answer stopped with an error"
-        )
-        text = (
-            f"{who} stopped responding before the answer was done."
-            if timeout
-            else f"{who} ran into a problem before the answer was done."
-        )
-        text += (
-            " The steps it finished are kept." if changed else " Nothing in this chat was changed."
-        )
-        others = [
-            {"label": choice.name, "model_id": choice.id}
-            for choice in (ModelChoice.coerce(m) for m in self.models)
-            if choice.id != self.model_id
-        ]
-        actions = []
-        if not self.readonly:
-            actions.append(NoticeAction("Retry", "retry", icon="refresh", primary=True))
-            if others:
-                actions.append(
-                    NoticeAction("Retry with another model", "retry_with", menu=tuple(others))
-                )
-        actions.append(NoticeAction("Show details", "details", quiet=True))
-        return ChatNotice("error", title, text, tuple(actions), details=error)
+        return failed_notice(self.state, item, self.models, self.model_id, self.readonly)
 
     def _question(self, run_id: str | None) -> str | None:
         root = root_run_id(self.state.runs, run_id)
@@ -850,6 +890,7 @@ __all__ = [
     "ChatNotices",
     "Notice",
     "WhatIDid",
+    "failed_notice",
     "marker_data",
     "notice_data",
 ]

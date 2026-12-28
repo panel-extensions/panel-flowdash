@@ -270,3 +270,9 @@ async def _request(surface="report", **params):
     finally:
         editor.dispose()
     return seen
+
+
+def _approval(session):
+    """The row of an approval waiting out of sight, in the drawer's or the Explore feed's stack, or None."""
+    stacks = [session.drawer.notices, session.app._editor.explore_feed.notices.stack]
+    return next((i for s in stacks for i in s.items if i["id"] == "approval"), None)

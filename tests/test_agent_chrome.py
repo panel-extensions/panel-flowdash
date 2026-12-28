@@ -14,13 +14,7 @@ from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.ui.chat_steps import AnswerChat
-from tests._helpers.agent import _app, scripted
-
-
-def _approval(session):
-    """The row of an approval waiting out of sight, in the drawer's or the Explore feed's stack, or None."""
-    stacks = [session.drawer.notices, session.app._editor.explore_feed.notices.stack]
-    return next((i for s in stacks for i in s.items if i["id"] == "approval"), None)
+from tests._helpers.agent import _app, _approval, scripted
 
 
 @pytest.fixture
@@ -214,6 +208,94 @@ async def test_a_question_asked_while_the_assistant_is_busy_is_sent_after(sessio
     for _ in range(5):
         await asyncio.sleep(0)
     assert sent == ["And the table?"]
+
+
+def _drawer_row(session, nid):
+    return next((i for i in session.drawer.notices.items if i["id"] == nid), None)
+
+
+async def test_a_question_waiting_for_the_busy_assistant_is_next_and_can_be_dropped(session):
+    from panel_flowdash.agent.chrome import QUEUED_NOTICE
+
+    sent = []
+
+    async def submit(text):
+        sent.append(text)
+
+    session.drawer.chat.submit = submit
+    editor = session.app._editor
+    editor.running_pending = ["turn"]
+    state = session.runner.state
+    state.running = True
+    session.chrome.ask("And the table?", "turn")
+    session.chrome.ask("And the chart?")
+    row = _drawer_row(session, QUEUED_NOTICE)
+    assert row["title"] == "Next: And the table?" and row["text"] == "1 more after it"
+    assert row["group"] == "needs_you" and row["dismissible"]
+    session.drawer.notices._handle_msg({"type": "dismiss", "id": QUEUED_NOTICE, "rev": row["rev"]})
+    assert editor.running_pending == []
+    assert _drawer_row(session, QUEUED_NOTICE)["title"] == "Next: And the chart?"
+    state.running = False
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert sent == ["And the chart?"]
+    assert _drawer_row(session, QUEUED_NOTICE) is None
+
+
+async def test_a_failed_drawer_answer_shows_in_the_stack_until_the_next_question(monkeypatch):
+    from pydantic_ai.models.function import FunctionModel
+
+    from panel_flowdash.agent.session import FAILED_NOTICE
+
+    failing = [True]
+
+    async def fail(messages, info):
+        if failing[0]:
+            raise RuntimeError("The model failed")
+        yield "Added."
+
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
+    agent = Agent(
+        FunctionModel(stream_function=fail), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()]
+    )
+    app = _app(store, monkeypatch, agent=agent)
+    app._load_dashboard_sync(model.asset_id)
+    session = app._agent_session
+    chat = session.drawer.chat
+    await chat.submit("How many turbines?")
+    row = _drawer_row(session, FAILED_NOTICE)
+    assert row["severity"] == "error" and row["title"] == "The answer stopped with an error"
+    assert row["group"] == "needs_you"
+    assert [a["label"] for a in row["actions"]] == ["Retry", "Show details"]
+
+    asked = []
+    retry = chat.submit
+
+    async def submit(text):
+        asked.append(text)
+        await retry(text)
+
+    chat.submit = submit
+    late = session.drawer.notices._entries[FAILED_NOTICE].on_action
+    session.drawer.notices._handle_msg(
+        {"type": "action", "id": FAILED_NOTICE, "action": 0, "rev": row["rev"]}
+    )
+    for _ in range(50):
+        if asked and not session.runner.state.running:
+            break
+        await asyncio.sleep(0.01)
+    assert asked == ["How many turbines?"]
+    # The retry failed as well and shows in its place; a late click on the first one is dropped.
+    assert _drawer_row(session, FAILED_NOTICE) is not None
+    late({"type": "action", "id": FAILED_NOTICE, "action": 0, "item": None})
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert asked == ["How many turbines?"]
+
+    failing[0] = False
+    await chat.submit("Then add a note")
+    assert _drawer_row(session, FAILED_NOTICE) is None
 
 
 async def test_steps_are_labelled_and_a_narrow_window_overlays_the_drawer(session):
