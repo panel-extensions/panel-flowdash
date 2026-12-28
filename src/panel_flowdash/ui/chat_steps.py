@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import time
 import typing as t
+from collections.abc import Mapping
 
 import panel as pn
 import param
@@ -36,6 +38,7 @@ from panel_flowdash.agent.step_text import (
     NOTICE_ACTIONS,
     ChatNotice,
     NoticeAction,
+    StepText,
     describe,
     format_duration,
     notice_for,
@@ -103,10 +106,35 @@ def _may_hold_credential(text: str) -> bool:
 
 
 def _args_complete(call: ToolCallState) -> bool:
-    # While arguments stream ("pending") or after a run stopped mid-stream ("not_run"), they
-    # may end inside a credential the scrubbers can't recognise yet, e.g. a URL cut before its
-    # "@", so nothing derived from them is shown until they are complete.
-    return call.status not in ("pending", "not_run")
+    # While arguments stream ("pending"), after a run stopped mid-stream ("not_run"), or when
+    # the model ended the call inside its JSON (the state keeps a best-effort partial parse),
+    # they may end inside a credential the scrubbers can't recognise yet, e.g. a URL cut
+    # before its "@", so nothing derived from them is shown until they are complete.
+    if call.status in ("pending", "not_run"):
+        return False
+    if not call.args_text:
+        return True
+    try:
+        return isinstance(json.loads(call.args_text), dict)
+    except ValueError:
+        return False
+
+
+#: The field names a mapping key may show as is; any other key naming a credential is withheld.
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
+
+
+def _withhold_keys(value: t.Any) -> t.Any:
+    if isinstance(value, Mapping):
+        safe: dict[t.Any, t.Any] = {}
+        for i, (k, v) in enumerate(value.items()):
+            plain = isinstance(k, str) and _FIELD_NAME.fullmatch(k)
+            key = f"{WITHHELD} #{i + 1}" if not plain and _may_hold_credential(str(k)) else k
+            safe[key] = _withhold_keys(v)
+        return safe
+    if isinstance(value, (list, tuple)):
+        return [_withhold_keys(v) for v in value]
+    return value
 
 
 def _withhold(value: t.Any) -> t.Any:
@@ -119,17 +147,52 @@ def _withhold(value: t.Any) -> t.Any:
     return value
 
 
+def safe_args(call: ToolCallState) -> dict:
+    """Return *call*'s arguments as a step may show them, or {} while they are incomplete.
+
+    Free-form mapping keys naming a credential are withheld, values under
+    credential-like field names masked, text scrubbed and still naming a
+    credential withheld, and opaque values named by their type.
+    """
+    if not call.args or not _args_complete(call):
+        return {}
+    return _withhold(redact(_withhold_keys(call.args), max_text=None))
+
+
+@dataclasses.dataclass(frozen=True)
+class _ShownCall:
+    # What step text is derived from: the call with its arguments made safe to show.
+    tool_name: str
+    args: dict
+    result: t.Any
+    status: str
+
+
+def _describe(call: ToolCallState) -> StepText:
+    """Return :func:`describe` for *call*, derived from its safe arguments.
+
+    Text a step derives by cutting its arguments short could otherwise end
+    inside a credential where the scrubbers no longer recognise it.
+    """
+    if not _args_complete(call):
+        return tool_text(call.tool_name)
+    shown = _ShownCall(call.tool_name, safe_args(call), call.result, call.status)
+    return describe(t.cast(ToolCallState, shown))
+
+
 def _details(call: ToolCallState) -> str:
     """Return the tool and its arguments, as a step's row opens to them."""
-    args = call.args or {}
-    if not args or not _args_complete(call):
+    args = safe_args(call)
+    if not args:
         return call.tool_name
-    # Credentials are masked by key and by value, and opaque values named by their type,
-    # before serializing; text still naming a credential is withheld.
-    text = json.dumps(_withhold(redact(args, max_text=None)), indent=2, ensure_ascii=False)
+    text = json.dumps(args, indent=2, ensure_ascii=False)
     if len(text) > MAX_DETAILS:
         text = text[: MAX_DETAILS - 1].rstrip() + "…"
     return f"{call.tool_name}\n{text}"
+
+
+#: The reason a step shows when its arguments were cut short, instead of an error echoing them.
+INCOMPLETE_ARGS = "The model sent incomplete arguments."
 
 
 def _split_note(error: str) -> tuple[str, str]:
@@ -142,7 +205,7 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
     """Return what :class:`StepList` shows for the step *call*; *live* while its run runs."""
     complete = _args_complete(call)
     # Until its arguments are complete a step is named by its tool alone.
-    text = describe(call) if complete else tool_text(call.tool_name)
+    text = _describe(call)
     status = _status(call)
     if not live and status in ("running", "pending"):
         # The run stopped before the step ended.
@@ -166,6 +229,9 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         step["error"], note = _split_note(call.error)
         if note:
             step["note"] = note
+        if not complete:
+            # A validation error would echo the incomplete input.
+            step["error"] = INCOMPLETE_ARGS
     if (decision := approval_text(call)) is not None:
         step["approval"] = decision
     if call.started_at is not None and call.ended_at is not None:
@@ -176,8 +242,9 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         if key in step:
             step[key] = redact_text(step[key])
     # Masked SQL would not run, so SQL holding a credential is not offered for copying at all.
-    if complete and text.sql and not _may_hold_credential(text.sql):
-        step["code"] = text.sql
+    sql = describe(call).sql if complete else ""
+    if sql and not _may_hold_credential(sql):
+        step["code"] = sql
         step["code_label"] = "Copy the SQL"
     if sql_link:
         step["action_label"] = "SQL on the card"
@@ -393,11 +460,16 @@ class WhatIDid:
         summary = ""
         if not running:
             done = [c for c in self.tool_calls if c.status == "success"]
-            parts = summary_parts(done)
+            shown = [
+                _ShownCall(c.tool_name, safe_args(c), c.result, c.status)
+                for c in done
+                if _args_complete(c)
+            ]
+            parts = summary_parts(t.cast(list[ToolCallState], shown))
             if not parts and done:
                 # No step said what it adds to the summary: the first one's title stands for them.
-                parts = [describe(done[0]).title]
-            summary = ", ".join(parts)
+                parts = [_describe(done[0]).title]
+            summary = redact_text(", ".join(parts))
         note = ""
         if failed and not running:
             retried = [c for c in failed if RETRIED in (c.error or "")]
@@ -434,7 +506,7 @@ class WhatIDid:
             clock=time.time(),
             steps=[
                 step_data(
-                    c, running, sql_link=sql and c.status == "success" and bool(describe(c).sql)
+                    c, running, sql_link=sql and c.status == "success" and bool(_describe(c).sql)
                 )
                 for c in self.tool_calls
             ],

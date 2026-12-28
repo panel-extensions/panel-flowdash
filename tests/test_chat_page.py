@@ -31,7 +31,14 @@ from panel_flowdash.ui.chat_page import (
     ScopeChip,
     answers_meta,
 )
-from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid, step_data, use_what_i_did
+from panel_flowdash.ui.chat_steps import (
+    INCOMPLETE_ARGS,
+    AnswerChat,
+    Notice,
+    WhatIDid,
+    step_data,
+    use_what_i_did,
+)
 
 STEP_LIST_SOURCE = pathlib.Path(pa_step_list.__file__).with_suffix(".jsx")
 
@@ -414,6 +421,10 @@ _SQL_SECRET = "SELECT * FROM read_csv('s3://bucket/x.csv', s3_secret_access_key=
         ("add_node", {"component": "Sources/api", "config": {"apiKey": "hunter22"}}),
         ("add_node", {"config": {"urls": {"postgresql://ada:hunter22@db/x": "main"}}}),
         ("add_node", {"config": {"nested": [{"Authorization: Bearer hunter22": 1}]}}),
+        ("add_node", {"config": {"headers": {"Cookie: session=hunter22": "x"}}}),
+        ("add_node", {"config": {"keys": {"s3_secret_access_key='hunter22'": 1}}}),
+        ("add_node", {"config": {"note": "s3_secret_access_key='hunter22'"}}),
+        ("add_node", {"config": {"note": "Cookie: session=hunter22"}}),
         ("run_sql", {"sql": "SELECT * FROM postgres_scan('postgresql://ada:hunter22@db/x', 't')"}),
         ("run_sql", {"sql": _SQL_SECRET}),
     ],
@@ -435,12 +446,35 @@ def test_no_credential_reaches_the_step_data(tool, args, finished):
         assert "code" not in step
 
 
+@pytest.mark.parametrize("plain", [False, True])
+def test_previews_cut_short_are_derived_from_safe_arguments(plain):
+    url = "postgresql://ada:hunter22@db/x"
+    cut = len("Title ") + url.index("@")
+    register_step_text(
+        {
+            "set_title": lambda args, result: StepText(
+                f"Titled {args['title'][:cut]}", summary=f"named it {args['title'][:cut]}"
+            )
+        }
+    )
+    state = RunState(flush_interval=0)
+    state.apply_many(_run(calls=[_call("r1", "c1", "set_title", {"title": f"Title {url}"})]))
+    if plain:
+        chat = AgentChat(state, step_group=WhatIDid)
+        use_what_i_did(chat)
+    else:
+        chat = AnswerChat(state, layout="document")
+    (group,) = _groups(chat)
+    assert "hunter22" not in _shown(group)
+    assert group.view.summary.startswith("named it")
+
+
 def _shown(group):
     return repr(dict(group.view.param.values()))
 
 
 @pytest.mark.parametrize("plain", [False, True])
-@pytest.mark.parametrize("end", ["finish", "cancel"])
+@pytest.mark.parametrize("end", ["finish", "cancel", "truncated"])
 def test_streaming_arguments_show_nothing_until_they_are_complete(plain, end):
     import json
 
@@ -474,6 +508,29 @@ def test_streaming_arguments_show_nothing_until_they_are_complete(plain, end):
         state.apply(ev.RunError(message="Stopped", code="cancelled", run_id="r1", timestamp=1))
         (step,) = group.view.steps
         assert step["status"] == "stopped" and step["details"] == "run_sql"
+        assert "hunter22" not in _shown(group) and "postgres_scan" not in _shown(group)
+        return
+    if end == "truncated":
+        # The model ends the call with its arguments cut inside the URL.
+        state.apply(ev.ToolCallEnd(tool_call_id="c1", run_id="r1", timestamp=0))
+        (step,) = group.view.steps
+        assert step["label"] == "Run sql…" and step["details"] == "run_sql"
+        assert "hunter22" not in _shown(group) and "postgres_scan" not in _shown(group)
+        state.apply_many(
+            [
+                ev.ToolCallResult(
+                    tool_call_id="c1",
+                    content=f"Invalid arguments: {text[:cut]}",
+                    is_error=True,
+                    run_id="r1",
+                    timestamp=0.1,
+                ),
+                ev.RunFinished(run_id="r1", timestamp=2.0),
+            ]
+        )
+        (step,) = group.view.steps
+        assert step["status"] == "failed" and step["details"] == "run_sql"
+        assert step["error"] == INCOMPLETE_ARGS
         assert "hunter22" not in _shown(group) and "postgres_scan" not in _shown(group)
         return
     state.apply_many(
