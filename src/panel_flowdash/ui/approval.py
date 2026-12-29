@@ -125,6 +125,13 @@ class ChatApprovalCard(ApprovalCard):
     def _may_decide(self, request, user) -> bool:
         return not self.read_only and self.asked_by is not None and user == self.asked_by
 
+    def _decide(self, approved: bool) -> bool:
+        # The state decides by call id: a card whose request was replaced under that id must not decide the new one.
+        if self.state.approvals.get(self.request.tool_call_id) is not self.request:
+            self.error = "That request is no longer waiting for a decision."
+            return False
+        return super()._decide(approved)
+
     @property
     def mine(self) -> bool:
         """Whether the person looking at the card asked, and so may decide."""

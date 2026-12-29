@@ -12,7 +12,10 @@ import logging
 import typing as t
 
 import panel as pn
+import param
 from panel.viewable import Viewer
+from panel_agents import ApprovalAction, ApprovalCard
+from panel_agents.components.approval import approval_factory
 
 from panel_flowdash import move
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetStoreError
@@ -32,8 +35,8 @@ _NEW_LABELS = {NEW_DASHBOARD: "New dashboard", NEW_REPORT: "New report"}
 #: The agent tools whose approval is shown as a :class:`MoveProposalCard`, and the mode of each.
 MOVE_TOOLS = {"move_nodes": move.MOVE, "copy_nodes": move.COPY}
 
-# The start of the reason a proposal changed in the dialog is denied with.
-_CHANGED = "Changed"
+# A proposal is confirmed or cancelled, as the dialog does.
+_LABELS = {"approve": "Confirm", "approved": "Confirmed", "deny": "Cancel", "denied": "Cancelled"}
 
 
 class MoveDialog(Viewer):
@@ -291,63 +294,38 @@ class MoveDialog(Viewer):
             self._editor.open_asset(self._done.target.asset_id)
 
 
-class MoveProposalCard(Viewer):
-    """The agent's proposal to move or copy nodes, inline in the chat: Confirm, Change or Cancel.
+class MoveProposalCard(ApprovalCard):
+    """The agent's proposal to move or copy nodes: Confirm, Change or Cancel.
 
-    It shows the same preview as the dialog. Confirm lets the agent's tool
-    call run the move, Cancel denies it, and Change denies it too and opens
-    the Move to… dialog prefilled, where the person takes it from there.
+    It is panel-agents' ``ApprovalCard`` previewing the move as the dialog
+    does, so the chat's pending dock shows it above the input and decides
+    it with the dock's checks. Confirm lets the agent's tool call run the
+    move, Cancel denies it, and Change denies it too and opens the Move to…
+    dialog prefilled, where the person takes it from there.
     """
 
     def __init__(self, request, state, editor: FlowDash, **params):
-        super().__init__(**params)
-        self.request, self.state, self._editor = request, state, editor
+        self._editor = editor
         self._mode = MOVE_TOOLS.get(request.tool_name, move.MOVE)
         self._planned: dict | None = None
-        self.preview = markdown_pane("", css_classes=["fd-move-proposal-preview"], margin=(0, 8))
-        self.outcome = text_typography(
-            "",
-            variant="body2",
-            color="text.secondary",
-            visible=False,
-            margin=(0, 8),
-            css_classes=["fd-move-proposal-outcome"],
-        )
-        self.cancel = pn.ui.Button(label="Cancel", variant="text", size="small")
-        self.change = pn.ui.Button(label="Change", variant="outlined", size="small")
-        self.confirm = pn.ui.Button(
-            label="Confirm",
-            color="primary",
-            variant="contained",
-            size="small",
-            css_classes=["fd-move-proposal-confirm"],
-        )
-        self.cancel.on_click(lambda _event: self.decide(False))
-        self.change.on_click(lambda _event: self.decide(False, change=True))
-        self.confirm.on_click(lambda _event: self.decide(True))
-        self.actions = pn.Row(
-            pn.layout.HSpacer(),
-            self.cancel,
-            self.change,
-            self.confirm,
-            margin=(4, 4),
-            sizing_mode="stretch_width",
-        )
-        self._layout = pn.ui.Paper(
-            self.preview,
-            self.outcome,
-            self.actions,
-            variant="outlined",
-            sizing_mode="stretch_width",
-            margin=(4, 0),
-            css_classes=["fd-move-proposal"],
-        )
+        params.setdefault("labels", _LABELS)
+        super().__init__(request, state, **params)
+        # The preview says what the call does in the dialog's words, in place of its arguments and the tool's description.
+        self._args_pane.visible = False
+        if self._description is not None:
+            self._description.visible = False
+        preview = markdown_pane("", css_classes=["fd-move-proposal-preview"], margin=(0, 8))
+        self.preview = preview
         self._show_preview()
-        request.param.watch(lambda _event: self._sync(), "status")
-        self._sync()
+        if self._planned is not None:
+            self.extra_actions = [ApprovalAction("Change", on_decided=self._open_dialog)]
+        self._layout.css_classes = [*self._layout.css_classes, "fd-move-proposal"]
 
-    def __panel__(self):  # noqa: D105
-        return self._layout
+    @param.depends("require_reason", "can_approve", "user", "policy_message", "error", watch=True)
+    def _update_controls(self):
+        super()._update_controls()
+        # The preview says what moves; the arguments are the dialog's to change, not the card's.
+        self._edit_toggle.visible = False
 
     def _show_preview(self):
         from panel_flowdash.agent.ops import DashboardOps, OperationError
@@ -358,7 +336,6 @@ class MoveProposalCard(Viewer):
             self._planned = DashboardOps(self._editor).plan_move(names, self._mode, **args)
         except (OperationError, PermissionError, ValueError) as exc:
             self.preview.object = escape_markdown(exc)
-            self.confirm.disabled = self.change.disabled = True
             return
         planned = self._planned
         source = self._editor.to_model()
@@ -377,51 +354,17 @@ class MoveProposalCard(Viewer):
         lines += move.describe(source, step, title, target=existing, editor=self._editor)
         self.preview.object = "\n\n".join(lines)
 
-    def _sync(self):
-        status = self.request.status
-        decided = status != "pending"
-        self.actions.visible = not decided
-        if decided:
-            reason = self.request.reason or ""
-            self.outcome.object = (
-                "Confirmed."
-                if status == "approved"
-                else "Changed in the Move to… dialog."
-                if reason.startswith(_CHANGED)
-                else "Cancelled."
-            )
-        self.outcome.visible = decided
-
-    def decide(self, approved: bool, change: bool = False):
-        """Confirm the proposal, or cancel it, with *change* opening the dialog prefilled."""
-        if self.request.status != "pending":
+    def _open_dialog(self, _request):
+        planned = self._planned
+        if planned is None:
             return
-        reason = None
-        if not approved:
-            reason = (
-                f"{_CHANGED}: the user is changing it in the Move to… dialog; nothing has moved yet."
-                if change
-                else "The user cancelled it; nothing moved."
-            )
-        try:
-            self.state.resolve_approval(
-                self.request.tool_call_id,
-                approved,
-                reason=reason,
-                user=pn.state.user or self._editor.user,
-            )
-        except (PermissionError, ValueError) as exc:
-            self.outcome.param.update(object=escape_markdown(exc), visible=True)
-            return
-        if change and self._planned is not None:
-            planned = self._planned
-            self._editor.offer_move(
-                planned["ids"],
-                self._mode,
-                target=planned["target"] or f"new:{planned['kind']}",
-                title=planned["title"],
-                downstream=planned["downstream"],
-            )
+        self._editor.offer_move(
+            planned["ids"],
+            self._mode,
+            target=planned["target"] or f"new:{planned['kind']}",
+            title=planned["title"],
+            downstream=planned["downstream"],
+        )
 
 
 def move_approvals(editor: FlowDash, fallback: t.Callable | None = None) -> t.Callable:
@@ -435,8 +378,6 @@ def move_approvals(editor: FlowDash, fallback: t.Callable | None = None) -> t.Ca
             return MoveProposalCard(request, state, editor)
         if fallback is not None:
             return fallback(request, state)
-        from panel_agents.components.approval import approval_factory
-
         return approval_factory(request, state)
 
     return factory

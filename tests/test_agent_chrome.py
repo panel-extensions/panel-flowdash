@@ -583,3 +583,28 @@ async def test_the_drawers_queued_follow_ups_belong_to_its_conversation(change):
     else:
         state.select("B")
     assert chat.queued == [] and not chat.paused
+
+
+async def test_the_drawer_docks_approvals_with_the_move_proposal_card(session):
+    from panel_agents import ApprovalCard
+
+    from panel_flowdash.ui.move_dialog import MoveProposalCard
+
+    dock = session.drawer.chat.pending_dock
+    assert dock.kinds == ["approval", "question"]
+    state = session.runner.state
+    state.apply_many(
+        [
+            ev.RunStarted(run_id="r"),
+            ev.ApprovalRequested(
+                tool_call_id="m1", tool_name="move_nodes", args={"nodes": []}, run_id="r"
+            ),
+        ]
+    )
+    assert isinstance(dock.card, MoveProposalCard) and dock.card.preview is not None
+    assert dock.deny()
+    assert state.approvals["m1"].status == "denied"
+    request(state, "t2")
+    assert type(dock.card) is ApprovalCard
+    assert dock.approve()
+    assert state.approvals["t2"].status == "approved"
