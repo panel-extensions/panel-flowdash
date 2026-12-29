@@ -57,7 +57,7 @@ dependencies = [
     "panel >=1.12.0",
     # 0.3.1 has the PendingDock above the chat input for approvals, questions and queued
     # follow-ups, beside the NoticeStack; the edit history builds on RunState undo and redo.
-    "panel-agents >=0.3.1rc1",
+    "panel-agents >=0.3.1",
     # 0.18 has NavigationRail with menus and sections, which the rail is built on, the
     # Table that fd's tables subclass (with the admin handlers' row and edit messages), the
     # native Tabulator theme, compiled MaterialUIComponents such as Tile, Page.rail,
@@ -102,12 +102,12 @@ gcs = ["gcsfs>=2026.12.0"]
 azure = ["adlfs>=2026.8.0"]
 # The AI agent of panel_flowdash.agent.tools, which runs on pydantic-ai.
 agent = [
-    "panel-agents[pydantic-ai]>=0.3.1rc1",
+    "panel-agents[pydantic-ai]>=0.3.1",
 ]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
     # The floor follows the base dependency's.
-    "panel-agents[mcp,pydantic-ai]>=0.3.1rc1",
+    "panel-agents[mcp,pydantic-ai]>=0.3.1",
     "mcp >=2.3,<3",
     "pydantic-ai-slim[mcp]",
 ]
