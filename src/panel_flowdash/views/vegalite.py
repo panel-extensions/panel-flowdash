@@ -1216,6 +1216,16 @@ def _restore_brush(spec, previous):
     return restored
 
 
+# Transforms that create the plotted fields from the rows. With no rows Vega
+# has no extent to scale, draws its axes at +-Number.MAX_VALUE and logs SVG
+# errors, so a chart that uses one waits for rows instead.
+_ROW_BUILT_TRANSFORMS = ("fold", "pivot", "flatten")
+
+
+def _needs_rows(spec: t.Any) -> bool:
+    return any(_has_transform(spec, key) for key in _ROW_BUILT_TRANSFORMS)
+
+
 class _LinkedVega(pn.pane.Vega):
     brushes = None
     shapes = ()
@@ -1468,7 +1478,17 @@ class VegaLite(ChartView):
         spec: dict[str, t.Any],
         frame: nw.DataFrame[t.Any],
         queryable: Queryable,
-    ) -> pn.pane.Vega:
+    ) -> pn.pane.Vega | pn.viewable.Viewable:
+        if len(frame) == 0 and _needs_rows(spec):
+            from panel_flowdash.ui.text import markdown_pane
+            from panel_flowdash.ui.tokens import m
+
+            self._pane = None
+            return pn.Column(
+                markdown_pane("No rows to chart", margin=m(0, 1)),
+                sizing_mode="stretch_both",
+                styles={"align-items": "center", "justify-content": "center"},
+            )
         encoded, pane_theme = self._render_spec(spec, frame, for_export=False)
         self._export_spec = encoded
         restored = _restore_brush(encoded, self._pane)

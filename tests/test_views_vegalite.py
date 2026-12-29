@@ -1288,3 +1288,22 @@ class TestPerspectiveSpec:
             ext._OPTIONAL_VIEWS[:] = [
                 s for s in ext._OPTIONAL_VIEWS if s.component_id != "Views/BrokenTest"
             ]
+
+
+@pytest.mark.parametrize("transform", [{"fold": ["a", "b"], "as": ["key", "value"]}])
+def test_chart_that_reshapes_rows_waits_for_rows(transform):
+    spec = {
+        "mark": "line",
+        "transform": [transform],
+        "encoding": {
+            "x": {"field": "t", "type": "quantitative"},
+            "y": {"field": "value", "type": "quantitative"},
+            "color": {"field": "key", "type": "nominal"},
+        },
+    }
+    empty = pd.DataFrame({"t": [], "a": [], "b": []}, dtype="float64")
+    view = VegaLite(data=empty, spec=spec)
+    assert view._error == ""
+    assert not isinstance(view._rendered, pn.pane.Vega)
+    view.data = pd.DataFrame({"t": [1.0, 2.0], "a": [1.0, 2.0], "b": [3.0, 4.0]})
+    assert isinstance(view._rendered, pn.pane.Vega)
