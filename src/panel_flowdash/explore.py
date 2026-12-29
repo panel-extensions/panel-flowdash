@@ -34,6 +34,7 @@ with their answers rebuilt live.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -263,8 +264,103 @@ _UNSET = object()
 WAITING_NOTICE = "waiting"
 
 
+#: Said in the dock when a decision no longer has a waiting run to go to.
+_STALE_REQUEST = "That request is no longer waiting for a decision."
+
+
+def _same_request(kind: str, shown, request) -> bool:
+    """Whether the runner's *request* is the one the feed shows as *shown*."""
+    if shown.run_id != request.run_id or request.status != "pending":
+        return False
+    if kind == "approval":
+        return shown.tool_name == request.tool_name and shown.args == request.args
+    return shown.request_id == request.request_id and shown.questions == request.questions
+
+
+class _FeedState(RunState):
+    """The feed's copy of the Explore runner's runs, whose decisions go to the runner.
+
+    The feed applies the runner's events to a state of its own, so an
+    approval or question decided in the chat's dock is handed to *decide*,
+    which asks the runner; the runner's own event then updates the copy.
+    Replayed history only applies events, so it never decides anything.
+    """
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.decide: t.Callable[..., None] | None = None
+        # The runner state whose edits an approval card checks before they are sent.
+        self.source: RunState | None = None
+        self._decision_check = self._check_source
+        # Set while the feed redraws the same conversation, e.g. docked or not: what waits for it stays.
+        self.redrawing = False
+
+    def _check_source(self, *args):
+        check = getattr(self.source, "_decision_check", None)
+        return None if check is None else check(*args)
+
+    def _on_approval_resolved(self, event):
+        # The runner accepted this decision under its policy then; today's policy must not undo it here.
+        self._decision_check = None
+        try:
+            super()._on_approval_resolved(event)
+        finally:
+            self._decision_check = self._check_source
+
+    def _forward(self, kind: str, tool_call_id: str, **decision):
+        if self.decide is None:
+            raise ValueError(_STALE_REQUEST)
+        self.decide(kind, tool_call_id, **decision)
+
+    def resolve_approval(self, tool_call_id, approved, args=None, reason=None, user=None):
+        self._forward(
+            "approval", tool_call_id, approved=approved, args=args, reason=reason, user=user
+        )
+
+    def answer_question(self, tool_call_id, answers, user=None):
+        self._forward("answer", tool_call_id, answers=answers, user=user)
+
+    def cancel_question(self, tool_call_id, reason=None, user=None):
+        self._forward("cancel", tool_call_id, reason=reason, user=user)
+
+    def redraw(self, events: t.Iterable[ev.Event]):
+        """Apply *events* anew without starting another conversation."""
+        self.redrawing = True
+        try:
+            self.reset()
+            self.apply_many(events)
+        finally:
+            self.redrawing = False
+
+
 class _FeedChat(AnswerChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
+
+    def _forget_queue(self, *events):
+        if not getattr(self.state, "redrawing", False):
+            super()._forget_queue(*events)
+
+    def _on_decision(self, event):
+        # The feed's state replays decisions, so only the runner's own denials hold the queue, see on_source_decision.
+        pass
+
+    def on_source_decision(self, event, source: RunState):
+        """Hold the queue for a denial the runner's *source* state accepted just now."""
+        if not (
+            isinstance(event, ev.ApprovalResolved)
+            and not event.approved
+            and event.actor is None
+            and self._queued
+        ):
+            return
+        request = source.approvals.get(event.tool_call_id)
+        if request is not None and getattr(request, "_decision", None) is event:
+            self._pause()
+
+    def _update_running(self, *events):
+        # A redraw empties the state for a moment; a follow-up must not be sent while it looks idle.
+        if not getattr(self.state, "redrawing", False):
+            super()._update_running(*events)
 
     async def submit(self, text: str):
         if self.state.running and self.notice_feed.chat_turns is not None:
@@ -342,7 +438,15 @@ class ExploreFeed(Viewer):
 
     def __init__(self, editor: FlowDash, **params):
         super().__init__(editor=editor, **params)
-        self.state = RunState(flush_interval=0)
+        self.state = _FeedState(flush_interval=0)
+        self.state.decide = self._decide
+        # The runner and dashboard whose conversation the feed shows; a rebuild for another one starts anew.
+        self._conversation: tuple | None = None
+        # Who asked each root run, as the session knew them when it started: only they decide its requests.
+        self._requesters: dict[str, str | None] = {}
+        # The runner's call id of each call the feed renamed, see _own_calls.
+        self._runner_calls: dict[str, str] = {}
+        self.editor.param.watch(self._on_user, "user")
         # The answers' cards, by run and node, while they are shown.
         self._cards: dict[tuple[str, str], AnswerCard] = {}
         self._refreshing = False
@@ -388,6 +492,7 @@ class ExploreFeed(Viewer):
         self._roots: dict[str, str] = {}
         # The dashboard open when each recorded run started; a run shows in that dashboard's feed only.
         self._run_dashboards: dict[str, str | None] = {}
+        self._run_runners: dict[str, t.Any] = {}
         self._applied: list[ev.Event] = []
         # Where the cards were rendered for, docked or not: a hidden feed placed elsewhere renders them anew once shown.
         self._cards_docked = self.docked
@@ -755,10 +860,13 @@ class ExploreFeed(Viewer):
         in_chat = self._in_chat()
         # Every approval shows as the chat's card, deciding or not, so a read-only
         # feed shows what waits without buttons.
-        params["approval_factory"] = partial(self._approval, read_only=not composer)
+        params["approval_factory"] = partial(
+            self._approval, read_only=not composer, docked=composer
+        )
         if composer:
             params.update(
                 runner=self.runner,
+                can_answer=self._may_answer,
                 answer_notices=self.notices,
                 placeholder="Ask a follow-up…"
                 if in_chat
@@ -834,6 +942,9 @@ class ExploreFeed(Viewer):
             self._follow_model(chat)
             widget = chat.feed.active_widget
             widget.stylesheets = [*widget.stylesheets, stylesheet("composer")]
+            if chat.pending_dock is not None:
+                # The dock decides as the person this session asks for, whatever the browser session says.
+                chat.pending_dock.user = self.editor.user
         return chat
 
     def model_options(self) -> tuple[list, str | None, t.Any]:
@@ -906,29 +1017,81 @@ class ExploreFeed(Viewer):
         else:
             self._notice_action(action, run_id, picked)
 
-    def _approval(self, request, state, read_only: bool = False):
-        """Decide a forwarded approval on the runner's own request, so the runner hears of it.
+    def _approval(self, request, state, read_only: bool = False, docked: bool = False):
+        """Show an approval of the feed as the chat's card, deciding through the feed.
 
-        This session's runner asks for the person using it, so only they
-        decide its approvals, and only where they may ask; any other
-        approval in the feed, and any in a *read_only* feed, is shown
-        waiting, without buttons.
+        Only the person who asked the run decides its approvals, and only
+        where they may ask; anyone else, and anyone on a *read_only* feed,
+        sees what waits without the decision controls. A *docked* card
+        leaves its user to the dock, which sets who decides.
         """
-        you = self.editor.user
-        params = {
-            "you": you,
-            "read_only": read_only or self.editor.read_only,
-            "attachments": self._attachment_title,
-        }
-        source = self.runner.state if self.runner is not None else None
-        if source is not None and request.tool_call_id in source.approvals:
-            return ChatApprovalCard(
-                request=source.approvals[request.tool_call_id],
-                state=source,
-                asked_by=you,
-                **params,
-            )
-        return ChatApprovalCard(request=request, state=state, **params)
+        return ChatApprovalCard(
+            request=request,
+            state=state,
+            you=None if docked else self.editor.user,
+            asked_by=self._requester(request.run_id),
+            read_only=read_only or self.editor.read_only,
+            attachments=self._attachment_title,
+        )
+
+    def _requester(self, run_id: str | None) -> str | None:
+        """Who asked the run *run_id*, or None when the feed did not see it start."""
+        return self._requesters.get(self._roots.get(run_id, run_id))
+
+    def _may_answer(self, request, user) -> bool:
+        requester = self._requester(request.run_id)
+        return not self.editor.read_only and requester is not None and user == requester
+
+    def _on_user(self, event):
+        dock = self._chat.pending_dock if self._chat is not None else None
+        if dock is not None:
+            # The dock builds its cards anew for the new user, who may not decide what the old one could.
+            dock.user = event.new
+
+    def _decide(self, kind: str, tool_call_id: str, **decision):
+        """Hand a decision taken on the feed's copy of a request to the runner's own request.
+
+        The dock and the cards decide only the request they show, as the
+        person using the session; the runner must still wait on that same
+        call of that run, asked by that person.
+        """
+        runner = self.runner
+        approval = kind == "approval"
+        shown = (self.state.approvals if approval else self.state.questions).get(tool_call_id)
+        if runner is None or shown is None or shown.status != "pending":
+            raise ValueError(_STALE_REQUEST)
+        if self.editor.read_only:
+            raise PermissionError("You can only view this dashboard, so you cannot decide this.")
+        user = self.editor.user
+        if decision.get("user") != user or not self._may_answer(shown, user):
+            raise PermissionError("Only the person who asked can decide this.")
+        root = self._roots.get(shown.run_id, shown.run_id)
+        if (
+            self._run_runners.get(root) is not runner
+            or self._run_dashboards.get(root) != self._dashboard_id()
+        ):
+            raise ValueError(_STALE_REQUEST)
+        decision["user"] = user
+        source = runner.state
+        tool_call_id = self._runner_calls.get(tool_call_id, tool_call_id)
+        request = (source.approvals if approval else source.questions).get(tool_call_id)
+        if request is None or not _same_request(kind, shown, request):
+            raise ValueError(_STALE_REQUEST)
+        try:
+            if approval:
+                source.resolve_approval(tool_call_id, **decision)
+            elif kind == "answer":
+                source.answer_question(tool_call_id, **decision)
+            else:
+                source.cancel_question(tool_call_id, **decision)
+        except ValueError as error:
+            # The runner's message may quote the arguments; the card only says what to do.
+            invalid = str(error).startswith("Invalid")
+            raise ValueError(
+                "The changed arguments are not valid for this step." if invalid else _STALE_REQUEST
+            ) from None
+        # The runner's event reaches the feed through its subscription; shown now rather than after the coalescing.
+        self.sync()
 
     def _attachment_title(self, value: str) -> str | None:
         """Return the title of the answer card *value* names, by its node's id or name."""
@@ -989,6 +1152,7 @@ class ExploreFeed(Viewer):
         self._chat_params = dict(chat_params or {})
         self._model_chat = model_chat
         self.runner = runner
+        self.state.source = runner.state
         self._unsubscribe = runner.state.subscribe(self._on_event)
         if self.shown:
             self.sync()
@@ -1038,9 +1202,14 @@ class ExploreFeed(Viewer):
         run_id = event.run_id
         if isinstance(event, ev.RunStarted) and event.parent_run_id is not None:
             self._roots[run_id] = self._roots.get(event.parent_run_id, event.parent_run_id)
+        elif isinstance(event, ev.RunStarted):
+            self._requesters.setdefault(run_id, self.editor.user)
+        elif isinstance(event, ev.ApprovalResolved) and isinstance(self._chat, _FeedChat):
+            self._chat.on_source_decision(event, self.runner.state)
         root = self._roots.get(run_id, run_id)
         if root not in self._recorded:
             self._run_dashboards[root] = self._dashboard_id()
+            self._run_runners[root] = self.runner
         self._recorded.setdefault(root, []).append(event)
         self._schedule()
 
@@ -1207,7 +1376,26 @@ class ExploreFeed(Viewer):
             if isinstance(event, ev.RunStarted)
         }
         cells = {aid: event for aid, event in cells.items() if event.run_id in shown}
-        return [event for _, events in entries for event in events], cells
+        return self._own_calls(event for _, events in entries for event in events), cells
+
+    def _own_calls(self, events: t.Iterable[ev.Event]) -> list[ev.Event]:
+        """Give each call a later run shown makes under an earlier shown run's call id an id of its own.
+
+        The feed holds the runs it shows in one state, which keeps a call id's
+        first request, so a later run's request under that id would never show.
+        Only the runner's own id is decided, see ``_decide``.
+        """
+        projected, owners = [], {}
+        for event in events:
+            call_id = getattr(event, "tool_call_id", None)
+            if call_id is not None and event.run_id is not None:
+                owner = owners.setdefault(call_id, event.run_id)
+                if owner != event.run_id:
+                    own = f"{call_id}@{event.run_id}"
+                    self._runner_calls[own] = call_id
+                    event = dataclasses.replace(event, tool_call_id=own)
+            projected.append(event)
+        return projected
 
     def _answer_cells(
         self, exploration, run_id: str, events: list[ev.Event]
@@ -1381,6 +1569,7 @@ class ExploreFeed(Viewer):
         ):
             self._rebuild(timeline, cells)
         else:
+            self._conversation = self._conversation_key()
             for i, (old, new) in enumerate(zip(applied, prefix, strict=True)):
                 if old != new:
                     # A projected change list grew; its message is ours, so it is changed in place.
@@ -1450,13 +1639,22 @@ class ExploreFeed(Viewer):
             return ("summary", event.message_id)
         return event
 
+    def _conversation_key(self) -> tuple:
+        return (id(self.runner), self._dashboard_id())
+
     def _rebuild(self, timeline: list[ev.Event], cells: dict[str, ev.ArtifactPublished]):
         self._notes.clear()
         self._cards.clear()
         self._release_values()
-        self.state.reset()
-        self.state.apply_many(timeline)
-        self.state.apply_many(cells.values())
+        conversation = self._conversation_key()
+        if conversation == self._conversation:
+            self.state.redraw([*timeline, *cells.values()])
+            if isinstance(self._chat, _FeedChat):
+                self._chat._update_running()
+        else:
+            self._conversation = conversation
+            self.state.reset()
+            self.state.apply_many([*timeline, *cells.values()])
         self._applied = list(timeline)
         self._published = dict(cells)
         self._cards_docked = self.docked

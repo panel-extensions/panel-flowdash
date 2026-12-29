@@ -315,6 +315,9 @@ class AgentSession:
         chat_params["approval_factory"] = move_approvals(editor)
         # Each run's steps fold into FlowDash's "What I did" block, as in Explore.
         chat_params["step_group"] = WhatIDid
+        # A follow-up typed during an answer waits as a "Next: …" row, unless private chat
+        # policy is on: a question queued now would be sent under whatever scope is current then.
+        chat_params["queue_while_running"] = not self.chat_turns
         preferences = editor._split_view.preferences
         # Resized within the same bounds as Ask's panel in view mode.
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
@@ -340,6 +343,11 @@ class AgentSession:
             ["running", "runs"],
         )
         use_what_i_did(self.drawer.chat, self._sync_drawer_notices)
+        dock = self.drawer.chat.pending_dock
+        if dock is not None:
+            # The dock decides as the person this session asks for, whatever the browser session says.
+            dock.user = editor.user
+            editor.param.watch(lambda event: setattr(dock, "user", event.new), "user")
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
@@ -1547,6 +1555,7 @@ class _SessionRunner(AgentRunner):
         # The drawer can accept a question while another workspace still owns
         # the runner. Wait for its transcript to be saved before pinning this turn.
         workspace = self._session._workspace
+        conversation = self._drawer_conversation()
         answering, self.answering = self.answering, None
         turns = self._session.chat_turns
         if turns and self._run_lock.locked():
@@ -1559,6 +1568,12 @@ class _SessionRunner(AgentRunner):
                     "info", "Ask cancelled the queued question because you switched workspaces."
                 )
                 return None
+            if conversation != self._drawer_conversation():
+                # A new conversation, or leaving the workspace and coming back, started while this waited.
+                self._session.app._notify(
+                    "info", "Ask cancelled the queued question because the conversation changed."
+                )
+                return None
             if turns:
                 self._last_refusal = None
                 self._last_cancelled = False
@@ -1566,6 +1581,13 @@ class _SessionRunner(AgentRunner):
                     return None
                 return await turns.dispatch(self, prompt, answering, kwargs)
             return await self._run_request(prompt, answering, kwargs)
+
+    def _drawer_conversation(self) -> int | None:
+        """Return the drawer's conversation generation when this is the drawer's runner."""
+        drawer = getattr(self._session, "drawer", None)
+        if drawer is None or self._session.runner is not self:
+            return None
+        return drawer.state.generation
 
     def _refuse_viewer(self) -> bool:
         """Refuse an edit-surface request on a dashboard the person may only view."""

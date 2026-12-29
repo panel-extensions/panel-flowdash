@@ -12,6 +12,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui.tokens import SURFACE_CARD
+from tests._helpers.agent import _scheduled
 from tests._helpers.components import _session_doc
 from tests._helpers.editors import COMPONENTS, _editor
 
@@ -39,10 +40,14 @@ def editor():
 
 
 class _Runner:
-    """Stands in for an AgentRunner: the feed only reads its state."""
+    """Stands in for an AgentRunner: its state, whose requests the feed decides, and the questions sent to it."""
 
     def __init__(self):
         self.state = RunState(flush_interval=0)
+        self.asked = []
+
+    def run(self, prompt):
+        self.asked.append(prompt)
 
 
 def _feed(editor, runner=None) -> ExploreFeed:
@@ -403,9 +408,349 @@ def test_approvals_are_decided_on_the_agent_sessions_request(editor):
     request = feed.state.approvals["c6"]
     card = feed._approval(request, feed.state)
     assert isinstance(card, ApprovalCard)
-    assert card.request is runner.state.approvals["c6"] and card.state is runner.state
-    runner.state.resolve_approval("c6", True)
+    # The card shows the feed's request, as the chat's dock requires, and decides it on the runner.
+    assert card.request is request and card.state is feed.state
+    card.approve()
+    assert runner.state.approvals["c6"].status == "approved"
     assert feed.state.approvals["c6"].status == "approved"
+
+
+def _waiting(
+    runner, kind: str, run_id: str = "run-7", question: str = "Which year?", request_id=None
+):
+    """Start *run_id* on *runner*, waiting on the call c7 for an approval or an answer."""
+    tool = "save_dashboard" if kind == "approval" else "ask_user"
+    if kind == "approval":
+        asked = ev.ApprovalRequested(tool_call_id="c7", tool_name=tool, args={}, run_id=run_id)
+    else:
+        asked = ev.QuestionAsked(
+            tool_call_id="c7",
+            tool_name=tool,
+            request_id=request_id,
+            questions=[{"header": "Year", "question": question, "options": []}],
+            run_id=run_id,
+        )
+    runner.state.apply_many(
+        [
+            ev.RunStarted(run_id=run_id),
+            ev.ToolCallStart(tool_call_id="c7", tool_name=tool, run_id=run_id),
+            ev.ToolCallEnd(tool_call_id="c7", run_id=run_id),
+            asked,
+        ]
+    )
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_an_approval_decided_in_the_feed_reaches_the_run(editor, approved):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    feed.state.resolve_approval("c7", approved, reason="why", user="alice")
+    request = runner.state.approvals["c7"]
+    assert request.status == ("approved" if approved else "denied")
+    assert (request.reason, request.user) == ("why", "alice")
+    assert feed.state.approvals["c7"].status == request.status
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_a_question_answered_in_the_feed_reaches_the_run(editor, cancelled):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "question")
+    if cancelled:
+        feed.state.cancel_question("c7", reason="not now", user="alice")
+    else:
+        feed.state.answer_question(
+            "c7", [{"header": "Year", "custom_answer": "2020"}], user="alice"
+        )
+    request = runner.state.questions["c7"]
+    assert request.status == ("cancelled" if cancelled else "answered")
+    assert feed.state.questions["c7"].status == request.status
+    if not cancelled:
+        assert request.answers[0]["custom_answer"] == "2020"
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_replaying_a_decision_never_decides_a_later_run_reusing_its_call_id(editor, kind):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, kind, "run-7")
+    if kind == "approval":
+        feed.state.resolve_approval("c7", True, reason="first", user="alice")
+    else:
+        feed.state.answer_question(
+            "c7", [{"header": "Year", "custom_answer": "2020"}], user="alice"
+        )
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    # A runner's state keeps its first question for c7, so the later one is asked by a fresh
+    # runner; the feed keeps the first run's events it recorded.
+    later = runner if kind == "approval" else _Runner()
+    if later is not runner:
+        feed.attach(later)
+    _waiting(later, kind, "run-8")
+    requests = later.state.approvals if kind == "approval" else later.state.questions
+    assert (requests["c7"].run_id, requests["c7"].status) == ("run-8", "pending")
+    decided = []
+    later.state.subscribe(
+        lambda e: (
+            decided.append(e) if isinstance(e, ev.ApprovalResolved | ev.QuestionAnswered) else None
+        )
+    )
+    # Docking redraws the feed from history, the first run's decision included.
+    feed.docked = not feed.docked
+    assert decided == []
+    assert requests["c7"].status == "pending"
+
+
+def test_a_decision_on_a_request_the_run_no_longer_waits_on_is_refused(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval", "run-7")
+    # The feed still shows run-7's call while the runner's c7 now belongs to run-8.
+    feed.shown = False
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    _waiting(runner, "approval", "run-8")
+    with pytest.raises(ValueError, match="no longer waiting"):
+        feed.state.resolve_approval("c7", True, user="alice")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_a_refused_decision_tells_the_card_and_leaves_the_request_waiting(editor, caplog):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    runner.state._decision_check = lambda request, user, args, approved: "Only admins decide."
+    card = ApprovalCard(request=feed.state.approvals["c7"], state=feed.state, user=editor.user)
+    card.approve("why")
+    assert card.error == "Only admins decide."
+    assert runner.state.approvals["c7"].status == "pending"
+    assert feed.state.approvals["c7"].status == "pending"
+    assert not caplog.records
+
+
+def test_a_shown_question_never_decides_another_runners_request_for_the_same_call(editor):
+    first = _Runner()
+    feed = _feed(editor, first)
+    _waiting(first, "question", request_id="q-a")
+    feed.shown = False
+    # Another runner waits on the same call of the same run with another question.
+    second = _Runner()
+    feed.attach(second)
+    _waiting(second, "question", question="Which month?", request_id="q-b")
+    assert feed.state.questions["c7"].questions[0]["question"] == "Which year?"
+    with pytest.raises(ValueError, match="no longer waiting"):
+        feed.state.answer_question(
+            "c7", [{"header": "Year", "custom_answer": "2020"}], user="alice"
+        )
+    assert first.state.questions["c7"].status == "pending"
+    assert second.state.questions["c7"].status == "pending"
+
+
+def test_an_approval_card_shown_before_the_dashboard_became_read_only_cannot_decide(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    card = feed._approval(feed.state.approvals["c7"], feed.state)
+    editor.read_only = True
+    card.approve()
+    assert card.error
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_only_the_person_who_asked_decides_in_the_feed(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    assert editor.user == "alice"
+    with pytest.raises(PermissionError):
+        feed.state.resolve_approval("c7", True, user="bob")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_a_read_only_viewer_cannot_decide_in_the_feed(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    editor.read_only = True
+    with pytest.raises(PermissionError):
+        feed.state.resolve_approval("c7", True, user="alice")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_explore_docks_approvals_and_questions_deciding_as_the_sessions_user(editor):
+    feed = _feed(editor, _Runner())
+    dock = feed.chat.pending_dock
+    assert dock.kinds == ["approval", "question"]
+    assert dock.user == "alice"
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_an_approval_docked_in_explore_reaches_the_run(editor, approved):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    dock = feed.chat.pending_dock
+    assert dock.current is feed.state.approvals["c7"]
+    assert dock.approve() if approved else dock.deny()
+    request = runner.state.approvals["c7"]
+    assert (request.status, request.user) == ("approved" if approved else "denied", "alice")
+
+
+def test_a_question_docked_in_explore_is_answered_from_the_composer(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "question")
+    assert feed.chat.pending_dock.enter("2022")
+    request = runner.state.questions["c7"]
+    assert (request.status, request.user) == ("answered", "alice")
+    assert request.answers[0]["custom_answer"] == "2022"
+
+
+@pytest.mark.parametrize("action", ["approve", "answer", "skip"])
+def test_the_dock_never_decides_for_someone_else_once_the_user_changed(editor, action):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval" if action == "approve" else "question")
+    dock = feed.chat.pending_dock
+    editor.user = "bob"
+    assert dock.user == "bob"
+    if action == "approve":
+        assert not dock.approve()
+        assert runner.state.approvals["c7"].status == "pending"
+        with pytest.raises(PermissionError):
+            feed.state.resolve_approval("c7", True, user="bob")
+    else:
+        if action == "answer":
+            dock.enter("2022")
+        else:
+            dock.card.cancel()
+        assert runner.state.questions["c7"].status == "pending"
+        with pytest.raises(PermissionError):
+            feed.state.answer_question(
+                "c7", [{"header": "Year", "custom_answer": "1"}], user="bob"
+            )
+    assert runner.state.approvals.get("c7", runner.state.questions.get("c7")).status == "pending"
+
+
+def test_an_approval_card_of_an_earlier_run_never_decides_a_later_one_reusing_its_call(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval", "run-7")
+    card = feed._approval(feed.state.approvals["c7"], feed.state)
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    _waiting(runner, "approval", "run-8")
+    feed.sync()
+    assert runner.state.approvals["c7"].run_id == "run-8"
+    # Clicked late, after the feed shows the later run too.
+    assert not card.approve("for first only")
+    assert runner.state.approvals["c7"].status == "pending"
+    editor.new_dashboard("Other")
+    assert not card.approve("for first only")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_a_later_run_reusing_a_question_id_can_be_answered_in_the_dock(editor):
+    first = _Runner()
+    feed = _feed(editor, first)
+    _waiting(first, "question", "run-7")
+    feed.state.answer_question("c7", [{"header": "Year", "custom_answer": "2020"}], user="alice")
+    first.state.apply(ev.RunFinished(run_id="run-7"))
+    later = _Runner()
+    feed.attach(later)
+    _waiting(later, "question", "run-8", question="Which month?")
+    dock = feed.chat.pending_dock
+    assert dock.current is not None and dock.current.questions[0]["question"] == "Which month?"
+    assert dock.enter("March")
+    assert later.state.questions["c7"].answers[0]["custom_answer"] == "March"
+    # The earlier run's record keeps its own answer.
+    assert feed.state.questions["c7"].answers[0]["custom_answer"] == "2020"
+    assert first.state.questions["c7"].answers[0]["custom_answer"] == "2020"
+
+
+def test_a_decision_stays_as_taken_when_the_runners_policy_changes_later(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    feed.state.resolve_approval("c7", True, user="alice")
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    runner.state._decision_check = lambda request, user, args, approved: "Only admins decide."
+    feed.docked = not feed.docked
+    assert runner.state.approvals["c7"].status == "approved"
+    assert feed.state.approvals["c7"].status == "approved"
+
+
+async def test_a_denial_holds_the_queue_even_when_a_redraw_shows_it_first(editor, monkeypatch):
+    scheduled = _scheduled(monkeypatch)
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval", "run-7")
+    chat = feed.chat
+    await chat.submit("next")
+    doc, _ = _session_doc()
+    with set_curdoc(doc):
+        # Under a session the feed syncs later, so docking redraws the denial before any sync.
+        runner.state.resolve_approval("c7", False, user="alice")
+        feed.docked = not feed.docked
+    assert chat.paused and chat.queued == ["next"]
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    await scheduled.run()
+    assert runner.asked == []
+
+
+@pytest.mark.parametrize("denied_before", [False, True])
+async def test_a_follow_up_queued_during_an_answer_survives_docking_and_is_sent_once(
+    editor, monkeypatch, denied_before
+):
+    scheduled = _scheduled(monkeypatch)
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    if denied_before:
+        # A denial in an earlier run is history: redrawing it must not hold the queue.
+        _waiting(runner, "approval", "run-6")
+        feed.state.resolve_approval("c7", False, user="alice")
+        runner.state.apply(ev.RunFinished(run_id="run-6"))
+    runner.state.apply(ev.RunStarted(run_id="run-7"))
+    chat = feed.chat
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"]
+    feed.docked = not feed.docked
+    assert feed.chat is chat and chat.queued == ["And by year?"] and not chat.paused
+    assert runner.asked == []
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    await scheduled.run()
+    assert runner.asked == ["And by year?"]
+    assert chat.queued == []
+
+
+async def test_a_queue_held_by_a_denial_stays_held_after_docking(editor, monkeypatch):
+    scheduled = _scheduled(monkeypatch)
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval", "run-7")
+    chat = feed.chat
+    await chat.submit("And by year?")
+    feed.state.resolve_approval("c7", False, user="alice")
+    assert chat.paused
+    feed.docked = not feed.docked
+    assert chat.paused and chat.queued == ["And by year?"]
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    await scheduled.run()
+    assert runner.asked == []
+
+
+async def test_a_follow_up_queued_in_one_dashboard_is_not_sent_in_another(editor, monkeypatch):
+    scheduled = _scheduled(monkeypatch)
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    runner.state.apply(ev.RunStarted(run_id="run-7"))
+    chat = feed.chat
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"]
+    editor.new_dashboard("Other")
+    assert chat.queued == []
+    runner.state.apply(ev.RunFinished(run_id="run-7"))
+    await scheduled.run()
+    assert runner.asked == []
 
 
 def test_the_composer_needs_an_agent_and_edit_rights(editor):
@@ -680,3 +1025,61 @@ def test_trace_dialog_stays_mounted_outside_chat(editor):
     feed.sync()
     assert feed._trace in feed._layout.objects
     assert feed._layout.min_width == 0
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_a_request_of_an_earlier_dashboard_is_never_decided_before_the_feed_syncs(editor, kind):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, kind)
+    dock = feed.chat.pending_dock
+    feed.shown = False
+    editor.new_dashboard("Other")
+    assert not (dock.approve() if kind == "approval" else dock.enter("2022"))
+    assert (runner.state.approvals if kind == "approval" else runner.state.questions)[
+        "c7"
+    ].status == "pending"
+
+
+def test_a_hidden_feed_never_decides_the_request_of_another_runner(editor):
+    first, second = _Runner(), _Runner()
+    feed = _feed(editor, first)
+    _waiting(first, "approval")
+    card = feed._approval(feed.state.approvals["c7"], feed.state)
+    feed.shown = False
+    feed.attach(second)
+    _waiting(second, "approval")
+    assert not card.approve()
+    assert first.state.approvals["c7"].status == "pending"
+    assert second.state.approvals["c7"].status == "pending"
+
+
+def test_a_card_built_for_an_earlier_user_cannot_decide_as_that_user(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    card = feed._approval(feed.state.approvals["c7"], feed.state)
+    editor.user = "bob"
+    assert not card.approve()
+    with pytest.raises(PermissionError):
+        feed.state.resolve_approval("c7", True, user="alice")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_a_docked_approval_is_built_without_a_user_of_its_own(editor, caplog):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    assert feed._approval(feed.state.approvals["c7"], feed.state, docked=True).user is None
+    feed.attach(_Runner())
+    assert "cannot show it" not in caplog.text
+
+
+def test_someone_who_may_not_decide_is_told_why_in_the_dock(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    editor.user = "bob"
+    card = feed.chat.pending_dock.card
+    assert card._dock_note.visible
+    assert "alice" in card._dock_note.object

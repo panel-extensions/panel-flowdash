@@ -151,12 +151,14 @@ def test_an_argument_naming_an_answer_shows_as_a_chip():
     assert "#wind-ops" in markup
 
 
-def test_the_composer_says_it_waits_while_an_approval_is_pending(editor):
+def test_the_composer_holds_the_reason_while_an_approval_is_docked(editor):
     feed, runner = _feed(editor)
     composer = feed.chat.feed._widget
     _ask(runner.state)
     assert feed.state.pending_approvals
-    assert composer.placeholder == "Waiting for your answer above"
+    # The dock decides the approval above the composer, whose text is sent as the reason.
+    assert feed.chat.pending_dock.deciding == "c1"
+    assert composer.placeholder == "Reason (optional), sent with your decision"
     runner.state.resolve_approval("c1", True)
     assert composer.placeholder == feed.chat.waiting_placeholder
     runner.state.apply(ev.RunFinished(run_id="run-1"))
