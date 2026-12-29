@@ -1305,8 +1305,10 @@ class DataflowGraph:
     def set_literal(self, instance_id: str, port: str, value: Any):
         """Give the input *port* of a node a literal value, used while no edge feeds it.
 
-        The value is checked against the input first; a wired input keeps the
-        value of its edge and takes the literal once the edge is removed.
+        The value is checked against the input first, except for the options
+        of a Selector, which a component may set once it runs, e.g. from its
+        data; a wired input keeps the value of its edge and takes the literal
+        once the edge is removed.
 
         Raises
         ------
@@ -1316,7 +1318,7 @@ class DataflowGraph:
         input_port = self._input_port(instance_id, port)
         if input_port is None or instance_id not in self._nodes:
             raise ValueError(f"'{instance_id}' has no input '{port}'.")
-        if (reason := check_literal(input_port, value)) is not None:
+        if (reason := check_literal(input_port, value, options=False)) is not None:
             raise ValueError(reason)
         value = port_literal(input_port, copy.deepcopy(value))
         self._literals.setdefault(instance_id, {})[port] = value

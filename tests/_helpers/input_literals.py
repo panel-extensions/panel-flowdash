@@ -1,5 +1,6 @@
 import time
 
+import pandas as pd
 import param
 import pytest
 from panel.viewable import Viewer
@@ -90,6 +91,37 @@ class Slow(Viewer):
         return "slow"
 
 
+@register(
+    page=False, component=True, title="Codes", provides=[{"key": "out", "type": "DataFrame"}]
+)
+class Codes(Viewer):
+    @param.output(param.DataFrame)
+    def out(self):
+        return pd.DataFrame({"t_state": ["TX", "IA", "CA"]})
+
+    def __panel__(self):
+        return "codes"
+
+
+@register(page=False, component=True, title="Pick")
+class Pick(Viewer):
+    """Offers the states of its data as options, like complex_dataflow's state_filter."""
+
+    dataset = param.DataFrame()
+    state = param.Selector(default="Texas", objects=["Texas"])
+
+    @param.depends("dataset", watch=True, on_init=True)
+    def _update_states(self):
+        if self.dataset is not None and "t_state" in self.dataset.columns:
+            states = sorted(self.dataset["t_state"].unique().tolist())
+            self.param.state.objects = states
+            if self.state not in states:
+                self.state = states[0]
+
+    def __panel__(self):
+        return "pick"
+
+
 COMPONENTS = {
     "D/num": Num,
     "D/show": Show,
@@ -99,10 +131,25 @@ COMPONENTS = {
     "D/slow": Slow,
 }
 
+CHECKED_INPUTS: list[dict] = []
 
-def _editor(**params):
+
+def _record_inputs(config, inputs):
+    CHECKED_INPUTS.append(dict(inputs))
+    return []
+
+
+@register(page=False, component=True, title="Checked pick", check_config=_record_inputs)
+class CheckedPick(Pick):
+    """A Pick whose config check records the inputs it is given."""
+
+
+RUNTIME_OPTIONS = {"D/codes": Codes, "D/pick": Pick, "D/checked_pick": CheckedPick}
+
+
+def _editor(components=COMPONENTS, **params):
     params.setdefault("history_coalesce", 0)
-    return FlowDash(COMPONENTS, notifications=False, include_builtin_components=False, **params)
+    return FlowDash(components, notifications=False, include_builtin_components=False, **params)
 
 
 @pytest.fixture
