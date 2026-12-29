@@ -883,7 +883,9 @@ class DashboardOps:
         model = self.editor.to_model()
         if check and not self._source_visible(model):
             raise PermissionError(_HIDDEN_SOURCE)
-        return read_canvas(self.editor, model)
+        canvas = read_canvas(self.editor, model)
+        canvas._model = model
+        return canvas
 
     def node_config(self, name: str) -> dict[str, t.Any]:
         """Return a copy of a node's config.
@@ -1561,7 +1563,7 @@ class DashboardOps:
         if issues:
             return issues, [], False
         if not standalone and visible is None:
-            visible = self._source_visible()
+            visible = self._source_visible(canvas._model)
         hidden = standalone or not visible
         issues = check_semantics(
             doc,
