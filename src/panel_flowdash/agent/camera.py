@@ -31,9 +31,8 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The library that draws the picture. Building the package compiles this
-#: version into :data:`BUNDLE`; without the bundle the browser loads it from
-#: here on the first capture.
+#: The library that draws the picture, pinned. The build installs this version
+#: from npm and compiles it into :data:`BUNDLE`; the browser never loads this URL.
 MODERN_SCREENSHOT = "https://esm.sh/modern-screenshot@4.6.0"
 
 #: The camera compiled with modern-screenshot. Sitting in ``dist/`` keeps Panel
