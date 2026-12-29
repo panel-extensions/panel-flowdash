@@ -10,7 +10,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.input_literals import explain, literal_parameter, port_literal
+from panel_flowdash.input_literals import _plain, explain, literal_parameter, port_literal
 from panel_flowdash.ui.choice_widgets import form_widgets, widgets_key
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import m
@@ -109,9 +109,10 @@ class LiteralEditor(Viewer):
         parameter.label = VALUE_LABEL
         self._parameter = parameter
         self._current = port_literal(port, value) if is_set else None
-        self._holder = type(f"Literal_{port.name}", (param.Parameterized,), {"value": parameter})(
-            value=self._current if is_set else _initial(port, parameter)
-        )
+        self._options = _options(parameter) if isinstance(parameter, param.Selector) else None
+        self._holder = type(f"Literal_{port.name}", (param.Parameterized,), {"value": parameter})()
+        self._offer(self._current)
+        self._holder.value = self._current if is_set else _initial(port, self._holder.param.value)
         self._text = None
         if _typed_as_text(parameter):
             self._text = pn.ui.TextInput(
@@ -184,20 +185,41 @@ class LiteralEditor(Viewer):
     def sync(self, value: t.Any, is_set: bool):
         """Show *value*, set elsewhere, e.g. by undo or the agent, without calling *on_change*."""
         self.is_set = is_set
-        self._follow_options()
         self._current = port_literal(self.port, value) if is_set else None
-        shown = self._current if is_set else _initial(self.port, self._parameter)
+        self._offer(self._current)
+        shown = self._current if is_set else _initial(self.port, self._holder.param.value)
         self._show(shown)
         self._error.visible = False
 
-    def _follow_options(self):
-        """Offer the options the component's Selector has now, which it may change as it runs."""
-        live = self._live
-        if not isinstance(live, param.Selector) or not isinstance(self._parameter, param.Selector):
-            return
-        options = dict(live.names) if live.names else list(live.objects)
+    def _offer(self, value: t.Any):
+        """Offer the options of a Selector input, plus *value* if they lack it.
+
+        The options are the ones the component's Selector has now, which it
+        may change as it runs. A literal it does not offer (yet), e.g. one
+        saved with the dashboard before the data that has it arrived, is
+        held until it does (see `FlowDash`), so the field shows it too.
+        """
         current = self._holder.param.value
-        if (dict(current.names) if current.names else list(current.objects)) != options:
+        if self._options is None:
+            return
+        live = self._live
+        if isinstance(live, param.Selector) and _plain(live.objects):
+            options = _options(live)
+        else:
+            options = self._options
+        if value is not None:
+            held = (
+                value
+                if isinstance(current, param.ListSelector) and isinstance(value, list)
+                else [value]
+            )
+            offered = list(options.values()) if isinstance(options, dict) else options
+            missing = [v for v in held if v not in offered]
+            if isinstance(options, dict):
+                options = {**options, **{str(v): v for v in missing}}
+            else:
+                options = [*options, *missing]
+        if _options(current) != options:
             current.objects = options
 
     def _show(self, value: t.Any):
@@ -287,6 +309,10 @@ def _later(callback: t.Callable[[], None]):
         doc.add_next_tick_callback(callback)
     else:
         callback()
+
+
+def _options(parameter: param.Selector) -> list | dict:
+    return dict(parameter.names) if parameter.names else list(parameter.objects)
 
 
 def _initial(port: InputPort, parameter: param.Parameter) -> t.Any:

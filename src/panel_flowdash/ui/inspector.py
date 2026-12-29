@@ -2425,7 +2425,7 @@ class Inspector(Viewer):
                 "editor": None,
                 "set": False,
             }
-            if takes_literal(port):
+            if takes_literal(port, self.editor._live_parameter(instance_id, port)):
                 literal = self._literal_editors.get(name)
                 if literal is None:
                     literal = self._literal_editor(instance_id, port, literals, choices)

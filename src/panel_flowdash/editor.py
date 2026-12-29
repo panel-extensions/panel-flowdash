@@ -805,6 +805,8 @@ def _held(
         return False
     if not _has_literal(editor, node_id, name):
         return False
+    if isinstance(parameter, param.ListSelector) and not isinstance(value, list):
+        return False
     try:
         parameter._validate(value)
     except ValueError:
@@ -4711,6 +4713,10 @@ class FlowDash(Viewer):
             ]
             if names:
                 _apply_current(names)
+            inspector = getattr(owner, "_inspector", None)
+            if inspector is not None and inspector._shown == ("node", node_id):
+                # The open Inspector offers the new options.
+                inspector._refresh_inputs()
 
         selectors = [n for n in input_names if isinstance(instance.param[n], param.Selector)]
         if selectors:

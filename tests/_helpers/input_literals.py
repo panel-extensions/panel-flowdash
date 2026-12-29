@@ -131,7 +131,20 @@ COMPONENTS = {
     "D/slow": Slow,
 }
 
-RUNTIME_OPTIONS = {"D/codes": Codes, "D/pick": Pick}
+CHECKED_INPUTS: list[dict] = []
+
+
+def _record_inputs(config, inputs):
+    CHECKED_INPUTS.append(dict(inputs))
+    return []
+
+
+@register(page=False, component=True, title="Checked pick", check_config=_record_inputs)
+class CheckedPick(Pick):
+    """A Pick whose config check records the inputs it is given."""
+
+
+RUNTIME_OPTIONS = {"D/codes": Codes, "D/pick": Pick, "D/checked_pick": CheckedPick}
 
 
 def _editor(components=COMPONENTS, **params):

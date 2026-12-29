@@ -142,9 +142,9 @@ def _is_data(value: t.Any) -> bool:
     return False
 
 
-def takes_literal(port: InputPort) -> bool:
-    """Whether *port* can hold a literal value."""
-    return literal_parameter(port) is not None
+def takes_literal(port: InputPort, live: param.Parameter | None = None) -> bool:
+    """Whether *port* can hold a literal value, given its node's *live* Parameter if any."""
+    return literal_parameter(port, live) is not None
 
 
 def stored_literal(value: t.Any) -> t.Any:
@@ -207,8 +207,11 @@ def check_literal(
     ):
         return f"The start of a range must not be after its end, as in {converted!r}."
     if not options and isinstance(parameter, param.Selector):
+        if isinstance(parameter, param.ListSelector) and not isinstance(converted, list):
+            return "Needs a list, like [1, 2]."
         return None
-    for check in (parameter, live if live is not None else port.parameter):
+    live = live if live is not None and port.parameter is not None else port.parameter
+    for check in (parameter, live):
         if check is None:
             continue
         try:
