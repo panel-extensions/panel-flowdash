@@ -9,13 +9,12 @@ import pytest
 from panel.tests.util import wait_until
 
 pytest.importorskip("playwright")
-pytest.importorskip("pydantic_ai")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import FlowDash, register
 from panel_flowdash.agent import DashboardOps
 
-from .util import in_session, serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, in_session, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -81,8 +80,7 @@ class CapacityChart(pn.viewable.Viewer):
             "width": "container",
             "height": "container",
         }
-        # panel.ui has no Vega pane.
-        return pn.pane.Vega(spec, sizing_mode="stretch_both", min_height=200)
+        return pn.ui.Vega(spec, sizing_mode="stretch_both", min_height=200)
 
     def __panel__(self):
         return pn.panel(self._chart)
@@ -108,24 +106,34 @@ def test_tiles_the_assistant_adds_and_wires_in_one_turn_draw(page):
     # The assistant's tools run in a task on the session's event loop, outside the
     # document lock, and run the calls of one model response concurrently.
     async def turn():
-        await asyncio.gather(
-            ops.add_node_async("C/turbines", name="source"),
-            ops.add_node_async("C/state_filter", name="state"),
-            ops.add_node_async("C/table", name="table"),
-            ops.add_node_async("C/chart", name="chart"),
-        )
-        await asyncio.gather(
-            ops.connect_async("source.dataset", "state.dataset"),
-            ops.connect_async("state.filtered", "table.filtered"),
-            ops.connect_async("state.filtered", "chart.filtered"),
-        )
-        done.append(True)
+        try:
+            await asyncio.gather(
+                ops.add_node_async("C/turbines", name="source"),
+                ops.add_node_async("C/state_filter", name="state"),
+                ops.add_node_async("C/table", name="table"),
+                ops.add_node_async("C/chart", name="chart"),
+            )
+            await asyncio.gather(
+                ops.connect_async("source.dataset", "state.dataset"),
+                ops.connect_async("state.filtered", "table.filtered"),
+                ops.connect_async("state.filtered", "chart.filtered"),
+            )
+        except Exception as exc:
+            done.append(exc)
+        else:
+            done.append(None)
 
     in_session(page, editor, lambda: pn.state.execute(turn))
-    wait_until(lambda: done == [True], page, timeout=30000)
+    wait_until(lambda: bool(done), page, timeout=30000)
+    if done[0] is not None:
+        raise done[0]
     shown = [entry["instance_id"] for entry in editor.layout if entry.get("visible") is not False]
     assert sorted(shown) == ["chart", "table"]
 
-    expect(page.locator(".muuri-grid-item:visible")).to_have_count(2)
-    expect(page.locator(".turbine-table")).to_contain_text("4 turbines")
-    expect(page.locator(".vega-embed").first).to_be_visible(timeout=15000)
+    expect(page.locator(".muuri-grid-item:visible")).to_have_count(
+        2, timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    expect(page.locator(".turbine-table")).to_contain_text(
+        "4 turbines", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    expect(page.locator(".vega-embed").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
