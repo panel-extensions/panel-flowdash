@@ -26,6 +26,8 @@ from panel_flowdash.queryable import (
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
+from panel_flowdash.ui.text import markdown_pane
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import is_finite_number
 from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
@@ -336,6 +338,10 @@ def check_vegalite(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.An
     if _has_key(spec, URL_KEYS):
         raise ValueError(
             "Charts may not load or link to URLs; remove `url`, `href`, and `baseURL` from the spec."
+        )
+    if any(isinstance(view.get("selection"), dict) for view in _all_views(spec)):
+        raise ValueError(
+            "`selection` is Vega-Lite v4 syntax; define selections with `params` and `select` instead."
         )
     if not any(
         key in spec for key in ("mark", "layer", "concat", "hconcat", "vconcat", "facet", "repeat")
@@ -1304,6 +1310,7 @@ class VegaLite(ChartView):
     def __init__(self, **params: t.Any) -> None:
         self._link = None
         self._pane: _LinkedVega | None = None
+        self._emptied = False
         self._bins: Bins | None = None
         self._export_spec: dict[str, t.Any] | None = None
         super().__init__(**params)
@@ -1331,6 +1338,12 @@ class VegaLite(ChartView):
         return self._build_pane(self._last_spec, self._last_frame, filtered_q)
 
     def _highlight(self, predicates, filters):
+        if self._emptied:
+            # Peer filters emptied the chart; rebuild it now they may have changed.
+            self._emptied = False
+            self._highlight_errors = {}
+            self._refresh(from_selections=True)
+            return self._highlight_errors
         if self._pane is None or self._last_frame is None:
             return {}
         if self._pane.filters is not None:
@@ -1399,6 +1412,11 @@ class VegaLite(ChartView):
             self._truncated = truncated
             self._sync_container()
         self._last_frame = frame.head(self.row_limit)
+        if len(frame) == 0:
+            self._rendered = self._no_rows()
+            self._emptied = True
+            self._sync_container()
+            return
         if self._bins is None:
             encoded, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
             records = encoded["data"]["values"]
@@ -1463,12 +1481,30 @@ class VegaLite(ChartView):
         encoded = _apply_dark_text_default(encoded, pane_theme)
         return encoded, pane_theme
 
+    def _no_rows(self) -> pn.viewable.Viewable:
+        # Vega has no extent to scale without rows: it draws axes at +-Number.MAX_VALUE
+        # and logs SVG and infinite-extent errors. Show a placeholder instead and drop
+        # the brush, which the user can no longer see or clear.
+        self._pane = None
+        self._export_spec = None
+        if self._link is not None:
+            self._link.unlink()
+            self._link.clear()
+        return pn.ui.Column(
+            markdown_pane("No rows to chart", margin=m(0, 1)),
+            sizing_mode="stretch_both",
+            styles={"align-items": "center", "justify-content": "center"},
+        )
+
     def _build_pane(
         self,
         spec: dict[str, t.Any],
         frame: nw.DataFrame[t.Any],
         queryable: Queryable,
-    ) -> pn.pane.Vega:
+    ) -> pn.pane.Vega | pn.viewable.Viewable:
+        self._emptied = False
+        if len(frame) == 0:
+            return self._no_rows()
         encoded, pane_theme = self._render_spec(spec, frame, for_export=False)
         self._export_spec = encoded
         restored = _restore_brush(encoded, self._pane)
@@ -1540,7 +1576,7 @@ class VegaLite(ChartView):
             return self._empty if self._connected else self._waiting
         spec = self._last_spec or self.spec
         frame = self._last_frame
-        if "chart" not in preview_kinds() or frame is None:
+        if "chart" not in preview_kinds() or frame is None or len(frame) == 0:
             return _chart_summary(spec, frame, self._truncated)
         return {
             PREVIEW_KIND_KEY: "chart",
