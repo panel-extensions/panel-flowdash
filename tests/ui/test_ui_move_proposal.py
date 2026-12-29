@@ -87,3 +87,16 @@ def test_change_opens_the_dialog_prefilled(page):
     expect(dialog.locator(".fd-move-target input")).to_have_value("Notes (dashboard)")
     expect(dialog.locator(".fd-move-confirm button")).to_have_text("Copy")
     assert _ids(store, notes) == []
+
+
+def test_a_reason_typed_in_the_composer_reaches_the_resolved_approval(page):
+    store, _plant, notes, apps, dock = _proposing(page)
+    state = apps[0]._agent_session.runner.state
+
+    page.locator("textarea").filter(visible=True).first.fill("Keep it here")
+    dock.get_by_role("button", name="Cancel").click()
+
+    wait_until(lambda: not state.pending_approvals, page, timeout=AGENT_RUN_TIMEOUT)
+    request = next(iter(state.approvals.values()))
+    assert request.status == "denied" and "Keep it here" in (request.reason or "")
+    assert _ids(store, notes) == []

@@ -492,6 +492,7 @@ class ExploreFeed(Viewer):
         self._roots: dict[str, str] = {}
         # The dashboard open when each recorded run started; a run shows in that dashboard's feed only.
         self._run_dashboards: dict[str, str | None] = {}
+        self._run_runners: dict[str, t.Any] = {}
         self._applied: list[ev.Event] = []
         # Where the cards were rendered for, docked or not: a hidden feed placed elsewhere renders them anew once shown.
         self._cards_docked = self.docked
@@ -859,7 +860,9 @@ class ExploreFeed(Viewer):
         in_chat = self._in_chat()
         # Every approval shows as the chat's card, deciding or not, so a read-only
         # feed shows what waits without buttons.
-        params["approval_factory"] = partial(self._approval, read_only=not composer)
+        params["approval_factory"] = partial(
+            self._approval, read_only=not composer, docked=composer
+        )
         if composer:
             params.update(
                 runner=self.runner,
@@ -1014,17 +1017,18 @@ class ExploreFeed(Viewer):
         else:
             self._notice_action(action, run_id, picked)
 
-    def _approval(self, request, state, read_only: bool = False):
+    def _approval(self, request, state, read_only: bool = False, docked: bool = False):
         """Show an approval of the feed as the chat's card, deciding through the feed.
 
         Only the person who asked the run decides its approvals, and only
         where they may ask; anyone else, and anyone on a *read_only* feed,
-        sees what waits without the decision controls.
+        sees what waits without the decision controls. A *docked* card
+        leaves its user to the dock, which sets who decides.
         """
         return ChatApprovalCard(
             request=request,
             state=state,
-            you=self.editor.user,
+            you=None if docked else self.editor.user,
             asked_by=self._requester(request.run_id),
             read_only=read_only or self.editor.read_only,
             attachments=self._attachment_title,
@@ -1058,8 +1062,16 @@ class ExploreFeed(Viewer):
             raise ValueError(_STALE_REQUEST)
         if self.editor.read_only:
             raise PermissionError("You can only view this dashboard, so you cannot decide this.")
-        if not self._may_answer(shown, decision.get("user")):
+        user = self.editor.user
+        if decision.get("user") != user or not self._may_answer(shown, user):
             raise PermissionError("Only the person who asked can decide this.")
+        root = self._roots.get(shown.run_id, shown.run_id)
+        if (
+            self._run_runners.get(root) is not runner
+            or self._run_dashboards.get(root) != self._dashboard_id()
+        ):
+            raise ValueError(_STALE_REQUEST)
+        decision["user"] = user
         source = runner.state
         tool_call_id = self._runner_calls.get(tool_call_id, tool_call_id)
         request = (source.approvals if approval else source.questions).get(tool_call_id)
@@ -1197,6 +1209,7 @@ class ExploreFeed(Viewer):
         root = self._roots.get(run_id, run_id)
         if root not in self._recorded:
             self._run_dashboards[root] = self._dashboard_id()
+            self._run_runners[root] = self.runner
         self._recorded.setdefault(root, []).append(event)
         self._schedule()
 

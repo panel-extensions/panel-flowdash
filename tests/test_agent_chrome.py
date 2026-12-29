@@ -608,3 +608,12 @@ async def test_the_drawer_docks_approvals_with_the_move_proposal_card(session):
     assert type(dock.card) is ApprovalCard
     assert dock.approve()
     assert state.approvals["t2"].status == "approved"
+    assert state.approvals["t2"].user == session.app._editor.user
+
+
+async def test_the_drawers_dock_follows_the_editors_user(session):
+    editor = session.app._editor
+    dock = session.drawer.chat.pending_dock
+    assert dock.user == editor.user
+    editor.user = "bob"
+    assert dock.user == "bob"

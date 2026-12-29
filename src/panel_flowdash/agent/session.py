@@ -343,6 +343,11 @@ class AgentSession:
             ["running", "runs"],
         )
         use_what_i_did(self.drawer.chat, self._sync_drawer_notices)
+        dock = self.drawer.chat.pending_dock
+        if dock is not None:
+            # The dock decides as the person this session asks for, whatever the browser session says.
+            dock.user = editor.user
+            editor.param.watch(lambda event: setattr(dock, "user", event.new), "user")
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)

@@ -118,6 +118,15 @@ class ChatApprovalCard(ApprovalCard):
         self._args_pane.param.update(
             object=self._args_markup(), stylesheets=[stylesheet("approval")]
         )
+        # The dock shows no actions row, so anyone who may not decide reads why here.
+        self._dock_note = pn.ui.Typography(
+            "",
+            variant="body2",
+            color="text.secondary",
+            margin=(0, 4, 4, 4),
+            visible=False,
+            css_classes=["fd-approval-note"],
+        )
         self._layout.css_classes = [*self._layout.css_classes, "fd-chat-approval"]
         self._sync_embedded()
         self._update_controls()
@@ -137,7 +146,7 @@ class ChatApprovalCard(ApprovalCard):
         """Whether the person looking at the card asked, and so may decide."""
         return self._may_decide(self.request, self.current_user)
 
-    @param.depends("embedded", watch=True)
+    @param.depends("embedded", "show_actions", watch=True)
     def _sync_embedded(self):
         super()._sync_embedded()
         if not hasattr(self, "_why"):
@@ -154,6 +163,7 @@ class ChatApprovalCard(ApprovalCard):
         self._waiting_chip.visible = not self.embedded
         objects = list(self._pending_view.objects)
         objects[1:1] = [status, self._why]
+        objects.append(self._dock_note)
         self._pending_view.objects = objects
 
     @param.depends(
@@ -165,11 +175,12 @@ class ChatApprovalCard(ApprovalCard):
         "asked_by",
         "you",
         "read_only",
+        "show_actions",
         watch=True,
     )
     def _update_controls(self):
         super()._update_controls()
-        if not hasattr(self, "_note"):
+        if not hasattr(self, "_dock_note"):
             return
         mine = self.mine
         for widget in (self._approve, self._deny, self._edit_toggle, self._reason):
@@ -193,6 +204,8 @@ class ChatApprovalCard(ApprovalCard):
         else:
             note, chip = "Only the person who asked can approve.", "Waiting"
         self._note.object = escape_markdown(note)
+        self._dock_note.object = self._note.object
+        self._dock_note.visible = not mine and not self.show_actions
         self._waiting_chip.label = chip
 
     def _chip(self, value: str) -> str | None:

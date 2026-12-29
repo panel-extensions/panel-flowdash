@@ -1025,3 +1025,61 @@ def test_trace_dialog_stays_mounted_outside_chat(editor):
     feed.sync()
     assert feed._trace in feed._layout.objects
     assert feed._layout.min_width == 0
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_a_request_of_an_earlier_dashboard_is_never_decided_before_the_feed_syncs(editor, kind):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, kind)
+    dock = feed.chat.pending_dock
+    feed.shown = False
+    editor.new_dashboard("Other")
+    assert not (dock.approve() if kind == "approval" else dock.enter("2022"))
+    assert (runner.state.approvals if kind == "approval" else runner.state.questions)[
+        "c7"
+    ].status == "pending"
+
+
+def test_a_hidden_feed_never_decides_the_request_of_another_runner(editor):
+    first, second = _Runner(), _Runner()
+    feed = _feed(editor, first)
+    _waiting(first, "approval")
+    card = feed._approval(feed.state.approvals["c7"], feed.state)
+    feed.shown = False
+    feed.attach(second)
+    _waiting(second, "approval")
+    assert not card.approve()
+    assert first.state.approvals["c7"].status == "pending"
+    assert second.state.approvals["c7"].status == "pending"
+
+
+def test_a_card_built_for_an_earlier_user_cannot_decide_as_that_user(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    card = feed._approval(feed.state.approvals["c7"], feed.state)
+    editor.user = "bob"
+    assert not card.approve()
+    with pytest.raises(PermissionError):
+        feed.state.resolve_approval("c7", True, user="alice")
+    assert runner.state.approvals["c7"].status == "pending"
+
+
+def test_a_docked_approval_is_built_without_a_user_of_its_own(editor, caplog):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    assert feed._approval(feed.state.approvals["c7"], feed.state, docked=True).user is None
+    feed.attach(_Runner())
+    assert "cannot show it" not in caplog.text
+
+
+def test_someone_who_may_not_decide_is_told_why_in_the_dock(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    _waiting(runner, "approval")
+    editor.user = "bob"
+    card = feed.chat.pending_dock.card
+    assert card._dock_note.visible
+    assert "alice" in card._dock_note.object
