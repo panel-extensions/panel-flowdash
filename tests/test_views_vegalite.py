@@ -1361,3 +1361,27 @@ def test_a_chart_without_rows_previews_as_a_summary():
 def test_v4_selections_are_rejected(spec):
     with pytest.raises(ValueError, match="params"):
         check_vegalite(spec, ["t", "a"])
+
+
+def test_a_chart_rebuilt_after_peer_filters_still_reports_skipped_predicates():
+    data = duckdb.sql("SELECT chr(CAST(97 + i % 3 AS INTEGER)) AS k, i AS v FROM range(50) t(i)")
+    spec = {
+        "layer": [
+            {"mark": "point", "encoding": {"x": {"field": "v", "type": "quantitative"}}},
+            {"mark": "rule", "encoding": {"x": {"field": "v", "type": "quantitative"}}},
+        ]
+    }
+    view = VegaLite(data=data, spec=spec, row_limit=8, filter_selections=True)
+    skipped = Selection(
+        (Predicate("k", "eq", "a"), Predicate("missing_col", "eq", 1)), source="other"
+    )
+    view.__flowdash_apply_selections__([skipped])
+    direct = dict(view._highlight_errors)
+    assert direct
+    view.__flowdash_apply_selections__([Selection((Predicate("k", "eq", "zzz"),), "peer")])
+    assert view._emptied
+    view.__flowdash_apply_selections__([skipped])
+    assert view._highlight_errors == direct
+    view.__flowdash_apply_selections__([Selection((Predicate("k", "eq", "zzz"),), "peer")])
+    view.__flowdash_apply_selections__([])
+    assert not view._highlight_errors

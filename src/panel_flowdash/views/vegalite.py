@@ -1341,8 +1341,9 @@ class VegaLite(ChartView):
         if self._emptied:
             # Peer filters emptied the chart; rebuild it now they may have changed.
             self._emptied = False
+            self._highlight_errors = {}
             self._refresh(from_selections=True)
-            return {}
+            return self._highlight_errors
         if self._pane is None or self._last_frame is None:
             return {}
         if self._pane.filters is not None:
