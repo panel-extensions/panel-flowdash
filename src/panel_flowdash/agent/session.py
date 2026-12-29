@@ -486,7 +486,11 @@ class AgentSession:
                 **TOOL_LABELS,
                 "get_dashboard": "Read the report",
                 "preview_dashboard": "Preview the report",
-                "set_title": lambda a: f"Title the report {a.get('title')}",
+                "set_title": lambda a: (
+                    f"Title the report {title}"
+                    if (title := a.get("title"))
+                    else "Title the report"
+                ),
                 "save_dashboard": "Save the report",
                 "share_dashboard": "Change who can see the report",
             }

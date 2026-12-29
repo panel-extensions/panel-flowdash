@@ -399,6 +399,22 @@ async def test_steps_are_labelled_and_a_narrow_window_overlays_the_drawer(sessio
     assert labels["add_node"]({"component": "Views/kpi"}) == "Add kpi"
 
 
+def test_tool_labels_tolerate_incomplete_arguments():
+    from panel_flowdash.agent.chrome import TOOL_LABELS
+
+    for name, label in TOOL_LABELS.items():
+        if callable(label):
+            keys = ["name", "title", "kind", "command", "component", "nodes", "config", "inputs"]
+            for args in ({}, dict.fromkeys(keys), {"config": "{}", "inputs": 3, "nodes": 123}):
+                text = label(args)
+                assert text and text == text.strip() and "None" not in text, (name, args, text)
+    assert TOOL_LABELS["group_nodes"]({"nodes": "foo"}) == "Group nodes"
+    assert TOOL_LABELS["group_nodes"]({"nodes": ["a", None, "b"]}) == "Group a, b"
+    assert TOOL_LABELS["set_config"]({"name": "x", "config": "{}"}) == "Change x: its config"
+    assert TOOL_LABELS["set_title"]({}) == "Title the dashboard"
+    assert TOOL_LABELS["set_config"]({"name": "top5"}) == "Change top5: its config"
+
+
 async def test_every_tool_and_palette_action_has_a_label(session):
     from panel_flowdash.agent.chrome import TOOL_LABELS
 
