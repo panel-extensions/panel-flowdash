@@ -959,7 +959,6 @@ class TestVegaLiteView:
         }
         view = VegaLite(data=data, spec=spec, row_limit=8, filter_selections=True)
         view._node_id = "speed"
-        pane = view._pane
         peer = Selection((Predicate("speed", "range", (6, 12)),), source="map")
         own = Selection((Predicate("speed", "range", (8, 10)),), source="speed")
         view.__flowdash_apply_selections__([peer, own])
@@ -970,9 +969,10 @@ class TestVegaLiteView:
             [peer, Selection((Predicate("kind", "eq", 2),), "other")]
         )
         assert not len(view._last_frame)
+        assert view._pane is None
         view.__flowdash_apply_selections__([own])
         assert view._last_frame["__total"].to_list() == [2500] * 4
-        assert view._pane is pane
+        assert isinstance(view._rendered, pn.pane.Vega)
 
     def test_vegalite_export_and_narwhals_inline_frames(self):
         pytest.importorskip("vl_convert")
@@ -1290,20 +1290,74 @@ class TestPerspectiveSpec:
             ]
 
 
-@pytest.mark.parametrize("transform", [{"fold": ["a", "b"], "as": ["key", "value"]}])
-def test_chart_that_reshapes_rows_waits_for_rows(transform):
-    spec = {
-        "mark": "line",
-        "transform": [transform],
-        "encoding": {
-            "x": {"field": "t", "type": "quantitative"},
-            "y": {"field": "value", "type": "quantitative"},
-            "color": {"field": "key", "type": "nominal"},
-        },
-    }
-    empty = pd.DataFrame({"t": [], "a": [], "b": []}, dtype="float64")
-    view = VegaLite(data=empty, spec=spec)
+_EMPTY_FRAME = pd.DataFrame({"t": [], "a": [], "b": []}, dtype="float64")
+_ENCODING = {
+    "x": {"field": "t", "type": "quantitative"},
+    "y": {"field": "a", "type": "quantitative"},
+}
+_RESHAPED = {
+    "fold": {"fold": ["a", "b"], "as": ["key", "a"]},
+    "pivot": {"pivot": "t", "value": "a"},
+    "flatten": {"flatten": ["a"]},
+}
+
+
+@pytest.mark.parametrize("mark", ["line", "area", "point", "bar"])
+@pytest.mark.parametrize("reshape", [None, "fold", "pivot", "flatten"])
+def test_a_chart_without_rows_shows_a_placeholder_until_rows_arrive(mark, reshape):
+    """No rows leave Vega without extents, so the view shows a message and draws once rows arrive."""
+    spec = {"mark": mark, "encoding": _ENCODING}
+    if reshape:
+        spec["transform"] = [_RESHAPED[reshape]]
+    view = VegaLite(data=_EMPTY_FRAME, spec=spec)
     assert view._error == ""
+    assert view._pane is None
     assert not isinstance(view._rendered, pn.pane.Vega)
+    assert "No rows to chart" in repr(view._rendered.objects[0].object)
     view.data = pd.DataFrame({"t": [1.0, 2.0], "a": [1.0, 2.0], "b": [3.0, 4.0]})
     assert isinstance(view._rendered, pn.pane.Vega)
+
+
+def test_a_chart_that_loses_its_rows_drops_its_brush():
+    spec = {"mark": "line", "encoding": _ENCODING}
+    view = VegaLite(data=pd.DataFrame({"t": [1.0, 2.0], "a": [1.0, 2.0]}), spec=spec)
+    assert isinstance(view._rendered, pn.pane.Vega)
+    view._link.push(Selection((Predicate("t", "range", [1.0, 2.0]),), source=view.node_id))
+    assert not view.selection.empty
+    view.data = pd.DataFrame({"t": [], "a": []}, dtype="float64")
+    assert view._pane is None
+    assert view._export_spec is None
+    assert view.selection.empty
+
+
+def test_a_chart_emptied_by_peer_filters_shows_the_placeholder():
+    spec = {"mark": "line", "encoding": _ENCODING}
+    view = VegaLite(data=pd.DataFrame({"t": [1.0, 2.0], "a": [1.0, 2.0]}), spec=spec)
+    view._update_data(nw.from_native(_EMPTY_FRAME))
+    assert view._pane is None
+    assert not isinstance(view._rendered, pn.pane.Vega)
+
+
+def test_a_chart_without_rows_previews_as_a_summary():
+    view = VegaLite(data=_EMPTY_FRAME, spec={"mark": "line", "encoding": _ENCODING})
+    assert not isinstance(view.__flowdash_preview__(), dict)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"mark": "bar", "selection": {"brush": {"fields": ["t"]}}, "encoding": _ENCODING},
+        {
+            "hconcat": [
+                {
+                    "mark": "bar",
+                    "selection": {"brush": {"type": "interval"}},
+                    "encoding": _ENCODING,
+                }
+            ]
+        },
+    ],
+)
+def test_v4_selections_are_rejected(spec):
+    with pytest.raises(ValueError, match="params"):
+        check_vegalite(spec, ["t", "a"])
