@@ -11,7 +11,7 @@ from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui import inspect_sheet
 
-from .util import serve_component
+from .util import in_session, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -196,7 +196,7 @@ def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page, monkeypatch, w
 
     page.get_by_role("button", name="Inspect data for Turbines").click()
 
-    sheet = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    sheet = page.locator(".flowdash-inspect-sheet dialog")
     expect(sheet.get_by_text("30 rows, 10 columns")).to_be_visible()
     expect(page.locator(".flowdash-inspecting")).to_have_css("padding-right", f"{width}px")
     expect(sheet.get_by_role("button", name="Download CSV")).to_be_visible()
@@ -213,6 +213,26 @@ def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page, monkeypatch, w
     expect(sheet).to_be_hidden()
 
 
+def test_inspect_sheet_overlays_the_tiles_at_medium_widths(page):
+    page.set_viewport_size({"width": 900, "height": 800})
+    editor = _editor(inspect_outputs=True)
+    editor.add_component("Test/turbines")
+    editor.editable = False
+    serve_component(page, editor)
+
+    page.get_by_role("button", name="Inspect data for Turbines").click()
+
+    sheet = page.locator(".flowdash-inspect-sheet dialog")
+    expect(sheet).to_have_attribute("data-placement", "overlay")
+    expect(sheet.get_by_text("30 rows, 10 columns")).to_be_visible()
+    wait_until(lambda: sheet.bounding_box()["x"] + sheet.bounding_box()["width"] == 900, page)
+    # Over the tiles, which keep their width.
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(sheet).to_be_hidden()
+    expect(page.get_by_role("button", name="Inspect data for Turbines")).to_be_focused()
+
+
 def test_inspect_sheet_covers_the_screen_on_phones(page):
     page.set_viewport_size({"width": 390, "height": 844})
     editor = _editor(inspect_outputs=True)
@@ -222,8 +242,9 @@ def test_inspect_sheet_covers_the_screen_on_phones(page):
 
     page.get_by_role("button", name="Inspect data for Turbines").click()
 
-    sheet = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    sheet = page.locator(".flowdash-inspect-sheet dialog")
     expect(sheet.get_by_text("Inspect data")).to_be_visible()
+    expect(sheet).to_have_attribute("data-placement", "sheet")
     wait_until(lambda: sheet.bounding_box()["width"] >= 389, page=page)
 
 
@@ -362,3 +383,37 @@ def test_a_tiles_chrome_is_one_model_around_its_view(page):
     ).to_be_visible()
     # The tile, its data model and its inline stylesheet. The title and actions are data.
     assert page.evaluate(_CHROME_MODELS) <= 3
+
+
+def test_opening_ask_beside_a_tile_inspector_turns_its_column_into_an_overlay(page):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    editor = _editor(inspect_outputs=True)
+    editor.add_component("Test/turbines")
+    editor.editable = False
+    serve_component(page, editor)
+
+    page.get_by_role("button", name="Inspect data for Turbines").click()
+    sheet = page.locator(".flowdash-inspect-sheet dialog")
+    expect(sheet).to_have_attribute("data-placement", "column")
+    tile = page.locator(".flowdash-tile")
+
+    def beside():
+        return tile.bounding_box()["x"] + tile.bounding_box()["width"] <= sheet.bounding_box()["x"]
+
+    wait_until(beside, page=page)
+
+    # Ask docks beside the dashboard; a column would now leave the tiles too little room.
+    page.set_viewport_size({"width": 1080, "height": 900})
+    expect(sheet).to_have_attribute("data-placement", "column")
+    in_session(page, editor, lambda: setattr(editor, "ask", True))
+    dock = page.locator(".fd-ask-dock")
+    expect(dock).to_be_visible()
+    expect(sheet).to_have_attribute("data-placement", "overlay")
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+    wait_until(lambda: sheet.bounding_box()["x"] + sheet.bounding_box()["width"] == 1080, page)
+
+    # Closing Ask gives the room back, and the column with it.
+    in_session(page, editor, lambda: setattr(editor, "ask", False))
+    expect(dock).to_be_hidden()
+    expect(sheet).to_have_attribute("data-placement", "column")
+    wait_until(beside, page=page)

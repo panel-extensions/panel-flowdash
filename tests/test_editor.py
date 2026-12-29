@@ -38,6 +38,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.placeholders import PLACEHOLDER_NODE_TYPE
+from panel_flowdash.ui.inspector_slot import InspectorSlot
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, _WidgetComponent
@@ -2618,8 +2619,15 @@ GATED = "Demo/gated"
 
 
 def _texts(sheet):
-    """The text of every pane in the sheet, in document order."""
-    return [str(pane.object) for pane in sheet.select(pn.pane.base.PaneBase)]
+    """The sheet's title and the text of every pane in it, in document order."""
+    title = [sheet.title] if isinstance(sheet, InspectorSlot) else []
+    panes = sheet.select(lambda obj: hasattr(obj, "object"))
+    return [*title, *(str(pane.object) for pane in panes)]
+
+
+def _shown(sheet):
+    """What the sheet shows below the header the shell draws."""
+    return list(sheet.body.objects[0].objects) if sheet.body.objects else []
 
 
 def _tile(editor, index=0):
@@ -2726,7 +2734,7 @@ class TestInspectOutputs:
         self._click(editor, instance_id)
 
         sheet = editor._inspect_dialog
-        assert sheet.open
+        assert sheet.opened
         assert "Explained Totals" in _texts(sheet)
         assert [label for label, _ in _sections(sheet)] == ["doubled", "label"]
         (doubled, label) = [section for _, section in _sections(sheet)]
@@ -2762,7 +2770,7 @@ class TestInspectOutputs:
         _tile(editor)
 
         self._click(editor, instance_id)
-        shown = list(editor._inspect_dialog.objects)
+        shown = list(editor._inspect_dialog.body.objects)
         state.value = 50
 
         assert [p.object for p in pn.Column(*shown).select(pn.pane.JSON)] == [4, "fixed"]
@@ -2815,7 +2823,7 @@ class TestInspectOutputs:
             self._click(editor, instance_id)
 
         sheet = editor._inspect_dialog
-        assert sheet.open
+        assert sheet.opened
         alerts = sheet.select(pn.ui.Alert)
         assert len(alerts) == 2
         assert "no explanation today" in alerts[0].object
@@ -2829,7 +2837,7 @@ class TestInspectOutputs:
 
         self._click(editor, instance_id)
 
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
         assert len(_sections(editor._inspect_dialog)) == 1
 
     async def test_removing_a_component_forgets_its_tile(self, editor):
@@ -2885,32 +2893,33 @@ class TestInspectOutputs:
 
         old_tile._on_inspect()
 
-        assert not editor._inspect_dialog.open
+        assert not editor._inspect_dialog.opened
         editor._inspect_tiles["g1"]._on_inspect()
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
 
     async def test_loading_another_dashboard_closes_the_sheet(self, editor):
         instance_id = editor.add_component(EXPLAINED)
         _tile(editor)
         self._click(editor, instance_id)
+        editor._inspect_dialog.placement = "column"
         assert "flowdash-inspecting" in editor._ask_row.css_classes
 
         editor.load_model(AssetModel(asset_id="other", user_id="u", title="Other", items=[]))
 
-        assert not editor._inspect_dialog.open
-        assert editor._inspect_dialog.objects == []
+        assert not editor._inspect_dialog.opened
+        assert editor._inspect_dialog.body.objects == []
         assert "flowdash-inspecting" not in editor._ask_row.css_classes
 
     async def test_switching_to_edit_mode_closes_the_sheet(self, editor):
         instance_id = editor.add_component(EXPLAINED)
         _tile(editor)
         self._click(editor, instance_id)
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
 
         editor.editable = True
 
-        assert not editor._inspect_dialog.open
-        assert editor._inspect_dialog.objects == []
+        assert not editor._inspect_dialog.opened
+        assert editor._inspect_dialog.body.objects == []
         assert "flowdash-inspecting" not in editor._ask_row.css_classes
 
     async def test_removing_the_inspected_component_closes_the_sheet(self, editor):
@@ -2920,10 +2929,10 @@ class TestInspectOutputs:
         self._click(editor, inspected)
 
         editor.remove_component(other)
-        assert editor._inspect_dialog.open
+        assert editor._inspect_dialog.opened
 
         editor.remove_component(inspected)
-        assert not editor._inspect_dialog.open
+        assert not editor._inspect_dialog.opened
 
     async def test_gated_tile_keeps_its_action_and_says_what_it_waits_for(self, editor):
         instance_id = editor.add_component(GATED)
@@ -2937,7 +2946,7 @@ class TestInspectOutputs:
         self._click(editor, instance_id)
 
         sheet = editor._inspect_dialog
-        notice = sheet.objects[1]
+        notice = _shown(sheet)[0]
         assert isinstance(notice, pn.ui.Alert)
         assert notice.severity == "info"
         assert "Waiting for Company" in notice.object

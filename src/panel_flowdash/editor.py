@@ -112,7 +112,7 @@ from panel_flowdash.groups import (
     unique_group_id,
 )
 from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES, EditHistory, label_for
-from panel_flowdash.input_literals import check_literal, stored_literal
+from panel_flowdash.input_literals import check_literal, live_parameter, stored_literal
 from panel_flowdash.namespaces import CORE, ComponentView, as_view, split_id
 from panel_flowdash.node_actions import (
     PROVENANCE_HOOK,
@@ -196,7 +196,6 @@ from panel_flowdash.ui.inspect_sheet import (
     make_inspect_sheet,
     output_section,
     reserve_space,
-    sheet_header,
     value_status,
 )
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
@@ -241,7 +240,6 @@ from panel_flowdash.ui.sheet import (
     BEHIND_SHEET_CLASS,
     INSPECTOR_SHEET_HEIGHT,
     INSPECTOR_SHEET_TALL_HEIGHT,
-    SheetLabel,
     bottom_sheet,
     inspector_sheet,
     sheet_button,
@@ -791,6 +789,39 @@ _PLACING: contextvars.ContextVar[PlacementReason | None] = contextvars.ContextVa
 )
 # The latest editor of each served session; weak on both sides so a session can end.
 _SESSION_EDITORS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _held(
+    editor: FlowDash | None, node_id: str, instance: param.Parameterized, name: str, value: t.Any
+) -> bool:
+    """Whether the literal *value* of the Selector input *name* waits for the component to offer it.
+
+    A component may set a Selector's options once it runs, e.g. from the data
+    on another input, so a literal saved with the dashboard can arrive before
+    its option does. It is delivered when the options change to include it,
+    see `FlowDash._instantiate_viewer_for_node`. A value arriving through an
+    edge is delivered at once, and an error if the component refuses it.
+    """
+    parameter = instance.param[name]
+    if editor is None or value is None or not isinstance(parameter, param.Selector):
+        return False
+    if not _has_literal(editor, node_id, name):
+        return False
+    if isinstance(parameter, param.ListSelector) and not isinstance(value, list):
+        return False
+    try:
+        parameter._validate(value)
+    except ValueError:
+        return True
+    return False
+
+
+def _has_literal(editor: FlowDash | None, node_id: str, name: str) -> bool:
+    """Whether the input *name* of a node takes the literal value set on it, not an edge's."""
+    if editor is None:
+        return False
+    graph = editor._dataflow_graph
+    return name in graph.literals(node_id) and not graph.is_wired(node_id, name)
 
 
 def _apply_each(instance: param.Parameterized, values: dict[str, t.Any]):
@@ -1996,7 +2027,6 @@ class FlowDash(Viewer):
         self._span_view = None
         self._how_made_shown: tuple[str, str | None] | None = None
         self._turn_how_made_shown: tuple[str, str | None] | None = None
-        self._how_made_caption: str | None = None
         self._own_runs: set[str] = set()
         self._insert_state: RunState | None = None
         # Responsive grid settings waiting to be applied; empty values must also be
@@ -3447,7 +3477,7 @@ class FlowDash(Viewer):
         if self._inspect_tiles.get(instance_id) is not tile or not self._can_inspect():
             return
         spec = self._component_specs[self._component_id_for_instance(instance_id)]
-        objects = [sheet_header(self._instance_title(instance_id), self._close_inspection_dialog)]
+        objects: list[Viewable] = []
         # A gated tile shows its placeholder, so say why its outputs may be empty.
         missing = missing_inputs(self._dataflow_graph.get_state(instance_id), spec.inputs)
         if missing:
@@ -3465,8 +3495,20 @@ class FlowDash(Viewer):
         self._how_made_shown = None
         self._turn_how_made_shown = None
         self._release_span()
-        self._inspect_dialog.param.update(objects=objects, open=True)
-        reserve_space(self._ask_row, True)
+        self._show_sheet(objects, self._instance_title(instance_id), "Inspect data")
+
+    def _show_sheet(self, objects: list[Viewable], title: str, caption: str, *, reopen=True):
+        """Show *objects* in the inspector, or only replace what it shows when *reopen* is false."""
+        content = pn.ui.Column(*objects, margin=0, sizing_mode="stretch_width")
+        if reopen:
+            self._inspect_dialog.show(content, title=title, caption=caption)
+        else:
+            self._inspect_dialog.body.objects = [content]
+            self._inspect_dialog.param.update(title=title, caption=caption)
+
+    def _sync_inspect_reserve(self, _event=None):
+        sheet = self._inspect_dialog
+        reserve_space(self._ask_row, sheet.opened and sheet.placement == "column")
 
     def _release_span(self):
         if self._span_view is not None:
@@ -3479,9 +3521,8 @@ class FlowDash(Viewer):
         self._how_made_shown = None
         self._turn_how_made_shown = None
         self._release_span()
-        if self._inspect_dialog.open or self._inspect_dialog.objects:
-            self._inspect_dialog.param.update(open=False, objects=[])
-            reserve_space(self._ask_row, False)
+        if self._inspect_dialog.opened or self._inspect_dialog.body.objects:
+            self._inspect_dialog.close()
 
     def origin_turn(self, instance_id: str) -> AssetTurn | None:
         """Return a copy of the turn that created a node, or None if no turn is recorded."""
@@ -3846,19 +3887,10 @@ class FlowDash(Viewer):
         body, self._span_view = provenance_objects(turn, state, redacted=redacted)
         caption = "How this was made"
         heading = title or "Report block"
-        objects = [sheet_header(heading, self._close_inspection_dialog, caption=caption), *body]
         self._how_made_shown = None
         self._turn_how_made_shown = (turn_id, title)
         self._inspected_id = None
-        if not open_sheet:
-            current = self._inspect_dialog.objects
-            header = current[:1] if current and caption == self._how_made_caption else objects[:1]
-            self._how_made_caption = caption
-            self._inspect_dialog.objects = [*header, *body]
-            return
-        self._how_made_caption = caption
-        self._inspect_dialog.param.update(objects=objects, open=True)
-        reserve_space(self._ask_row, True)
+        self._show_sheet(body, heading, caption, reopen=open_sheet)
 
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
@@ -3872,21 +3904,11 @@ class FlowDash(Viewer):
         self._release_span()
         caption, body, self._span_view = self._how_made_parts(instance_id, turn_id)
         title = self._instance_title(instance_id)
-        objects = [sheet_header(title, self._close_inspection_dialog, caption=caption), *body]
         self._how_made_shown = (instance_id, turn_id)
         self._turn_how_made_shown = None
         self._inspected_id = instance_id
-        if not open_sheet:
-            # Re-rendering for new rights never reopens a sheet the person closed, and keeps
-            # its header, so a click on Close already on its way still closes it.
-            current = self._inspect_dialog.objects
-            header = current[:1] if current and caption == self._how_made_caption else objects[:1]
-            self._how_made_caption = caption
-            self._inspect_dialog.objects = [*header, *body]
-            return
-        self._how_made_caption = caption
-        self._inspect_dialog.param.update(objects=objects, open=True)
-        reserve_space(self._ask_row, True)
+        # Re-rendering for new rights never reopens a sheet the person closed.
+        self._show_sheet(body, title, caption, reopen=open_sheet)
 
     @param.depends("editable", watch=True)
     def _close_sheet_on_view_mode(self):
@@ -3901,7 +3923,7 @@ class FlowDash(Viewer):
         # keep using the sheet unless split docks the canvas and sidecar beside them;
         # both callers only get here once the sidecar is on screen.
         shown, inspected = self._how_made_shown, self._inspected_id
-        was_open = self._inspect_dialog.open
+        was_open = self._inspect_dialog.opened
         self._close_inspection_dialog()
         if not (self.editable and was_open and inspected is not None):
             return
@@ -3925,11 +3947,11 @@ class FlowDash(Viewer):
         if (inspector := getattr(self, "_inspector", None)) is not None:
             inspector.refresh_history()
         shown = self._how_made_shown
-        if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
+        if shown is not None and self._inspect_dialog.opened and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)
             return
         turn_shown = self._turn_how_made_shown
-        if turn_shown is not None and self._inspect_dialog.open:
+        if turn_shown is not None and self._inspect_dialog.opened:
             self._render_turn_how_made(*turn_shown, open_sheet=False)
 
     def _can_inspect_tile(self, spec: ComponentSpec | None) -> bool:
@@ -4359,7 +4381,7 @@ class FlowDash(Viewer):
         """Close the sheet if this session may no longer see what it shows."""
         how_made = self._how_made_shown is not None or self._turn_how_made_shown is not None
         allowed = self.provenance if how_made else self._can_inspect()
-        if self._inspect_dialog.open and not allowed:
+        if self._inspect_dialog.opened and not allowed:
             self._close_inspection_dialog()
 
     @param.depends("read_only", "settings.viewers_can_inspect", watch=True)
@@ -4719,6 +4741,8 @@ class FlowDash(Viewer):
 
             delivered: dict[str, t.Any] = {}
             for name, value in values.items():
+                if _held(editor(), node_id, instance, name, value):
+                    continue
                 try:
                     delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
                 except Exception as exc:
@@ -4745,6 +4769,30 @@ class FlowDash(Viewer):
         if input_names:
             watcher = node_state.param.watch(_propagate_inputs, input_names)
             wiring.append(partial(node_state.param.unwatch, watcher))
+
+        def _options_changed(*events):
+            # Delivers a literal held back until the component offers it, see `_held`.
+            owner = editor()
+            names = [
+                event.name
+                for event in events
+                if _has_literal(owner, node_id, event.name)
+                and getattr(instance, event.name) != getattr(node_state, event.name)
+                and not _held(
+                    owner, node_id, instance, event.name, getattr(node_state, event.name)
+                )
+            ]
+            if names:
+                _apply_current(names)
+            inspector = getattr(owner, "_inspector", None)
+            if inspector is not None and inspector._shown == ("node", node_id):
+                # The open Inspector offers the new options.
+                inspector._refresh_inputs()
+
+        selectors = [n for n in input_names if isinstance(instance.param[n], param.Selector)]
+        if selectors:
+            watcher = instance.param.watch(_options_changed, selectors, what="objects")
+            wiring.append(partial(instance.param.unwatch, watcher))
 
         failures = self._output_failures[node_id] = _FailureLog(
             partial(_output_failure_changed, editor, node_id)
@@ -4922,6 +4970,8 @@ class FlowDash(Viewer):
         self._import_dialog = self._build_import_dialog()
         self._transform_offer = TransformOffer(self)
         self._inspect_dialog = make_inspect_sheet()
+        self._inspect_dialog.on_dismiss = self._close_inspection_dialog
+        self._inspect_dialog.param.watch(self._sync_inspect_reserve, ["opened", "placement"])
         # Saving is only offered with unsaved changes, and rearranging is a change.
         self._flow.on("node_moved", self._on_node_moved)
         self._tile_grid.param.watch(self._on_tile_layout_edited, ["layout", "responsive_layouts"])
@@ -5084,7 +5134,8 @@ class FlowDash(Viewer):
             "Arrange tiles", "fd-layout-sheet", "70dvh"
         )
         self._inspector_sheet = inspector_sheet()
-        self._inspector_label = SheetLabel(label="Inspector", width=0, height=0, margin=0)
+        # Close and Escape fold the inspector; the selection stays.
+        self._inspector_sheet.on_dismiss = lambda: setattr(self._inspector, "collapsed", True)
         self._add_button = sheet_button("add", "Add component", "fd-add-component")
         self._add_button.on_click(lambda _event: setattr(self._palette_sheet, "open", True))
         self._layout_button = sheet_button("tune", "Arrange tiles", "fd-arrange-tiles")
@@ -5133,11 +5184,11 @@ class FlowDash(Viewer):
                 self._workspace_row.remove(frame)
             self._palette_sheet_body[:] = [self._palette_section]
             self._layout_sheet_body[:] = [self._layout_panel]
-            self._inspector_sheet[:] = [self._inspector_label, self._inspector]
+            self._inspector_sheet.body.objects = [self._inspector]
             self._sheet_host.append(self._inspector_sheet)
         else:
             self._sheet_host.remove(self._inspector_sheet)
-            self._inspector_sheet[:] = []
+            self._inspector_sheet.body.clear()
             self._layout_sheet_body[:] = []
             self._palette_sheet_body[:] = []
             self._palette_drawer.attach()
@@ -5188,13 +5239,13 @@ class FlowDash(Viewer):
 
     def _on_editing_spec(self, event):
         height = INSPECTOR_SHEET_TALL_HEIGHT if event.new else INSPECTOR_SHEET_HEIGHT
-        self._inspector_sheet.sx = {**self._inspector_sheet.sx, "height": height}
+        self._inspector_sheet.sheet_height = height
         self._sync_inspector_sheet()
 
     def _sync_inspector_sheet(self):
         """Open the inspector's sheet on a phone while something is selected and it is not dismissed."""
         inspector = self._inspector
-        is_open = self._inspector_sheet.open = (
+        is_open = self._inspector_sheet.opened = (
             self._phone
             and inspector.visible
             and not inspector.collapsed
@@ -5318,7 +5369,7 @@ class FlowDash(Viewer):
         self._sync_min_width()
         if surface != "workspace":
             self.fullscreen = False
-        if surface == "workspace" and self._inspector.visible and self._inspect_dialog.open:
+        if surface == "workspace" and self._inspector.visible and self._inspect_dialog.opened:
             self._close_sheet_for_mode()
         self._place_output()
         if surface == "workspace" or self._is_split:
@@ -6367,7 +6418,7 @@ class FlowDash(Viewer):
         self._dashboard_bar.sync()
         # The sidecar is one panel whenever editing the canvas or the tile grid.
         self._inspector.visible = showing_canvas or (interactive and showing_grid)
-        if self._inspector.visible and self._inspect_dialog.open:
+        if self._inspector.visible and self._inspect_dialog.opened:
             self._close_sheet_for_mode()
         self._layout_panel.visible = interactive and showing_grid
         self._sync_phone_panels(showing_canvas, self._layout_panel.visible)
@@ -11767,6 +11818,10 @@ class FlowDash(Viewer):
         if (inspector := getattr(self, "_inspector", None)) is not None:
             inspector._refresh_inputs()
 
+    def _live_parameter(self, instance_id: str, port: InputPort) -> param.Parameter | None:
+        """Return the Parameter *port* feeds on the node's component, see `live_parameter`."""
+        return live_parameter(port, self._component_instances.get(instance_id))
+
     def input_values(self, instance_id: str) -> dict[str, t.Any]:
         """Return the literal values set on the unconnected inputs of a placed node, by port.
 
@@ -11831,7 +11886,8 @@ class FlowDash(Viewer):
             port = ports.get(spec.resolve_name(key))
             if port is None:
                 raise ValueError(f"'{spec.title}' has no input '{key}'.")
-            if value is not None and (reason := check_literal(port, value)) is not None:
+            live = self._live_parameter(instance_id, port)
+            if value is not None and (reason := check_literal(port, value, live)) is not None:
                 raise ValueError(reason)
             resolved[port.name] = value
         inputs = dict(item.get("inputs") or {})

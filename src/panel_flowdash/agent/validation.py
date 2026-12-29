@@ -11,7 +11,7 @@ import param
 
 from panel_flowdash.asset_store import legacy_selection_edge
 from panel_flowdash.component_aliases import component_aliases
-from panel_flowdash.component_spec import ComponentSpec, parameter_patch
+from panel_flowdash.component_spec import ComponentSpec, InputPort, parameter_patch
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
 from panel_flowdash.input_literals import check_literal, explain
 from panel_flowdash.namespaces import split_id
@@ -30,6 +30,9 @@ from .yaml_format import (
 )
 
 RESTRICTED = "flowdash:restricted"
+
+# The Parameter an input of a node, by name, feeds on its running component, or None.
+LiveInputs = t.Callable[[str, ComponentSpec, InputPort], "param.Parameter | None"]
 
 
 @dataclass(frozen=True)
@@ -100,8 +103,16 @@ def _check_values(owner, values: dict) -> list[Issue]:
 
 class _Checker:
     def __init__(
-        self, specs, settings_class, aliases, singletons, restricted_nodes, restricted_edges
+        self,
+        specs,
+        settings_class,
+        aliases,
+        singletons,
+        restricted_nodes,
+        restricted_edges,
+        live_inputs=None,
     ):
+        self.live_inputs = live_inputs
         self.restricted_nodes = None if restricted_nodes is None else set(restricted_nodes)
         self.restricted_edges = None if restricted_edges is None else list(restricted_edges)
         self.specs = specs
@@ -161,7 +172,7 @@ class _Checker:
             if spec.component_id in self.singletons:
                 singletons[spec.component_id].append(name)
             self.check_config(path, spec, node.get("config") or {})
-            self.check_inputs(path, spec, node.get("inputs") or {})
+            self.check_inputs(path, spec, node.get("inputs") or {}, name)
         for component_id, names in singletons.items():
             if len(names) > 1:
                 for name in names[1:]:
@@ -193,7 +204,7 @@ class _Checker:
         for issue in _check_values(spec.config_state_class, known):
             self.error(f"{path}.config.{issue.path}", issue.message)
 
-    def check_inputs(self, path: str, spec: ComponentSpec, inputs: dict):
+    def check_inputs(self, path: str, spec: ComponentSpec, inputs: dict, name: str | None = None):
         ports = {port.name: port for port in spec.inputs}
         for key, value in inputs.items():
             port = ports.get(spec.resolve_name(key))
@@ -203,7 +214,12 @@ class _Checker:
                 )
                 self.error(f"{path}.inputs.{key}", message)
                 continue
-            if value is not None and (reason := check_literal(port, value)) is not None:
+            live = (
+                self.live_inputs(name, spec, port)
+                if self.live_inputs is not None and name is not None
+                else None
+            )
+            if value is not None and (reason := check_literal(port, value, live)) is not None:
                 self.error(f"{path}.inputs.{key}", reason)
 
     def check_parameters(self, doc: dict):
@@ -634,10 +650,23 @@ def check_semantics(
     singletons: t.Collection[str] = (),
     restricted_nodes: t.Collection[str] | None = None,
     restricted_edges: t.Collection[dict] | None = None,
+    live_inputs: LiveInputs | None = None,
 ) -> list[Issue]:
-    """Check a document that passed :func:`check_structure` against the components, see :func:`validate_dashboard`."""
+    """Check a document that passed :func:`check_structure` against the components, see :func:`validate_dashboard`.
+
+    *live_inputs* returns the Parameter a node's input feeds on the running
+    component, by node name, or None; a node's literals are checked against
+    it, see :func:`~panel_flowdash.input_literals.check_literal`, so a
+    Selector takes the options its component set at runtime.
+    """
     checker = _Checker(
-        specs, settings_class, aliases, singletons, restricted_nodes, restricted_edges
+        specs,
+        settings_class,
+        aliases,
+        singletons,
+        restricted_nodes,
+        restricted_edges,
+        live_inputs,
     )
     checker.check_settings(doc.get("settings") or {})
     checker.check_nodes(doc.get("nodes") or {})

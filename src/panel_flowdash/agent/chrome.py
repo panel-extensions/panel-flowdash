@@ -6,11 +6,12 @@ import typing as t
 from functools import partial
 
 import panel as pn
+from panel_agents import NoticeStack
 
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
-from panel_flowdash.ui.text import escape_markdown, text_typography
 
+from .step_text import ChatNotice, NoticeAction
 from .steps import mark_refusals
 
 if t.TYPE_CHECKING:
@@ -26,8 +27,16 @@ def _node(value: t.Any) -> str:
     return str(value or "").split(".")[0] or "a node"
 
 
-def _keys(config: t.Any) -> str:
-    return ", ".join(map(str, config)) if isinstance(config, dict) and config else "its config"
+def _keys(*configs: t.Any) -> str:
+    keys = dict.fromkeys(str(k) for c in configs if isinstance(c, dict) for k in c)
+    return ", ".join(keys) if keys else "its config"
+
+
+def _names(value: t.Any) -> str:
+    # The non-empty items of a list of names, joined; empty for anything else.
+    if not isinstance(value, (list, tuple)):
+        return ""
+    return ", ".join(str(v) for v in value if v)
 
 
 _EXPORT_NAMES = {
@@ -54,29 +63,39 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
         if args.get("node")
         else f"Look at the {args.get('view') or 'dashboard'}"
     ),
-    "add_node": lambda a: f"Add {str(a.get('component', 'a component')).split('/')[-1]}",
+    "add_node": lambda a: (
+        f"Add {str(a.get('component') or 'a component').split('/')[-1] or 'a component'}"
+    ),
     "search_web_tables": "Look for web tables",
     "add_web_table": "Add a web table",
-    "remove_node": lambda a: f"Remove {a['name']}",
+    "remove_node": lambda a: f"Remove {a.get('name') or 'a node'}",
     "set_config": lambda a: (
-        f"Change {a['name']}: {_keys({**(a.get('config') or {}), **(a.get('inputs') or {})})}"
+        f"Change {a.get('name') or 'a node'}: {_keys(a.get('config'), a.get('inputs'))}"
     ),
     "connect": lambda a: f"Connect {_node(a.get('source'))} to {_node(a.get('target'))}",
     "disconnect": lambda a: f"Disconnect {_node(a.get('source'))} from {_node(a.get('target'))}",
     "set_transform": lambda a: (
         f"Change the steps from {_node(a.get('source'))} to {_node(a.get('target'))}"
     ),
-    "place_tile": lambda a: f"Place the tile of {a['name']}",
+    "place_tile": lambda a: f"Place the tile of {a.get('name') or 'a node'}",
     "arrange_canvas": "Arrange the canvas",
     "arrange_tiles": "Arrange the tile layout",
-    "group_nodes": lambda a: f"Group {', '.join(a.get('nodes') or [])}",
-    "ungroup": lambda a: f"Ungroup {a['name']}",
+    "group_nodes": lambda a: f"Group {_names(a.get('nodes')) or 'nodes'}",
+    "ungroup": lambda a: f"Ungroup {a.get('name') or 'a group'}",
     "set_settings": lambda a: f"Change the settings: {_keys(a.get('settings'))}",
-    "set_title": lambda a: f"Title the dashboard {a.get('title')}",
-    "add_filter": lambda a: f"Add a filter on {a.get('label') or a.get('column')}",
-    "remove_filter": lambda a: f"Remove the filter on {a.get('column')}",
-    "declare_parameter": lambda a: f"Make {a.get('node')}.{a.get('field')} a parameter",
-    "remove_parameter": lambda a: f"Remove parameter {a.get('name')}",
+    "set_title": lambda a: (
+        f"Title the dashboard {title}" if (title := a.get("title")) else "Title the dashboard"
+    ),
+    "add_filter": lambda a: f"Add a filter on {a.get('label') or a.get('column') or 'a column'}",
+    "remove_filter": lambda a: f"Remove the filter on {a.get('column') or 'a column'}",
+    "declare_parameter": lambda a: (
+        f"Make {a['node']}.{a['field']} a parameter"
+        if a.get("node") and a.get("field")
+        else "Declare a parameter"
+    ),
+    "remove_parameter": lambda a: (
+        f"Remove parameter {a['name']}" if a.get("name") else "Remove a parameter"
+    ),
     "replace_dashboard": "Rewrite the dashboard",
     "get_report": "Read the report",
     "report_text": "Read the report",
@@ -88,9 +107,9 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
         f"Export the report as {_EXPORT_NAMES.get(str(a.get('format', 'html')), 'a file')}"
     ),
     "save_dashboard": "Save the dashboard",
-    "delete_dashboard": lambda a: f"Delete {a['title']}",
+    "delete_dashboard": lambda a: f"Delete {a.get('title') or 'a dashboard'}",
     "share_dashboard": "Change who can see the dashboard",
-    "create_asset": lambda a: f"Create {a['kind']}",
+    "create_asset": lambda a: f"Create {a.get('kind') or 'an asset'}",
     "new_dashboard": lambda a: (
         f"Start a blank dashboard {title}"
         if (title := str(a.get("title") or "").strip())
@@ -102,7 +121,7 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
         f"{str(a.get('template') or 'chosen').split(':')[-1].replace('-', ' ')} template"
     ),
     "list_commands": "Look up commands",
-    "run_command": lambda a: f"Run {a['command']}",
+    "run_command": lambda a: f"Run {a.get('command') or 'a command'}",
 }
 
 
@@ -111,27 +130,22 @@ def register_tool_labels(labels: dict[str, str | t.Callable[[dict], str]]) -> No
 
     *labels* maps tool names to an imperative label, or to a callable taking
     the call's arguments and returning one, e.g. ``{"run_sql": "Query the data",
-    "add_metric": lambda a: f"Add the metric {a['name']}"}``. A label given
+    "add_metric": lambda a: f"Add the metric {a.get('name') or 'a metric'}"}``. A label given
     for one of FlowDash's tools replaces FlowDash's. Steps shown from then on
     use them, so register labels before sessions start, e.g. at import.
     """
     TOOL_LABELS.update(labels)
 
 
-_NOTICE_STYLES = {
-    "position": "fixed",
-    "left": "50%",
-    "bottom": "24px",
-    "transform": "translateX(-50%)",
-    "z-index": "1400",
-    "align-items": "center",
-    "gap": "8px",
-    "padding": "4px 8px 4px 16px",
-    "border-radius": "var(--fd-radius-sm, 4px)",
-    "background": "var(--mui-palette-grey-900, #323232)",
-    "color": "#fff",
-    "box-shadow": "0 6px 20px rgba(0, 0, 0, 0.3)",
-}
+#: The id of the notice of an approval waiting out of sight.
+APPROVAL_NOTICE = "approval"
+
+#: The id of the "Next: …" notice of the questions asked from the palette while the assistant is busy.
+QUEUED_NOTICE = "palette-queued"
+
+#: How far above the foot of a phone's screen notices float, clear of its floating buttons
+#: such as the Layout tab's Arrange tiles.
+PHONE_NOTICE_BOTTOM = 120
 
 
 def _summary(request) -> str:
@@ -154,13 +168,16 @@ class SessionChrome:
       whether the two fit side by side (see :mod:`panel_flowdash.ui.sidecar`)
       and closes the drawer when the person opens the sidecar in a window
       where they share one slot.
-    - An approval that waits on a surface out of sight shows a notice whose
-      Review button brings that surface back: one of the assistant's in full
-      screen or while Explore or Ask's feed is shown opens the drawer in the
-      feed's place, and one of the Explore agent's, asked before leaving
-      Explore, shows Explore again.
+    - An approval that waits on a surface out of sight shows a notice in the
+      drawer's stack whose Review button brings that surface back: one of
+      the assistant's in full screen or while Explore or Ask's feed is shown
+      opens the drawer in the feed's place, and one of the Explore agent's,
+      asked before leaving Explore, shows Explore again. While the drawer is
+      open but out of sight, its notices float at the foot of the editor
+      (:attr:`detached`), as the drawer floats them itself while closed.
     - The command palette offers to ask the assistant whatever was typed. A
-      question asked while the assistant is busy is sent once it is done.
+      question asked while the assistant is busy waits as the "Next: …" row
+      above its input, whose close button drops it, and is sent once it is done.
     """
 
     def __init__(self, session: AgentSession):
@@ -185,34 +202,16 @@ class SessionChrome:
             explore.state.param.watch(self._on_explore_pending, "pending_approvals")
             mark_refusals(explore.state)
 
-        # The description may come from a third-party tool: show it as plain text.
-        self._notice_text = text_typography("", variant="body2", margin=0, sx={"color": "inherit"})
-        self.notice = pn.ui.Row(
-            self._notice_text,
-            pn.ui.Button(
-                label="Review",
-                variant="text",
-                size="small",
-                margin=0,
-                sx={"color": "#90caf9"},
-                on_click=lambda e: self.review(),
-            ),
-            pn.ui.IconButton(
-                icon="close",
-                description="Dismiss",
-                size="small",
-                margin=0,
-                sx={"color": "inherit"},
-                on_click=lambda e: self.dismiss(),
-            ),
-            visible=False,
-            margin=0,
-            styles=_NOTICE_STYLES,
-        )
+        #: The drawer's notices at the foot of the editor while the drawer is open but out of sight.
+        self.detached = NoticeStack(source=drawer.notices, placement="detached")
+        self.detached._set_shown(False)
+        drawer.param.watch(lambda _event: self._sync_detached(), "open")
         editor = session.app._editor
         if editor is not None:
-            # Inside the editor, so the notice is on screen when the editor is in full screen.
-            editor._view.append(self.notice)
+            # Inside the editor, so the notices are on screen when the editor is in full screen.
+            editor._view.append(self.detached)
+            editor._dashboard_bar.param.watch(self._sync_bottom, "breakpoint")
+            self._sync_bottom()
             editor.param.watch(self._on_fullscreen, "fullscreen")
             editor.param.watch(self._on_explore, ["explore", "ask", "editable"])
             editor._sidecar.on_close_drawer = lambda: setattr(drawer, "open", False)
@@ -266,6 +265,7 @@ class SessionChrome:
         drawer.param.update(open=True, tab="chat")
         if self.session.runner.state.running:
             self._queued.append((text, turn))
+            self._sync_queued()
             return
         self._submit(text, turn)
 
@@ -274,7 +274,35 @@ class SessionChrome:
             if turn is not None:
                 self.session.pending_done(turn)
         self._queued.clear()
+        self._sync_queued()
         self.dismiss()
+
+    def _sync_queued(self):
+        """Show the next question asked from the palette above the drawer's input; dismissing it drops it."""
+        notices = self.session.notices
+        if not self._queued:
+            notices.clear(QUEUED_NOTICE)
+            return
+        text, _ = self._queued[0]
+        more = len(self._queued) - 1
+        notices.show(
+            QUEUED_NOTICE,
+            ChatNotice(
+                "info",
+                f"Next: {text}",
+                f"{more} more after it" if more else "",
+                icon="schedule",
+            ),
+            group="needs_you",
+            on_dismiss=self._drop_queued,
+        )
+
+    def _drop_queued(self):
+        if self._queued:
+            _, turn = self._queued.pop(0)
+            if turn is not None:
+                self.session.pending_done(turn)
+        self._sync_queued()
 
     def _submit(self, text: str, turn: str | None = None):
         chat = self.session.drawer.chat
@@ -294,6 +322,7 @@ class SessionChrome:
     def _on_running(self, event):
         if not event.new and self._queued:
             self._submit(*self._queued.pop(0))
+            self._sync_queued()
 
     # ------------------------------------------------------------------
     # Full screen
@@ -304,7 +333,7 @@ class SessionChrome:
 
         The drawer opened in view mode turns Ask off, so the docked feed makes room for it.
         """
-        self.notice.visible = False
+        self._clear_notice()
         editor = self.session.app._editor
         if editor is not None:
             editor.fullscreen = False
@@ -333,20 +362,63 @@ class SessionChrome:
     def dismiss(self):
         """Hide the notice until another approval waits; those it told of are not shown again."""
         self._dismissed.update(self._shown)
-        self.notice.visible = False
+        self._clear_notice()
+
+    def _stacks(self) -> list:
+        """Return the stacks the notice may be in: the drawer's, and the Explore feed's."""
+        editor = self.session.app._editor
+        feed = editor.explore_feed if editor is not None else None
+        return [self.session.notices, *([feed.notices] if feed is not None else [])]
+
+    def _target(self):
+        """Return the stack on the composer in sight: the Explore feed's if it shows one, else the drawer's.
+
+        The drawer's floats at the foot of the page while the drawer is out of sight.
+        """
+        editor = self.session.app._editor
+        feed = editor.explore_feed if editor is not None else None
+        if (
+            feed is not None
+            and editor.feed_shown
+            and not editor.fullscreen
+            and feed.runner is not None
+            and not editor.read_only
+        ):
+            return feed.notices
+        return self.session.notices
+
+    def _clear_notice(self, keep=None):
+        for notices in self._stacks():
+            if notices is not keep:
+                notices.clear(APPROVAL_NOTICE)
 
     def _show_notice(self, waiting: list, target: str = "drawer"):
         who = "Ask" if target == "drawer" else "Explore"
         self._review_target = target
         self._shown = {request.tool_call_id for request in waiting}
         n = len(waiting)
-        text = (
-            f"{who} is waiting for your approval: {_summary(waiting[-1])}"
+        title = (
+            f"{who} is waiting for your approval"
             if n == 1
-            else f"{who} is waiting for {n} approvals, the latest: {_summary(waiting[-1])}"
+            else f"{who} is waiting for {n} approvals"
         )
-        self._notice_text.object = escape_markdown(text)
-        self.notice.visible = True
+        # The description may come from a third-party tool: the stack shows it as plain text.
+        summary = _summary(waiting[-1])
+        stack = self._target()
+        self._clear_notice(keep=stack)
+        stack.show(
+            APPROVAL_NOTICE,
+            ChatNotice(
+                "info",
+                title,
+                summary if n == 1 else f"The latest: {summary}",
+                (NoticeAction("Review", "review"),),
+                icon="verified_user",
+            ),
+            group="needs_you",
+            on_action=lambda _action, _picked: self.review(),
+            on_dismiss=self.dismiss,
+        )
 
     def _refresh_notice(self):
         """Show the notice for approvals waiting out of sight and not dismissed, or hide it."""
@@ -369,7 +441,31 @@ class SessionChrome:
         elif others and self._explore_hidden():
             self._show_notice(others, "explore")
         else:
-            self.notice.visible = False
+            self._clear_notice()
+        self._sync_detached()
+
+    def _sync_bottom(self, *_events):
+        bottom = PHONE_NOTICE_BOTTOM if self.session.app._editor._dashboard_bar.is_phone else 24
+        # AgentDrawer floats its notices while closed in a stack of its own, with no option for where.
+        drawn = getattr(self.session.drawer, "_detached_notices", None)
+        for stack in (self.detached, drawn):
+            if stack is not None:
+                stack.bottom = bottom
+
+    def _sync_detached(self):
+        """Float the drawer's notices over the editor while its input is out of sight.
+
+        A closed drawer floats them itself, except in full screen, where only
+        what is inside the editor can be clicked.
+        """
+        drawer = self.session.drawer
+        editor = self.session.app._editor
+        full = editor is not None and editor.fullscreen
+        self.detached._set_shown(full or (drawer.open and self._drawer_hidden()))
+        # AgentDrawer shows its own floating stack whenever it is closed, with no option to hold it back.
+        drawn = getattr(drawer, "_detached_notices", None)
+        if drawn is not None:
+            drawn._set_shown(not drawer.open and not full)
 
     @staticmethod
     def _waiting(runner) -> list:

@@ -166,6 +166,8 @@ class DashboardSnapshot:
         self._aliases = aliases
         self._ports = ports
         self._export = export
+        # The model it was read from, set by DashboardOps._read so checks need not serialize again.
+        self._model: t.Any = None
         self._text: str | None = None
         self._revision: str | None = None
         self._incoming: dict[str, list[dict[str, t.Any]]] = {}

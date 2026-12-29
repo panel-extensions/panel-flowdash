@@ -72,6 +72,10 @@ def _sheet(page, name):
     return page.locator(f".{name} .MuiDrawer-paper")
 
 
+def _inspector_sheet(page):
+    return page.locator(".fd-inspector-sheet dialog")
+
+
 def _box(locator):
     box = locator.bounding_box()
     assert box is not None
@@ -95,7 +99,7 @@ def test_the_canvas_fills_a_phone_screen_with_the_panels_in_sheets(page):
     # The window's width reaches the server after the first render.
     wait_until(lambda: _box(flow)["x"] <= 1 and _box(flow)["width"] >= PHONE - 2, page)
     expect(page.get_by_placeholder("Search components")).not_to_be_visible()
-    expect(_sheet(page, "fd-inspector-sheet")).not_to_be_visible()
+    expect(_inspector_sheet(page)).not_to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") == PHONE
     assert page.evaluate(_OFF_SCREEN) == []
     add = page.get_by_role("button", name="Add component")
@@ -125,7 +129,7 @@ def test_a_phone_adds_a_node_from_the_palette_sheet_and_edits_it_in_the_inspecto
     node = page.locator(f".react-flow__node[data-id='{added}']")
     wait_until(lambda: (editor._flow.selection or {}).get("nodes") == [added], timeout=8000)
     # The new node is shown above the sheet.
-    sheet = _sheet(page, "fd-inspector-sheet")
+    sheet = _inspector_sheet(page)
     expect(sheet).to_be_visible()
     expect(sheet.locator(".fd-inspector-header")).to_be_visible()
     wait_until(lambda: editor._inspector._shown == ("node", added), timeout=8000)
@@ -133,7 +137,8 @@ def test_a_phone_adds_a_node_from_the_palette_sheet_and_edits_it_in_the_inspecto
     # The Add component button moves above the sheet, and the sheet is named.
     add = page.get_by_role("button", name="Add component")
     wait_until(lambda: _box(add)["y"] + _box(add)["height"] <= _box(sheet)["y"], page)
-    expect(page.get_by_role("region", name="Inspector")).to_be_visible()
+    expect(page.get_by_role("dialog", name="Inspector")).to_be_visible()
+    expect(sheet).to_have_attribute("data-placement", "docked")
 
     title = sheet.get_by_role("textbox", name="Title")
     title.fill("Capacity")
@@ -151,15 +156,48 @@ def test_a_phone_adds_a_node_from_the_palette_sheet_and_edits_it_in_the_inspecto
     expect(sheet).to_be_visible()
 
 
+def test_the_canvas_above_the_docked_inspector_still_selects_and_pans(page):
+    editor = _serve(page)
+    flow = page.locator(".react-flow").first
+    wait_until(lambda: _box(flow)["width"] >= PHONE - 2, page)
+    first = page.locator(".react-flow__node[data-id='first']")
+    _tap_header(first)
+    sheet = _inspector_sheet(page)
+    expect(sheet).to_be_visible()
+    wait_until(lambda: editor._inspector._shown == ("node", "first"), timeout=8000)
+    # No scrim: the page outside the sheet is not inert.
+    assert not page.evaluate("document.querySelector('[inert]')")
+
+    # A drag on the empty canvas above the sheet pans it.
+    viewport = editor._flow.viewport
+    # Left of the Add component button, which sits above the sheet on the right.
+    x, y = 30, _box(sheet)["y"] - 30
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 40, y + 20, steps=6)
+    page.mouse.up()
+    wait_until(lambda: editor._flow.viewport != viewport, timeout=8000)
+    expect(sheet).to_be_visible()
+
+    # A tap on the empty canvas above the sheet clears the selection, and a tap on
+    # the node, now elsewhere, selects it again and opens the sheet on it.
+    page.mouse.click(x, y - 40)
+    wait_until(lambda: not (editor._flow.selection or {}).get("nodes"), timeout=8000)
+    expect(sheet).not_to_be_visible()
+    _tap_header(first)
+    wait_until(lambda: (editor._flow.selection or {}).get("nodes") == ["first"], timeout=8000)
+    expect(sheet).to_be_visible()
+
+
 def test_a_phone_switches_workspace_tabs_with_the_sheet_buttons_following(page):
     _serve(page)
 
     _tap_header(page.locator(".react-flow__node[data-id='first']"))
-    expect(_sheet(page, "fd-inspector-sheet")).to_be_visible()
+    expect(_inspector_sheet(page)).to_be_visible()
 
     _menu(page, "Layout")
     expect(page.locator(".flowdash-tile").filter(visible=True).first).to_be_visible()
-    expect(_sheet(page, "fd-inspector-sheet")).not_to_be_visible()
+    expect(_inspector_sheet(page)).not_to_be_visible()
     expect(page.get_by_role("button", name="Add component")).not_to_be_visible()
     phone = page.get_by_role("button", name="Phone", exact=True)
     expect(phone).to_be_in_viewport(ratio=1)
@@ -177,7 +215,7 @@ def test_a_phone_switches_workspace_tabs_with_the_sheet_buttons_following(page):
     expect(page.get_by_role("button", name="Add component")).to_be_visible()
     expect(page.get_by_role("button", name="Arrange tiles")).not_to_be_visible()
     # The selection is kept, and so is its sheet.
-    expect(_sheet(page, "fd-inspector-sheet")).to_be_visible()
+    expect(_inspector_sheet(page)).to_be_visible()
 
 
 def test_wider_screens_keep_the_palette_and_inspector_beside_the_canvas(page):
@@ -189,7 +227,7 @@ def test_wider_screens_keep_the_palette_and_inspector_beside_the_canvas(page):
     header = page.locator(".fd-inspector-header")
     expect(header).to_be_visible()
     assert _box(header)["x"] > _box(page.locator(".react-flow").first)["x"]
-    expect(_sheet(page, "fd-inspector-sheet")).not_to_be_visible()
+    expect(_inspector_sheet(page)).not_to_be_visible()
 
 
 def test_widening_a_phone_with_the_assistant_open_keeps_the_inspector_folded(page):
@@ -202,7 +240,7 @@ def test_widening_a_phone_with_the_assistant_open_keeps_the_inspector_folded(pag
     # about ten times slower than a desktop (5.5 s against 0.55 s), so the
     # browser gets the load timeout to show the result.
     _tap_header(page.locator(".react-flow__node[data-id='first']"))
-    expect(_sheet(page, "fd-inspector-sheet")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(_inspector_sheet(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     # Open Ask from the palette with the inspector sheet open.
     ask_from_palette(page, "Hello")
     wait_until(lambda: editor._inspector.collapsed, page)

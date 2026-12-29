@@ -6,6 +6,7 @@ import panel as pn
 import param
 
 from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.inspector_slot import InspectorSlot
 from panel_flowdash.ui.text import text_typography
 
 # A sheet scrolls as a whole; the panels in it take their natural height.
@@ -61,19 +62,21 @@ def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pn.ui.Drawer,
     return sheet, body
 
 
-def inspector_sheet() -> pn.ui.Drawer:
-    """Return the inspector's sheet.
+def inspector_sheet() -> InspectorSlot:
+    """Return the inspector's sheet on a phone.
 
-    Persistent, without a backdrop, so the canvas above it still takes a tap on
-    another node, which the sheet then shows.
+    Docked, without a scrim, so the canvas above it still takes a tap on
+    another node, which the sheet then shows. The inspector brings its own
+    header with the node's title and a button hiding it.
     """
-    return pn.ui.Drawer(
-        anchor="bottom",
-        variant="persistent",
+    return InspectorSlot(
+        docked=True,
+        headless=True,
+        title="Inspector",
+        sheet_height=INSPECTOR_SHEET_HEIGHT,
         width=0,
         height=0,
         sizing_mode="fixed",
-        sx={**SHEET_SX, "height": INSPECTOR_SHEET_HEIGHT, "boxShadow": 8},
         css_classes=["fd-inspector-sheet"],
     )
 

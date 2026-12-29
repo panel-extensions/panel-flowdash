@@ -18,11 +18,10 @@ import panel as pn
 import param
 from panel.custom import Child
 from panel.viewable import Viewer
-from panel_splitjs import HSplit
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
-from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
@@ -327,57 +326,6 @@ class ComposerAction(CompiledJSComponent):
     """Keep Enter on a host control from also submitting the composer's draft."""
 
     control = Child(doc="The host's control next to the scope chip.")
-
-
-class ChatInspector(CompiledJSComponent):
-    """One host view, in the split on desktop and a modal sheet on a narrow screen."""
-
-    body = Child(doc="The slot for the current view.")
-
-    opened = param.Boolean(default=False, doc="Whether the inspector is showing.")
-
-    title = param.String(default="", doc="The visible and accessible name of the inspector.")
-
-    _revision = param.Integer(default=0)
-
-    _asset_stylesheets = (AssetSheet("chat-inspector"),)
-
-    def __init__(self, row, close, **params):
-        super().__init__(
-            body=pn.ui.Column(sizing_mode="stretch_both", min_width=0, margin=0),
-            sizing_mode="stretch_both",
-            margin=0,
-            **params,
-        )
-        self._close = close
-        # Keep both children mounted even while closed. Moving the feed from a
-        # row into a split would re-create the composer and reset the chat log.
-        self.split = HSplit(
-            row,
-            self,
-            sizes=(62, 38),
-            min_size=(420, 300),
-            sizing_mode="stretch_both",
-            margin=0,
-            css_classes=["fd-chat-split"],
-            stylesheets=[stylesheet("split-gutter"), stylesheet("chat-split")],
-        )
-
-    def _cleanup(self, root=None):
-        super()._cleanup(root)
-        # Navigating away or retiring a session removes the page without
-        # necessarily loading a different asset into the editor.
-        if not self._models and self.opened:
-            self._close()
-
-    def _handle_msg(self, msg):
-        if not self.opened:
-            return
-        if msg == "close":
-            self._close()
-        elif isinstance(msg, int) and not isinstance(msg, bool):
-            left = max(10, min(90, msg))
-            self.split.sizes = (left, 100 - left)
 
 
 class ScopeChip(Viewer):

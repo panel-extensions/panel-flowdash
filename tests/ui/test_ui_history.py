@@ -116,9 +116,11 @@ def test_a_history_of_a_newer_format_is_named_in_the_drawer(page):
     _serve_app(page, store, f"/asset/{dash}?edit=true", agent=agent)
     page.get_by_role("button", name="Done").wait_for()
     open_assistant(page)
-    expect(page.get_by_text("History was written by a newer FlowDash")).to_be_visible(
-        timeout=10000
-    )
+    # The notice is a row of the stack on the drawer's input; its description
+    # may be cut short there, so the row's text is checked rather than its visibility.
+    row = page.locator(".pa-ns-row:visible").filter(has_text="The edit history can't be shown")
+    expect(row).to_be_visible(timeout=10000)
+    expect(row).to_contain_text("History was written by a newer FlowDash")
 
 
 def test_a_refused_revert_says_why_and_stops_spinning(page, monkeypatch):

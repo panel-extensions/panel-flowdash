@@ -209,8 +209,8 @@ async def test_an_answer_added_to_a_report_in_view_mode_is_handed_over_on_the_re
     editor = app._editor
     assert editor.editable and editor.surface == "report"
     assert _shown(editor) == ["twice"]
-    assert session.handover.notice.visible
-    assert session.handover._text.object == "Added twice to the report"
+    notice = next(i for i in session.drawer.notices.items if i["id"] == "handover")
+    assert notice["title"] == "Added twice to the report"
 
 
 async def test_the_palette_shows_a_component_added_to_a_report_as_a_block(store, monkeypatch):

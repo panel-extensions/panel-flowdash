@@ -2,6 +2,7 @@
 
 import re
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -148,7 +149,9 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     assert memo in tile_layout.grid_tiles(editor)
     expect(page.locator(".flowdash-explore")).to_have_count(0)
     expect(ask_button(page)).to_have_attribute("aria-pressed", "true")
-    expect(page.locator(".fd-added-notice")).to_contain_text("Added memo to the dashboard")
+    expect(
+        page.locator(".pa-ns-row:visible", has_text="Added memo to the dashboard")
+    ).to_be_visible()
     assert editor.ask and session.drawer.open
 
     # Done brings Ask back beside the dashboard, where the card says where the answer went.
@@ -187,11 +190,19 @@ def test_an_approval_waiting_in_the_drawer_shows_a_notice_while_exploring(page):
     expect(explore.get_by_text("Save it")).to_have_count(0)
     expect(explore.get_by_role("button", name=re.compile("^Approve"))).to_have_count(0)
     # A notice says the approval waits, and its Review button goes back to the drawer.
-    notice = page.get_by_text(re.compile("^Ask is waiting for your approval"))
-    expect(notice.first).to_be_visible()
-    page.locator("button:visible", has_text=re.compile("^Review$")).first.click()
+    # On the docked feed's composer, the one on screen.
+    notice = page.locator(".pa-ns-row:visible", has_text="Ask is waiting for your approval")
+    expect(notice).to_be_visible()
+    composer = page.get_by_placeholder("Ask a question about this dashboard…")
+    assert (
+        notice.bounding_box()["y"] + notice.bounding_box()["height"]
+        <= composer.bounding_box()["y"]
+    )
+    notice.get_by_role("button", name="Review").click()
     wait_until(
-        lambda: session.drawer.open and not session.chrome.notice.visible, page, timeout=10000
+        lambda: session.drawer.open and "approval" not in session.drawer.notices,
+        page,
+        timeout=10000,
     )
     expect(page.locator(".flowdash-explore")).to_have_count(0)
 
@@ -598,3 +609,96 @@ def test_the_assistant_keeps_to_half_the_window_as_it_narrows(page):
     # Wide again, it takes the width it was dragged to.
     page.set_viewport_size({"width": 1440, "height": 900})
     wait_until(lambda: session.drawer.width == 720, page, timeout=8000)
+
+
+def test_a_view_opened_from_the_ask_dock_overlays_the_dashboard_beside_the_dock(page):
+    def configure(app, content, route):
+        feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
+        feed.configure_chat(inspector=True)
+
+    page.set_viewport_size({"width": 1280, "height": 800})
+    store, (dash,) = _store_with("Plant")
+    agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+    apps = []
+    _serve_app(
+        page,
+        store,
+        f"/asset/{dash}",
+        apps,
+        agent=agent,
+        explore_agent=agent,
+        configure_layout=configure,
+    )
+    page.get_by_text("note tile").first.wait_for()
+    _open_ask(page)
+    wait_until(lambda: page.evaluate(_DOCK_STATE)["width"] > 0, page, timeout=8000)
+    feed = apps[0].editor.explore_feed
+    feed.open_inspector(pn.ui.Markdown("Page one of the source"), title="Source 1 of 2")
+
+    dialog = page.get_by_role("dialog", name="Source 1 of 2")
+    expect(dialog).to_have_attribute("data-placement", "overlay")
+    expect(dialog.get_by_text("Page one of the source")).to_be_visible()
+    dock = page.locator(".fd-ask-dock").first
+    wait_until(
+        lambda: (
+            abs(
+                dialog.bounding_box()["x"]
+                - (dock.bounding_box()["x"] + dock.bounding_box()["width"])
+            )
+            <= 1
+        ),
+        page,
+        timeout=8000,
+    )
+    assert dialog.bounding_box()["width"] == 460
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    wait_until(lambda: not feed.inspector.opened, page)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_view_opened_from_ask_on_a_phone_is_a_full_screen_sheet(page, scheme):
+    def configure(app, content, route):
+        feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
+        feed.configure_chat(inspector=True)
+
+    page.set_viewport_size({"width": 390, "height": 800})
+    store, (dash,) = _store_with("Plant")
+    apps = []
+    _serve_app(
+        page,
+        store,
+        f"/asset/{dash}",
+        apps,
+        configure_layout=configure,
+        page_options={"dark_theme": scheme == "dark"},
+    )
+    page.get_by_text("note tile").first.wait_for()
+    page.get_by_role("button", name="More actions").filter(visible=True).click()
+    page.get_by_role("menuitem", name="Ask", exact=True).click()
+    messages = page.get_by_role("log", name="Chat messages")
+    expect(messages).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    feed = apps[0].editor.explore_feed
+    wait_until(lambda: feed.shown and not feed.docked, page)
+
+    in_session(
+        page,
+        apps[0].editor,
+        lambda: feed.open_inspector(pn.ui.Markdown("Page one of the source"), title="Source"),
+    )
+    dialog = page.get_by_role("dialog", name="Source")
+    expect(dialog).to_have_attribute("data-placement", "sheet")
+    expect(dialog.get_by_text("Page one of the source")).to_be_visible()
+    wait_until(lambda: dialog.bounding_box()["width"] == 390, page)
+    wait_until(lambda: dialog.bounding_box()["height"] == 800, page)
+    back = dialog.get_by_role("button", name="Close inspector")
+    wait_until(lambda: back.bounding_box()["x"] < 60, page)
+
+    back.click()
+    expect(dialog).to_be_hidden()
+    wait_until(lambda: not feed.inspector.opened, page)
+    expect(messages).to_be_visible()

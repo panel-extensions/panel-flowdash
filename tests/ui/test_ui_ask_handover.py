@@ -122,7 +122,8 @@ def _in_view(page, locator):
 
 
 def _notice(page):
-    return page.locator(".fd-added-notice")
+    """The handover's row in the notice stack on screen."""
+    return page.locator(".pa-ns-row:visible", has_text="Added ")
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -148,10 +149,12 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
     expect(notice).to_contain_text("Added memo to the dashboard")
     expect(notice.get_by_role("button", name="Undo")).to_be_visible()
     expect(notice.get_by_role("button", name="Ask")).to_have_count(0)
-    # The notice sits over the tiles, clear of the drawer.
-    drawer_left = assistant.bounding_box()["x"]
-    box = notice.bounding_box()
-    assert box["x"] + box["width"] < drawer_left
+    # The notice sits on the drawer's input, in the stack docked on it.
+    box, composer = notice.bounding_box(), assistant.bounding_box()
+    assert box["y"] + box["height"] <= composer["y"]
+    assert (
+        box["x"] <= composer["x"] and box["x"] + box["width"] >= composer["x"] + composer["width"]
+    )
     mention = page.locator(".agent-chat-mention")
     expect(mention).to_contain_text("memo")
     _shot(page, f"desktop-handover-{scheme}")
@@ -219,7 +222,7 @@ def test_a_phone_keeps_the_new_tile_in_sight_and_opens_the_assistant_from_the_no
     expect(tile).to_have_count(1, timeout=DASHBOARD_LOAD_TIMEOUT)
     wait_until(lambda: _in_view(page, tile), page, timeout=5000)
     notice = _notice(page)
-    expect(notice).to_have_text(re.compile(f"^Added {name[:10]}"))
+    expect(notice.locator(".pa-ns-title")).to_have_text(re.compile(f"^Added {name[:10]}"))
     # A long name gives way to the actions, which stay on the screen.
     for label in ("Undo", "Ask", "Dismiss"):
         action = notice.get_by_role("button", name=label)
@@ -239,8 +242,10 @@ def test_a_phone_keeps_the_new_tile_in_sight_and_opens_the_assistant_from_the_no
     notice.get_by_role("button", name="Ask").click()
     assistant = page.get_by_placeholder("Ask the agent…")
     expect(assistant).to_be_visible()
-    # The notice makes way for the drawer, whose input it would cover.
-    expect(notice).to_be_hidden()
+    # The notice moves onto the drawer's input, without the way to open it.
+    expect(notice.get_by_role("button", name="Undo")).to_be_visible()
+    expect(notice.get_by_role("button", name="Ask")).to_have_count(0)
+    assert notice.bounding_box()["y"] < assistant.bounding_box()["y"]
     expect(page.locator(".agent-chat-mention")).to_contain_text(name)
     if name != LONG_NAME:
         _shot(page, f"phone-assistant-{scheme}")

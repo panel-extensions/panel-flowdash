@@ -15,10 +15,11 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import DataChip
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.ui.chat_page import OUTLINE_BREAKPOINT, READING_WIDTH
+from panel_flowdash.ui.inspector_slot import InspectorAction
 from tests._helpers.agent import _streaming, scripted
 from tests._helpers.ui.chat import _ask, _note_agent, _serve_chat
 
-from .util import AGENT_RUN_TIMEOUT
+from .util import AGENT_RUN_TIMEOUT, _shot
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -256,7 +257,10 @@ def test_chat_inspector_folds_the_outline_and_keeps_the_same_view_on_a_phone(pag
     expect(excerpt).to_be_focused()
     excerpt.fill("North: 42 MWh")
     page.set_viewport_size({"width": 390, "height": 800})
+    # A phone shows it full screen, with Close as a back arrow at the start of the header.
     expect(dialog).to_have_css("position", "fixed")
+    wait_until(lambda: dialog.bounding_box()["width"] == 390, page)
+    wait_until(lambda: close.bounding_box()["x"] < 60, page)
     expect(separator).to_be_hidden()
     expect(excerpt).to_be_focused()
     expect(excerpt).to_have_value("North: 42 MWh")
@@ -322,33 +326,90 @@ def test_replacing_the_inspector_view_keeps_escape_and_returns_to_the_latest_tri
     expect(details).to_be_focused()
 
 
-def test_inspector_fills_available_height_and_sheet_dismisses_on_backdrop_click(page):
+def test_the_inspector_is_a_column_an_overlay_or_a_sheet_by_width(page):
     def configure(app, content, route):
         feed = app.editor.explore_feed
         if feed.chat_configured:
             return
         preview = pn.ui.Button(label="Preview")
         view = pn.ui.Column(sizing_mode="stretch_both", css_classes=["source-view"])
-        preview.on_click(lambda _: feed.open_inspector(view, title="Source"))
+        preview.on_click(lambda _: feed.open_inspector(view, title="Source", caption="Document"))
         feed.configure_chat(inspector=True, composer_action=preview)
 
-    explore, _ = _serve_chat(page, _note_agent(), configure_layout=configure)
+    explore, apps = _serve_chat(page, _note_agent(), configure_layout=configure)
     preview = explore.get_by_role("button", name="Preview", exact=True)
     preview.click()
     dialog = page.get_by_role("dialog", name="Source")
     view = dialog.locator(".source-view")
     expect(dialog).to_be_visible()
-    for width in (1280, 390):
+    expect(dialog.get_by_text("Document")).to_be_visible()
+    inspector = apps[0].editor.explore_feed.inspector
+    for width, placement, position in [
+        (1280, "column", "relative"),
+        (900, "overlay", "fixed"),
+        (390, "sheet", "fixed"),
+    ]:
         page.set_viewport_size({"width": width, "height": 800})
-        expect(dialog).to_have_css("position", "fixed" if width == 390 else "relative")
+        expect(dialog).to_have_attribute("data-placement", placement)
+        expect(dialog).to_have_css("position", position)
+        wait_until(lambda placement=placement: inspector.placement == placement, page)
         expect(view).to_be_visible()
         wait_until(
             lambda: view.bounding_box()["height"] > dialog.bounding_box()["height"] * 0.8,
             page,
         )
-    page.mouse.click(100, 40)
+    # The overlay covers the chat from the right without reflowing it.
+    page.set_viewport_size({"width": 900, "height": 800})
+    expect(dialog).to_have_attribute("data-placement", "overlay")
+    wait_until(lambda: dialog.bounding_box()["x"] + dialog.bounding_box()["width"] == 900, page)
+    wait_until(lambda: dialog.bounding_box()["width"] == 460, page)
+    page.mouse.click(100, 400)
     expect(dialog).to_be_hidden()
     expect(preview).to_be_focused()
+
+
+def test_the_phone_menu_runs_the_chosen_action_and_leaves_out_disabled_ones(page):
+    called = []
+
+    def configure(app, content, route):
+        feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
+        actions = [
+            InspectorAction("star", label, lambda i=i: called.append(i), disabled=disabled)
+            for i, (label, disabled) in enumerate(
+                [
+                    ("First", False),
+                    ("Second", False),
+                    ("Copy", False),
+                    ("Off", True),
+                    ("Copy", False),
+                ]
+            )
+        ]
+        preview = pn.ui.Button(label="Preview")
+        preview.on_click(
+            lambda _: feed.open_inspector(pn.ui.Markdown("x"), title="Source", actions=actions)
+        )
+        feed.configure_chat(inspector=True, composer_action=preview)
+
+    explore, _ = _serve_chat(page, _note_agent(), configure_layout=configure)
+    page.set_viewport_size({"width": 390, "height": 800})
+    explore.get_by_role("button", name="Preview", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Source")
+    expect(dialog).to_have_attribute("data-placement", "sheet")
+    more = dialog.get_by_role("button", name="More actions")
+    expect(dialog.get_by_role("button", name="Off")).to_have_count(0)
+
+    more.click()
+    items = page.get_by_role("menuitem")
+    expect(items).to_have_count(2)
+    expect(items).to_contain_text(["Copy", "Copy"])
+    items.first.click()
+    wait_until(lambda: called == [2], page)
+    more.click()
+    page.get_by_role("menuitem").nth(1).click()
+    wait_until(lambda: called == [2, 4], page)
 
 
 def test_retiring_the_session_clears_the_open_inspector(page):
@@ -450,11 +511,20 @@ def test_a_failed_run_offers_retry_and_says_nothing_changed(page):
     )
     explore, apps = _serve_chat(page, agent)
     _ask(page, explore, apps, "Write me a note")
-    notice = page.locator(".pa-notice.error")
-    expect(notice.get_by_text("The model didn't answer in time")).to_be_visible()
+    # The feed keeps a one-line marker; the notice with its actions is on the composer.
+    marker = page.locator(".pa-notice.error")
+    expect(marker.get_by_text("The model didn't answer in time")).to_be_visible()
+    expect(marker.get_by_role("button")).to_have_count(0)
+    notice = page.locator(".pa-ns-row.sev-error:visible")
     expect(notice).to_contain_text("Nothing in this chat was changed.")
+    composer = page.get_by_placeholder("Ask a follow-up…")
+    assert (
+        notice.bounding_box()["y"] + notice.bounding_box()["height"]
+        <= composer.bounding_box()["y"]
+    )
     notice.get_by_role("button", name="Show details").click()
-    expect(notice.locator(".pa-notice-details")).to_contain_text("timed out")
+    expect(page.locator(".pa-ns-details:visible")).to_contain_text("timed out")
+    _shot(page, "chat-failed-answer")
     asked = len(calls)
     notice.get_by_role("button", name="Retry").click()
     wait_until(lambda: len(calls) > asked, page, timeout=AGENT_RUN_TIMEOUT)

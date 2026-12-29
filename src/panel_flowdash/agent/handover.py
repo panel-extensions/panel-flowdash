@@ -3,8 +3,8 @@
 Explore, Ask's feed in view mode, and the assistant, Ask in edit mode, keep
 separate conversations. Adding an answer from a card in view mode switches
 to edit mode, and that is the one place where the two meet: the new tile is
-shown on the Layout tab, marked and scrolled into view, a notice offers to
-undo the add in one step, and the assistant's input mentions the new node,
+shown on the Layout tab, marked and scrolled into view, a notice in the
+drawer's stack offers to undo the add in one step, and the assistant's input mentions the new node,
 so the next instruction is about it.
 """
 
@@ -17,19 +17,20 @@ from panel_agents import Mention
 
 from panel_flowdash.history import HistoryBusy
 from panel_flowdash.ui._material import Reveal
-from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
-from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import error_text
 
-from .chrome import _NOTICE_STYLES
 from .highlight import TILE_CLASSES
+from .step_text import ChatNotice, NoticeAction
 
 if t.TYPE_CHECKING:
     from .session import AgentSession
 
 
 UNDO_BUSY = "Undo is available once Ask finishes."
+
+#: The id of the handover's notice in the drawer's stack.
+HANDOVER_NOTICE = "handover"
 
 #: The icon of a mention by the role of the node's component, when the component names none.
 _ROLE_ICONS = {
@@ -47,7 +48,8 @@ class AddHandover:
     shows the node's tile on the Layout tab, marked as added and scrolled into
     view, mentions the node in the assistant's input and opens the drawer
     beside the tiles. On a phone, where the drawer would cover them, the
-    notice offers to open it instead.
+    notice offers to open it instead. The notice is in the drawer's stack,
+    on its input while it is open and at the foot of the page otherwise.
 
     The notice's Undo takes the add back and returns to view mode, where Ask
     shows the card again, and to the surface the add came from, such as the
@@ -66,66 +68,17 @@ class AddHandover:
         self._saved: str | None = None
         # The view surface the add came from, shown again when edit mode ends.
         self._surface: str | None = None
-        # The name gives way to the actions, cut short with an ellipsis.
-        self._text = text_typography(
-            "",
-            variant="body2",
-            margin=0,
-            sx={
-                "color": "inherit",
-                "overflow": "hidden",
-                "textOverflow": "ellipsis",
-                "whiteSpace": "nowrap",
-            },
-            styles={"flex": "1 1 auto", "min-width": "0", "overflow": "hidden"},
-        )
-        self.undo_button = pn.ui.Button(
-            label="Undo",
-            variant="text",
-            size="small",
-            margin=0,
-            sx={"color": "#90caf9", "&.Mui-disabled": {"color": "rgba(255, 255, 255, 0.5)"}},
-            styles={"flex-shrink": "0"},
-            on_click=lambda _event: self.undo(),
-        )
-        self.assistant_button = pn.ui.Button(
-            label="Ask",
-            variant="text",
-            size="small",
-            margin=0,
-            visible=False,
-            sx={"color": "#90caf9"},
-            styles={"flex-shrink": "0"},
-            on_click=lambda _event: self.open_assistant(),
-        )
-        self.notice = pn.ui.Row(
-            self._text,
-            self.undo_button,
-            self.assistant_button,
-            pn.ui.IconButton(
-                icon="close",
-                description="Dismiss",
-                size="small",
-                margin=0,
-                sx={"color": "inherit"},
-                styles={"flex-shrink": "0"},
-                on_click=lambda _event: self.dismiss(),
-            ),
-            visible=False,
-            margin=0,
-            styles={**_NOTICE_STYLES, "max-width": "calc(100vw - 32px)", "flex-wrap": "nowrap"},
-            stylesheets=[stylesheet("handover")],
-            css_classes=["fd-added-notice"],
-        )
+        # What the notice says, and whether it offers to open the drawer.
+        self._title = ""
+        self._ask = False
         self._scroll = Reveal(settled=True, sticky_class=STICKY_CLASS)
         editor = session.app._editor
-        editor._view.extend([self.notice, self._scroll])
+        editor._view.append(self._scroll)
         editor.param.watch(self._on_editable, "editable")
         editor.param.watch(self._on_edited, "edited")
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_saved, "saved")
         editor.param.watch(self._on_surface, "surface")
-        session.drawer.param.watch(self._place_notice, ["open", "width"])
         # Undo waits while an agent's request runs, as the edit history does.
         for runner in session.runners:
             runner.state.param.watch(lambda _event: self._sync_undo(), "running")
@@ -152,22 +105,18 @@ class AddHandover:
         self._surface = surface if surface != "workspace" else None
         self._mention(name)
         # A phone has room for the name and the actions only.
-        self._text.object = escape_markdown(
+        self._title = (
             f"Added {name}"
             if phone
             else f"Added {name} to the {'report' if editor.is_report else 'dashboard'}"
         )
-        # Only the edit history takes back the add alone.
-        self.undo_button.visible = editor.edit_history.active
-        self._sync_undo()
-        self.assistant_button.visible = phone
-        self.notice.visible = True
+        self._ask = phone
+        self._show()
         if phone:
             # The drawer covers the page on a phone, so the tile stays in sight until asked for.
             editor.ask = False
         else:
             self.open_assistant()
-        self._place_notice()
 
     def waiting(self, waiting: str | None):
         """Say on the notice that the add waits for *waiting*, e.g. "the assistant's edit", or stop.
@@ -176,18 +125,54 @@ class AddHandover:
         """
         if waiting is not None:
             self.name = None
-            self._text.object = escape_markdown(f"Waiting for {waiting} to finish…")
-            for button in (self.undo_button, self.assistant_button):
-                button.visible = False
-            self.notice.visible = True
-            self._place_notice()
+            self._notices.show(
+                HANDOVER_NOTICE,
+                ChatNotice("info", f"Waiting for {waiting} to finish…", icon="hourglass_empty"),
+                group="needs_you",
+                on_dismiss=self.dismiss,
+            )
         elif self.name is None:
-            self.notice.visible = False
+            self._notices.clear(HANDOVER_NOTICE)
+
+    @property
+    def _notices(self):
+        return self.session.notices
+
+    def _show(self):
+        """Show the notice of the add, with Undo while the edit history can take it back alone."""
+        if self.name is None:
+            return
+        history = self._editor.edit_history
+        actions = []
+        text = ""
+        if history.active and history.busy:
+            text = UNDO_BUSY
+        elif history.active:
+            actions.append(NoticeAction("Undo", "undo", quiet=True))
+        if self._ask:
+            actions.append(NoticeAction("Ask", "ask", quiet=True))
+        self._notices.show(
+            HANDOVER_NOTICE,
+            ChatNotice("info", self._title, text, tuple(actions), icon="undo"),
+            group="needs_you",
+            on_action=self._on_action,
+            on_dismiss=self.dismiss,
+        )
+
+    def _on_action(self, action: NoticeAction, _picked=None):
+        if action.action == "undo":
+            self.undo()
+        elif action.action == "ask":
+            self.open_assistant()
 
     def open_assistant(self):
         """Open the assistant's drawer on its chat, where the node is mentioned."""
         self._editor.ask = True
         self.session.drawer.param.update(open=True, tab="chat")
+        if self._ask:
+            # The notice is on the drawer's input now, which needs no way to open it.
+            self._ask = False
+            self._show()
 
     def undo(self):
         """Take the add back and return to view mode, unless the dashboard has other unsaved changes."""
@@ -212,24 +197,12 @@ class AddHandover:
             editor._dashboard_bar.request_mode("view")
 
     def _sync_undo(self):
-        busy = self._editor.edit_history.busy
-        self.undo_button.param.update(disabled=busy, description=UNDO_BUSY if busy else None)
+        self._show()
 
     def dismiss(self):
         """Hide the notice, keeping the add and the mention."""
-        self.notice.visible = False
+        self._notices.clear(HANDOVER_NOTICE)
         self.name = None
-
-    def _place_notice(self, *_events):
-        """Centre the notice over the page beside the drawer.
-
-        A phone's drawer covers the page, and the notice would cover its input.
-        """
-        drawer = self.session.drawer
-        if drawer.open and self._editor._phone:
-            self.dismiss()
-        width = drawer.width if drawer.open and not self._editor._phone else 0
-        self.notice.styles = {**self.notice.styles, "left": f"calc((100vw - {width}px) / 2)"}
 
     def _mention(self, name: str):
         self._mentioned = name

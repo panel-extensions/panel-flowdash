@@ -2438,7 +2438,7 @@ class Inspector(Viewer):
                 "editor": None,
                 "set": False,
             }
-            if takes_literal(port):
+            if takes_literal(port, self.editor._live_parameter(instance_id, port)):
                 literal = self._literal_editors.get(name)
                 if literal is None:
                     literal = self._literal_editor(instance_id, port, literals, choices)
@@ -2473,6 +2473,7 @@ class Inspector(Viewer):
             partial(self.editor.set_input_value, instance_id, name),
             choices=choices.get(name),
             style=_dense,
+            live=self.editor._live_parameter(instance_id, port),
         )
         self._literal_editors[name] = literal
         inspector = weakref.ref(self)

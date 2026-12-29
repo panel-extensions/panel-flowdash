@@ -3,7 +3,7 @@
 import pytest
 from panel.tests.util import wait_until
 
-from tests._helpers.input_literals import _editor
+from tests._helpers.input_literals import RUNTIME_OPTIONS, _editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
@@ -108,3 +108,19 @@ def test_text_that_is_no_value_is_explained(page):
     ).to_be_visible(timeout=8000)
     expect(_row(page, "span").get_by_text("(invalid)")).to_have_count(0)
     assert editor.input_values(show) == {"span": [2, 3]}
+
+
+def test_a_selector_offers_the_options_its_component_set_from_data(page):
+    editor = _editor(RUNTIME_OPTIONS)
+    codes = editor.add_component("D/codes", instance_id="codes", position=(0, 0))
+    pick = editor.add_component("D/pick", instance_id="pick", position=(380, 0))
+    editor.connect(codes, "out", pick, "dataset")
+    serve_component(page, editor)
+
+    _node(page, pick).click()
+    _row(page, "state").get_by_role("combobox", name="Value", exact=True).click(timeout=8000)
+    listbox = page.get_by_role("listbox")
+    expect(listbox.get_by_text("Texas", exact=True)).to_have_count(0)
+    listbox.get_by_text("IA", exact=True).click()
+    wait_until(lambda: editor.input_values(pick) == {"state": "IA"}, timeout=8000)
+    wait_until(lambda: editor._component_instances[pick].state == "IA", timeout=8000)
