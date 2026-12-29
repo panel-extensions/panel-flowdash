@@ -95,13 +95,15 @@ class LiteralEditor(Viewer):
         on_change: t.Callable[[t.Any], None],
         choices: Choices | None = None,
         style: t.Callable[[pn.viewable.Viewable], None] | None = None,
+        live: param.Parameter | None = None,
     ):
         super().__init__(is_set=is_set)
         self.port = port
+        self._live = live
         self._on_change = on_change
         self._style = style
         self._syncing = False
-        parameter = literal_parameter(port)
+        parameter = literal_parameter(port, live)
         if parameter is None:
             raise ValueError(f"Input '{port.name}' cannot hold a literal value.")
         parameter.label = VALUE_LABEL
@@ -182,10 +184,21 @@ class LiteralEditor(Viewer):
     def sync(self, value: t.Any, is_set: bool):
         """Show *value*, set elsewhere, e.g. by undo or the agent, without calling *on_change*."""
         self.is_set = is_set
+        self._follow_options()
         self._current = port_literal(self.port, value) if is_set else None
         shown = self._current if is_set else _initial(self.port, self._parameter)
         self._show(shown)
         self._error.visible = False
+
+    def _follow_options(self):
+        """Offer the options the component's Selector has now, which it may change as it runs."""
+        live = self._live
+        if not isinstance(live, param.Selector) or not isinstance(self._parameter, param.Selector):
+            return
+        options = dict(live.names) if live.names else list(live.objects)
+        current = self._holder.param.value
+        if (dict(current.names) if current.names else list(current.objects)) != options:
+            current.objects = options
 
     def _show(self, value: t.Any):
         self._syncing = True
@@ -230,7 +243,7 @@ class LiteralEditor(Viewer):
         try:
             self._holder.value = port_literal(self.port, value)
         except (ValueError, TypeError) as exc:
-            self._refuse(explain(self._parameter, exc))
+            self._refuse(explain(self._holder.param.value, exc))
 
     def _edited(self, event):
         if self._syncing:

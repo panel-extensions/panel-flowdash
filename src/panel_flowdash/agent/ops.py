@@ -24,7 +24,7 @@ import yaml
 
 from panel_flowdash import auto_layout, web_tables
 from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel, AssetStoreError
-from panel_flowdash.component_spec import ComponentSpec
+from panel_flowdash.component_spec import ComponentSpec, InputPort
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
@@ -88,7 +88,14 @@ from .snapshot import (
     text_revision,
     web_document,
 )
-from .validation import Issue, _check_value, _suggest, check_semantics, check_structure
+from .validation import (
+    Issue,
+    LiveInputs,
+    _check_value,
+    _suggest,
+    check_semantics,
+    check_structure,
+)
 from .yaml_format import (
     RESTRICTED_COMPONENT,
     DashboardYAMLError,
@@ -1554,6 +1561,7 @@ class DashboardOps:
             singletons=[cid for cid, e in entries.items() if e.metadata.singleton],
             restricted_nodes=None if standalone else canvas.restricted,
             restricted_edges=None if standalone else canvas.restricted_edges(),
+            live_inputs=None if standalone else self._live_inputs(canvas),
         )
         # A node already on the canvas whose component is not offered (any more)
         # is kept as is, like on import, so it does not stop the YAML loading.
@@ -1577,6 +1585,26 @@ class DashboardOps:
         planned = self._doc_checks(doc, issues, standalone or not visible, canvas)
         reads_source = text is None or any(stored is not None for *_, stored in planned)
         return issues, planned, reads_source
+
+    def _live_inputs(self, canvas: DashboardSnapshot) -> LiveInputs:
+        """Return the live Parameters of the inputs of nodes the canvas has, see `check_semantics`."""
+        editor = self.editor
+        placed = {
+            canvas.names[item["instance_id"]]: item
+            for item in editor._tile_items
+            if item["instance_id"] in canvas.names
+        }
+
+        def live(name: str, spec: ComponentSpec, port: InputPort) -> param.Parameter | None:
+            item = placed.get(name)
+            if (
+                item is None
+                or editor._resolve_component_id(item["component_id"]) != spec.component_id
+            ):
+                return None
+            return editor._live_parameter(item["instance_id"], port)
+
+        return live
 
     def _refused_nodes(
         self, doc: dict, standalone: bool, canvas: DashboardSnapshot
@@ -2473,7 +2501,7 @@ class DashboardOps:
             raise OperationError(
                 f"inputs must be a mapping of input names to values, not {inputs!r}."
             )
-        _, item = self._changeable(name)
+        instance_id, item = self._changeable(name)
         spec = self.editor.component_specs[item["component_id"]]
         ports = {p.name: p for p in spec.inputs}
         resolved = {}
@@ -2481,7 +2509,8 @@ class DashboardOps:
             port = ports.get(spec.resolve_name(key))
             if port is None:
                 raise OperationError(_no_input(name, spec, key))
-            if value is not None and (reason := check_literal(port, value)) is not None:
+            live = self.editor._live_parameter(instance_id, port)
+            if value is not None and (reason := check_literal(port, value, live)) is not None:
                 raise OperationError(f"Input '{key}' of '{name}': {reason}")
             resolved[port.name] = value
         return resolved

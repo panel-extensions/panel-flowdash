@@ -2460,6 +2460,7 @@ class Inspector(Viewer):
             partial(self.editor.set_input_value, instance_id, name),
             choices=choices.get(name),
             style=_dense,
+            live=self.editor._live_parameter(instance_id, port),
         )
         self._literal_editors[name] = literal
         inspector = weakref.ref(self)

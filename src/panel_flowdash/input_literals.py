@@ -52,25 +52,57 @@ _OBJECT_PARAMS = (param.Date, param.CalendarDate)
 def _copied(parameter: param.Parameter) -> param.Parameter:
     """Return an unbound copy of *parameter* that allows None, for editing a literal."""
     cls = type(parameter)
-    names = set(inspect.signature(cls.__init__).parameters) - {"self", "params"}
+    # compute_default_fn is deprecated, and passing it on, even as None, warns.
+    names = set(inspect.signature(cls.__init__).parameters) - {
+        "self",
+        "params",
+        "compute_default_fn",
+    }
     kwargs = {name: getattr(parameter, name) for name in names if hasattr(parameter, name)}
     for name in ("doc", "label", "metadata"):
         kwargs[name] = getattr(parameter, name)
     if isinstance(parameter, param.Selector):
         kwargs["objects"] = dict(parameter.names) if parameter.names else list(parameter.objects)
     kwargs["allow_None"] = True
-    return cls(**{k: v for k, v in kwargs.items() if v is not param.parameterized.Undefined})
+    kwargs = {k: v for k, v in kwargs.items() if v is not param.parameterized.Undefined}
+    try:
+        return cls(**kwargs)
+    except ValueError:
+        if not isinstance(parameter, param.Selector):
+            raise
+        # Options a component set at runtime may not include the class default.
+        return cls(**{**kwargs, "default": None})
 
 
-def literal_parameter(port: InputPort) -> param.Parameter | None:
+def live_parameter(port: InputPort, instance: t.Any) -> param.Parameter | None:
+    """Return the Parameter *port* feeds on the live component *instance*, or None.
+
+    A component may change its own Parameter once it runs, e.g. set the
+    options of a Selector from its data, so the instance's Parameter, not the
+    class's, says which values the input takes now.
+    """
+    if port.parameter is None or not isinstance(instance, param.Parameterized):
+        return None
+    if port.name not in instance.param:
+        return None
+    live = instance.param[port.name]
+    return live if type(live) is type(port.parameter) else None
+
+
+def literal_parameter(
+    port: InputPort, live: param.Parameter | None = None
+) -> param.Parameter | None:
     """Return the Parameter a literal value of *port* is edited and checked with, or None.
 
     An input introspected from a component's Parameter is edited with a copy
-    of that Parameter, so its bounds and options apply. Other inputs follow
-    their port type; an untyped input takes any literal, edited as text. An
-    input of a type a dashboard file cannot hold, e.g. a DataFrame, takes none.
+    of that Parameter, so its bounds and options apply; *live*, the Parameter
+    of the node's component instance (see `live_parameter`), stands in for the
+    class's, so options the component set at runtime apply. Other inputs
+    follow their port type; an untyped input takes any literal, edited as
+    text. An input of a type a dashboard file cannot hold, e.g. a DataFrame,
+    takes none.
     """
-    parameter = port.parameter
+    parameter = live if live is not None and port.parameter is not None else port.parameter
     if parameter is not None:
         if isinstance(parameter, param.Selector):
             return _copied(parameter) if _plain(parameter.objects) else None
@@ -142,9 +174,17 @@ def _label(port: InputPort) -> str:
     return port.label or (parameter.label if parameter is not None else None) or port.name
 
 
-def check_literal(port: InputPort, value: t.Any) -> str | None:
-    """Return why *value* cannot be the literal of *port*, or None if it can."""
-    parameter = literal_parameter(port)
+def check_literal(
+    port: InputPort, value: t.Any, live: param.Parameter | None = None, *, options: bool = True
+) -> str | None:
+    """Return why *value* cannot be the literal of *port*, or None if it can.
+
+    *live* is the Parameter of the node's component instance, see
+    `literal_parameter`. Without *options* a Selector input takes any value
+    a file can hold, not only one of its options, which the component may
+    only set once it runs; see `FlowDash` for how such a value is delivered.
+    """
+    parameter = literal_parameter(port, live)
     label = _label(port)
     if parameter is None:
         return f"Input '{label}' ({port.type}) cannot hold a value; connect it instead."
@@ -166,7 +206,9 @@ def check_literal(port: InputPort, value: t.Any) -> str | None:
         and converted[0] > converted[1]
     ):
         return f"The start of a range must not be after its end, as in {converted!r}."
-    for check in (parameter, port.parameter):
+    if not options and isinstance(parameter, param.Selector):
+        return None
+    for check in (parameter, live if live is not None else port.parameter):
         if check is None:
             continue
         try:
@@ -292,6 +334,7 @@ __all__ = [
     "explain",
     "literal_parameter",
     "literal_schema",
+    "live_parameter",
     "port_literal",
     "stored_literal",
     "takes_literal",

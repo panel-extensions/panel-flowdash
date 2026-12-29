@@ -110,7 +110,7 @@ from panel_flowdash.groups import (
     unique_group_id,
 )
 from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES, EditHistory, label_for
-from panel_flowdash.input_literals import check_literal, stored_literal
+from panel_flowdash.input_literals import check_literal, live_parameter, stored_literal
 from panel_flowdash.namespaces import CORE, ComponentView, as_view, split_id
 from panel_flowdash.node_actions import (
     PROVENANCE_HOOK,
@@ -787,6 +787,37 @@ _PLACING: contextvars.ContextVar[PlacementReason | None] = contextvars.ContextVa
 )
 # The latest editor of each served session; weak on both sides so a session can end.
 _SESSION_EDITORS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _held(
+    editor: FlowDash | None, node_id: str, instance: param.Parameterized, name: str, value: t.Any
+) -> bool:
+    """Whether the literal *value* of the Selector input *name* waits for the component to offer it.
+
+    A component may set a Selector's options once it runs, e.g. from the data
+    on another input, so a literal saved with the dashboard can arrive before
+    its option does. It is delivered when the options change to include it,
+    see `FlowDash._instantiate_viewer_for_node`. A value arriving through an
+    edge is delivered at once, and an error if the component refuses it.
+    """
+    parameter = instance.param[name]
+    if editor is None or value is None or not isinstance(parameter, param.Selector):
+        return False
+    if not _has_literal(editor, node_id, name):
+        return False
+    try:
+        parameter._validate(value)
+    except ValueError:
+        return True
+    return False
+
+
+def _has_literal(editor: FlowDash | None, node_id: str, name: str) -> bool:
+    """Whether the input *name* of a node takes the literal value set on it, not an edge's."""
+    if editor is None:
+        return False
+    graph = editor._dataflow_graph
+    return name in graph.literals(node_id) and not graph.is_wired(node_id, name)
 
 
 def _apply_each(instance: param.Parameterized, values: dict[str, t.Any]):
@@ -4637,6 +4668,8 @@ class FlowDash(Viewer):
 
             delivered: dict[str, t.Any] = {}
             for name, value in values.items():
+                if _held(editor(), node_id, instance, name, value):
+                    continue
                 try:
                     delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
                 except Exception as exc:
@@ -4663,6 +4696,26 @@ class FlowDash(Viewer):
         if input_names:
             watcher = node_state.param.watch(_propagate_inputs, input_names)
             wiring.append(partial(node_state.param.unwatch, watcher))
+
+        def _options_changed(*events):
+            # Delivers a literal held back until the component offers it, see `_held`.
+            owner = editor()
+            names = [
+                event.name
+                for event in events
+                if _has_literal(owner, node_id, event.name)
+                and getattr(instance, event.name) != getattr(node_state, event.name)
+                and not _held(
+                    owner, node_id, instance, event.name, getattr(node_state, event.name)
+                )
+            ]
+            if names:
+                _apply_current(names)
+
+        selectors = [n for n in input_names if isinstance(instance.param[n], param.Selector)]
+        if selectors:
+            watcher = instance.param.watch(_options_changed, selectors, what="objects")
+            wiring.append(partial(instance.param.unwatch, watcher))
 
         failures = self._output_failures[node_id] = _FailureLog(
             partial(_output_failure_changed, editor, node_id)
@@ -11678,6 +11731,10 @@ class FlowDash(Viewer):
         if (inspector := getattr(self, "_inspector", None)) is not None:
             inspector._refresh_inputs()
 
+    def _live_parameter(self, instance_id: str, port: InputPort) -> param.Parameter | None:
+        """Return the Parameter *port* feeds on the node's component, see `live_parameter`."""
+        return live_parameter(port, self._component_instances.get(instance_id))
+
     def input_values(self, instance_id: str) -> dict[str, t.Any]:
         """Return the literal values set on the unconnected inputs of a placed node, by port.
 
@@ -11742,7 +11799,8 @@ class FlowDash(Viewer):
             port = ports.get(spec.resolve_name(key))
             if port is None:
                 raise ValueError(f"'{spec.title}' has no input '{key}'.")
-            if value is not None and (reason := check_literal(port, value)) is not None:
+            live = self._live_parameter(instance_id, port)
+            if value is not None and (reason := check_literal(port, value, live)) is not None:
                 raise ValueError(reason)
             resolved[port.name] = value
         inputs = dict(item.get("inputs") or {})
