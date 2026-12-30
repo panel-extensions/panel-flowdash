@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import warnings
 from contextlib import closing
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -27,6 +27,7 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.object_store import ObjectAssetStore
 from panel_flowdash.routing_store import RoutingAssetStore
 from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
 
@@ -50,6 +51,8 @@ def store(request, tmp_path):
         return SQLAssetStore(request.getfixturevalue("sql_database"))
     if request.param == "json":
         return JSONFolderAssetStore(tmp_path / "dashboards")
+    if request.param == "object":
+        return ObjectAssetStore(f"memory://{tmp_path.name}", last_writer_wins=True)
     return MemoryAssetStore()
 
 
@@ -139,6 +142,8 @@ def _remove_outside_store(store, asset_id):
     """Drop an asset's record the way a hand edit, git or a cut-short delete would."""
     if isinstance(store, JSONFolderAssetStore):
         (store.path / f"{asset_id}.json").unlink()
+    elif isinstance(store, ObjectAssetStore):
+        store.fs.rm_file(f"{store.root}/{asset_id}.json")
     elif isinstance(store, AssetStore):
         with closing(sqlite3.connect(store._db_path)) as conn, conn:
             conn.execute("DELETE FROM assets WHERE asset_id = ?", (asset_id,))
@@ -153,32 +158,49 @@ def _remove_outside_store(store, asset_id):
         )
 
 
-@pytest.mark.parametrize("store", ["sqlite", "json", "sql"], indirect=True)
-class TestReusedIds:
-    @pytest.fixture
-    def leftover(self, store):
-        old = store.create_asset("alice", "Sales")
-        store.append_history(old.asset_id, {"revision": 1, "note": "old"})
-        store.update_comments(old.asset_id, lambda _: {"comments": [{"id": "c1"}]})
-        assert store.load_history(old.asset_id)
-        _remove_outside_store(store, old.asset_id)
-        return old.asset_id
+@pytest.fixture
+def leftover(store):
+    old = store.create_asset("alice", "Sales")
+    store.append_history(old.asset_id, {"revision": 1, "note": "old"})
+    store.update_comments(old.asset_id, lambda _: {"comments": [{"id": "c1"}]})
+    if isinstance(store, JSONFolderAssetStore):
+        store._restore_metadata(
+            dataclasses.replace(old, created_at=datetime(2020, 1, 1, tzinfo=UTC))
+        )
+        assert store._created_path(old.asset_id).exists()
+    assert store.load_history(old.asset_id)
+    assert store.load_comments(old.asset_id)
+    _remove_outside_store(store, old.asset_id)
+    return old.asset_id
 
-    def _assert_fresh(self, store, asset_id):
-        assert store.load_asset("bob", asset_id).user_id == "bob"
-        assert store.load_history(asset_id) == []
-        assert store.load_comments(asset_id) == {}
 
-    async def test_a_saved_asset_does_not_inherit_a_removed_ones_history(self, store, leftover):
-        store.save_asset(AssetModel(asset_id=leftover, user_id="bob", title="New"))
-        self._assert_fresh(store, leftover)
+def _assert_fresh(store, asset_id, user_id="bob"):
+    assert store.load_asset(user_id, asset_id).user_id == user_id
+    assert store.load_history(asset_id) == []
+    assert store.load_comments(asset_id) == {}
+    if isinstance(store, JSONFolderAssetStore):
+        assert store.load_asset(user_id, asset_id).created_at is None
+        assert not store._created_path(asset_id).exists()
 
-    async def test_a_created_asset_reusing_an_id_starts_empty(self, store, leftover):
-        if not isinstance(store, JSONFolderAssetStore):
-            pytest.skip("only the JSON folder store derives ids from titles")
-        created = store.create_asset("bob", "Sales")
-        assert created.asset_id == leftover
-        self._assert_fresh(store, leftover)
+
+@pytest.mark.parametrize("store", ["sqlite", "json", "sql", "object"], indirect=True)
+async def test_a_saved_asset_does_not_inherit_a_removed_ones_history(store, leftover):
+    store.save_asset(AssetModel(asset_id=leftover, user_id="bob", title="New"))
+    _assert_fresh(store, leftover)
+
+
+@pytest.mark.parametrize("store", ["json"], indirect=True)
+async def test_a_created_asset_reusing_a_slug_starts_empty(store, leftover):
+    # Only the JSON folder store derives ids from titles.
+    created = store.create_asset("bob", "Sales")
+    assert created.asset_id == leftover
+    _assert_fresh(store, leftover)
+
+
+@pytest.mark.parametrize("store", ["sql"], indirect=True)
+async def test_an_imported_asset_does_not_inherit_a_removed_ones_history(store, leftover):
+    assert store.import_asset(AssetModel(asset_id=leftover, user_id="bob", title="Imported"))
+    _assert_fresh(store, leftover)
 
 
 class TestTileLayoutPersistence:

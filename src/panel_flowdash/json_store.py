@@ -297,11 +297,11 @@ class JSONFolderAssetStore(BaseAssetStore):
                     f"The dashboard id {dashboard.asset_id!r} is already used by another user."
                 )
             revision = check_revision(dashboard, revision)
+            if not stored:
+                self._delete_leftovers(dashboard.asset_id)
             self._write(
                 dataclasses.replace(dashboard, revision=revision, _creation_id=creation_id)
             )
-            if not stored:
-                self._delete_leftovers(dashboard.asset_id)
         dashboard._creation_id = creation_id
         dashboard.revision = revision
 
@@ -583,12 +583,27 @@ class JSONFolderAssetStore(BaseAssetStore):
                 permission=initial_permission(user_id, kind),
                 report=blank_report() if kind == REPORT_KIND else None,
             )
-            with self._locked():
+            target = self.path / f"{asset_id}.json"
+            with self._locked() as locked:
+                if os.path.lexists(target):
+                    continue
+                if locked:
+                    # Readers take no lock, so the leftovers go before the file
+                    # that would make them visible as the new asset's.
+                    self._delete_leftovers(asset_id)
                 try:
                     self._write(dashboard, exclusive=True)
                 except FileExistsError:
                     continue
-                self._delete_leftovers(asset_id)
+                if not locked:
+                    # Without the folder lock another process may create the
+                    # same id meanwhile, so only the winner of the exclusive
+                    # write may clear leftovers, and it backs out if it cannot.
+                    try:
+                        self._delete_leftovers(asset_id)
+                    except BaseException:
+                        target.unlink(missing_ok=True)
+                        raise
             break
         return dashboard
 
@@ -604,7 +619,11 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     @contextlib.contextmanager
     def _locked(self):
-        """Hold the folder's write lock, shared with other processes using the folder."""
+        """Hold the folder's write lock, shared with other processes using the folder.
+
+        Yields whether the OS lock was taken; without it only this process's
+        writers are serialized.
+        """
         with self._thread_lock:
             try:
                 if fcntl is not None:
@@ -621,7 +640,7 @@ class JSONFolderAssetStore(BaseAssetStore):
             try:
                 locked = self._lock_fd(fd)
                 try:
-                    yield
+                    yield locked
                 finally:
                     if locked:
                         _unlock_file(fd)
