@@ -112,3 +112,62 @@ def test_an_unknown_name_is_an_attribute_error():
 
     with pytest.raises(AttributeError, match="no attribute 'NoSuchThing'"):
         panel_flowdash.NoSuchThing  # noqa: B018
+
+
+_IMPORT_EACH_FIRST = """
+import importlib, json, os, pathlib, sys, traceback
+import panel_flowdash
+
+# Third-party imports don't take part in FlowDash's cycles; loading them once here
+# keeps each child to FlowDash's own modules.
+for lib in ("pandas", "pyarrow", "panel_agents", "panel_reactflow", "panel_tiles", "shapely"):
+    try:
+        importlib.import_module(lib)
+    except ImportError:
+        pass
+
+root = pathlib.Path(panel_flowdash.__file__).parent
+names = sorted(
+    ".".join(("panel_flowdash", *p.relative_to(root).with_suffix("").parts)).removesuffix(".__init__")
+    for p in root.rglob("*.py")
+)
+names = [n for n in names if n not in ("panel_flowdash", "panel_flowdash.__main__")]
+cycles, running = {}, {}
+while names or running:
+    while names and len(running) < max(4, len(os.sched_getaffinity(0)) // 2):
+        name = names.pop()
+        read, write = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(read)
+            try:
+                __import__(name)
+            except ImportError as exc:
+                if "partially initialized" in str(exc):
+                    os.write(write, traceback.format_exc().encode())
+            except BaseException:
+                pass
+            os._exit(0)
+        os.close(write)
+        running[pid] = (name, read)
+    pid, _ = os.wait()
+    name, read = running.pop(pid)
+    with os.fdopen(read, "rb") as fh:
+        error = fh.read().decode()
+    if error:
+        cycles[name] = error
+print(json.dumps(cycles))
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="forks a child per module")
+def test_every_module_can_be_imported_first():
+    """No circular import depends on which FlowDash module a process imports first."""
+    result = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", _IMPORT_EACH_FIRST],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    cycles = json.loads(result.stdout.strip().splitlines()[-1])
+    assert cycles == {}, "\n".join(cycles.values())
