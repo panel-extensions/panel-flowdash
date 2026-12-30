@@ -80,6 +80,7 @@ import narwhals as nw
 import numpy as np
 import pandas as pd
 
+from panel_flowdash._output_cache import cached_output, is_cached_frame
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
@@ -105,6 +106,11 @@ EXTENSION_PREFIX = "x-"
 # The most values a select filter offers, and keeps: every view re-runs with
 # the whole list on each change, so a larger one would cost seconds per view.
 MAX_OPTIONS = 1000
+
+
+@cached_output
+def _distinct(frame: pd.DataFrame, column: str, limit: int) -> list[t.Any]:
+    return NarwhalsQueryable(frame).distinct_values(column, limit=limit)
 
 
 class FilterError(ValueError):
@@ -549,7 +555,11 @@ def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
         q = try_as_queryable(frame)
         if q is None or column not in q.schema():
             continue
-        for value in q.distinct_values(column, limit=MAX_OPTIONS):
+        if type(q) is NarwhalsQueryable and is_cached_frame(frame_data := q.to_native()):
+            options = _distinct(frame_data, column, MAX_OPTIONS)
+        else:
+            options = q.distinct_values(column, limit=MAX_OPTIONS)
+        for value in options:
             values[plain_value(value)] = None
             if len(values) >= MAX_OPTIONS:
                 break

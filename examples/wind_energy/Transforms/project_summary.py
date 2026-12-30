@@ -5,6 +5,7 @@ import panel as pn
 import param
 
 from panel_flowdash import register
+from panel_flowdash._output_cache import cached_output
 
 _PROJECT_KEYS = ["p_name", "t_state"]
 
@@ -25,6 +26,7 @@ def _capacity_mw(kw: pd.Series) -> pd.Series:
     return (kw.astype(float) / 1000).round(1)
 
 
+@cached_output
 def summarize_projects(df: pd.DataFrame) -> pd.DataFrame:
     """Return one row per project, largest first."""
     if df is None or df.empty:

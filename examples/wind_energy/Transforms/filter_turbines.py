@@ -4,6 +4,17 @@ import panel as pn
 import param
 
 from panel_flowdash import register
+from panel_flowdash._output_cache import cached_output
+
+
+@cached_output
+def _filter(df, state, years):
+    if state and state != "All":
+        df = df[df["t_state"] == state]
+    if years is not None:
+        start, end = years
+        df = df[df["p_year"].between(start, end).fillna(False)]
+    return df.copy()
 
 
 @register(
@@ -32,12 +43,7 @@ class app(pn.viewable.Viewer):
         df = self.turbines
         if df is None:
             return None
-        if self.state and self.state != "All":
-            df = df[df["t_state"] == self.state]
-        if self.years is not None:
-            start, end = self.years
-            df = df[df["p_year"].between(start, end).fillna(False)]
-        return df.copy()
+        return _filter(df, self.state, self.years)
 
     def _summary(self, turbines, state, years):
         df = self.filtered()

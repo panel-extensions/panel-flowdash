@@ -1,5 +1,6 @@
 """Local GHCN-Daily tables and station comparisons for the map and report."""
 
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -7,10 +8,17 @@ import pandas as pd
 import panel as pn
 
 from panel_flowdash import register
+from panel_flowdash._output_cache import cached_output
 
 DATA = Path(__file__).parents[1] / "_data"
 
 
+@cached_output
+def _read(data):
+    return pd.read_parquet(BytesIO(data))
+
+
+@cached_output
 def compare(annual):
     fields = ["anomaly", "hot_days", "warm_nights", "frost_days"]
     baseline = annual[annual.year <= 1990].groupby("city")[fields].mean()
@@ -41,10 +49,10 @@ def compare(annual):
     ],
 )
 def app(config):
-    annual = pd.read_parquet(DATA / "annual.parquet")
+    annual = _read((DATA / "annual.parquet").read_bytes())
     stations = compare(annual)
     config.annual = annual
-    config.monthly = pd.read_parquet(DATA / "monthly.parquet")
+    config.monthly = _read((DATA / "monthly.parquet").read_bytes())
     config.stations = stations
     config.summary = {
         "cities": len(stations),
