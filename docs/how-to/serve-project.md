@@ -214,18 +214,18 @@ view and its answer fills in below it. At desktop width, **In this chat**
 lists the answers to the right of the column, marks the one in view, and
 scrolls to the one clicked.
 
-Under each question, "What I did" says in one sentence what the agent did,
-from its tool calls ("Looked at turbines · drew a chart · 2.1 s"). Opened, it
-lists one row per step in plain words, with what the step touched and its
-time, and the model and the number of model calls at its foot, with **Show
-model calls** (tokens and cost per call) and **Open the trace**. Tokens and
-cost are not shown under answers otherwise. While an answer is made, the steps
-show live with the time so far, a dashed placeholder marks where the answer
-will land, and the send button is a Stop button; a question typed meanwhile
-waits and is asked once the answer is done. "What I did" opens itself when a
-step failed and says, in the error colour, whether it was fixed. A run that
-stopped with an error says whether anything in the chat changed and offers
-**Retry**, **Retry with another model** and **Show details**.
+Under each question, a work log says in one line how long the agent worked
+and what it did, from its tool calls ("Worked for 4.9 s · 7 steps · looked at
+turbines, drew a chart"). A step that failed or was refused stays pinned under
+that line with its reason. Opened, the log has one short row per step in plain
+words, with what the step touched and its time; the latest six show and
+"N earlier steps" folds the rest above them. A row opens to the step's
+arguments and SQL. The model and the number of model calls sit at the log's
+foot, with **Show model calls** (tokens and cost per call) and **Open the
+trace**. Tokens and cost are not shown under answers otherwise. While an
+answer is made, the log is open with the steps live and the time so far, a
+dashed placeholder marks where the answer will land, and the send button is a
+Stop button.
 
 An answer is a card with a title, a caption ("13 rows · from turbines · line
 chart") and Chart, Data and SQL tabs (Number for a KPI). Data shows the answer
@@ -236,14 +236,28 @@ is called with a column name and returns a label for the Data tab, or None to
 keep the default, and `ExploreFeed.open_sql` is called with the query and the
 node that runs it and adds **Open in the SQL editor** to the SQL tab.
 
-When an approval rule holds a tool call, such as an MCP tool's, the turn shows
-an approval card that only the person who asked can decide, as in the
-[Explore feed](enable-the-agent.md#ask-and-explore).
+Between the answers and the composer sit two things that wait for you,
+so they never scroll out of view:
+
+- **The pending dock** holds what the running answer waits on: an approval
+  when an approval rule holds a tool call, such as an MCP tool's (see the
+  [Explore feed](enable-the-agent.md#ask-and-explore)), or a question the
+  agent asks, answered by typing in the composer. Several waiting items show
+  one at a time, oldest first.
+- **The notice stack** holds the latest answer's notices with their actions
+  until the next question is asked, while the answer keeps a one-line marker
+  of each. A follow-up typed while an answer is made waits there as a
+  "Next: …" row, whose **Edit** puts it back in the composer and whose ×
+  drops it, and is asked once the answer is done. A run that stopped with an error is a notice that says whether
+  anything in the chat changed and offers **Retry**, **Retry with another
+  model** and **Show details**. States that last while they hold, such as a
+  model's limit or fallback or an MCP server waiting for sign-in, are rows
+  of the stack too.
 
 The composer has the chat's scope as a chip, with the `data_chips` hook's
 chips to add and the ones in the scope to take out. Hosts describe their own
-tools' steps with `panel_flowdash.agent.register_step_text`, and show a
-notice under an answer with `register_chat_notice`, for example that the
+tools' steps with `panel_flowdash.agent.register_step_text`, and add a notice
+to the stack with `register_chat_notice`, for example that the
 data asked about is outside the chat's scope, with **Add … to this chat**
 (`add_to_scope`, which also points out the scope chip) and **Ask in a new
 chat** (`new_chat`). Other notice actions go to a handler registered with
@@ -253,7 +267,9 @@ notice action handlers get) and the `ExploreFeed` showing it. A host that
 records a refusal while its tool runs keys it by
 `panel_agents.current_tool_call_id()` and looks it up by `tool_call_id`, so
 an identical refusal in another session never lands in this chat; `feed` is
-for reaching the session's UI or state. The steps of an earlier
+for reaching the session's UI or state. To show a notice outside a tool
+call, a host calls `ExploreFeed.notices.show(id, notice, group=...)` and
+removes it with `ExploreFeed.notices.clear(id)`. The steps of an earlier
 session's answers are not stored, so a reopened chat shows its questions and
 answers without them.
 
