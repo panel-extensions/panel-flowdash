@@ -5,6 +5,8 @@ import threading
 
 import panel as pn
 import param
+from bokeh.document import Document
+from panel.io.state import set_curdoc
 
 from panel_flowdash import register
 from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
@@ -51,12 +53,15 @@ class Show(pn.viewable.Viewer):
     def __init__(self, **params):
         self.runs = []
         self.threads = []
+        self.holds = []
         super().__init__(**params)
 
     @param.depends("x", watch=True)
     def _run(self):
         self.runs.append(self.x)
         self.threads.append(threading.get_ident())
+        doc = pn.state.curdoc
+        self.holds.append(doc.callbacks.hold_value if doc is not None else None)
 
     def __panel__(self):
         return pn.pane.Markdown(pn.bind(str, self.param.x))
@@ -192,6 +197,19 @@ def test_a_held_load_runs_each_component_once_off_the_event_loop():
     # Inputs set afterwards reach the components at once again.
     editor._component_instances["x"].value = 5
     assert show.runs[-1] == 6
+    editor.dispose()
+
+
+def test_a_held_load_sends_what_each_component_changes_as_one_patch():
+    editor, doc = _editor(), Document()
+    with set_curdoc(doc):
+        with editor.holding_inputs():
+            editor.load_model(_model())
+        asyncio.run(editor.settle_held_inputs())
+    show = editor._component_instances["show"]
+    assert show.runs == [2]
+    assert show.holds[0] in ("combine", "collect")
+    assert not doc.callbacks.hold_value
     editor.dispose()
 
 

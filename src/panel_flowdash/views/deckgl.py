@@ -949,6 +949,7 @@ class DeckGL(ChartView):
         self._dark: bool | None = None
         self._drawn_dark: bool | None = None
         self._pane: t.Any = None
+        self._wrapper: t.Any = None
         self._points = None
         super().__init__(**params)
 
@@ -976,7 +977,7 @@ class DeckGL(ChartView):
     def _sync_container(self):
         # A disconnected input skips _resolve_view. Release the column cache too.
         if self._rendered is None:
-            self._points = self._pane = None
+            self._points = self._pane = self._wrapper = None
         super()._sync_container()
 
     def _update_highlights(self):
@@ -1050,16 +1051,21 @@ class DeckGL(ChartView):
         for layer in layers:
             layer["data"] = data
 
+        style = self._style(bool(self._drawn_dark))
+        if self._updates_in_place(rendered_spec):
+            # New rows for the map on screen: deck.gl swaps its layers' data and
+            # moves the camera, keeping the MapLibre basemap it already loaded.
+            pane = self._pane
+            pane.tags = []
+            pane.param.update(object=rendered_spec, tooltips=tooltip, **style)
+            return self._wrapper
         pane = _DeckGLPane(
-            rendered_spec,
-            tooltips=tooltip,
-            sizing_mode="stretch_both",
-            margin=0,
-            **self._style(bool(self._drawn_dark)),
+            rendered_spec, tooltips=tooltip, sizing_mode="stretch_both", margin=0, **style
         )
         self._pane = pane
         guard = WebGLGuard(margin=0)
         wrapper = pn.ui.Column(guard, pane, sizing_mode="stretch_both", margin=0)
+        self._wrapper = wrapper
         node = weakref.ref(self)
 
         def _follow(event: t.Any) -> None:
@@ -1069,6 +1075,21 @@ class DeckGL(ChartView):
         wrapper.param.watch(_follow, "dark_theme")
         self._follow_theme(bool(wrapper.dark_theme))
         return wrapper
+
+    def _updates_in_place(self, rendered_spec: dict[str, t.Any]) -> bool:
+        """Whether the map on screen can take *rendered_spec* without being rebuilt.
+
+        Only a plain deck.gl map this view built and still shows, drawing on the
+        same basemap; a datashaded map or a new basemap is built again.
+        """
+        pane = self._pane
+        return (
+            self._wrapper is not None
+            and self._rendered is self._wrapper
+            and type(pane) is _DeckGLPane
+            and isinstance(pane.object, dict)
+            and pane.object.get("mapStyle") == rendered_spec.get("mapStyle")
+        )
 
     def _highlight(self, predicates, filters):
         if self._pane is None or self._last_frame is None:
