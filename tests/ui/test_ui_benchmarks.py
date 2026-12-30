@@ -1,4 +1,4 @@
-"""The benchmark that loads the served climate dashboard in Chromium."""
+"""Exercise the browser benchmarks against the served examples in Chromium."""
 
 import importlib.util
 import pathlib
@@ -6,6 +6,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+
+from benchmarks import route_gate
 
 pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.ui
@@ -25,6 +27,25 @@ def bench():
     finally:
         sys.modules.pop("fd_run_benchmarks_ui", None)
         sys.path[:] = saved_path
+
+
+@pytest.mark.parametrize("project", ["wind_energy", "climate"])
+def test_routes_send_content_and_settle_in_chromium(bench, browser, project):
+    cache = bench.cache_external_resources()
+    with route_gate.worker(_BENCH_PATH.parents[1], project) as pipe:
+        paths = pipe.recv()
+        for name in paths:
+            pipe.send(name)
+            metrics = pipe.recv()
+            assert metrics["models"] > 0
+            assert metrics["document bytes"] > 0
+            assert metrics["patch bytes"] > 0
+        pipe.send(None)
+        port = pipe.recv()
+        for name, path in paths.items():
+            url = f"http://127.0.0.1:{port}{path}"
+            times = route_gate.browser_sample(browser, cache, url, name)
+            assert 0 < times["first ms"] <= times["settled ms"]
 
 
 def _load_twice(bench):

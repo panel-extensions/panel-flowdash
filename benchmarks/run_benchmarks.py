@@ -2492,9 +2492,11 @@ def _start_browser_load(ctx: dict[str, t.Any]) -> None:
     ctx["playwright"] = sync_playwright().start()
     ctx["browser"] = ctx["playwright"].chromium.launch()
     ctx["context"] = ctx["browser"].new_context(viewport={"width": 1440, "height": 1050})
-    # The page loads fonts, styles and basemap tiles from public hosts; the
-    # warm-up run fetches them and later runs are served from memory, so the
-    # network isn't timed. The served app itself is plain http on loopback.
+    ctx["context"].route("https://**", cache_external_resources())
+
+
+def cache_external_resources() -> Callable:  # cleanup: ignore[file-order] Group by scenario.
+    """Share warm-up fetches of fonts, styles and tiles across fresh browser contexts."""
     cdn: dict[str, dict[str, t.Any]] = {}
 
     def from_cache(route: t.Any) -> None:
@@ -2509,7 +2511,7 @@ def _start_browser_load(ctx: dict[str, t.Any]) -> None:
             cdn[url] = {"status": response.status, "headers": headers, "body": response.body()}
         route.fulfill(**cdn[url])
 
-    ctx["context"].route("https://**", from_cache)
+    return from_cache
 
 
 def _teardown_browser_load(ctx: dict[str, t.Any]) -> None:
