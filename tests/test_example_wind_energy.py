@@ -1,8 +1,11 @@
 """The wind energy example: every module imports and every seeded dashboard loads and runs."""
 
+import importlib
 import json
 from pathlib import Path
+from unittest.mock import patch
 
+import pandas as pd
 import panel as pn
 import param
 import pytest
@@ -101,6 +104,44 @@ def test_seeded_dashboard_loads(editor, asset_id):
     assert editor.settings.capacity_unit == data["settings"]["capacity_unit"]
     for instance_id in editor.graph.node_ids:
         assert not editor.graph.get_failures(instance_id).failed, instance_id
+
+
+def test_overview_summarizes_projects_once_per_selection(editor, project):
+    summary = importlib.import_module(f"{project.__name__}.Transforms.project_summary")
+    with patch.object(
+        summary, "summarize_projects", wraps=summary.summarize_projects
+    ) as summarize:
+        editor.load("wind-overview")
+        assert summarize.call_count == 1
+        editor.graph.get_state("years").years = (2005, 2015)
+        assert summarize.call_count == 2
+        assert editor.graph.get_state("projects").projects["year"].min() >= 2005
+
+
+def test_project_modes_ignore_missing_values_and_break_ties_alphabetically(project):
+    summary = importlib.import_module(f"{project.__name__}.Transforms.project_summary")
+    turbines = pd.DataFrame(
+        {
+            "p_name": ["Hill"] * 6,
+            "t_state": ["TX", "CA", "TX", "TX", "TX", "IA"],
+            "t_county": ["County"] * 6,
+            "p_year": [2020] * 6,
+            "case_id": range(6),
+            "t_cap": [1100, 1000, 700, 800, 900, 2000],
+            "t_manu": pd.array(["Z", None, "A", "Z", None, "B"], dtype="string"),
+            "t_model": pd.array(["B", "A", "A", None, None, None], dtype="string"),
+        }
+    )
+    projects = summary.summarize_projects(turbines)
+    assert projects["state"].tolist() == ["TX", "IA", "CA"]
+    assert projects["manufacturer"].fillna("-").tolist() == ["Z", "B", "-"]
+    assert projects["model"].fillna("-").tolist() == ["A", "-", "A"]
+    assert summary.app(turbines=turbines)._summary(turbines) == "**3** projects, **6 MW**"
+
+    missing = turbines[turbines["t_manu"].isna()]
+    assert summary.summarize_projects(missing)["manufacturer"].isna().all()
+    empty = turbines.iloc[:0]
+    assert summary.app(turbines=empty)._summary(empty) == "**0** projects, **0 MW**"
 
 
 def test_overview_edge_transform_keeps_the_ten_largest_projects(editor):
