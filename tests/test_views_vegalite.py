@@ -1582,3 +1582,48 @@ def test_year_and_month_checks_take_explicit_arrow_dtypes(values, year, month, d
     column = pa.chunked_array([array])
     assert is_year("year", column) is year
     assert is_month_number("month", column) is month
+
+
+def test_a_selects_hook_that_becomes_unavailable_keeps_the_highlight_layers():
+    import param
+    from panel.viewable import Viewer
+
+    from panel_flowdash import register
+    from panel_flowdash.views.vegalite import SELECTION_TYPE
+    from tests._helpers.global_filters import COMPONENTS
+
+    @register(
+        component=True,
+        page=False,
+        tags=["view"],
+        requires=[{"key": "data", "type": "DataFrame"}],
+        provides=[{"key": "selection", "type": SELECTION_TYPE}],
+    )
+    class Picker(Viewer):
+        data = param.DataFrame(default=None, allow_None=True)
+        selection = param.ClassSelector(class_=Selection, default=Selection())
+        available = True
+
+        @property
+        def __flowdash_selects__(self):
+            if not self.available:
+                raise RuntimeError("hint unavailable")
+            return lambda: True
+
+        def __panel__(self):
+            return pn.ui.Str("picker")
+
+    editor = FlowDash({**COMPONENTS, "T/Picker": Picker}, notifications=False)
+    try:
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        ops.add_node("T/Picker", {}, name="picker")
+        ops.connect("fleet.data", "picker.data")
+        Picker.available = False
+        chart = _fleet_chart(ops, "chart", _STATE_POINTS)
+        assert chart._error == "" and chart._rendered is not None
+        assert _layered(chart)
+        chart.param.trigger("spec")
+        assert chart._error == "" and chart._rendered is not None
+    finally:
+        editor.dispose()

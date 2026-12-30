@@ -162,13 +162,11 @@ def may_select(component: t.Any) -> bool:
 
     A view answers with ``__flowdash_selects__()``, e.g. a chart without selection params.
     Only an explicit ``False`` counts as cannot; a missing hook, another answer or an
-    error in the hook (say on an invalid spec) means it may.
+    error looking up or calling the hook (say on an invalid spec) means it may.
     """
-    selects = getattr(component, "__flowdash_selects__", None)
-    if not callable(selects):
-        return True
     try:
-        return selects() is not False
+        selects = getattr(component, "__flowdash_selects__", None)
+        return not callable(selects) or selects() is not False
     except Exception:
         return True
 
