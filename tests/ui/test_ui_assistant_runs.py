@@ -52,8 +52,14 @@ def test_ask_switches_mode_and_waits_for_approval_before_leaving(
         store.save_asset(report)
         dash = report.asset_id
     agent = create_agent(scripted(("create_asset", {"kind": target, "title": "Summary"})))
+    apps = []
     _serve_app(
-        page, store, f"/asset/{dash}", agent=agent, page_options={"dark_theme": scheme == "dark"}
+        page,
+        store,
+        f"/asset/{dash}",
+        apps,
+        agent=agent,
+        page_options={"dark_theme": scheme == "dark"},
     )
     if width < 600:
         page.get_by_role("button", name="More actions").first.click()
@@ -86,6 +92,21 @@ def test_ask_switches_mode_and_waits_for_approval_before_leaving(
     # The source's conversation stays behind; its hidden drawer may still hold it.
     sent = page.get_by_text(f"Make a {target} from this {source}", exact=True)
     expect(sent.filter(visible=True)).to_have_count(0)
+    # The sent question is not kept as the source's draft, which would refill its input on return.
+    (app,) = apps
+    text, _, _ = app._agent_session._drafts[dash]
+    assert text == ""
+    page.go_back()
+    expect(page).to_have_url(re.compile(f"/asset/{dash}"), timeout=20000)
+    if width < 600:
+        page.get_by_role("button", name="More actions").first.click()
+        page.get_by_role("menuitem", name="Ask", exact=True).click()
+    else:
+        ask_button(page).click()
+    bar.get_by_role("button", name="Edit").click()
+    expect(chat).to_be_visible()
+    expect(chat).to_have_value("")
+    shot("returned")
 
 
 def test_ask_returns_to_explore_without_submitting_the_edit_draft(page):
