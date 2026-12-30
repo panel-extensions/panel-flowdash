@@ -6,6 +6,24 @@ import param
 
 from panel_flowdash import register
 
+_PROJECT_KEYS = ["p_name", "t_state"]
+
+
+def _project_mode(df: pd.DataFrame, column: str) -> pd.Series:
+    counts = df.groupby([*_PROJECT_KEYS, column], sort=False, observed=True).size()
+    if counts.empty:
+        # Let pandas infer the same null dtype as a reduction returning only NA.
+        return df.groupby(_PROJECT_KEYS, sort=False, observed=True)[column].agg(lambda _: pd.NA)
+    # Match Series.mode().iat[0]: ignore nulls and break ties alphabetically.
+    ranked = counts.reset_index(name="count").sort_values(
+        ["count", column], ascending=[False, True]
+    )
+    return ranked.drop_duplicates(_PROJECT_KEYS).set_index(_PROJECT_KEYS)[column]
+
+
+def _capacity_mw(kw: pd.Series) -> pd.Series:
+    return (kw.astype(float) / 1000).round(1)
+
 
 def summarize_projects(df: pd.DataFrame) -> pd.DataFrame:
     """Return one row per project, largest first."""
@@ -22,17 +40,17 @@ def summarize_projects(df: pd.DataFrame) -> pd.DataFrame:
                 "model",
             ]
         )
-    grouped = df.groupby(["p_name", "t_state"], sort=False, observed=True)
+    grouped = df.groupby(_PROJECT_KEYS, sort=False, observed=True)
     projects = grouped.agg(
         county=("t_county", "first"),
         year=("p_year", "min"),
         turbines=("case_id", "size"),
         capacity_kw=("t_cap", "sum"),
-        manufacturer=("t_manu", lambda s: s.mode().iat[0] if s.notna().any() else pd.NA),
-        model=("t_model", lambda s: s.mode().iat[0] if s.notna().any() else pd.NA),
-    ).reset_index()
-    projects = projects.rename(columns={"p_name": "project", "t_state": "state"})
-    projects["capacity_mw"] = (projects.pop("capacity_kw").astype(float) / 1000).round(1)
+    )
+    projects["manufacturer"] = _project_mode(df, "t_manu")
+    projects["model"] = _project_mode(df, "t_model")
+    projects["capacity_mw"] = _capacity_mw(projects.pop("capacity_kw"))
+    projects = projects.reset_index().rename(columns={"p_name": "project", "t_state": "state"})
     columns = [
         "project",
         "state",
@@ -64,10 +82,13 @@ class app(pn.viewable.Viewer):
         return None if self.turbines is None else summarize_projects(self.turbines)
 
     def _summary(self, turbines):
-        projects = self.projects()
-        if projects is None:
+        if turbines is None:
             return "Waiting for turbines"
-        return f"**{len(projects):,}** projects, **{projects['capacity_mw'].sum():,.0f} MW**"
+        if turbines.empty:
+            return "**0** projects, **0 MW**"
+        kw = turbines.groupby(_PROJECT_KEYS, sort=False, observed=True)["t_cap"].sum()
+        capacities = _capacity_mw(kw).sort_values(ascending=False)
+        return f"**{len(capacities):,}** projects, **{capacities.sum():,.0f} MW**"
 
     def __panel__(self):
         return pn.Column(
