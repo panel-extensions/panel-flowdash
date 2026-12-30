@@ -201,7 +201,7 @@ def test_every_builtin_port_and_config_field_is_described(reference):
                 missing.append(f"{component_id} port {port.name}")
         for field in spec.config:
             p = spec.config_state_class.param[field.name]
-            if reference.is_shown(p) and not (p.doc or "").strip():
+            if not reference.is_stored(p) and not (p.doc or "").strip():
                 missing.append(f"{component_id} config {field.name}")
     assert not missing, f"Undocumented: {missing}"
 
@@ -218,8 +218,15 @@ def test_component_example_is_valid_dashboard_yaml(reference, component_id):
         if node["component"] not in components:
             continue
         spec = components[node["component"]][1]
-        unknown = set(node.get("config") or {}) - {f.name for f in spec.config}
+        config = node.get("config") or {}
+        unknown = set(config) - {f.name for f in spec.config}
         assert not unknown, f"{name}: no such config: {unknown}"
+        if spec.config_state_class is None:
+            continue
+        params = spec.config_state_class.param
+        stored = {key for key in config if reference.is_stored(params[key])}
+        assert not stored, f"{name}: sets config FlowDash writes itself: {stored}"
+        spec.config_state_class(**config)
     for edge in doc.get("edges") or []:
         for end, ports in (("from", "outputs"), ("to", "inputs")):
             node, port = edge[end].split(".", 1)
@@ -228,3 +235,19 @@ def test_component_example_is_valid_dashboard_yaml(reference, component_id):
             if component in components:
                 names = {p.name for p in getattr(components[component][1], ports)}
                 assert port in names, f"{component} has no {ports[:-1]} {port!r}"
+
+
+def test_inline_edited_config_is_listed_but_stored_config_is_not(reference):
+    page = reference.components_page()
+    notes = page.split("{#text-notes}", 1)[1].split("\n### ", 1)[0]
+    assert "| `text` |" in notes
+    assert "also stores" not in notes
+    gate = page.split("{#models-gate}", 1)[1].split("\n### ", 1)[0]
+    assert "| `reviews` |" not in gate
+    assert "also stores `reviews`" in gate
+
+
+def test_multiple_input_is_marked(reference):
+    page = reference.components_page()
+    any_of = page.split("{#models-any-of}", 1)[1].split("\n### ", 1)[0]
+    assert "| `values` | list (multiple) |" in any_of

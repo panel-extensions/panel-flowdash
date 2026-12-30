@@ -234,7 +234,8 @@ port that output feeds, and one output per inner output read from outside it.
 ## Nodes
 
 A node name is unique within the file, starts with a letter or underscore and
-contains only letters, digits, `_` and `-`. Node order matters: the controls bar
+contains only letters, digits, `_` and `-`. [Built-in Components](generated/components.md)
+lists every `component` FlowDash ships, with its ports and config. Node order matters: the controls bar
 shows control components (registered with `sidebar=True`) in node order.
 
 A node's name comes from its id alone, so it is the same for everyone who reads the

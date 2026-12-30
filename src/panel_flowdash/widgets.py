@@ -1306,7 +1306,7 @@ def safe_image_url(url: str) -> str | None:
     title="Image",
     icon="image",
     description=(
-        "Shows an image, e.g. a logo or a diagram, from the url config or from a String URL "
+        "Shows an image, e.g. a logo or a diagram, from the default_url config or from a String URL "
         "wired to the url input. Takes http(s) URLs, paths relative to the server and "
         "base64 image data URLs."
     ),

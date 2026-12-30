@@ -42,6 +42,18 @@ GENERATED_NOTE = (
     "not this file. -->"
 )
 
+#: How each config Parameter type is described in YAML terms.
+_YAML_TYPES = {
+    "Boolean": "boolean",
+    "Integer": "integer",
+    "Number": "number",
+    "String": "string",
+    "MultilineText": "string",
+    "_ISODate": "date, `YYYY-MM-DD`",
+    "List": "list",
+    "Dict": "mapping",
+}
+
 #: FlowDashApp parameters that hold an object FlowDash calls into, besides its Callables.
 OBJECT_HOOKS = ("agent", "explore_agent", "add_data", "audit_sink", "source_registry", "store")
 
@@ -439,7 +451,7 @@ nodes:
     config:
       mode: summarize
       prompt: Summarize {{ data }} in two sentences, naming the largest region.
-      sharing: schema
+      sharing: sample
   summary_text:
     component: Text/Markdown
     config:
@@ -1068,18 +1080,6 @@ def builtin_components() -> dict[str, tuple[type, t.Any]]:
     return {cid: (entry.app, build_component_spec(entry)) for cid, entry in registry.items()}
 
 
-_YAML_TYPES = {
-    "Boolean": "boolean",
-    "Integer": "integer",
-    "Number": "number",
-    "String": "string",
-    "MultilineText": "string",
-    "_ISODate": "date, `YYYY-MM-DD`",
-    "List": "list",
-    "Dict": "mapping",
-}
-
-
 def yaml_value(value: t.Any) -> str:
     """Show a config value as it is written in YAML."""
     try:
@@ -1096,9 +1096,9 @@ def config_type(p: param.Parameter) -> str:
     return _YAML_TYPES.get(kind, kind)
 
 
-def is_shown(p: param.Parameter) -> bool:
-    """Whether a config field is set in the inspector, rather than stored by the component."""
-    return p.precedence is None or p.precedence >= 0
+def is_stored(p: param.Parameter) -> bool:
+    """Whether a config field is the app's to write, e.g. a stored result or an approval."""
+    return (p.metadata or {}).get("flowdash", {}).get("agent") is False
 
 
 def port_description(cls: type, name: str) -> str:
@@ -1106,13 +1106,14 @@ def port_description(cls: type, name: str) -> str:
     p = cls.param.objects("existing").get(name)
     if p is not None and p.doc:
         return markdown(p.doc)
-    method = getattr(cls, name, None)
+    from panel_flowdash.component_spec import declared_outputs
+
+    output = declared_outputs(cls).get(name)
+    method = output[1] if output else getattr(cls, name, None)
     if not (callable(method) and method.__doc__):
         return ""
-    text = markdown(method.__doc__)
-    if text.startswith("Return "):
-        text = text[7].upper() + text[8:]
-    return text
+    text = markdown(method.__doc__).removeprefix("Return ")
+    return text[:1].upper() + text[1:]
 
 
 def component_anchor(component_id: str) -> str:
@@ -1133,8 +1134,9 @@ def _component_entry(component_id: str, cls: type, spec: t.Any) -> list[str]:
     if spec.inputs:
         lines += ["| Input | Type | Required | Description |", "|---|---|---|---|"]
         for port in spec.inputs:
+            kind = f"{port.type or 'any'}{' (multiple)' if port.multiple else ''}"
             lines.append(
-                f"| `{port.name}` | {port.type or 'any'} | {'yes' if port.required else 'no'} | "
+                f"| `{port.name}` | {kind} | {'yes' if port.required else 'no'} | "
                 f"{cell(port_description(cls, port.name))} |"
             )
         lines.append("")
@@ -1149,8 +1151,8 @@ def _component_entry(component_id: str, cls: type, spec: t.Any) -> list[str]:
     if not spec.inputs and not spec.outputs:
         lines += ["It has no ports.", ""]
     params = spec.config_state_class.param if spec.config_state_class else {}
-    shown = [f for f in spec.config if is_shown(params[f.name])]
-    stored = [f for f in spec.config if not is_shown(params[f.name])]
+    shown = [f for f in spec.config if not is_stored(params[f.name])]
+    stored = [f for f in spec.config if is_stored(params[f.name])]
     if shown:
         lines += ["| Config | Type | Default | Description |", "|---|---|---|---|"]
         for f in shown:
