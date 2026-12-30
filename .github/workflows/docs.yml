@@ -1,9 +1,13 @@
 name: Build documentation
 
+# The site documents the latest release, so it deploys when a final release is tagged
+# (v1.2.3, not pre-release tags such as v1.2.0rc1). Run it by hand to redeploy, picking the
+# release tag as the ref; running it on main publishes unreleased docs.
 on:
   push:
-    branches:
-      - main
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
 
 permissions: {}
 
