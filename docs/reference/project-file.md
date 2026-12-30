@@ -13,7 +13,10 @@ metrics:          # read by the extension that registered `metrics`
 ```
 
 FlowDash registers `general`, `theme`, `ai`, `permissions` and
-`components`, which the admin view edits;
+`components`, which the admin view edits, and `mcp`
+([Connect an OAuth MCP Server](../how-to/connect-oauth-mcp.md)),
+`delivery` ([Schedule Reports and Alerts](../how-to/schedule-reports.md)) and
+`freshness` ([Report how fresh the data is](../how-to/connect-sources.md#4-report-how-fresh-the-data-is));
 extensions add theirs, see
 [Add a Project File Section](../how-to/project-sections.md). Every key of
 the built-in sections, with its type and default, is listed in
