@@ -376,6 +376,26 @@ class TestVegaLiteView:
         assert "opts out" in o_detail
         editor.dispose()
 
+    def test_discovering_columns_with_an_unset_filter_fetches_the_chart_once(self):
+        spy = SpyQueryable(nw.from_native(_sample_pandas()))
+        editor = FlowDash({"Test/Source": source_of(spy, "Source")}, notifications=False)
+        try:
+            ops = DashboardOps(editor)
+            ops.add_node("Test/Source", {}, name="src")
+            spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+            ops.add_node(VEGALITE_ID, {"spec": spec}, name="chart")
+            editor.set_filters([{"column": "state"}])
+            ops.connect("src.data", "chart.data")
+            chart = editor.node_component(ops._instance("chart"))
+            assert len(chart._last_frame) == 5
+            assert [op for op, _ in spy.log].count("to_frame") == 1
+            assert fd.request_filters(chart)
+            assert [op for op, _ in spy.log].count("to_frame") == 2
+            editor.set_filter_value("state", ["TX"])
+            assert len(chart._last_frame) == 2
+        finally:
+            editor.dispose()
+
     def test_dashboard_chart_fetches_only_encoded_columns(self):
         spy = SpyQueryable(nw.from_native(_sample_pandas()))
         editor = FlowDash({}, notifications=False)
