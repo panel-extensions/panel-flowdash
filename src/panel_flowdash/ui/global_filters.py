@@ -688,7 +688,11 @@ class GlobalFilters(param.Parameterized):
         if accepts_filters(instance) and self.columns(instance_id) != self._declared.get(
             instance_id
         ):
-            self.refresh(instance_id)
+            # The input already refreshed the view. Sending an empty set of
+            # filters when there was nothing to clear would run its query again.
+            self.refresh(
+                instance_id, force=instance_id in self._applied or instance_id in self._linked
+            )
             return
         state = self.editor._dataflow_graph.get_state(instance_id)
         if state is None:
@@ -794,8 +798,8 @@ class GlobalFilters(param.Parameterized):
                 self._batch_filter_cache = None
                 self._batch_items = None
 
-    def refresh(self, instance_id: str):
-        """Read a view's columns again and hand it the filters that reach it, even if unchanged."""
+    def refresh(self, instance_id: str, *, force: bool = True):
+        """Read a view's columns again. By default, reapply even unchanged filters."""
         editor = self.editor
         instance = editor._component_instances.get(instance_id) if editor else None
         if instance is None:
@@ -807,7 +811,7 @@ class GlobalFilters(param.Parameterized):
         if not self._active and self.filters:
             self._active = self.active()
         targets = set(self._targets) if self.filters else set()
-        self._update(instance_id, instance, self._reaching(instance_id, instance, targets), True)
+        self._update(instance_id, instance, self._reaching(instance_id, instance, targets), force)
         # New columns may offer new filter choices, chips and notes.
         if self._hold_depth > 0:
             self._held_revision = True
