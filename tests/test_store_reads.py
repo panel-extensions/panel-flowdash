@@ -2,6 +2,8 @@
 
 import asyncio
 import collections
+import contextvars
+import importlib
 import threading
 
 import panel as pn
@@ -9,8 +11,14 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash import MemoryAssetStore
-from panel_flowdash.asset_store import AssetStore, reading_once
+from panel_flowdash import JSONFolderAssetStore, MemoryAssetStore
+from panel_flowdash.asset_store import (
+    READING_METHODS,
+    WRITING_METHODS,
+    AssetStore,
+    BaseAssetStore,
+    reading_once,
+)
 from panel_flowdash.auth import Permission
 from tests._helpers.fakes import FakeLocation
 
@@ -101,6 +109,91 @@ def test_a_store_written_elsewhere_in_the_block_is_read_back(store, tmp_path):
             assert store.get_asset(model.asset_id).title == "Renamed"
     finally:
         other.close()
+
+
+def test_creating_an_asset_in_a_block_is_read_back(tmp_path):
+    store = JSONFolderAssetStore(tmp_path / "dashboards")
+    with reading_once():
+        assert store.all_assets() == []
+        model = store.create_asset("ana", "Fleet")
+        assert [m.asset_id for m in store.all_assets()] == [model.asset_id]
+
+
+def test_importing_an_asset_in_a_block_is_read_back(sql_database):
+    from panel_flowdash.sql_store import SQLAssetStore
+
+    model = MemoryAssetStore().create_asset("ana", "Fleet")
+    store = SQLAssetStore(sql_database)
+    with reading_once():
+        assert store.get_asset(model.asset_id) is None
+        assert store.import_asset(model)
+        assert store.get_asset(model.asset_id).title == "Fleet"
+
+
+#: Name prefixes of store methods that write, by the stores' naming.
+_WRITE_PREFIXES = (
+    "create_", "import_", "save_", "delete_", "rename_", "set_", "update_",
+    "append_", "replace_", "rewrite_", "move", "_restore_",
+)  # fmt: skip
+
+
+def _store_classes():
+    importlib.import_module("panel_flowdash.object_store")
+    importlib.import_module("panel_flowdash.routing_store")
+    with_sql = pytest.importorskip("panel_flowdash.sql_store")
+    classes, todo = set(), [BaseAssetStore]
+    while todo:
+        cls = todo.pop()
+        classes.add(cls)
+        todo.extend(cls.__subclasses__())
+    assert with_sql.SQLAssetStore in classes
+    return sorted(classes, key=lambda c: (c.__module__, c.__qualname__))
+
+
+def test_every_store_write_forgets_the_reads_a_block_kept():
+    unwrapped = [
+        f"{cls.__qualname__}.{name}"
+        for cls in _store_classes()
+        if cls.__module__.startswith("panel_flowdash.")
+        for name, method in vars(cls).items()
+        if callable(method)
+        and name.startswith(_WRITE_PREFIXES)
+        and name not in READING_METHODS
+        and not getattr(method, "_flowdash_forgets_reads", False)
+        and not name.startswith(("save_dashboard", "delete_dashboard"))
+    ]
+    assert unwrapped == []
+    assert all(n not in READING_METHODS for n in WRITING_METHODS)
+
+
+class PausingStore(MemoryAssetStore):
+    """Pauses reads on other threads between reading an asset and handing it back."""
+
+    def __init__(self):
+        super().__init__()
+        self.read, self.written = threading.Event(), threading.Event()
+
+    def _load_any(self, asset_id):
+        result = super()._load_any(asset_id)
+        if threading.current_thread() is not threading.main_thread():
+            self.read.set()
+            self.written.wait(10)
+        return result
+
+
+def test_a_read_that_overlapped_a_write_is_not_kept():
+    store = PausingStore()
+    model = store.create_asset("ana", "Old")
+    with reading_once():
+        reader = threading.Thread(
+            target=contextvars.copy_context().run, args=(store.get_asset, model.asset_id)
+        )
+        reader.start()
+        assert store.read.wait(10)
+        store.rename_asset("ana", model.asset_id, "New")
+        store.written.set()
+        reader.join(10)
+        assert store.get_asset(model.asset_id).title == "New"
 
 
 def test_work_the_block_started_reads_the_store_once_it_ended(store, statements):

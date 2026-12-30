@@ -887,6 +887,10 @@ READING_METHODS = ("_load_any", "_all_assets", "all_assets", "load_comments")
 #: made while one runs (a revision check inside a save, say) always go to the store.
 WRITING_METHODS = (
     *CHANGING_METHODS,
+    "create_asset",
+    "import_asset",
+    "_restore_metadata",
+    "move",
     "set_permission",
     "update_comments",
     "delete_comments",
@@ -903,8 +907,16 @@ class _Reads:
     def __init__(self):
         self.lock = threading.Lock()
         self.results: dict[tuple, Any] = {}
+        # Keeps the stores whose reads are kept alive, so their ids in the keys stay theirs.
+        self.stores: dict[int, Any] = {}
         self.writing = 0
+        # Bumped by every write, so a read that overlapped one is not kept.
+        self.generation = 0
         self.open = True
+
+    def forget(self) -> None:
+        self.results.clear()
+        self.stores.clear()
 
 
 _reads: contextvars.ContextVar[_Reads | None] = contextvars.ContextVar(
@@ -938,7 +950,7 @@ def reading_once():
         # ends, their reads go to the store again.
         with reads.lock:
             reads.open = False
-            reads.results.clear()
+            reads.forget()
         _reads.reset(token)
 
 
@@ -970,11 +982,13 @@ def _reading_once(method: Callable) -> Callable:
                 key = None
             elif key in reads.results:
                 return _private(reads.results[key])
+            generation = reads.generation
         result = method(self, *args, **kwargs)
         if key is not None:
             with reads.lock:
-                if reads.open and not reads.writing:
+                if reads.open and not reads.writing and reads.generation == generation:
                     reads.results[key] = _private(result)
+                    reads.stores[id(self)] = self
         return result
 
     wrapper._flowdash_reads_once = True  # type: ignore[attr-defined]
@@ -991,14 +1005,15 @@ def _forgetting_reads(method: Callable) -> Callable:
         if reads is None:
             return method(self, *args, **kwargs)
         with reads.lock:
-            reads.results.clear()
+            reads.forget()
             reads.writing += 1
+            reads.generation += 1
         try:
             return method(self, *args, **kwargs)
         finally:
             with reads.lock:
                 reads.writing -= 1
-                reads.results.clear()
+                reads.forget()
 
     wrapper._flowdash_forgets_reads = True  # type: ignore[attr-defined]
     return wrapper

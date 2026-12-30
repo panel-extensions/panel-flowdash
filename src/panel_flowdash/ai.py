@@ -912,9 +912,13 @@ class UsageLedger:
         *provider_groups* are those of *groups* the sign-in provider and the
         ``resolve_groups`` callback gave, which Admin > Users can't take away.
 
-        Like dashboard opens, visits to a ledger file are kept in memory and
-        written with them (see `opened`), so opening the app neither waits for
-        the file lock nor for the disk; `people` includes them meanwhile.
+        Like dashboard opens, a repeat visit to a ledger file is kept in memory
+        and written with them (see `opened`), so opening the app neither waits
+        for the file lock nor for the disk; `people` includes them meanwhile.
+        A first visit, or one whose groups differ from those recorded, is
+        written at once: scheduled reports and schedule edits authorize people
+        by the groups recorded here, so other processes must see a change
+        straight away.
         """
         visit = {
             "last_seen": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
@@ -923,21 +927,25 @@ class UsageLedger:
         }
         if self.path is not None:
             with self._opens_lock:
-                self._visits[user] = visit
-                due = time.monotonic() - self._opens_flushed >= OPENS_FLUSH_SECONDS
+                known = self._visits.get(user)
+            if known is None:
+                people = self._locked_read().get("people")
+                known = people.get(user) if isinstance(people, dict) else None
+            changed = not isinstance(known, dict) or any(
+                known.get(key) != visit[key] for key in ("groups", "provider_groups")
+            )
+            with self._opens_lock:
+                if _newer(visit, self._visits.get(user)):
+                    self._visits[user] = visit
+                due = changed or time.monotonic() - self._opens_flushed >= OPENS_FLUSH_SECONDS
             if due:
                 self.flush_opens()
             return
-        try:
-            with self._lock():
-                data = self._read()
-                people = data.setdefault("people", {})
-                known = people.get(user)
-                # The person's preferences, e.g. whether they keep the rail open, stay.
-                people[user] = {**(known if isinstance(known, dict) else {}), **visit}
-                self._write(data)
-        except OSError as exc:
-            logger.warning("Could not record a visit: %s", exc)
+        with self._lock():
+            data = self._read()
+            people = data.setdefault("people", {})
+            people[user] = _with_visit(people.get(user), visit)
+            self._write(data)
 
     def preference(self, user: str, key: str, default: t.Any = None) -> t.Any:
         """Return what *user* last chose for *key*, e.g. ``"rail"``, else *default*."""
@@ -995,8 +1003,8 @@ class UsageLedger:
         with self._opens_lock:
             pending = dict(self._visits)
         for user, visit in pending.items():
-            known = result.get(user)
-            result[user] = {**(known if isinstance(known, dict) else {}), **visit}
+            if _newer(visit, result.get(user)):
+                result[user] = _with_visit(result.get(user), visit)
         return result
 
     def opened(self, asset_id: str, when: dt.datetime | None = None) -> None:
@@ -1035,9 +1043,9 @@ class UsageLedger:
                 if visits:
                     people = data.setdefault("people", {})
                     for user, visit in visits.items():
-                        person = people.get(user)
-                        # The person's preferences, e.g. whether they keep the rail open, stay.
-                        people[user] = {**(person if isinstance(person, dict) else {}), **visit}
+                        # A visit another process wrote since is newer, groups and all.
+                        if _newer(visit, people.get(user)):
+                            people[user] = _with_visit(people.get(user), visit)
                 self._write(data)
         except OSError as exc:
             logger.warning("Could not record dashboard opens and visits: %s", exc)
@@ -1114,6 +1122,22 @@ def _renamed_keys(data: dict[str, t.Any]) -> dict[str, t.Any]:
         if isinstance(entry, dict) and "dashboards" in entry:
             entry.setdefault("assets", entry.pop("dashboards"))
     return data
+
+
+def _newer(visit: dict[str, t.Any], person: t.Any) -> bool:
+    """Whether *visit* is at least as recent as what *person* records."""
+    previous = person.get("last_seen") if isinstance(person, dict) else None
+    return not isinstance(previous, str) or visit["last_seen"] >= previous
+
+
+def _with_visit(person: t.Any, visit: dict[str, t.Any]) -> dict[str, t.Any]:
+    # The person's preferences, e.g. whether they keep the rail open, stay.
+    return {
+        **(person if isinstance(person, dict) else {}),
+        **visit,
+        "groups": list(visit["groups"]),
+        "provider_groups": list(visit["provider_groups"]),
+    }
 
 
 def _signature(stat: os.stat_result) -> tuple[int, int, int]:
