@@ -43,6 +43,9 @@ classifiers = [
 dependencies = [
     # Built-in text components render Markdown with it.
     "markdown-it-py",
+    # Panel's Markdown pane links URLs through markdown-it-py's linkify rule, which calls
+    # LinkifyIt.pretest; linkify-it-py 3.0 removed it, so every linkified render raises.
+    "linkify-it-py <3",
     # Queryable push-down and backend-agnostic tabular filtering.
     "narwhals >=2.0",
     "shapely >=2.0",
