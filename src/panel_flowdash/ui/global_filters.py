@@ -1159,9 +1159,9 @@ class FilterBar(Viewer):
         available = state.available_columns() if self.editable else []
         self._add.items = [self._add_item(column, types.get(column)) for column in available]
         self._add.visible = bool(available)
-        # Once shown, Add filter stays mounted while hidden, e.g. in view mode,
+        # Once rendered, Add filter stays mounted while hidden, e.g. in view mode,
         # so switching modes does not build its menu again.
-        if self._add.visible or any(obj is self._add for obj in self._row):
+        if self._add.visible or (self._add._models and any(obj is self._add for obj in self._row)):
             objects.append(self._add)
         objects += self._shared_chips(state.shared)
         if list(self._row) != objects:

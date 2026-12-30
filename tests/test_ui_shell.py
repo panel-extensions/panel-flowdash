@@ -124,6 +124,69 @@ class TestDashboardBarSections:
         assert bar.info in bar.shown(bar.lead)
         assert bar.shown(bar._actions)[:2] == [bar.ask_button, bar.edit_button]
         assert bar.done_button not in bar.shown(bar._actions)
+        # One stylesheet hides the other mode's items, however often the modes switch.
+        assert len(bar._actions.stylesheets) == 1
+
+    async def test_a_view_session_never_renders_the_edit_items(self, editor):
+        editor.editable = False
+        bar = editor._dashboard_bar
+        bar.__panel__().get_root(Document())
+        for item in (bar.mode_tabs, bar.split_button, bar.save_button, bar.done_button):
+            assert item not in bar._actions.objects
+            assert not item._models
+
+    async def test_an_edit_session_never_renders_the_view_items(self, editor):
+        editor.settings.description = "Output of the plant"
+        editor.editable = False
+        assert editor._dashboard_bar.info in editor._dashboard_bar.lead.objects
+        editor.editable = True
+        bar = editor._dashboard_bar
+        bar.__panel__().get_root(Document())
+        assert bar.info not in bar.lead.objects
+        assert bar.edit_button not in bar._actions.objects
+        assert not bar.info._models
+
+    async def test_hidden_edit_switchers_are_left_alone_in_view_mode(self, editor):
+        bar = editor._dashboard_bar
+        bar.__panel__().get_root(Document())
+        editor.editable = False
+        tab = bar.mode_tabs.value
+        editor.surface = "report"
+        assert bar.mode_tabs.value == tab
+        editor.editable = True
+        assert bar.mode_tabs.value == "dashboard"
+
+    async def test_hidden_health_chip_is_left_alone_in_edit_mode(self, editor):
+        popover = editor._dashboard_bar.health_popover
+        updates = []
+        popover.pipeline.update = updates.append
+        popover.popup.open = True
+        popover.health.param.trigger("tiles")
+        assert not popover.popup.open
+        assert not popover.banner.active
+        assert updates == []
+        editor.editable = False
+        assert popover.banner.active
+        assert updates
+
+    async def test_entering_edit_mode_closes_the_info_popup(self, editor):
+        editor.settings.description = "Output of the plant"
+        editor.editable = False
+        bar = editor._dashboard_bar
+        bar.info_popup.open = True
+        editor.editable = True
+        assert not bar.info_popup.open
+
+    async def test_layout_switches_leave_no_items_behind(self, editor):
+        editor.settings.description = "Output of the plant"
+        editor.editable = False
+        bar = editor._dashboard_bar
+        bar.__panel__().get_root(Document())
+        bar.layout = "full"
+        assert not bar.lead.objects and not bar.lead.stylesheets
+        assert bar.description in bar.shown(bar._meta)
+        bar.layout = "compact"
+        assert not bar._meta.objects and not bar._meta.stylesheets
 
     async def test_header_placement_leaves_the_title_to_the_host(self, editor):
         editor.editable = False

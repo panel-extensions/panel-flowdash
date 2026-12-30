@@ -146,8 +146,18 @@ class HealthPopover(Viewer):
         return titles
 
     def sync(self, *_events):
-        """Re-read the health and the dataflow graph."""
+        """Re-read the health and the dataflow graph.
+
+        Edit mode hides the chip, so it is left as it is until view mode,
+        which syncs it again.
+        """
         editor = self.editor
+        editing = bool(editor.editable)
+        self.banner.active = not editing
+        if editing:
+            if self.popup.open:
+                self.popup.open = False
+            return
         health = self.health
         status = FAILED if health.failed else WAITING if health.waiting else OK
         stages = pipeline_stages(editor._dataflow_graph.edges, self._titles(), health.status)

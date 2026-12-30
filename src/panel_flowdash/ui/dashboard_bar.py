@@ -777,6 +777,8 @@ class DashboardBar(Viewer):
         )
         for obj in (*self._mode_lead, *self._mode_actions):
             obj.css_classes = [*obj.css_classes, _parked_class(obj)]
+        # Per box, the items kept hidden and the stylesheet hiding them.
+        self._parked: dict[int, tuple[list, str | None]] = {}
         self.param.watch(lambda *_events: self.sync(), ["layout", "placement"])
         # Sharing is only an entry of a phone's overflow menu.
         self.param.watch(lambda _event: self._sync_overflow(), "on_share")
@@ -1171,6 +1173,9 @@ class DashboardBar(Viewer):
         self._update_view_meta()
         self._sync_sibling_chip()
         self.health_popover.sync()
+        if editing and self.info_popup.open:
+            # Its button is hidden in edit mode, so it could not be closed.
+            self.info_popup.open = False
         self._sync_lead()
         # The hidden download button rides along with the actions, which are always
         # rendered; a viewer, who may not download, gets none.
@@ -1237,12 +1242,17 @@ class DashboardBar(Viewer):
         # Showing the editor's state is not a choice of the person's.
         self._syncing = True
         try:
-            if self.mode_tabs.value != tab:
-                self.mode_tabs.value = tab
-            disabled = not editor._can_split
-            split_value = editor.split and not disabled
-            if self.split_button.value != split_value or self.split_button.disabled != disabled:
-                self.split_button.param.update(value=split_value, disabled=disabled)
+            # The tabs and Split show in edit mode only; entering it syncs them.
+            if editor.editable:
+                if self.mode_tabs.value != tab:
+                    self.mode_tabs.value = tab
+                disabled = not editor._can_split
+                split_value = editor.split and not disabled
+                if (
+                    self.split_button.value != split_value
+                    or self.split_button.disabled != disabled
+                ):
+                    self.split_button.param.update(value=split_value, disabled=disabled)
             kind = "report" if editor.is_report else "dashboard"
             self.ask_button.description = f"Ask about this {kind}"
             if self.ask_button.value != editor.ask:
@@ -1300,12 +1310,12 @@ class DashboardBar(Viewer):
         if full:
             # The title over a wrapping meta line, the way a page heading reads.
             self._place(self._meta, sub, self._mode_lead, self._lead_order)
-            if list(self._lead):
-                self._lead[:] = []
+            self._place(self._lead, [], (), self._lead_order)
             head = self._title_block
         else:
             lead, head = ([self.title, *sub] if row else sub), self._lead
             self._place(self._lead, lead, self._mode_lead, self._lead_order)
+            self._place(self._meta, [], (), self._lead_order)
         # In header placement the host renders the lead and actions, and a
         # model must not be rendered in two places. Hidden there, the actions
         # still carry the download button.
@@ -1316,19 +1326,19 @@ class DashboardBar(Viewer):
         self._lead.visible = shown
         self._actions.visible = shown
 
-    @staticmethod
-    def _place(box, shown: list, parkable: tuple, order: list):
-        """Show *shown* in *box*, keeping the *parkable* items it already holds mounted but hidden.
+    def _place(self, box, shown: list, parkable: tuple, order: list):
+        """Show *shown* in *box*, keeping the *parkable* items it already shows rendered but hidden.
 
         The items keep the place *order* gives them, which every mode's list
-        follows, so switching modes only changes which are hidden. One
-        stylesheet on *box* hides them, as toggling each item's visibility
-        would lay the bar out again once per item in the browser.
+        follows, so switching modes only changes which are hidden. Only items
+        already rendered are kept, so a session that never enters a mode never
+        builds its items. One stylesheet on *box* hides them, as toggling each
+        item's visibility would lay the bar out again once per item in the browser.
         """
         kept = [
             obj
             for obj in box
-            if any(obj is p for p in parkable) and not any(obj is s for s in shown)
+            if obj._models and any(obj is p for p in parkable) and not any(obj is s for s in shown)
         ]
 
         def rank(obj):
@@ -1337,17 +1347,18 @@ class DashboardBar(Viewer):
         objects = sorted([*shown, *kept], key=rank)
         if list(box) != objects:
             box[:] = objects
+        _, old_sheet = self._parked.get(id(box), ([], None))
         hidden = ", ".join(f".{_parked_class(obj)}" for obj in kept)
-        stylesheets = [hidden + " { display: none !important; }"] if hidden else []
-        if box.stylesheets != stylesheets:
-            box.stylesheets = stylesheets
+        sheet = hidden + " { display: none !important; }" if hidden else None
+        self._parked[id(box)] = (kept, sheet)
+        if sheet != old_sheet:
+            others = [s for s in box.stylesheets if s != old_sheet]
+            box.stylesheets = [*others, sheet] if sheet else others
 
     def shown(self, box) -> list:
         """Return the items of *box* the current mode shows, without those kept hidden for the other mode."""
-        hidden = {
-            selector for sheet in box.stylesheets for selector in sheet.split(" {")[0].split(", ")
-        }
-        return [obj for obj in box if f".{_parked_class(obj)}" not in hidden]
+        kept, _ = self._parked.get(id(box), ([], None))
+        return [obj for obj in box if not any(obj is k for k in kept)]
 
     def _save_state_text(self) -> tuple[str, bool]:
         editor = self.editor
