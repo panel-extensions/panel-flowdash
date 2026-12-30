@@ -57,6 +57,28 @@ def test_edit_and_done_switch_modes_and_url(page):
     assert not apps[0]._editor.editable
 
 
+def test_each_mode_shows_only_its_own_actions_after_a_round_trip(page):
+    store, (dash,) = _store_with("Plant")
+    _serve_app(page, store, f"/asset/{dash}", [])
+    page.get_by_text("note tile").wait_for()
+    edit, done = page.get_by_role("button", name="Edit"), page.get_by_role("button", name="Done")
+    save = page.get_by_role("button", name="Save", exact=True)
+    fullscreen = page.get_by_role("button", name="Full screen")
+
+    for _ in range(2):
+        edit.click()
+        expect(done).to_be_visible()
+        expect(save).to_be_visible()
+        expect(edit).to_be_hidden()
+        expect(fullscreen).to_be_hidden()
+
+        done.click()
+        expect(edit).to_be_visible()
+        expect(fullscreen).to_be_visible()
+        expect(done).to_be_hidden()
+        expect(save).to_be_hidden()
+
+
 def test_done_with_unsaved_changes_asks_and_discards(page):
     store, (dash,) = _store_with("Plant")
     apps = []

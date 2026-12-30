@@ -57,37 +57,37 @@ def _labels(editor):
 class TestDashboardBarSections:
     async def test_edit_section(self, editor):
         bar = editor._dashboard_bar
-        assert bar._actions.objects[:2] == [bar.mode_tabs, bar.split_button]
+        assert bar.shown(bar._actions)[:2] == [bar.mode_tabs, bar.split_button]
         # Without a host's assistant, Ask is offered in view mode only.
-        assert bar.ask_button not in bar._actions.objects
+        assert bar.ask_button not in bar.shown(bar._actions)
         editor.assistant = True
-        assert bar._actions.objects[:3] == [
+        assert bar.shown(bar._actions)[:3] == [
             bar.mode_tabs,
             bar.split_button,
             bar.ask_button,
         ]
         for item in (bar.settings_button, bar.overflow, bar.discard_button, bar.done_button):
-            assert item in bar._actions.objects
-        assert bar._actions.objects[-3:] == [
+            assert item in bar.shown(bar._actions)
+        assert bar.shown(bar._actions)[-3:] == [
             editor._save_button,
             bar.done_button,
             bar.download_button,
         ]
-        assert bar.lead.objects == [bar.title, bar.save_state]
+        assert bar.shown(bar.lead) == [bar.title, bar.save_state]
 
     async def test_view_section(self, editor):
         editor.editable = False
         bar = editor._dashboard_bar
-        assert bar._actions.objects == [
+        assert bar.shown(bar._actions) == [
             bar.ask_button,
             bar.edit_button,
             bar.fullscreen_button,
             bar.overflow,
             bar.download_button,
         ]
-        assert bar.lead.objects == [bar.title]
+        assert bar.shown(bar.lead) == [bar.title]
         editor.settings.refresh_enabled = True
-        assert bar._actions.objects == [
+        assert bar.shown(bar._actions) == [
             bar.ask_button,
             bar.edit_button,
             bar.refresh_button,
@@ -97,11 +97,39 @@ class TestDashboardBarSections:
             bar.download_button,
         ]
 
+    async def test_mode_switches_keep_both_modes_rendered(self, editor):
+        editor.settings.description = "Output of the plant"
+        editor.editable = False
+        bar = editor._dashboard_bar
+        root = bar.__panel__().get_root(Document())
+        items = (
+            bar.info,
+            bar.edit_button,
+            bar.fullscreen_button,
+            bar.done_button,
+            bar.save_button,
+        )
+        editor.editable = True
+        rendered = [item._models[root.ref["id"]][0] for item in items]
+
+        editor.editable = False
+        editor.editable = True
+
+        # Switching back shows the same components rather than building them again.
+        assert [item._models[root.ref["id"]][0] for item in items] == rendered
+        assert bar.info not in bar.shown(bar.lead)
+        assert bar.done_button in bar.shown(bar._actions)
+        assert not bar.edit_button.visible and bar.done_button.visible
+        editor.editable = False
+        assert bar.info in bar.shown(bar.lead)
+        assert bar.shown(bar._actions)[:2] == [bar.ask_button, bar.edit_button]
+        assert bar.edit_button.visible and not bar.done_button.visible
+
     async def test_header_placement_leaves_the_title_to_the_host(self, editor):
         editor.editable = False
         bar = editor._dashboard_bar
         bar.placement = "header"
-        assert bar.title not in bar.lead.objects
+        assert bar.title not in bar.shown(bar.lead)
         assert not bar.__panel__().visible
         assert bar.lead.visible and bar.actions.visible
         editor.toolbar = False
@@ -112,7 +140,7 @@ class TestDashboardBarSections:
         editor.settings.refresh_enabled = True
         editor.param.update(editable=False, read_only=True)
         bar = editor._dashboard_bar
-        assert bar._actions.objects == [
+        assert bar.shown(bar._actions) == [
             bar.ask_button,
             bar.refresh_button,
             bar.refresh_period,
@@ -224,7 +252,7 @@ class TestDashboardBarSections:
         editor.param.update(editable=False, read_only=True)
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
-        assert bar.overflow in bar._actions.objects
+        assert bar.overflow in bar.shown(bar._actions)
         assert [item["action"] for item in bar.overflow.items] == [
             "mode:explore",
             "fullscreen",
@@ -982,7 +1010,7 @@ class TestAppModes:
         assert app._editor.read_only
         assert not app._share_button.visible
         bar = app._editor._dashboard_bar
-        assert bar.edit_button not in bar.actions.objects
+        assert bar.edit_button not in bar.shown(bar.actions)
 
     async def test_components_route_starts_from_an_empty_canvas(self, app):
         _open(app)

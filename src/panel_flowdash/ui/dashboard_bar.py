@@ -741,7 +741,39 @@ class DashboardBar(Viewer):
             self.mode_tabs,
             self.done_button,
         )
-        self.param.watch(lambda *_events: self.sync(), ["layout", "placement", "on_share"])
+        # Items only one mode shows. Leaving that mode keeps them mounted but
+        # hidden, so switching back only shows them again instead of
+        # building their components anew.
+        health = self.health_popover.__panel__()
+        self._mode_lead = (self.description, self.info, health, self.refresh_label)
+        self._lead_order = [
+            self.title,
+            self.save_state,
+            self.description,
+            self.info,
+            health,
+            self.sibling_chip,
+            self.refresh_label,
+        ]
+        # In the order both modes show them; the host's extra actions go after Settings.
+        self._mode_actions = (
+            self.mode_tabs,
+            self.split_button,
+            self.ask_button,
+            self.edit_button,
+            self.refresh_button,
+            self.refresh_period,
+            self.settings_button,
+            self.fullscreen_button,
+            self.overflow,
+            self._divider,
+            self.discard_button,
+            self.save_button,
+            self.done_button,
+        )
+        self.param.watch(lambda *_events: self.sync(), ["layout", "placement"])
+        # Sharing is only an entry of a phone's overflow menu.
+        self.param.watch(lambda _event: self._sync_overflow(), "on_share")
         # In a host header the lead and actions hide with the bar, e.g. in full screen.
         self.param.watch(lambda _event: self._sync_lead(), "visible")
         editor.param.watch(self._on_dashboard_changed, "dashboard")
@@ -1139,8 +1171,14 @@ class DashboardBar(Viewer):
         actions = [*(self._edit_actions() if editing else self._view_actions())]
         if not editor.read_only:
             actions.append(self.download_button)
-        if list(self._actions) != actions:
-            self._actions[:] = actions
+        extras_at = self._mode_actions.index(self.settings_button) + 1
+        order = [
+            *self._mode_actions[:extras_at],
+            *editor.toolbar_extra,
+            *self._mode_actions[extras_at:],
+            self.download_button,
+        ]
+        self._place(self._actions, actions, self._mode_actions, order)
         self._sync_overflow()
         self.edit_button.disabled = editor.loading_view
         self.save_button.disabled = editor.read_only or not (
@@ -1255,13 +1293,13 @@ class DashboardBar(Viewer):
         self.title.variant = "h5" if full and not editing else "subtitle1"
         if full:
             # The title over a wrapping meta line, the way a page heading reads.
-            if list(self._meta) != sub:
-                self._meta[:] = sub
-            lead, head = [], self._title_block
+            self._place(self._meta, sub, self._mode_lead, self._lead_order)
+            if list(self._lead):
+                self._lead[:] = []
+            head = self._title_block
         else:
             lead, head = ([self.title, *sub] if row else sub), self._lead
-        if list(self._lead) != lead:
-            self._lead[:] = lead
+            self._place(self._lead, lead, self._mode_lead, self._lead_order)
         # In header placement the host renders the lead and actions, and a
         # model must not be rendered in two places. Hidden there, the actions
         # still carry the download button.
@@ -1271,6 +1309,34 @@ class DashboardBar(Viewer):
         shown = row or self.visible
         self._lead.visible = shown
         self._actions.visible = shown
+
+    @staticmethod
+    def _place(box, shown: list, parkable: tuple, order: list):
+        """Show *shown* in *box*, keeping the *parkable* items it already holds mounted but hidden.
+
+        The items keep the place *order* gives them, which every mode's list
+        follows, so switching modes only changes which are visible.
+        """
+        kept = [
+            obj
+            for obj in box
+            if any(obj is p for p in parkable) and not any(obj is s for s in shown)
+        ]
+
+        def rank(obj):
+            return next((i for i, o in enumerate(order) if o is obj), len(order))
+
+        objects = sorted([*shown, *kept], key=rank)
+        if list(box) != objects:
+            box[:] = objects
+        for obj in objects:
+            if any(obj is p for p in parkable):
+                obj.visible = not any(obj is k for k in kept)
+
+    def shown(self, box) -> list:
+        """Return the items of *box* the current mode shows, without those kept hidden for the other mode."""
+        parkable = (*self._mode_lead, *self._mode_actions)
+        return [obj for obj in box if obj.visible or not any(obj is p for p in parkable)]
 
     def _save_state_text(self) -> tuple[str, bool]:
         editor = self.editor
