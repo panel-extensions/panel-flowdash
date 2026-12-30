@@ -837,12 +837,7 @@ async def _deliver(
         if reason != "manual" and not (state and not previous):
             record["quiet"] = True
             return
-        note = (
-            f"{schedule.describe_alert()}: the value is now {_plain(checked.value)}."
-            if state
-            else f"Sent on request; {schedule.describe_alert()} does not hold now "
-            f"({_plain(checked.value)})."
-        )
+        note = _alert_note(schedule, checked.value, state)
     title = model.title
     subject = f"Alert: {title}" if alert_info and reason != "manual" else title
     recipients = recipients_of(schedule.subscribers, people)
@@ -867,6 +862,8 @@ async def _deliver(
         record["sent"] = [schedule.channel]
         return
     cache: dict[tuple, Rendered] = {}
+    if alert_info and not schedule.attach:
+        cache[(owner.user, owner.groups)] = checked
     errors = []
     allow = context.allow_by_default()
     for recipient in recipients:
@@ -891,19 +888,34 @@ async def _deliver(
             continue
         key = (identity.user, identity.groups)
         if key not in cache:
-            cache[key] = await render(context, identity, model.asset_id, schedule.attach)
+            cache[key] = await render(
+                context, identity, model.asset_id, schedule.attach, alert=schedule.alert
+            )
         rendered = cache[key]
+        own_note, own_alert = note, alert_info
+        if schedule.alert:
+            # The owner's value decides whether the alert fires, but each
+            # recipient is only told the value they may see themselves.
+            a = schedule.alert
+            own_state = crossed(rendered.value, a["op"], float(a["threshold"]))
+            if reason != "manual" and not own_state:
+                record["skipped"].append(
+                    {"user": recipient.user, "why": "the alert does not hold in their copy"}
+                )
+                continue
+            own_note = _alert_note(schedule, rendered.value, own_state)
+            own_alert = {**a, "value": _plain(rendered.value)}
         message = DeliveryMessage(
             schedule.id,
             asset,
             subject,
-            _text(rendered, url, note),
+            _text(rendered, url, own_note),
             rendered.html,
             [recipient],
             reason,
             url,
             rendered.attachment,
-            alert_info,
+            own_alert,
             stamp,
         )
         try:
@@ -917,6 +929,12 @@ async def _deliver(
             record.setdefault("addresses", {})[recipient.user] = recipient.email
     if errors and not record["sent"]:
         raise DeliveryError(errors[0])
+
+
+def _alert_note(schedule: Schedule, value: t.Any, state: bool | None) -> str:
+    if state:
+        return f"{schedule.describe_alert()}: the value is now {_plain(value)}."
+    return f"Sent on request; {schedule.describe_alert()} does not hold now ({_plain(value)})."
 
 
 def _plain(value: t.Any) -> t.Any:
