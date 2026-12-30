@@ -83,7 +83,9 @@ def test_ask_switches_mode_and_waits_for_approval_before_leaving(
     expect(page).not_to_have_url(re.compile(f"/asset/{dash}"), timeout=20000)
     (created,) = [a for a in store.list_assets(user, kind=target) if a.title == "Summary"]
     expect(page).to_have_url(re.compile(f"/asset/{created.asset_id}"))
-    expect(page.get_by_text(f"Make a {target} from this {source}", exact=True)).not_to_be_visible()
+    # The source's conversation stays behind; its hidden drawer may still hold it.
+    sent = page.get_by_text(f"Make a {target} from this {source}", exact=True)
+    expect(sent.filter(visible=True)).to_have_count(0)
 
 
 def test_ask_returns_to_explore_without_submitting_the_edit_draft(page):
