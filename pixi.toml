@@ -27,6 +27,8 @@ esbuild = "==0.28.1"
 nodejs = "*"
 panel = { version = ">=1.12.0", channel = "pyviz" }
 panel-material-ui = { version = ">=0.18.0", channel = "pyviz" }
+# The same pin as in pyproject.toml: markdown-it-py's linkify rule needs LinkifyIt.pretest.
+linkify-it-py = "<3"
 
 [package.run-dependencies]
 python = ">=3.12"
