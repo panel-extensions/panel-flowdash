@@ -52,18 +52,25 @@ export function render({ model, el, view }) {
     return true
   }
 
-  // Labelled for a few seconds after each change, as the buttons can be rendered
-  // anew after they were first found, e.g. when the palette moves back from the
-  // phone's sheet.
+  // Labelled once the buttons are on the page, and again whenever they are rendered
+  // anew inside their hosts. Hosts made anew, e.g. when the palette moves back from
+  // the phone's sheet, bump label_count.
   let labelling = null
-  const relabel = () => {
-    clearInterval(labelling)
-    const started = performance.now()
-    label()
-    labelling = setInterval(() => {
-      const elapsed = performance.now() - started
-      if ((label() && elapsed > 3000) || elapsed > 20000) { clearInterval(labelling) }
-    }, 100)
+  const observer = new MutationObserver(() => label())
+  const relabel = (started = performance.now()) => {
+    cancelAnimationFrame(labelling)
+    if (label()) {
+      observer.disconnect()
+      for (const part of ["fold", "unfold"]) {
+        for (const el of findHosts(view, `fd-palette-${part}-${model.uid}`)) {
+          if (el.isConnected && el.shadowRoot) {
+            observer.observe(el.shadowRoot, { childList: true, subtree: true })
+          }
+        }
+      }
+    } else if (performance.now() - started < 5000) {
+      labelling = requestAnimationFrame(() => relabel(started))
+    }
   }
 
   let focusing = null
@@ -99,7 +106,8 @@ export function render({ model, el, view }) {
   })
   document.addEventListener("keydown", onKey)
   model.on("remove", () => {
-    clearInterval(labelling)
+    cancelAnimationFrame(labelling)
+    observer.disconnect()
     cancelAnimationFrame(focusing)
     document.removeEventListener("keydown", onKey)
   })

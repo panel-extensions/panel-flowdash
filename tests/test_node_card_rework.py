@@ -597,3 +597,20 @@ def test_card_bridge_is_told_whenever_the_canvas_is_shown():
     editor.mode = "dashboard"
     editor.mode = "wiring"
     assert bridge.canvas_mounts > shown
+
+
+def test_card_bridge_is_told_when_the_canvas_comes_back_after_loading():
+    """A canvas hidden behind a loading placeholder is mounted anew once it is shown again."""
+    editor = FlowDash(COMPONENTS, notifications=False, editable=True, mode="wiring")
+    editor.__panel__()
+    bridge = editor._card_bridge
+    shown = bridge.canvas_mounts
+    assert shown > 0
+
+    editor.show_loading(pn.ui.Column())
+    editor.mode = "dashboard"
+    editor.mode = "wiring"
+    assert bridge.canvas_mounts == shown
+
+    editor.hide_loading()
+    assert bridge.canvas_mounts > shown

@@ -11,15 +11,25 @@ function findAll(root, selector, acc = []) {
 
 // Looked up in Bokeh's view tree, which is far cheaper than walking every shadow root
 // on the page, and finds nothing until the canvas is rendered.
+// Only a connected view counts: a canvas torn down as it moves between Dataflow and
+// Split may still be in the tree while its replacement is built.
 function findCanvasRoot(view, canvasClass) {
   if (!canvasClass) return document;
-  const canvas = view.owner.query_one((v) => v.model.css_classes?.includes(canvasClass) ?? false);
+  const canvas = view.owner.query_one((v) =>
+    Boolean(v.el?.isConnected && v.model.css_classes?.includes(canvasClass)),
+  );
   return canvas?.shadow_el ?? null;
+}
+
+// React Flow renders its nodes in the canvas's own shadow root, so only the document
+// fallback has to look inside every shadow root on the page.
+function query(root, selector) {
+  return root === document ? findAll(root, selector) : [...root.querySelectorAll(selector)];
 }
 
 function syncAll(root, allHandles) {
   if (!root || !allHandles) return;
-  for (const flowNode of findAll(root, ".react-flow__node")) {
+  for (const flowNode of query(root, ".react-flow__node")) {
     const nid = flowNode.dataset.id;
     const handles = allHandles[nid];
     if (!handles) continue;
@@ -64,7 +74,7 @@ export function render({ el, model, view }) {
     rafId = requestAnimationFrame(() => {
       rafId = null;
       const root = findCanvasRoot(view, model.canvas_class);
-      observe(root && (findAll(root, ".react-flow__nodes")[0] ?? root));
+      observe(root && (query(root, ".react-flow__nodes")[0] ?? root));
       if (root) {
         syncAll(root, model.handles);
       } else if (performance.now() < waitUntil) {

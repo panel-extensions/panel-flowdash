@@ -392,3 +392,9 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
     expect(_node(page, join)).to_have_count(0)
     editor.mode = "wiring"
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
+
+    # The canvas moves into Split and back: its new views are styled too.
+    editor.split = True
+    expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
+    editor.split = False
+    expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
