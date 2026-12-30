@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import itertools
 import json
 import logging
@@ -60,6 +61,19 @@ _STALE_RESERVATION_NS = 5_000_000_000
 # Windows cannot lock a directory, so writers there lock this file in the folder.
 _LOCK_FILE = ".flowdash.lock"
 
+# How long a writer waits for another process to release the folder lock, and the
+# pauses between attempts, doubling from the first to the cap.
+_LOCK_TIMEOUT = 30.0
+_LOCK_PAUSE = 0.01
+_LOCK_PAUSE_MAX = 0.5
+
+# What a non-blocking lock attempt raises while another process holds the lock
+# (msvcrt raises EACCES, or EDEADLOCK for its blocking mode). Any other error means
+# the file system cannot lock at all.
+_LOCK_BUSY = frozenset(
+    {errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
+)
+
 # The folder, inside the store's, holding each dashboard's edit history as <id>.jsonl.
 _HISTORY_DIR = ".history"
 _COMMENTS_DIR = ".comments"
@@ -70,6 +84,10 @@ class _ReadOnlyError(AssetStoreError, PermissionError):
 
 
 class _MissingFolderError(AssetStoreError, FileNotFoundError):
+    pass
+
+
+class _LockTimeoutError(AssetStoreError, TimeoutError):
     pass
 
 
@@ -121,12 +139,30 @@ def _replace(tmp: str, target: Path) -> None:
             time.sleep(_REPLACE_PAUSE)
 
 
-def _lock_file(fd: int) -> None:
+def _try_lock_file(fd: int) -> None:
+    """Take the lock without waiting, raising an OSError in ``_LOCK_BUSY`` if it is held."""
     if fcntl is not None:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     else:
-        # Retries for about ten seconds, then raises OSError.
-        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+
+def _lock_file(fd: int, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    pause = _LOCK_PAUSE
+    while True:
+        try:
+            _try_lock_file(fd)
+            return
+        except OSError as exc:
+            if exc.errno not in _LOCK_BUSY:
+                raise
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        time.sleep(min(pause, remaining))
+        pause = min(pause * 2, _LOCK_PAUSE_MAX)
 
 
 def _unlock_file(fd: int) -> None:
@@ -621,7 +657,13 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     def _lock_fd(self, fd: int) -> bool:
         try:
-            _lock_file(fd)
+            _lock_file(fd, _LOCK_TIMEOUT)
+        except TimeoutError:
+            raise _LockTimeoutError(
+                f"Another process has held the lock on the dashboard folder {self.path} "
+                f"for more than {_LOCK_TIMEOUT:g} seconds, so the change was not saved. "
+                "Try again once it has finished."
+            ) from None
         except OSError as exc:
             # Some network file systems do not support locks; this process's
             # writers are still serialized by the thread lock.
