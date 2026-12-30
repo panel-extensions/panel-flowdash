@@ -9,7 +9,7 @@ import pytest
 
 from panel_flowdash import FlowDash
 from panel_flowdash.agent import validate_dashboard
-from panel_flowdash.command.serve import _load_project_init
+from panel_flowdash.command.serve import _load_project_init, _project_options
 from panel_flowdash.export import export_report
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "climate"
@@ -103,3 +103,17 @@ def test_climate_report(editor):
     assert "**Reno**: +3.12 °C" in text
     assert "could not be drawn" not in text
     assert "{{" not in text
+
+
+def test_starter_questions_ask_about_cities_in_the_snapshot(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLIMATE_DB", str(tmp_path / "assets.db"))
+    project = _load_project_init(EXAMPLE, None)
+    try:
+        options = _project_options(project, EXAMPLE)
+    finally:
+        project.store.close()
+    questions = options["suggest_questions"]([])
+    assert options["agent_starters"](None) == questions[:3]
+    cities = set(pd.read_csv(EXAMPLE / "_data" / "stations.csv").city)
+    named = [city for question in questions for city in cities if city in question]
+    assert named == ["Berlin", "Phoenix", "Madrid"]
