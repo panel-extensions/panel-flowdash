@@ -12177,6 +12177,13 @@ class FlowDash(Viewer):
             model.permission = current.permission
             model.revision = current.revision
             model._creation_id = current._creation_id
+        # Exports from before tiles were keyed by instance id list layouts by position.
+        legacy_ids = self._legacy_layout_ids(model)
+        model.tile_layout = _key_saved_layout(model.tile_layout, legacy_ids)
+        model.responsive_layouts = {
+            band: _key_saved_layout(layout, legacy_ids)
+            for band, layout in (model.responsive_layouts or {}).items()
+        }
         stored = self.store._load_any(current.asset_id) if current and self.store else None
         return self._prepare_import(model, stored or current)
 
