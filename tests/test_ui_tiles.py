@@ -1,6 +1,7 @@
 """Tests for the framed dashboard tiles, their failed and waiting states and the inspect sheet."""
 
 import io
+import logging
 
 import pandas as pd
 import panel as pn
@@ -618,6 +619,49 @@ class TestFailureOverlay:
 
         assert overlay.details.object == "boom"
         assert overlay.summary.object.startswith("An upstream step failed")
+
+    @pytest.mark.parametrize(
+        ("view_sizing", "expected"),
+        [
+            ({"sizing_mode": "stretch_width"}, {"sizing_mode": "stretch_both"}),
+            ({"sizing_mode": "stretch_height"}, {"sizing_mode": "stretch_both"}),
+            ({"sizing_mode": "stretch_both"}, {"sizing_mode": "stretch_both"}),
+            (
+                {"sizing_mode": "stretch_width", "height": 200},
+                {"sizing_mode": "stretch_width", "height": 200},
+            ),
+            (
+                {"sizing_mode": "stretch_width", "width": 300},
+                {"sizing_mode": "stretch_both", "width": None, "min_width": 300},
+            ),
+            (
+                {"sizing_mode": "stretch_both", "width": 300, "height": 200},
+                {"sizing_mode": "stretch_both", "min_width": 300, "min_height": 200},
+            ),
+            ({"width": 300, "height": 200}, {"sizing_mode": None, "width": 300, "height": 200}),
+            ({}, {"sizing_mode": None}),
+        ],
+    )
+    def test_takes_the_views_sizing_without_a_warning(self, view_sizing, expected, caplog):
+        view = pn.pane.Markdown("x", **{k: v for k, v in view_sizing.items() if k != "width"})
+        # Set afterwards, as a view may be sized once made, so Panel keeps both.
+        view.width = view_sizing.get("width")
+        with caplog.at_level(logging.WARNING, logger="param"):
+            overlay = with_failure_overlay(view, self._failures(), lambda failed: "")
+            root = overlay.get_root()
+        assert not [r for r in caplog.records if "FailureOverlay" in r.name]
+        for name, value in expected.items():
+            assert getattr(overlay, name) == value
+        # The scrim stretches both ways, so only a fixed axis keeps the wrapper from doing so.
+        fixed = {axis for axis in ("width", "height") if expected.get(axis)}
+        assert (
+            root.sizing_mode
+            == {
+                frozenset(): "stretch_both",
+                frozenset({"height"}): "stretch_width",
+                frozenset({"width", "height"}): None,
+            }[frozenset(fixed)]
+        )
 
     def test_keeps_view_and_overlay_as_its_objects(self):
         view = pn.pane.Markdown("x", height=120)

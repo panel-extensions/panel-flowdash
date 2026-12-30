@@ -58,6 +58,28 @@ _SIZING_PARAMS = (
 )
 
 
+def _wrapper_sizing(view: Viewable) -> dict:
+    """Return the sizing of the wrapper around *view*: the view's, as Panel resolves it with the scrim.
+
+    A fixed size along an axis the view stretches on becomes its minimum, and
+    the scrim, which stretches both ways, makes a wrapper stretching one way
+    stretch both unless the other is fixed. Passed resolved, Panel has nothing
+    to convert or override, and warns about neither on every tile.
+    """
+    sizing = {name: getattr(view, name) for name in _SIZING_PARAMS}
+    mode = sizing["sizing_mode"]
+    if mode not in ("stretch_width", "stretch_height", "stretch_both"):
+        return sizing
+    for axis in ("width", "height"):
+        if (axis in mode or mode == "stretch_both") and sizing[axis] is not None:
+            sizing[f"min_{axis}"] = sizing[axis]
+            sizing[axis] = None
+    other = "height" if mode == "stretch_width" else "width"
+    if mode != "stretch_both" and sizing[other] is None:
+        sizing["sizing_mode"] = "stretch_both"
+    return sizing
+
+
 @dataclass(frozen=True)
 class FailureMessage:
     """What a failure overlay says about the failed inputs of one tile.
@@ -236,9 +258,12 @@ class FailureOverlay(pn.Column):
             ),
             visible=failures.param.failed.rx.len() > 0,
         )
-        sizing = {name: getattr(view, name) for name in _SIZING_PARAMS}
         super().__init__(
-            view, overlay, margin=0, styles={"position": "relative"}, **{**sizing, **params}
+            view,
+            overlay,
+            margin=0,
+            styles={"position": "relative"},
+            **{**_wrapper_sizing(view), **params},
         )
 
     def _hide_details(self, restricted: bool):

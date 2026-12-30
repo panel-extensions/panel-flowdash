@@ -1331,20 +1331,8 @@ class FlowDashApp(Viewer):
         self._editor.param.watch(self._sync_comments_button, "editable")
         self._menu_bar = None
         self._nav_menu = self._build_nav_menu()
-        self._nav_drawer = pn.ui.Drawer(
-            pn.ui.Typography(
-                "Navigation",
-                variant="overline",
-                margin=(8, 16, 0, 16),
-                styles={"opacity": "0.6", "letter-spacing": "0.08em"},
-            ),
-            pn.ui.Divider(margin=(4, 0, 4, 0)),
-            self._nav_menu,
-            anchor="left" if self.nav_variant == "left" else "right",
-            inline=True,
-            variant="docked",
-            width_policy="fixed",
-        )
+        # Only the left and right navigation mount the drawer; made on first use.
+        self._nav_drawer_view: pn.ui.Drawer | None = None
         self._nav_row = pn.Row(sizing_mode="stretch_both")
         if self.nav_variant == "menubar":
             self._build_nav_bar()
@@ -3142,6 +3130,30 @@ class FlowDashApp(Viewer):
         if wrapper is None or len(wrapper.objects) != 1 or wrapper.objects[0] is not content:
             wrapper = self._content_wrapper = pn.ui.Column(content, sizing_mode="stretch_width")
         return wrapper
+
+    @property
+    def _nav_drawer(self) -> pn.ui.Drawer:
+        """The docked drawer holding the navigation menu, made on first use."""
+        if self._nav_drawer_view is None:
+            self._nav_drawer_view = pn.ui.Drawer(
+                pn.ui.Typography(
+                    "Navigation",
+                    variant="overline",
+                    margin=(8, 16, 0, 16),
+                    styles={"opacity": "0.6", "letter-spacing": "0.08em"},
+                ),
+                pn.ui.Divider(margin=(4, 0, 4, 0)),
+                self._nav_menu,
+                anchor="left" if self.nav_variant == "left" else "right",
+                inline=True,
+                variant="docked",
+                width_policy="fixed",
+            )
+        return self._nav_drawer_view
+
+    def _close_nav_drawer(self):
+        if self._nav_drawer_view is not None:
+            self._nav_drawer_view.open = False
 
     def _nav_content(self, content):
         """Wrap page content with the navigation rail or docked nav drawer.
@@ -5668,7 +5680,7 @@ class FlowDashApp(Viewer):
         return self._downloader
 
     def _edit_dashboard(self, asset_id: str):
-        self._nav_drawer.open = False
+        self._close_nav_drawer()
         target_path = f"{ASSET_ROUTE_PREFIX}{asset_id}"
         current = self._current_dashboard
         if current is not None and current.asset_id == asset_id and self._editor.editable:
@@ -5702,7 +5714,7 @@ class FlowDashApp(Viewer):
         self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
         self._dialog.title = f"Rename {kind}"
         self._show_what_breaks(asset_id, "They link to it by id, so they follow the new name.")
-        self._nav_drawer.open = False
+        self._close_nav_drawer()
         self._dialog.open = True
 
     @pn.io.hold()
@@ -5714,7 +5726,7 @@ class FlowDashApp(Viewer):
             asset_id, "They keep what they copied from it, but lose their link back to it."
         )
         self._dialog.title = f"Delete {title}?"
-        self._nav_drawer.open = False
+        self._close_nav_drawer()
         self._dialog.open = True
 
     def _show_what_breaks(self, asset_id: str, effect: str) -> None:
@@ -5795,7 +5807,7 @@ class FlowDashApp(Viewer):
             self._template_picker.pick(template)
         self._dialog.title = "Create report" if report else "Create dashboard"
         self._dialog.open = True
-        self._nav_drawer.open = False
+        self._close_nav_drawer()
 
     def _offered_templates(self) -> list:
         """Return the templates this session may start a dashboard from, none when `templates` or dashboards are off."""
