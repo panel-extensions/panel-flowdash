@@ -4533,10 +4533,12 @@ class FlowDashApp(Viewer):
         save_source: t.Callable[[AssetModel], AssetModel] | None = None,
         restored_report: dict | None = None,
         owner: str | None = None,
+        edit: bool = True,
     ) -> AssetModel | None:
         """Create, persist, navigate to and offer Undo for a newly copied asset.
 
-        The new asset belongs to *owner*, or to the current user when None.
+        The new asset belongs to *owner*, or to the current user when None,
+        and opens in edit mode unless *edit* is False.
         """
         try:
             created = self.store.create_asset(owner or self._user_id, title, kind=kind)
@@ -4564,7 +4566,9 @@ class FlowDashApp(Viewer):
         self._editor._dashboard_bar.refresh_related()
         if pending_edit_mode is not None:
             self._pending_edit_mode = (model.asset_id, pending_edit_mode)
-        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true")
+        self._request_navigation(
+            f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true" if edit else ""
+        )
         self._snackbar.show(
             f'Created "{model.title}" from {source.title}',
             actions=[
@@ -4740,6 +4744,8 @@ class FlowDashApp(Viewer):
             save_source=_clear_embedded,
             restored_report=original_report,
             owner=owner,
+            # The editor asked to read the dashboard's report, so it opens as viewers see it.
+            edit=False,
         )
 
     def _duplicate_current_asset(self) -> AssetModel | None:
