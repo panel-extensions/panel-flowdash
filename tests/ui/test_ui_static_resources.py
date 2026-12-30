@@ -2,6 +2,7 @@
 
 from urllib.parse import urlparse
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -50,6 +51,34 @@ def _extension_requests(responses):
         assert path.startswith("/static/extensions/"), f"{path} is not under the server root"
         assert response.status < 400, f"{response.status} {path}"
     return found
+
+
+def test_browse_loads_chart_libraries_only_when_opening_the_chart(page, monkeypatch):
+    """A chart added by in-app navigation loads its libraries on the original page."""
+
+    def chart(self):
+        return pn.ui.Vega(
+            {
+                "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+                "data": {"values": [{"value": 1}]},
+                "mark": "bar",
+                "encoding": {"y": {"field": "value", "type": "quantitative"}},
+            }
+        )
+
+    monkeypatch.setattr(COMPONENTS["Test/chart"], "__panel__", chart)
+    _, responses = _serve(page, "/?view=browse")
+    card = page.get_by_text(TITLE, exact=True).first
+    expect(card).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    assert (
+        page.evaluate("[typeof vegaEmbed, typeof deck, typeof Tabulator, typeof ace]")
+        == ["undefined"] * 4
+    )
+    card.click()
+    expect(page.locator(".vega-embed svg.marks").first).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    _extension_requests(responses)
 
 
 def test_a_dashboard_route_loads_its_resources_from_the_root(page):

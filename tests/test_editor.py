@@ -4617,12 +4617,36 @@ class TestSubscriptionLifetime:
 
 
 class TestComponentExtensionDeduplication:
+    @pytest.mark.parametrize("lazy", [True, False])
+    def test_server_keeps_explicit_extensions_and_respects_strict_loading(self, lazy):
+        """Only automatic resource declarations can be deferred in a served document."""
+
+        @register(component=True, page=False, extensions=["tabulator"])
+        class CustomTable(Viewer):
+            def __panel__(self):
+                return pn.ui.Tabulator(pd.DataFrame({"value": [1]}))
+
+        editor = FlowDash({"Test/table": CustomTable}, notifications=False)
+        doc, session = _session_doc()
+        session.server_context = object()
+        try:
+            with set_curdoc(doc), pn.config.set(lazy_resources=lazy):
+                pn.extension("vega")
+                editor._load_component_extensions()
+                declared = pn.state._extensions_[doc]
+                assert declared.count("vega") == 1
+                assert declared.count("tabulator") == 1
+                automatic = {"codeeditor", "deckgl"}
+                assert automatic.intersection(declared) == (set() if lazy else automatic)
+        finally:
+            editor.dispose()
+
     def test_load_component_extensions_dedupes_and_tracks_curdoc(self, monkeypatch):
         """Repeated FlowDash sessions register curdoc extensions without growing _loaded_extensions."""
         from bokeh.core.has_props import _default_resolver
         from bokeh.resources import Resources
         from panel.config import panel_extension
-        from panel.io.resources import bundle_resources, extension_declared
+        from panel.io.resources import bundle_resources, extension_declared, set_resource_mode
         from panel.models.ace import AcePlot
         from panel.models.tabulator import DataTabulator
         from panel.reactive import ReactiveHTMLMetaclass
@@ -4678,7 +4702,8 @@ class TestComponentExtensionDeduplication:
                 assert extension_declared(DataTabulator)
                 assert extension_declared(AcePlot)
                 tab = pn.widgets.Tabulator(pd.DataFrame({"a": [1]}))
-                bundle = bundle_resources([tab.get_root(doc2)], Resources(mode="cdn"))
+                with set_resource_mode("cdn"):
+                    bundle = bundle_resources([tab.get_root(doc2)], Resources(mode="cdn"))
                 assert any("tabulator" in str(url) for url in bundle.js_files)
 
             # Headless (no curdoc) repeat calls must not duplicate _loaded_extensions.

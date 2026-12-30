@@ -33,6 +33,7 @@ from types import MappingProxyType
 import panel as pn
 import panel_reactflow as pr
 import param
+from panel.io.resource_spec import lazy_load_available
 from panel.layout.base import ListLike
 from panel.layout.spacer import Spacer
 from panel.pane.base import ReplacementPane
@@ -2481,23 +2482,19 @@ class FlowDash(Viewer):
     # ------------------------------------------------------------------
 
     def _load_component_extensions(self):
-        """Load the Panel extensions every offered component declares, and the inspector's.
-
-        Components are imported lazily, after the page has fetched its
-        JavaScript, so an extension first loaded by a dropped component would
-        never reach the browser and its view would break the canvas.
-        """
-        extensions = sorted(
-            {
-                ext
-                for entry in self._component_entries.values()
-                for ext in entry.metadata.extensions
-            }
-            # The inspector edits code fields in Panel's CodeEditor and card pop-outs use Tabulator.
-            | {"codeeditor", "tabulator"}
-        )
-        if not extensions:
-            return
+        """Load project extensions up front, even for components imported after page load."""
+        # Panel 1.12 can fetch the built-in views' libraries and the inspector's
+        # CodeEditor and Tabulator when their models first reach the browser.
+        lazy = pn.state._is_server_session and lazy_load_available()
+        required = {
+            ext
+            for entry in self._component_entries.values()
+            for ext in entry.metadata.extensions
+            if not (lazy and entry.namespace == CORE and ext in {"deckgl", "tabulator", "vega"})
+        }
+        if not lazy:
+            required.update(("codeeditor", "tabulator"))
+        extensions = sorted(required)
         # Workaround for holoviz/panel#9305: skip already-loaded extensions and
         # register them on curdoc so repeated sessions do not grow _loaded_extensions.
         try:
