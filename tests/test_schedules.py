@@ -255,6 +255,42 @@ def test_next_run_follows_the_frequency_in_the_schedules_timezone(params, after,
 
 
 @pytest.mark.parametrize(
+    "timezone, after, expected",
+    [
+        # Lord Howe Island turns its clocks back 30 minutes at 02:00 on 5 April 2026
+        # (15:00 UTC): 01:00 local was 14:00 UTC, and the next whole local hour is 02:00
+        # at UTC+10:30.
+        ("Australia/Lord_Howe", "2026-04-04T14:00:00", "2026-04-04T15:30:00"),
+        # And forward 30 minutes at 02:00 on 4 October 2026 (15:30 UTC). 02:00 does not
+        # exist that night, so after 01:00 the next run is 03:00 at UTC+11, like 02:00 in
+        # Berlin on the last Sunday of March.
+        ("Australia/Lord_Howe", "2026-10-03T14:30:00", "2026-10-03T16:00:00"),
+        # Half-hour offsets without DST still run at the local minute.
+        ("Asia/Kolkata", "2026-12-07T10:10:00", "2026-12-07T10:30:00"),
+    ],
+)
+def test_hourly_next_run_advances_across_half_hour_offsets(timezone, after, expected):
+    schedule = Schedule(
+        asset_id="a", owner="o", timezone=timezone, frequency="hourly", time="00:00"
+    )
+    found = next_run(schedule, dt.datetime.fromisoformat(after).replace(tzinfo=UTC))
+    assert found == dt.datetime.fromisoformat(expected).replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize("timezone", ["Australia/Lord_Howe", "Europe/Berlin", "Asia/Kolkata"])
+def test_hourly_runs_through_a_year_always_advance_by_at_most_ninety_minutes(timezone):
+    schedule = Schedule(
+        asset_id="a", owner="o", timezone=timezone, frequency="hourly", time="00:00"
+    )
+    run = dt.datetime(2026, 1, 1, tzinfo=UTC)
+    for _ in range(366 * 24):
+        following = next_run(schedule, run)
+        assert dt.timedelta(0) < following - run <= dt.timedelta(hours=1, minutes=30)
+        run = following
+    assert run.year == 2027
+
+
+@pytest.mark.parametrize(
     "params, message",
     [
         ({"frequency": "yearly"}, "frequency"),
