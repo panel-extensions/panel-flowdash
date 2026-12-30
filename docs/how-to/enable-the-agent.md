@@ -451,14 +451,16 @@ of the drawer's pending opens the drawer on it. People who may only view the das
 without the question box or the option to add answers.
 
 In the feed, on a chat's page and in the drawer, an approval waits in the pending dock
-above the composer, so it stays in view while the answer scrolls. It shows the tool (for
-an MCP tool, its server and name), why the project asks, and the arguments, with an
-argument that names one of the chat's answers shown as a chip. Only the person who asked
-may decide: they get Deny and Approve in the dock, and what they type in the composer
-meanwhile is sent with the decision as the reason. Several waiting approvals show one at
-a time, oldest first. Anyone else, or anyone on a read-only chat, sees the request and
-who it waits for, without the buttons. Once decided, the work log lists the step with the
-decision, e.g. "Denied by ada: “Wrong channel”".
+above the composer, so it stays in view while the answer scrolls; what you type in the
+composer meanwhile is sent with the decision as the reason, and several waiting
+approvals show one at a time, oldest first. In the feed and on a chat's page, the
+approval shows the tool (for an MCP tool, its server and name), why the project asks,
+and the arguments, with an argument that names one of the chat's answers shown as a
+chip. Only the person who asked may decide: they get Deny and Approve in the dock, plus
+Edit on the card to adjust the tool's arguments before approving. Anyone else sees the
+request and who it waits for, without the buttons; a read-only chat has no composer, so
+there it shows in the feed without them. Once decided, the work log lists the step with
+the decision, e.g. "Denied by ada: “Wrong channel”".
 
 The Explore agent's answers stay off the dashboard until someone adds them. Each
 session builds them in an exploration of the open dashboard: a hidden editor holding

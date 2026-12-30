@@ -242,7 +242,7 @@ so they never scroll out of view:
 - **The pending dock** holds what the running answer waits on: an approval
   when an approval rule holds a tool call, such as an MCP tool's (see the
   [Explore feed](enable-the-agent.md#ask-and-explore)), or a question the
-  agent asks, answered by typing in the composer. Several waiting items show
+  agent asks, answered by picking an option or typing in the composer. Several waiting items show
   one at a time, oldest first.
 - **The notice stack** holds the latest answer's notices with their actions
   until the next question is asked, while the answer keeps a one-line marker
