@@ -3964,7 +3964,8 @@ class FlowDashApp(Viewer):
         return message
 
     def _show_dialog_name_error(self, message: str):
-        if self._dialog.open:
+        dialog = self.__dict__.get("_dialog")
+        if dialog is not None and dialog.open:
             self._dialog_name_input.param.update(error_state=True, helper_text=message)
 
     @property
@@ -6055,7 +6056,6 @@ class FlowDashApp(Viewer):
             # Enter also explains why an invalid name cannot be used, so it is not left to the button.
             widget.param.watch(self._on_dialog_confirm, "enter_pressed")
         self._dialog_confirm_button.on_click(self._on_dialog_confirm)
-        cancel_btn.on_click(lambda _: setattr(self._dialog, "open", False))
         dialog = make_dialog(
             self._dialog_message,
             self._dialog_breaks,
@@ -6068,6 +6068,7 @@ class FlowDashApp(Viewer):
             extra=[self._dialog_back_button],
             submit=False,
         )
+        cancel_btn.on_click(lambda _: setattr(dialog, "open", False))
         self._action_dialogs.append(dialog)
         return dialog
 
@@ -6213,28 +6214,26 @@ class FlowDashApp(Viewer):
         """Offer comments on the asset now open, or loading in view mode, if this person may read them."""
         model = self._editor.shown_asset
         panel = self._comments_panel
+        threads = None
         if not self.comments or model is None:
             access = None
-        elif panel is None:
-            access, threads = self._comments_service.read(model.asset_id)
-        else:
+        elif panel is not None and panel.asset_id == model.asset_id and self._comments_drawer.open:
             access = self._comments_service.access(model.asset_id)
+        else:
+            access, threads = self._comments_service.read(model.asset_id)
         self._comments_offered = access is not None and access.read
         self._sync_comments_button()
-        if not self._comments_offered:
+        if panel is not None and (not self._comments_offered or panel.asset_id != model.asset_id):
             self._comments_drawer.open = False
-            if panel is not None:
-                panel.asset_id = None
+            panel.param.update(asset_id=None, scope=None)
+        if not self._comments_offered:
             self._editor.param.update(on_comments=None, can_comment=False, comment_counts={})
             return
         self._editor.param.update(on_comments=self._open_comments, can_comment=access.write)
-        if panel is None:
-            self._on_comment_counts(open_counts(threads))
-        elif panel.asset_id != model.asset_id:
-            self._comments_drawer.open = False
-            panel.param.update(asset_id=model.asset_id, scope=None)
-        else:
+        if threads is None:
             panel.refresh()
+        else:
+            self._on_comment_counts(open_counts(threads))
 
     def _known_groups(self) -> list[str]:
         """Discoverable group names to offer in the sharing dialog."""
