@@ -1517,3 +1517,68 @@ def test_year_and_month_checks_match_the_per_row_check(values, backend):
     present = non_null.to_list()
     assert is_year("year", column) == _whole_by_rows(present, 1800, 2100)
     assert is_month_number("month", column) == (bool(present) and _whole_by_rows(present, 1, 12))
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [{"layer": 123}, {"mark": "line", "params": 12}, {"mark": "line", "params": [{"select": 1}]}],
+)
+def test_a_broken_peer_does_not_stop_a_valid_chart_rendering(fleet_ops, broken):
+    _fleet_chart(fleet_ops, "broken", broken)
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    assert chart._error == "" and chart._rendered is not None
+    assert _layered(chart)
+    chart.param.trigger("spec")
+    assert chart._error == "" and chart._rendered is not None
+
+
+@pytest.mark.parametrize(
+    "layers",
+    [5, [], [5], [{"@@type": 5}]],
+)
+def test_a_broken_map_peer_keeps_the_highlight_layers(fleet_ops, layers):
+    fleet_ops.add_node("Views/DeckGL", {"spec": {"layers": layers}}, name="map")
+    fleet_ops.connect("fleet.data", "map.data")
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    assert chart._error == "" and chart._rendered is not None
+    assert _layered(chart)
+
+
+@pytest.mark.parametrize(
+    ("layer", "layered"),
+    [
+        ({"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}, False),
+        ({"@@type": "DatashaderLayer", "getPosition": "@@=[lon, lat]"}, True),
+    ],
+)
+def test_only_a_datashader_map_peer_keeps_the_highlight_layers(fleet_ops, layer, layered):
+    fleet_ops.add_node("Views/DeckGL", {"spec": {"layers": [layer]}}, name="map")
+    fleet_ops.connect("fleet.data", "map.data")
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    assert _layered(chart) is layered
+
+
+@pytest.mark.parametrize(
+    ("values", "year", "month"),
+    [
+        ([1999, 2000], True, False),
+        ([1999.5, 2000], False, False),
+        ([1, 4, 10], False, True),
+        ([1, 4.5, 10], False, False),
+    ],
+)
+@pytest.mark.parametrize("dtype", [pa.float16(), pa.float32(), pa.float64(), pa.int16()])
+def test_year_and_month_checks_take_explicit_arrow_dtypes(values, year, month, dtype):
+    import numpy as np
+
+    if pa.types.is_integer(dtype) and any(v != int(v) for v in values):
+        pytest.skip("Integers hold no fractions.")
+    if pa.types.is_float16(dtype):
+        if any(float(np.float16(v)) != v for v in values):
+            pytest.skip("Half floats round this value.")
+        array = pa.array(np.array(values, dtype=np.float16), type=dtype)
+    else:
+        array = pa.array(values, type=dtype)
+    column = pa.chunked_array([array])
+    assert is_year("year", column) is year
+    assert is_month_number("month", column) is month

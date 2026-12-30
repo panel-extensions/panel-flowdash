@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 
 import narwhals as nw
 
-from panel_flowdash.queryable import _unwrap_scalar
+from panel_flowdash.queryable import _unwrap_scalar, vectorisable
 
 #: Maximum bars a single-category bar chart draws before bucketing the tail into ``OTHER``.
 TOP_CATEGORIES = 20
@@ -219,12 +219,15 @@ def _to_nw_series(column: t.Any) -> nw.Series[t.Any] | None:
 def _whole_numbers_within(series: nw.Series[t.Any], lo: float, hi: float) -> bool:
     """Return whether every value of a non-null *series* is a whole number in ``[lo, hi]``."""
     dtype = series.dtype
-    if not (dtype.is_integer() or dtype.is_float()):
-        vals = [_unwrap_scalar(v) for v in series.to_list()]
-        return all(v is not None and float(v).is_integer() and lo <= v <= hi for v in vals)
-    if not lo <= _unwrap_scalar(series.min()) <= _unwrap_scalar(series.max()) <= hi:
-        return False
-    return dtype.is_integer() or bool((series.round(0) == series).all())
+    if vectorisable(dtype):
+        try:
+            if not lo <= _unwrap_scalar(series.min()) <= _unwrap_scalar(series.max()) <= hi:
+                return False
+            return dtype.is_integer() or bool((series.round(0) == series).all())
+        except Exception:
+            pass
+    vals = [_unwrap_scalar(v) for v in series.to_list()]
+    return all(v is not None and float(v).is_integer() and lo <= v <= hi for v in vals)
 
 
 def is_year(name: str, column: t.Any) -> bool:

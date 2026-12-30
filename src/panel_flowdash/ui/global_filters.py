@@ -560,16 +560,19 @@ class GlobalFilters(param.Parameterized):
         targets = set(self.targets())
         if editor is None or iid not in targets or not self.can_link(iid):
             return True
-        groups = self.selections or [{}]
         instances = editor._component_instances
         return any(
             source in targets
-            and any(
-                iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
-                for group in groups
-            )
+            and self._shares_group(source, iid)
             and may_select(instances.get(source))
             for source in self.selection_sources
+        )
+
+    def _shares_group(self, source: str, iid: str) -> bool:
+        """Whether a selection group links *source* to view *iid*, neither excluded."""
+        return any(
+            iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
+            for group in self.selections or [{}]
         )
 
     def _selections_for(self, iid: str) -> tuple[Selection, ...]:
@@ -578,11 +581,7 @@ class GlobalFilters(param.Parameterized):
         return tuple(
             sel
             for source, sel in self._published.items()
-            if source in self._targets
-            and any(
-                iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
-                for group in self.selections or [{}]
-            )
+            if source in self._targets and self._shares_group(source, iid)
         )
 
     def _apply_selections(self, iid: str, instance, incoming: tuple[Selection, ...]):

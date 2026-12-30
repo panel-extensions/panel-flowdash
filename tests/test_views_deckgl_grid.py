@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import panel as pn
 import polars as pl
+import pyarrow as pa
 import pytest
 
 from panel_flowdash import (
@@ -1119,6 +1120,19 @@ _LATS = [35.0, 30.0, 40.0, 41.0, None, 33.0, 37.5, -95.0]
         ),
         pl.DataFrame({"lon": [-97.5, -80.25], "lat": [35.0, 33.0]}).cast(pl.Decimal(10, 2)),
         pd.DataFrame({"lon": [None, 500.0], "lat": [1.0, 2.0]}),
+        pa.table({"lon": [-90, 2**60 + 1, 10], "lat": [40, 2, 45]}),
+        pd.DataFrame(
+            {
+                "lon": pd.array([-90, 2**60 + 1, None, 10], dtype="int64[pyarrow]"),
+                "lat": [40.0, 2.0, 3.0, 45.0],
+            }
+        ),
+        pa.table(
+            {
+                "lon": pa.array(np.array([-90, 200, 10], dtype=np.float16)),
+                "lat": pa.array(np.array([40, 2, 45], dtype=np.float16)),
+            }
+        ),
     ],
 )
 def test_fit_view_state_matches_the_per_row_fit(frame):

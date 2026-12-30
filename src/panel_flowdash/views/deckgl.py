@@ -25,7 +25,7 @@ import param
 from bokeh.events import DocumentReady
 
 from panel_flowdash.projection import Projection
-from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
+from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar, vectorisable
 from panel_flowdash.selection import EMPTY, SELECTION_TYPE, Selection
 from panel_flowdash.ui.compiled import (
     AssetSheet,
@@ -818,15 +818,17 @@ def _valid_positions(
 ) -> tuple[t.Any, t.Any]:
     """Return the finite in-range longitudes and latitudes of the rows where both are."""
     lon, lat = frame[lon_col], frame[lat_col]
-    if all(s.dtype.is_integer() or s.dtype.is_float() for s in (lon, lat)):
-        rows = frame.select(
-            lon=nw.col(lon_col).cast(nw.Float64), lat=nw.col(lat_col).cast(nw.Float64)
-        ).drop_nulls()
-        x = np.asarray(rows["lon"].to_numpy(), dtype=float)
-        y = np.asarray(rows["lat"].to_numpy(), dtype=float)
-        with np.errstate(invalid="ignore"):
-            keep = (np.abs(x) <= 180) & (np.abs(y) <= 90)
-        return x[keep], y[keep]
+    if vectorisable(lon.dtype) and vectorisable(lat.dtype):
+        try:
+            rows = frame.select(lon=nw.col(lon_col), lat=nw.col(lat_col)).drop_nulls()
+            # NumPy converts integers beyond float precision, which Arrow's safe cast refuses.
+            x = np.asarray(rows["lon"].to_numpy(), dtype=float)
+            y = np.asarray(rows["lat"].to_numpy(), dtype=float)
+            with np.errstate(invalid="ignore"):
+                keep = (np.abs(x) <= 180) & (np.abs(y) <= 90)
+            return x[keep], y[keep]
+        except Exception:
+            pass
     # Other dtypes, e.g. decimals or objects, keep only plain finite numbers.
     valid_lon: list[float] = []
     valid_lat: list[float] = []
@@ -995,10 +997,11 @@ class DeckGL(ChartView):
         return self._points.layout
 
     def __flowdash_selects__(self) -> bool:
-        """Only a DatashaderLayer map publishes selections."""
-        layers = (self.spec or {}).get("layers") or [None]
-        first = layers[0]
-        return not isinstance(first, Mapping) or layer_type(first) == "DatashaderLayer"
+        """Only a DatashaderLayer map publishes selections; an invalid spec may."""
+        layers = self.spec.get("layers") if isinstance(self.spec, Mapping) else None
+        if not isinstance(layers, list) or not layers or not isinstance(layers[0], Mapping):
+            return True
+        return layer_type(layers[0]) in (None, "DatashaderLayer")
 
     def _sync_container(self):
         # A disconnected input skips _resolve_view. Release the column cache too.
