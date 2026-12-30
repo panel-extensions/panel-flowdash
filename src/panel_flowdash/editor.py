@@ -4990,7 +4990,7 @@ class FlowDash(Viewer):
         )
         # Ask docked left of the dashboard or the report in view mode, resized by
         # its right edge. Its feed and handle join it the first time Ask docks.
-        self._ask_body: pn.Column | None = None
+        self._ask_body: pn.ui.Column | None = None
         self._ask_dock = pn.Row(
             width=ASK_WIDTH,
             margin=0,
@@ -5031,14 +5031,7 @@ class FlowDash(Viewer):
             self._split_view.storage,
             self._card_bridge,
             # In every view, so an export the assistant makes downloads wherever the user is.
-            pn.Column(
-                self._report_export.host,
-                self._report_export.downloader,
-                margin=0,
-                width=0,
-                height=0,
-                sizing_mode="fixed",
-            ),
+            self._report_export.host,
             sizing_mode="stretch_both",
         )
 
@@ -5051,7 +5044,7 @@ class FlowDash(Viewer):
         self._palette_sheet = self._layout_sheet = self._inspector_sheet = None
         self._add_button = self._layout_button = None
         # Like the dialogs, the sheets take no room in the layout.
-        self._sheet_host = pn.Column(margin=0, width=0, height=0, sizing_mode="fixed")
+        self._sheet_host = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
         self._dashboard_bar.param.watch(self._on_breakpoint_changed, "breakpoint")
         self._flow.param.watch(self._on_phone_selection, "selection")
         # A tap on the selected node or connection opens a dismissed sheet again.
@@ -5640,7 +5633,7 @@ class FlowDash(Viewer):
                 view.shown = True
         self._placed = placed
 
-    def _ensure_ask_body(self) -> pn.Column:
+    def _ensure_ask_body(self) -> pn.ui.Column:
         """Fill the Ask dock with the column holding the feed and the handle resizing it."""
         if self._ask_body is None:
             handle = DockHandle(
@@ -5654,7 +5647,7 @@ class FlowDash(Viewer):
                 sizing_mode="stretch_height",
             )
             handle.param.watch(self._on_ask_resized, "size")
-            self._ask_body = pn.Column(sizing_mode="stretch_both", margin=0, min_width=0)
+            self._ask_body = pn.ui.Column(sizing_mode="stretch_both", margin=0, min_width=0)
             self._ask_dock[:] = [self._ask_body, handle]
         return self._ask_body
 

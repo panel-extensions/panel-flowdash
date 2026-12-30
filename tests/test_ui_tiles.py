@@ -635,17 +635,53 @@ class TestFailureOverlay:
                 {"sizing_mode": "stretch_both", "width": None, "min_width": 300},
             ),
             (
+                {"sizing_mode": "stretch_height", "height": 200},
+                {"sizing_mode": "stretch_both", "height": None, "min_height": 200},
+            ),
+            (
                 {"sizing_mode": "stretch_both", "width": 300, "height": 200},
-                {"sizing_mode": "stretch_both", "min_width": 300, "min_height": 200},
+                {
+                    "sizing_mode": "stretch_both",
+                    "width": None,
+                    "height": None,
+                    "min_width": 300,
+                    "min_height": 200,
+                },
+            ),
+            ({"sizing_mode": "scale_width"}, {"sizing_mode": "scale_both"}),
+            (
+                {"sizing_mode": "scale_width", "height": 200},
+                {"sizing_mode": "scale_width", "height": 200},
+            ),
+            (
+                {"sizing_mode": "scale_width", "width": 300},
+                {"sizing_mode": "scale_both", "width": None, "min_width": 300},
+            ),
+            (
+                {"sizing_mode": "scale_height", "height": 200},
+                {"sizing_mode": "scale_both", "height": None, "min_height": 200},
+            ),
+            (
+                {"sizing_mode": "scale_both", "width": 300, "height": 200},
+                {
+                    "sizing_mode": "scale_both",
+                    "width": None,
+                    "height": None,
+                    "min_width": 300,
+                    "min_height": 200,
+                },
             ),
             ({"width": 300, "height": 200}, {"sizing_mode": None, "width": 300, "height": 200}),
             ({}, {"sizing_mode": None}),
         ],
     )
     def test_takes_the_views_sizing_without_a_warning(self, view_sizing, expected, caplog):
-        view = pn.pane.Markdown("x", **{k: v for k, v in view_sizing.items() if k != "width"})
-        # Set afterwards, as a view may be sized once made, so Panel keeps both.
-        view.width = view_sizing.get("width")
+        view = pn.ui.Markdown("x", sizing_mode=view_sizing.get("sizing_mode"))
+        # Set afterwards, as a view may be sized once made, so Panel keeps them
+        # as given rather than converting them itself.
+        for axis in ("width", "height"):
+            if axis in view_sizing:
+                setattr(view, axis, view_sizing[axis])
         with caplog.at_level(logging.WARNING, logger="param"):
             overlay = with_failure_overlay(view, self._failures(), lambda failed: "")
             root = overlay.get_root()
@@ -654,11 +690,12 @@ class TestFailureOverlay:
             assert getattr(overlay, name) == value
         # The scrim stretches both ways, so only a fixed axis keeps the wrapper from doing so.
         fixed = {axis for axis in ("width", "height") if expected.get(axis)}
+        prefix = (expected["sizing_mode"] or "stretch").partition("_")[0]
         assert (
             root.sizing_mode
             == {
-                frozenset(): "stretch_both",
-                frozenset({"height"}): "stretch_width",
+                frozenset(): f"{prefix}_both",
+                frozenset({"height"}): f"{prefix}_width",
                 frozenset({"width", "height"}): None,
             }[frozenset(fixed)]
         )

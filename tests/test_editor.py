@@ -4754,10 +4754,12 @@ class TestHiddenChromeIsMadeOnFirstUse:
 
     async def test_the_report_export_dialog_is_mounted_the_first_time_it_opens(self, editor):
         export = editor._report_export
-        assert export._dialog is None and list(export.host) == []
+        assert export._dialog is None and export._button is None
+        assert list(export.host) == [export.downloader]
         export.close()
+        assert export._dialog is None
         export.open()
-        assert list(export.host) == [export.dialog] and export.dialog.open
+        assert list(export.host) == [export.downloader, export.dialog] and export.dialog.open
         export.close()
         assert not export.dialog.open
 

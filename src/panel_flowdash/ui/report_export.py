@@ -35,11 +35,11 @@ class ReportExport(param.Parameterized):
         super().__init__(**params)
         self._button: pn.ui.Button | None = None
         self._dialog: pn.ui.Dialog | None = None
-        # The editor mounts the host and the download beside its views. The
-        # download is always there, for exports the assistant makes; the dialog
-        # joins the host the first time it opens.
-        self.host = pn.Column(margin=0, width=0, height=0, sizing_mode="fixed")
+        # The editor mounts the host beside its views. The download is always
+        # in it, for exports the assistant makes; the dialog joins it the first
+        # time it opens.
         self.downloader = build_downloader()
+        self.host = pn.ui.Column(self.downloader, margin=0, width=0, height=0, sizing_mode="fixed")
 
     @property
     def button(self) -> pn.ui.Button:
