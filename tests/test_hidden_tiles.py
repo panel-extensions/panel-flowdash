@@ -8,9 +8,164 @@ import pytest
 from bokeh.document import Document
 
 from panel_flowdash import FlowDash, register
-from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel, MemoryAssetStore
+from panel_flowdash.editor import current_node_id, placement_context
+from panel_flowdash.export import show_node
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.tile import Tile
+
+
+@register(page=False, component=True, title="Reading", tags=["source"])
+class Reading(pn.viewable.Viewer):
+    value = param.Integer(default=1)
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.views = []
+        self.outputs = []
+
+    @param.output(param.Integer)
+    @param.depends("value")
+    def number(self):
+        self.outputs.append(self.value)
+        return self.value
+
+    def __panel__(self):
+        self.views.append((current_node_id(), placement_context()))
+        return pn.ui.Markdown(f"Reading: {self.value}")
+
+
+@register(page=False, component=True, title="Display")
+class Display(pn.viewable.Viewer):
+    number = param.Integer(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown(self.param.number.rx().rx.pipe(str))
+
+
+@pytest.fixture
+def reader():
+    editor = FlowDash(
+        components={"T/reading": Reading, "T/display": Display},
+        include_builtin_components=False,
+        editable=False,
+        notifications=False,
+    )
+    yield editor
+    editor.dispose()
+
+
+def _dashboard(**params):
+    return AssetModel(
+        asset_id="readings",
+        user_id="u",
+        title="Readings",
+        items=[AssetItem("sensor", "T/reading"), AssetItem("display", "T/display")],
+        tile_layout=[{"instance_id": "sensor", "visible": False}, {"instance_id": "display"}],
+        **params,
+    )
+
+
+def test_hidden_source_feeds_visible_tile_without_building_its_view(reader):
+    model = _dashboard(edges=[AssetEdge("sensor", "number", "display", "number")])
+    reader.load_model(model)
+    source = reader._component_instances["sensor"]
+    source.value = 42
+    assert reader._component_instances["display"].number == 42
+    assert not source.views
+    tile_layout.update_tile(reader, "sensor", visible=True)
+    assert reader._inspect_tiles["sensor"].view.object == "Reading: 42"
+    tile_layout.update_tile(reader, "sensor", visible=False)
+    tile_layout.update_tile(reader, "sensor", visible=True)
+    assert source.views == [("sensor", "load")]
+
+
+def test_unconnected_hidden_source_waits_for_demand(reader):
+    reader.load_model(_dashboard())
+    source = reader._component_instances["sensor"]
+    source.value = 42
+    assert not source.outputs and not source.views
+    assert reader.connect("sensor", "number", "display", "number") is True
+    assert reader._component_instances["display"].number == 42
+    assert not source.views
+    assert show_node(reader, "sensor").object == "Reading: 42"
+    assert source.outputs == [42]
+
+
+@pytest.mark.parametrize("demand", ["state", "edit"])
+def test_reading_or_editing_starts_outputs_without_building_hidden_data_views(reader, demand):
+    reader.load_model(_dashboard())
+    source = reader._component_instances["sensor"]
+    assert not source.outputs
+    if demand == "edit":
+        reader.editable = True
+        assert source.outputs == [1]
+    assert reader.graph.get_state("sensor").number == 1
+    assert source.outputs == [1]
+    assert not source.views
+
+
+def test_reload_drops_unstarted_outputs(reader):
+    reader.load_model(_dashboard())
+    old = reader._component_instances["sensor"]
+    reader.load_model(_dashboard())
+    assert reader.graph.get_state("sensor").number == 1
+    assert not old.outputs and not old.views
+
+
+def test_showing_hidden_source_starts_its_outputs(reader):
+    reader.load_model(_dashboard())
+    source = reader._component_instances["sensor"]
+    assert not source.outputs
+    tile_layout.update_tile(reader, "sensor", visible=True)
+    source.value = 2
+    assert source.outputs == [1, 2]
+
+
+def test_saved_hidden_chart_uses_current_input_when_first_shown(reader):
+    model = _dashboard(edges=[AssetEdge("sensor", "number", "display", "number")])
+    model.tile_layout[1]["visible"] = False
+    reader.load_model(model)
+    tile = reader._inspect_tiles["display"]
+    assert not tile.shown
+    reader._component_instances["sensor"].value = 42
+    tile_layout.update_tile(reader, "display", visible=True)
+    assert tile.view.object == "42"
+    tile_layout.update_tile(reader, "display", visible=False)
+    assert tile.shown
+
+
+def test_failed_deferred_view_keeps_its_live_output(reader, monkeypatch):
+    def fail(self):
+        raise ValueError("bad view")
+
+    monkeypatch.setattr(Reading, "__panel__", fail)
+    reader.load_model(_dashboard())
+    assert not reader._placeholders()
+    tile_layout.update_tile(reader, "sensor", visible=True)
+    assert show_node(reader, "sensor").object == "This view could not be shown."
+    assert reader.graph.get_state("sensor").number == 1
+
+
+def test_visible_in_one_band_builds_the_view(reader):
+    reader.load_model(_dashboard(responsive_layouts={"xs": [{"instance_id": "sensor"}]}))
+    assert reader._component_instances["sensor"].views == [("sensor", "load")]
+
+
+def test_loading_does_not_sync_the_toolbar_for_partial_canvases(reader, monkeypatch):
+    synced = []
+    bar = reader._dashboard_bar
+    actions = bar._view_actions
+
+    def record():
+        synced.append(len(reader._tile_items))
+        return actions()
+
+    monkeypatch.setattr(bar, "_view_actions", record)
+    reader.load_model(_dashboard())
+    assert synced == [2]
+    assert bar.title.object == "Readings"
+    assert not reader._flow.bottom_panel
 
 
 class _Preview(param.Parameterized):

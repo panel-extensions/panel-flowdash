@@ -1118,6 +1118,8 @@ class DashboardBar(Viewer):
     def sync(self):
         """Reflect the editor's mode, dashboard and save state in the bar."""
         editor = self.editor
+        if editor._loading_toolbar:
+            return
         editing = editor.editable
         # While an asset loads in view mode, the one it shows loading.
         dashboard = editor.shown_asset
@@ -1248,6 +1250,8 @@ class DashboardBar(Viewer):
             self.on_open_asset(self._primary_sibling_id)
 
     def _sync_lead(self):
+        if self.editor._loading_toolbar:
+            return
         row = not self.in_header
         editing = self.editor.editable
         full = self.layout == "full"

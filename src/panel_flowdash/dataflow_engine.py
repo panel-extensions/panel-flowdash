@@ -350,6 +350,7 @@ class DataflowGraph:
         self._instance_of = instance_of
         self._state_classes: dict[str, type[param.Parameterized]] = {}
         self._nodes: dict[str, param.Parameterized] = {}
+        self._deferred_outputs: dict[str, Callable[[], None]] = {}
         self._config_states: dict[str, param.Parameterized] = {}
         self._node_specs: dict[str, ComponentSpec] = {}
         self._edges: dict[EdgeKey, Edge] = {}
@@ -435,6 +436,7 @@ class DataflowGraph:
                 target = self._nodes[target_id]
                 setattr(target, target_port, getattr(target, target_port))
 
+        self._deferred_outputs.pop(instance_id, None)
         state = self._nodes.pop(instance_id, None)
         self._failures.pop(instance_id, None)
         self._held.pop(instance_id, None)
@@ -914,7 +916,7 @@ class DataflowGraph:
     def _edge_value(self, key: EdgeKey, steps: list[Transform]):
         """Return the source's current value converted and run through *steps*, raising if one fails."""
         chain, steps = self._conversion(key, steps)
-        value = getattr(self._nodes[key[0]], key[1], None)
+        value = getattr(self.get_state(key[0]), key[1], None)
         if chain:
             value = _Conversion(chain, self._instance(key[0]))(value)
         return apply_transform(steps, value)
@@ -1358,8 +1360,19 @@ class DataflowGraph:
             default = input_port.parameter.default
         return copy.deepcopy(default)
 
-    def get_state(self, instance_id: str) -> param.Parameterized | None:
-        """Get the state instance for a node."""
+    def defer_outputs(self, instance_id: str, bind: Callable[[], None]):
+        """Wait to bind a hidden node's outputs until a consumer asks for them."""
+        self._deferred_outputs[instance_id] = bind
+
+    def start_outputs(self):
+        """Start all remaining outputs, e.g. for previews on the canvas."""
+        for instance_id in list(self._deferred_outputs):
+            self.get_state(instance_id)
+
+    def get_state(self, instance_id: str, *, outputs: bool = True) -> param.Parameterized | None:
+        """Get a node's state. Input-only observers can leave its outputs dormant."""
+        if outputs and (bind := self._deferred_outputs.pop(instance_id, None)):
+            bind()
         return self._nodes.get(instance_id)
 
     def get_failures(self, instance_id: str) -> InputFailures | None:

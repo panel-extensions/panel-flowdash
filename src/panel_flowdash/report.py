@@ -524,10 +524,7 @@ def compact_groups(
     """Group consecutive width-limited rows within each run of nodes, group or turn."""
     if not editor.settings.compact_rows:
         return {}
-    items = {
-        item["instance_id"]: (item, view)
-        for item, view in zip(editor._tile_items, editor._tile_objects, strict=True)
-    }
+    items = {item["instance_id"]: (item, i) for i, item in enumerate(editor._tile_items)}
     layout = {entry["instance_id"]: entry for entry in editor.layout}
     groups = {}
     seen = set()
@@ -539,7 +536,8 @@ def compact_groups(
             if iid in seen or iid not in items:
                 continue
             seen.add(iid)
-            item, view = items[iid]
+            item, index = items[iid]
+            view = editor._tile_object(index)
             entry = layout.get(iid, {"instance_id": iid})
             entries.append(entry)
             box = editor._tile_box(item)

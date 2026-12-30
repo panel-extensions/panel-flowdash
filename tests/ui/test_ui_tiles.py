@@ -8,8 +8,9 @@ from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import register
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.ui import inspect_sheet
+from panel_flowdash.ui import inspect_sheet, tile_layout
 
 from .util import in_session, serve_component
 
@@ -246,6 +247,31 @@ def test_inspect_sheet_covers_the_screen_on_phones(page):
     expect(sheet.get_by_text("Inspect data")).to_be_visible()
     expect(sheet).to_have_attribute("data-placement", "sheet")
     wait_until(lambda: sheet.bounding_box()["width"] >= 389, page=page)
+
+
+def test_saved_hidden_source_builds_its_view_on_first_show(page, monkeypatch):
+    views = []
+
+    def render(self):
+        views.append(self)
+        return pn.ui.Markdown("Turbines available")
+
+    monkeypatch.setattr(Turbines, "__panel__", render)
+    editor = _editor(editable=False, propagate_failures=True)
+    model = AssetModel(
+        asset_id="fleet",
+        user_id="u",
+        title="Fleet",
+        items=[AssetItem("source", "Test/turbines"), AssetItem("report", "Test/report")],
+        tile_layout=[{"instance_id": "source", "visible": False}, {"instance_id": "report"}],
+    )
+    editor.load_model(model)
+    serve_component(page, editor)
+    expect(page.get_by_text("This tile needs Frame")).to_be_visible()
+    assert not views
+    in_session(page, editor, lambda: tile_layout.update_tile(editor, "source", visible=True))
+    expect(page.get_by_text("Turbines available")).to_be_visible()
+    assert len(views) == 1
 
 
 def test_waiting_tile_says_what_it_needs(page):

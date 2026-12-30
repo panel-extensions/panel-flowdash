@@ -80,7 +80,8 @@ class DashboardHealth(param.Parameterized):
         graph = self._editor._dataflow_graph
         nodes = self._nodes()
         key = tuple(
-            (item["instance_id"], id(graph.get_state(item["instance_id"]))) for item, _ in nodes
+            (item["instance_id"], id(graph.get_state(item["instance_id"], outputs=False)))
+            for item, _ in nodes
         )
         if key != self._tracked:
             self.release()
@@ -90,7 +91,7 @@ class DashboardHealth(param.Parameterized):
                 failures = graph.get_failures(instance_id)
                 if failures is not None:
                     self._watch(failures, ["failed"])
-                state = graph.get_state(instance_id)
+                state = graph.get_state(instance_id, outputs=False)
                 if state is not None and spec is not None:
                     ports = [p.name for p in _blocking_ports(state, spec.inputs)]
                     if ports:
@@ -125,7 +126,7 @@ class DashboardHealth(param.Parameterized):
             for failure in held.values():
                 if failure.source_id not in origins:
                     origins.append(failure.source_id)
-            state = graph.get_state(instance_id)
+            state = graph.get_state(instance_id, outputs=False)
             blocked = bool(
                 state is not None and spec is not None and missing_inputs(state, spec.inputs)
             )
@@ -161,7 +162,7 @@ class DashboardHealth(param.Parameterized):
         spec = next(
             (spec for item, spec in self._nodes() if item["instance_id"] == instance_id), None
         )
-        state = graph.get_state(instance_id)
+        state = graph.get_state(instance_id, outputs=False)
         if state is not None and spec is not None and missing_inputs(state, spec.inputs):
             return WAITING
         return OK

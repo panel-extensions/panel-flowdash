@@ -9,6 +9,7 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash.export import show_node
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "wind_energy"
 
@@ -47,7 +48,8 @@ def render(editor, asset_id):
     """Render the tiles of *asset_id* into a document and collect the changes it receives."""
     editor.load(asset_id)
     doc = Document()
-    for view in editor._tile_objects:
+    for item in editor._tile_items:
+        view = show_node(editor, item["instance_id"])
         doc.add_root(view.get_root(doc))
     events = []
     doc.on_change(events.append)
