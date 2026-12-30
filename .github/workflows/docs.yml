@@ -1,19 +1,21 @@
 name: Build documentation
 
 # The site documents the latest release, so it deploys when a final release is tagged
-# (v1.2.3, not pre-release tags such as v1.2.0rc1). Run it by hand to redeploy, picking the
-# release tag as the ref; running it on main publishes unreleased docs.
+# (v1.2.3, not pre-release tags such as v1.2.0rc1). Pushes to main only build the docs, to
+# catch a broken build before release day. Run it by hand to redeploy, picking the release
+# tag as the ref; running it on main publishes unreleased docs.
 on:
   push:
+    branches:
+      - main
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
 
 permissions: {}
 
-# Allow one concurrent deployment
 concurrency:
-  group: "pages"
+  group: docs-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -34,11 +36,17 @@ jobs:
         run: pixi run -e docs docs-build
 
       - name: Upload artifact
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: ./builtdocs
 
   deploy:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # One deployment at a time, without cancelling one that has started.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
