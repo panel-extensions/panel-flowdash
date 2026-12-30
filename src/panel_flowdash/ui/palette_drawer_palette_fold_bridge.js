@@ -1,15 +1,13 @@
-function findHosts(root, cls, found = []) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.classList?.contains(cls)) { found.push(el) }
-    if (el.shadowRoot) { findHosts(el.shadowRoot, cls, found) }
-  }
-  return found
+// Looked up in Bokeh's view tree, which is far cheaper than walking every shadow root
+// on the page while relabelling.
+function findHosts(view, cls) {
+  return [...view.owner.query((v) => v.model.css_classes?.includes(cls) ?? false)].map((v) => v.el)
 }
 
 // The one on screen where a part was rendered more than once, e.g. in the phone's sheet.
-function findHost(root, cls) {
-  const hosts = findHosts(root, cls)
-  return hosts.find((el) => el.getClientRects().length) ?? hosts[0] ?? null
+function findHost(view, cls) {
+  const hosts = findHosts(view, cls)
+  return hosts.find((el) => el.isConnected && el.getClientRects().length) ?? hosts.find((el) => el.isConnected) ?? null
 }
 
 function findInput(root) {
@@ -28,12 +26,12 @@ function editable(target) {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!target?.isContentEditable
 }
 
-export function render({ model, el }) {
-  const host = (part) => findHost(document, `fd-palette-${part}-${model.uid}`)
+export function render({ model, el, view }) {
+  const host = (part) => findHost(view, `fd-palette-${part}-${model.uid}`)
   const button = (part) => host(part)?.shadowRoot?.querySelector("button") ?? null
 
-  const buttons = (part) => findHosts(document, `fd-palette-${part}-${model.uid}`)
-    .map((el) => el.shadowRoot?.querySelector("button")).filter(Boolean)
+  const buttons = (part) => findHosts(view, `fd-palette-${part}-${model.uid}`)
+    .filter((el) => el.isConnected).map((el) => el.shadowRoot?.querySelector("button")).filter(Boolean)
 
   const label = () => {
     const region = host("region")

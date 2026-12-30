@@ -6368,6 +6368,9 @@ class FlowDash(Viewer):
         self._sync_preview_band()
         canvas_host = "split" if split else "wiring" if showing_canvas else None
         self._canvas_host = canvas_host
+        bridge = getattr(self, "_card_bridge", None)
+        if canvas_host is not None and bridge is not None:
+            bridge.canvas_mounts += 1
         if split:
             if (
                 self.surface != "workspace"
