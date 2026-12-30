@@ -30,6 +30,8 @@ _COMMON_CONFIG = ["label", "description", "min_widget_width"]
 _SLIDER_FORMAT = pn.ui.FloatSlider.param.format.default
 _INT_FORMAT = "0"
 _COLORS = ["primary", "secondary", "success", "warning", "danger"]
+_VARIANT_DOC = "How the field is drawn: with an outline, filled, or with an underline only."
+_SIZE_DOC = "How large the widget is drawn."
 _ISO_DATE = r"^(\d{4}-\d{2}-\d{2})?$"
 # Tiles as tall as the widgets measure in a dashboard, so that a dashboard of
 # controls lines up and several fit side by side.
@@ -65,7 +67,7 @@ def _horizontal_margin(widget) -> int:
 class _WidgetComponent(Viewer):
     """Shared config for the built-in widgets, applied live to the wrapped widget."""
 
-    label = param.String(default="")
+    label = param.String(default="", doc="Text shown with the widget.")
 
     description = param.String(default="", doc="Tooltip shown next to the label.")
 
@@ -146,7 +148,9 @@ class _OptionsWidget(_WidgetComponent):
     default_options = param.List(
         default=["A", "B", "C"], doc="Options offered while no options are wired."
     )
-    options = param.List(default=None, allow_None=True)
+    options = param.List(
+        default=None, allow_None=True, doc="Options wired in, which replace default_options."
+    )
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -189,8 +193,10 @@ class Select(_OptionsWidget):
 
     label = param.String(default="Select")
     searchable = param.Boolean(default=False, doc="Filter the options by typing.")
-    variant = param.Selector(default="outlined", objects=["outlined", "filled", "standard"])
-    size = param.Selector(default="medium", objects=["small", "medium", "large"])
+    variant = param.Selector(
+        default="outlined", objects=["outlined", "filled", "standard"], doc=_VARIANT_DOC
+    )
+    size = param.Selector(default="medium", objects=["small", "medium", "large"], doc=_SIZE_DOC)
     value = param.Parameter(default=None)
 
     _widget_config = ("searchable", "variant", "size")
@@ -201,6 +207,7 @@ class Select(_OptionsWidget):
     @param.output(param.Parameter)
     @param.depends("value")
     def selected(self):
+        """Return the selected option."""
         return self.value
 
 
@@ -236,7 +243,9 @@ class MultiChoice(_OptionsWidget):
         default=0, bounds=(0, None), doc="Maximum selections, 0 for no limit."
     )
     searchable = param.Boolean(default=True, doc="Filter the options by typing.")
-    variant = param.Selector(default="outlined", objects=["outlined", "filled", "standard"])
+    variant = param.Selector(
+        default="outlined", objects=["outlined", "filled", "standard"], doc=_VARIANT_DOC
+    )
     value = param.List(default=[])
 
     _widget_config = ("placeholder", "searchable", "variant")
@@ -256,6 +265,7 @@ class MultiChoice(_OptionsWidget):
     @param.output(param.List)
     @param.depends("value")
     def selected(self):
+        """Return the selected options, as a List."""
         return self.value
 
 
@@ -296,8 +306,10 @@ class RadioGroup(_OptionsWidget):
         objects=["horizontal", "vertical"],
         doc="Lay the options out in a row or a column.",
     )
-    color = param.Selector(default="primary", objects=_COLORS)
-    size = param.Selector(default="medium", objects=["small", "medium", "large"])
+    color = param.Selector(
+        default="primary", objects=_COLORS, doc="Theme color of the selected option."
+    )
+    size = param.Selector(default="medium", objects=["small", "medium", "large"], doc=_SIZE_DOC)
     value = param.Parameter(default=None)
 
     _widget_config = ("color", "size")
@@ -319,6 +331,7 @@ class RadioGroup(_OptionsWidget):
     @param.output(param.Parameter)
     @param.depends("value")
     def selected(self):
+        """Return the selected option."""
         return self.value
 
 
@@ -342,8 +355,8 @@ class _NumberWidget(_WidgetComponent):
         default="",
         doc="Numeral.js format of the value, e.g. '0.0' or '0%'. Empty picks one for the number type.",
     )
-    start = param.Number(default=None, allow_None=True)
-    end = param.Number(default=None, allow_None=True)
+    start = param.Number(default=None, allow_None=True, doc="Lowest selectable number, wired in.")
+    end = param.Number(default=None, allow_None=True, doc="Highest selectable number, wired in.")
 
     def _whole_numbers(self) -> tuple:
         return (self.step,)
@@ -481,6 +494,7 @@ class Slider(_BoundedSlider):
         "default_value",
     )
     def selected(self):
+        """Return the selected number."""
         return self._number(self.value)
 
 
@@ -543,6 +557,7 @@ class RangeSlider(_BoundedSlider):
     @param.output(param.Range)
     @param.depends("value", "number_type", "start", "end", "default_start", "default_end", "step")
     def selected(self):
+        """Return the selected (low, high) range."""
         low, high = self.value
         return (self._number(low), self._number(high))
 
@@ -579,8 +594,10 @@ class NumberInput(_NumberWidget):
 
     label = param.String(default="Number Input")
     default_value = param.Number(default=0, doc="Value shown when the input is placed.")
-    variant = param.Selector(default="outlined", objects=["outlined", "filled", "standard"])
-    size = param.Selector(default="medium", objects=["small", "medium", "large"])
+    variant = param.Selector(
+        default="outlined", objects=["outlined", "filled", "standard"], doc=_VARIANT_DOC
+    )
+    size = param.Selector(default="medium", objects=["small", "medium", "large"], doc=_SIZE_DOC)
     value = param.Number(default=0, allow_None=True)
 
     _widget_config = ("variant", "size")
@@ -632,6 +649,7 @@ class NumberInput(_NumberWidget):
     @param.output(param.Number)
     @param.depends("value", "number_type", "step", "default_value")
     def selected(self):
+        """Return the number entered."""
         return self._number(self.value)
 
 
@@ -654,9 +672,11 @@ class Toggle(_WidgetComponent):
 
     label = param.String(default="Toggle")
     default_value = param.Boolean(default=False, doc="Whether it is on when placed.")
-    style = param.Selector(default="switch", objects=["switch", "checkbox"])
-    color = param.Selector(default="primary", objects=_COLORS)
-    size = param.Selector(default="medium", objects=["small", "medium", "large"])
+    style = param.Selector(
+        default="switch", objects=["switch", "checkbox"], doc="Draw it as a switch or a checkbox."
+    )
+    color = param.Selector(default="primary", objects=_COLORS, doc="Theme color while it is on.")
+    size = param.Selector(default="medium", objects=["small", "medium", "large"], doc=_SIZE_DOC)
     _value = param.Boolean(default=False)
 
     _widget_config = ("color", "size")
@@ -678,6 +698,7 @@ class Toggle(_WidgetComponent):
     @param.output(param.Boolean)
     @param.depends("_value")
     def checked(self):
+        """Return whether it is on."""
         return self._value
 
 
@@ -716,8 +737,10 @@ class TextInput(_WidgetComponent):
         When the text is sent downstream: on Enter or when the field loses
         focus, or on every keystroke, which suits cheap filters.""",
     )
-    variant = param.Selector(default="outlined", objects=["outlined", "filled", "standard"])
-    size = param.Selector(default="medium", objects=["small", "medium", "large"])
+    variant = param.Selector(
+        default="outlined", objects=["outlined", "filled", "standard"], doc=_VARIANT_DOC
+    )
+    size = param.Selector(default="medium", objects=["small", "medium", "large"], doc=_SIZE_DOC)
     _value = param.String(default="")
 
     _widget_config = ("placeholder", "variant", "size")
@@ -750,6 +773,7 @@ class TextInput(_WidgetComponent):
     @param.output(param.String)
     @param.depends("_value")
     def text(self):
+        """Return the text entered."""
         return self._value
 
 
@@ -837,10 +861,12 @@ class DateRange(_WidgetComponent):
     )
     # Narrower than this the picker cuts off the end date; wider would not fit the controls panel.
     min_widget_width = param.Integer(default=300)
-    variant = param.Selector(default="outlined", objects=["outlined", "filled", "standard"])
-    size = param.Selector(default="medium", objects=["small", "medium", "large"])
-    start = param.Date(default=None, allow_None=True)
-    end = param.Date(default=None, allow_None=True)
+    variant = param.Selector(
+        default="outlined", objects=["outlined", "filled", "standard"], doc=_VARIANT_DOC
+    )
+    size = param.Selector(default="medium", objects=["small", "medium", "large"], doc=_SIZE_DOC)
+    start = param.Date(default=None, allow_None=True, doc="Earliest selectable date, wired in.")
+    end = param.Date(default=None, allow_None=True, doc="Latest selectable date, wired in.")
     value = param.DateRange(default=None, allow_None=True)
 
     _widget_config = ("variant", "size")
@@ -916,6 +942,7 @@ class DateRange(_WidgetComponent):
     @param.output(param.DateRange)
     @param.depends("value")
     def selected(self):
+        """Return the selected (start, end) dates."""
         if self.value is None:
             return None
         low, high = self.value
@@ -1092,8 +1119,10 @@ class KPI(Viewer):
         secondary, success, warning, error, info) or CSS colors.""",
         metadata={"flowdash": {"widget": "thresholds"}},
     )
-    value = param.Number(default=None, allow_None=True)
-    reference = param.Number(default=None, allow_None=True)
+    value = param.Number(default=None, allow_None=True, doc="The number shown.")
+    reference = param.Number(
+        default=None, allow_None=True, doc="The number the change is measured from."
+    )
     data = param.Parameter(
         default=None,
         doc="Optional Narwhals frame or Queryable to aggregate when value is not wired.",
@@ -1301,7 +1330,9 @@ class Image(Viewer):
         How the image fills its tile: 'contain' shows all of it, 'cover' fills
         the tile and crops, 'fill' stretches it.""",
     )
-    url = param.String(default=None, allow_None=True)
+    url = param.String(
+        default=None, allow_None=True, doc="Image URL wired in, which replaces default_url."
+    )
 
     _editing = param.Boolean(default=True)
 
