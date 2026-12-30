@@ -2211,15 +2211,18 @@ class FlowDash(Viewer):
         Used once the session's Document is already destroyed, when pushing
         model updates would be pointless.
         """
-        # Unwired first: removing a node resets the inputs downstream of it,
-        # which would re-render components on the destroyed Document.
+        self._detach_graph()
+        for instance_id in [*self._component_instances, *self._component_wiring]:
+            self._dispose_component(instance_id)
+
+    def _detach_graph(self):
+        # Removing a node resets downstream inputs. Unwire all components first
+        # so those resets don't run components we are about to dispose.
         for instance_id in list(self._component_wiring):
             self._release_wiring(instance_id)
         for node_id in list(self._dataflow_graph.node_ids):
             self._dataflow_graph.remove_node(node_id)
         self._inspect_tiles.clear()
-        for instance_id in [*self._component_instances, *self._component_wiring]:
-            self._dispose_component(instance_id)
 
     def _dispose_component(self, instance_id: str):
         """Call the ``dispose`` hook of the component placed as *instance_id*, if it has one.
@@ -10281,8 +10284,7 @@ class FlowDash(Viewer):
         self._drop_config_edits()
         if not self._hold_loaded_inputs:
             self.hide_loading()
-        for node_id in list(self._dataflow_graph.node_ids):
-            self._dataflow_graph.remove_node(node_id)
+        self._detach_graph()
         self._floating_nodes = set()
         self._auto_tiles = set()
         self._stacked = False
@@ -10292,7 +10294,6 @@ class FlowDash(Viewer):
         self._rejected_config = {}
         self._area_entries = {}
         self._grid_areas = {}
-        self._inspect_tiles.clear()
         self._close_inspection_dialog()
         self._edge_id_map.clear()
         self._edge_texts.clear()
