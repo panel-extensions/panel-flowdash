@@ -4147,6 +4147,16 @@ class FlowDashApp(Viewer):
         if self._shell is not None:
             self._shell.refresh()
 
+    def _set_page_main(self, items: list):
+        """Set ``self._page.main`` unless it already holds the same resolved views."""
+        current = self._page.main
+        if len(current) == len(items) and all(
+            a is (b.__panel__() if isinstance(b, Viewer) else b)
+            for a, b in zip(current, items, strict=True)
+        ):
+            return
+        self._page.main = items
+
     def _show_asset_skeleton(self, model: AssetModel):
         """Show the placeholder of the whole of *model*'s page, see `asset_skeleton`."""
         # A view an earlier navigation showed loading is not loaded now.
@@ -4156,13 +4166,15 @@ class FlowDashApp(Viewer):
             # In place of the open dashboard, so the editor around it is not rendered again.
             self._editor.show_loading(skeleton)
         else:
-            self._page.main = [
-                self._nav_content(skeleton),
-                self._dialog,
-                self._unsaved_dialog,
-                *self._page_dialogs,
-                self._overlay,
-            ]
+            self._set_page_main(
+                [
+                    self._nav_content(skeleton),
+                    self._dialog,
+                    self._unsaved_dialog,
+                    *self._page_dialogs,
+                    self._overlay,
+                ]
+            )
 
     def _show_loading_view(self, model: AssetModel) -> bool:
         """Show the page *model* opens in, its outputs placeholders while it loads, see `FlowDash.show_loading_view`."""
@@ -4185,13 +4197,15 @@ class FlowDashApp(Viewer):
             # The top bar seats the dashboard bar, with the breadcrumb titled for *model*.
             self._sync_menu_active(route)
             self._apply_layout_config(self._editor, route)
-            self._page.main = [
-                self._nav_content(self._editor),
-                self._dialog,
-                self._unsaved_dialog,
-                *self._page_dialogs,
-                self._overlay,
-            ]
+            self._set_page_main(
+                [
+                    self._nav_content(self._editor),
+                    self._dialog,
+                    self._unsaved_dialog,
+                    *self._page_dialogs,
+                    self._overlay,
+                ]
+            )
         return True
 
     def _load_dashboard_sync(
@@ -4283,13 +4297,15 @@ class FlowDashApp(Viewer):
             self._editor.fullscreen = True
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{asset_id}")
         self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{asset_id}")
-        self._page.main = [
-            self._nav_content(self._editor),
-            self._dialog,
-            self._unsaved_dialog,
-            *self._page_dialogs,
-            self._overlay,
-        ]
+        self._set_page_main(
+            [
+                self._nav_content(self._editor),
+                self._dialog,
+                self._unsaved_dialog,
+                *self._page_dialogs,
+                self._overlay,
+            ]
+        )
         self._note_opened(asset_id)
         self._ask_pending_question(asset_id)
         fresh, self._fresh_dashboard = self._fresh_dashboard, None

@@ -553,3 +553,107 @@ def test_an_edit_click_during_a_load_is_forgotten_when_the_load_is_dropped():
     assert not editor.loading_view
     assert not editor.editable
     editor.dispose()
+
+
+def test_show_dashboard_skips_redundant_page_main_reassignment(location):
+    app, model = _plant_app()
+    doc = _SessionDoc()
+    main_changes = []
+    with set_curdoc(doc):
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        assert app._show_loading_view(model)
+        watcher = app._page.param.watch(lambda event: main_changes.append(event), "main")
+        try:
+            opened = app._open_dashboard(model.asset_id, False, model)
+            assert opened is not None
+            app._show_dashboard(*opened)
+        finally:
+            app._page.param.unwatch(watcher)
+    assert main_changes == []
+    assert app._page.main[0] is app._editor.__panel__()
+
+
+async def test_held_load_keeps_loading_tiles_until_inputs_settle_and_releases_on_drop():
+    editor, doc = _editor(), _SessionDoc()
+    model = _model()
+    with set_curdoc(doc):
+        assert editor.show_loading_view(model)
+        shown = dict(editor._loading_tiles)
+        with editor.holding_inputs():
+            editor.load_model(model)
+        # Loading placeholders stay in place while held inputs settle off the event loop.
+        assert editor._loading_tiles == shown
+        assert list(editor._tile_grid.objects) == list(shown.values())
+        await editor.settle_held_inputs()
+        assert not editor._loading_tiles
+        assert editor._grid_holds == 0
+        assert all(editor._inspect_tiles[iid] is tile for iid, tile in shown.items())
+        doc.run_ticks()
+    # Dropping held inputs before settling also releases the grid hold cleanly.
+    with set_curdoc(doc):
+        assert editor.show_loading_view(model)
+        with editor.holding_inputs():
+            editor.load_model(model)
+        editor.drop_held_inputs()
+        assert editor._grid_holds == 0
+        assert not editor._loading_tiles
+    editor.dispose()
+
+
+def test_adopting_mounted_loading_tiles_batches_preprocess_and_wires_js_callbacks(monkeypatch):
+    from bokeh.document import Document
+    from panel.viewable import Viewable
+
+    @register(page=False, component=True, title="Action card")
+    class ActionCard(pn.viewable.Viewer):
+        def __panel__(self):
+            self._btn = pn.ui.Button(label="Copy")
+            self._btn.js_on_click(code="console.log('copied')")
+            return pn.ui.Column(self._btn, sizing_mode="stretch_both")
+
+    @register(page=False, component=True, title="Note card")
+    class NoteCard(pn.viewable.Viewer):
+        def __panel__(self):
+            return pn.ui.Typography("note", sizing_mode="stretch_width")
+
+    components = {"t/action": ActionCard, "t/note": NoteCard}
+    model = AssetModel(
+        asset_id="batch",
+        user_id="u",
+        title="Batch",
+        items=[
+            AssetItem("a", "t/action"),
+            AssetItem("b", "t/note"),
+            AssetItem("c", "t/note"),
+        ],
+        tile_layout=[
+            {"instance_id": "a", "index": 0, "width": 33, "height": 200},
+            {"instance_id": "b", "index": 1, "width": 33, "height": 200},
+            {"instance_id": "c", "index": 2, "width": 34, "height": 200},
+        ],
+    )
+    editor = FlowDash(
+        components, include_builtin_components=False, notifications=False, editable=False
+    )
+    doc = Document()
+    preprocess_calls = []
+    orig_preprocess = Viewable._preprocess
+
+    def record_preprocess(self, root, changed=None, old_models=None):
+        preprocess_calls.append(type(changed).__name__ if changed is not None else "ROOT")
+        return orig_preprocess(self, root, changed=changed, old_models=old_models)
+
+    with set_curdoc(doc):
+        assert editor.show_loading_view(model)
+        shown = dict(editor._loading_tiles)
+        root = editor.__panel__().get_root(doc)
+        doc.add_root(root)
+        monkeypatch.setattr(Viewable, "_preprocess", record_preprocess)
+        editor.load_model(model)
+        assert list(editor._tile_grid.objects) == list(shown.values())
+        assert preprocess_calls.count("Tile") == 0
+        assert preprocess_calls.count("TileGrid") == 1
+        action_btn = editor._component_instances["a"]._btn
+        btn_model, _ = action_btn._models[root.ref["id"]]
+        assert btn_model.js_event_callbacks or btn_model.js_property_callbacks
+    editor.dispose()
