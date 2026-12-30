@@ -386,6 +386,24 @@ flowdash serve my_project/ --unused-session-lifetime 60000 --check-unused-sessio
 
 ---
 
+## Reduce websocket traffic
+
+HTTP compression covers static files, not the dashboard data sent over the
+websocket. For a public dashboard with repeated text, such as project names
+in map tooltips, try Bokeh's lowest compression level:
+
+```bash
+flowdash serve my_project/ --websocket-compression-level 1
+```
+
+This trades server CPU and memory per connection for fewer bytes on the
+wire. Check that the websocket handshake negotiates `permessage-deflate`
+and measure network traffic at the server or proxy: browser tools can show
+message sizes *after* decompression. Leave compression off (the default)
+when the same connection carries secrets and user-controlled text.
+
+---
+
 ## Load-test your project
 
 Measure with your own dashboards before choosing a process count. A test that

@@ -9,6 +9,7 @@ import typing as t
 from collections.abc import Mapping
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
 from bokeh.events import DocumentReady
@@ -1222,12 +1223,37 @@ def _restore_brush(spec, previous):
     return restored
 
 
+def _chart_data(records):
+    # Panel infers platform integers from records. Bokeh sends these as four
+    # bytes even for columns like month or year. Keep the export records intact.
+    data = ds_as_cds(records)
+    for name, column in data.items():
+        if column.dtype.kind not in "iu" or not column.size:
+            continue
+        low, high = int(column.min()), int(column.max())
+        types = (np.uint8, np.uint16, np.uint32) if low >= 0 else (np.int8, np.int16, np.int32)
+        for dtype in types:
+            bounds = np.iinfo(dtype)
+            if bounds.min <= low and high <= bounds.max:
+                data[name] = column.astype(dtype, copy=False)
+                break
+    return data
+
+
 class _LinkedVega(pn.pane.Vega):
     brushes = None
     shapes = ()
     filters = None
 
     def _get_sources(self, json, sources=None):
+        sources = dict(sources or {})
+        data = json.get("data")
+        if isinstance(data, dict) and isinstance(data.get("values"), list):
+            columns = _chart_data(data.pop("values"))
+            if "data" in sources:
+                sources["data"].data = columns
+            else:
+                sources["data"] = ColumnDataSource(data=columns)
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
@@ -1423,7 +1449,7 @@ class VegaLite(ChartView):
         else:
             records = frame_to_records(self._last_frame)
         self._pane.object["data"]["values"] = records
-        self._pane.update_dataset("data", ds_as_cds(records) or {k: [] for k in frame.columns})
+        self._pane.update_dataset("data", _chart_data(records) or {k: [] for k in frame.columns})
 
     def _needed_columns(
         self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]
