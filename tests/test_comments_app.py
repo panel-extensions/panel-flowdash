@@ -75,6 +75,7 @@ def test_a_viewer_reads_but_does_not_comment_until_allowed(cwd, monkeypatch):
     app = make_app(monkeypatch, user="vic", store=store)
     app._current_dashboard = store._load_any(model.asset_id)
     assert app._comments_badge.visible and app._comments_badge.content == 1
+    assert not app._comments_drawer.objects
     assert not app._editor.can_comment
     app._open_comments(None)
     assert not app._comments_panel._composer.visible
