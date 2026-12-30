@@ -1,6 +1,7 @@
 """Tests for the CLI and app builder."""
 
 import argparse
+import gc
 import importlib
 import subprocess
 import sys
@@ -256,6 +257,40 @@ class TestBuildRegistryPackage:
         init_mod = importlib.import_module(package)
         assert route_kwargs["store"] is init_mod.store
         assert route_kwargs["configure_layout"] is init_mod.configure_layout
+
+    def test_serve_builds_the_app_without_collecting_and_freezes_what_it_made(
+        self, package_project, monkeypatch
+    ):
+        package, project_dir = package_project
+        build_routes = FlowDashApp.build_routes
+        seen = {}
+
+        def record_build_routes(**kwargs):
+            seen["building"] = gc.isenabled()
+            return build_routes(**kwargs)
+
+        def serving(self, args):
+            seen["serving"] = gc.isenabled()
+            seen["frozen"] = gc.get_freeze_count()
+
+        monkeypatch.setattr(FlowDashApp, "build_routes", record_build_routes)
+        monkeypatch.setattr(PanelServe, "invoke", serving)
+        monkeypatch.setattr(pn.config, "authorize_callback", None)
+        monkeypatch.chdir(project_dir.parent)
+
+        parser = argparse.ArgumentParser()
+        Serve(parser).invoke(parser.parse_args([str(project_dir), "--package", package]))
+
+        assert seen["building"] is False
+        assert seen["serving"] is True
+        assert seen["frozen"] > 0
+
+    def test_serve_collects_again_when_the_project_fails_to_load(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(PanelServe, "invoke", lambda self, args: None)
+        parser = argparse.ArgumentParser()
+        with pytest.raises(SystemExit):
+            Serve(parser).invoke(parser.parse_args([str(tmp_path / "missing")]))
+        assert gc.isenabled()
 
     def test_serve_on_several_loops(self, package_project, monkeypatch):
         from panel.io.loops import validate_options
