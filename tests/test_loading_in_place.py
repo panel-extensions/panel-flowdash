@@ -13,6 +13,7 @@ from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     REPORT_KIND,
+    AssetEdge,
     AssetItem,
     AssetModel,
     MemoryAssetStore,
@@ -137,6 +138,61 @@ def test_loading_shows_the_views_in_the_tiles_it_showed_while_loading():
             assert getattr(tile, action) is not None
             assert getattr(tile, action).args == getattr(built, action).args
     fresh.dispose()
+    editor.dispose()
+
+
+@register(page=False, component=True, title="Reading", requires=[{"key": "unit"}])
+class Reading(pn.viewable.Viewer):
+    unit = param.String(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown(pn.bind(str, self.param.unit))
+
+
+@register(
+    page=False, component=True, title="Map", requires=[{"key": "unit"}], extensions=["deckgl"]
+)
+class MapReading(Reading):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("map_width", "order"),
+    [(40, ["first", "second", "hidden"]), (100, ["second", "first", "hidden"])],
+)
+async def test_a_map_waits_for_the_chart_beside_it_but_not_for_one_below_it(map_width, order):
+    editor = FlowDash(
+        {"t/unit": Unit, "t/chart": Reading, "t/map": MapReading},
+        include_builtin_components=False,
+        notifications=False,
+        editable=False,
+        propagate_failures=True,
+        read_only=True,
+    )
+    doc = _SessionDoc()
+    model = _model(
+        edges=[AssetEdge("unit", "picked", iid, "unit") for iid in ("hidden", "first", "second")]
+    )
+    model.items[2].component_id = "t/map"
+    model.tile_layout = [dict(LAYOUT[0], width=map_width), *LAYOUT[1:]]
+    with set_curdoc(doc):
+        editor.show_loading_view(model)
+        with editor.holding_inputs():
+            editor.load_model(model)
+        tiles = editor._inspect_tiles
+        assert all(is_view_loading(tile.view) for tile in tiles.values())
+        seen = []
+        for iid in tiles:
+            editor._component_instances[iid].param.watch(
+                lambda event, iid=iid: seen.append(iid), "unit"
+            )
+        await editor.settle_held_inputs()
+        assert seen == order
+        doc.run_ticks()
+        for tile in tiles.values():
+            assert not is_view_loading(tile.view)
+            assert not tile.view.actions[0].visible
+        assert not editor.loading_view
     editor.dispose()
 
 

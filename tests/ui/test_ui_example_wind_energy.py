@@ -163,9 +163,9 @@ def test_controls_bar_holds_the_state_select_above_the_tiles(page, serve_example
     assert bar["y"] + bar["height"] <= tile["y"]
     # The top bar, a gutter and one row of small inputs leave the tiles close to the top.
     tiles = page.locator(".flowdash-tile").filter(visible=True)
-    assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= (
-        130 + TILE_GUTTER
-    )
+    # The visible set can change while the grid hides its data tiles.
+    tops = tiles.evaluate_all("tiles => tiles.map(tile => tile.getBoundingClientRect().top)")
+    assert min(tops) <= 130 + TILE_GUTTER
 
 
 def _bar_button(page, label):

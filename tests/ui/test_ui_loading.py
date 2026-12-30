@@ -279,6 +279,53 @@ def test_a_dashboard_shows_its_tiles_loading_where_its_views_render(page):
     expect(page.get_by_text("picker control").first).to_be_visible()
 
 
+@register(page=False, component=True, title="Reading", requires=[{"key": "unit"}])
+class Reading(Viewer):
+    unit = param.String(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Markdown(pn.bind(lambda u: f"Reading in {u}", self.param.unit))
+
+
+@register(page=False, component=True, title="Slow reading", requires=[{"key": "unit"}])
+class SlowReading(Reading):
+    @param.depends("unit", watch=True)
+    def _wait_for_data(self):
+        RENDER.wait(RENDER_TIMEOUT)
+
+
+def test_first_chart_is_visible_while_a_later_chart_waits_for_data(page):
+    store, asset_id = _store()
+    model = store.get_asset(asset_id)
+    model.items[1].component_id = "Test/reading"
+    model.items[2].component_id = "Test/later"
+    model.tile_layout = [
+        {"instance_id": iid, "index": index, "width": 100, "height": 300}
+        for index, iid in enumerate(("first", "second"))
+    ]
+    store.save_asset(model)
+    components = {"Test/picker": Picker, "Test/reading": Reading, "Test/later": SlowReading}
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(components),
+            store=store,
+            notifications=False,
+            propagate_failures=True,
+        )
+
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{asset_id}", wait=False
+    )
+    readings = page.get_by_text("Reading in kW", exact=True)
+    try:
+        expect(readings.first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+        expect(page.locator(f".flowdash-tile .{VIEW_LOADING_CLASS}")).to_have_count(1)
+    finally:
+        RENDER.set()
+    expect(readings).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
+
+
 def test_a_report_shows_its_blocks_loading_where_its_views_render(page):
     page.add_init_script(RECORDER)
     _open(page, report=True)

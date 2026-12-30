@@ -4009,7 +4009,6 @@ class FlowDash(Viewer):
             tile.compact = compact
             tile.set_view(view)
         tile.on_inspect = partial(self._on_inspect_clicked, instance_id, tile)
-        self._offer_overlay_actions(instance_id, view)
 
         state = self._dataflow_graph.get_state(instance_id)
         holder = self._dataflow_graph.get_failures(instance_id)
@@ -4044,9 +4043,9 @@ class FlowDash(Viewer):
         wiring.append(partial(pending.param.unwatch, watcher))
         return tile
 
-    def _offer_overlay_actions(self, instance_id: str, view: Viewable):
+    def _offer_overlay_actions(self, instance_id: str, view: FailureOverlay):
         """Give a failure overlay a button that shows its node in the editor."""
-        if not isinstance(view, FailureOverlay) or view.actions:
+        if view.actions:
             return
         button = pn.ui.Button(
             label="Show in editor",
@@ -4076,8 +4075,10 @@ class FlowDash(Viewer):
         if self._keeps_provenance(instance_id):
             label = label or tile.provenance[0]
         tile.set_provenance(label, warning)
-        if isinstance(tile.view, FailureOverlay):
-            for button in tile.view.actions:
+        view = self._sized_view(instance_id, tile)
+        if isinstance(view, FailureOverlay):
+            self._offer_overlay_actions(instance_id, view)
+            for button in view.actions:
                 button.visible = show_in_editor
 
     @param.depends("dashboard", watch=True)
@@ -4210,7 +4211,6 @@ class FlowDash(Viewer):
             and (not tile.shown or isinstance(view, UnshownView))
         ):
             # Hiding or showing a tile keeps its frame, and the watchers that frame holds.
-            self._offer_overlay_actions(instance_id, view)
             tile.set_view(view)
         elif tile is None or tile.view is not view:
             # A tile shown while the dashboard loaded keeps its place in the browser's grid.
@@ -6970,7 +6970,7 @@ class FlowDash(Viewer):
         grid_views, grid_ids = [], []
         self._grid_areas, self._area_entries = {}, {}
         deferred = self.take_views_later("grid")
-        swaps: list[tuple[bool, str, Viewable]] = []
+        maps = set()
         self._coming_generation += 1
         self._coming_views = {}
         # The grid's objects follow the tiles' display order. TileGrid sorts its
@@ -6999,8 +6999,9 @@ class FlowDash(Viewer):
             elif view is None:
                 view = markdown_pane(f"*{escape_markdown(tile_layout.tile_title(self, item))}*")
             elif deferred and self._renders_later(item, view):
-                hidden = _hidden_everywhere(instance_id, entries, config)
-                swaps.append((hidden, instance_id, view))
+                entry = self._component_entries.get(item["component_id"])
+                if entry and "deckgl" in entry.metadata.extensions:
+                    maps.add(instance_id)
                 self._coming_views[instance_id] = view
                 loading = self._loading_tiles.get(instance_id)
                 # The placeholder the tile showed while loading stays, rather than a new one.
@@ -7026,12 +7027,28 @@ class FlowDash(Viewer):
         self._pending_tile_layout = []
         self._loading_tiles = {}
         self._sync_tile_selection()
-        if swaps:
-            # Hidden tiles last, as nobody waits for them.
-            swaps.sort(key=lambda swap: swap[0])
-            self._render_views_later([(iid, view) for _, iid, view in swaps])
-        else:
-            self.sync_loading_bar()
+        if self._coming_views:
+            self._order_coming_views(entries, maps)
+            if not self._hold_loaded_inputs:
+                self._render_views_later()
+        self.sync_loading_bar()
+
+    def _order_coming_views(self, entries: dict[str, dict], maps: set[str]):
+        """Paint from the top down, leaving hidden tiles until last.
+
+        Within a row, don't make other charts wait for a map's data transfer
+        and WebGL initialization. Only the base layout is known at load time.
+        """
+        order = [iid for iid in self._grid_ids if entries.get(iid, {}).get("visible") is not False]
+        if maps:
+            shown = [entries.get(iid, {"instance_id": iid}) for iid in order]
+            order = [
+                entry["instance_id"]
+                for row in auto_layout.pack_rows(shown)
+                for entry, _ in sorted(row, key=lambda pair: pair[0]["instance_id"] in maps)
+            ]
+        views = self._coming_views
+        self._coming_views = {iid: views[iid] for iid in order if iid in views} | views
 
     def take_views_later(self, view: str) -> bool:
         """Return whether the next build of *view* ("grid" or "report") renders slow views later.
@@ -7056,24 +7073,23 @@ class FlowDash(Viewer):
             "placeholder" not in item
             # A tile on screen keeps its view.
             and (tile is None or tile.view is not view)
-            and not isinstance(view, (UnshownView, FailureOverlay))
+            and not isinstance(view, UnshownView)
             and self._tile_box(item).kind in ("chart", "table", "data")
         )
 
-    def _render_views_later(self, swaps: list[tuple[str, Viewable]]):
-        """Replace the placeholders of the tiles *swaps* names with their views, one tile per tick."""
-        generation = self._coming_generation
-        self.sync_loading_bar()
+    def _show_ready_view(self, instance_id: str, generation: int) -> bool:
+        if self._coming_generation != generation:
+            return False
+        view = self._coming_views.pop(instance_id, None)
+        tile = self._inspect_tiles.get(instance_id)
+        if view is None or tile is None or not is_view_loading(tile.view):
+            return False
+        swap_in(tile.show_in_place, view, f"tile {instance_id!r}")
+        return True
 
-        def swap(instance_id: str, tile: Tile, view: Viewable) -> bool:
-            if self._coming_generation == generation:
-                self._coming_views.pop(instance_id, None)
-            # A tile the grid rebuilt since, or one showing another view, is left as it is.
-            if self._inspect_tiles.get(instance_id) is not tile or not is_view_loading(tile.view):
-                return False
-            self._offer_overlay_actions(instance_id, view)
-            swap_in(tile.show_in_place, view, f"tile {instance_id!r}")
-            return True
+    def _render_views_later(self):
+        """Replace the remaining placeholders with their views, one tile per tick."""
+        generation = self._coming_generation
 
         def done():
             if self._coming_generation == generation:
@@ -7081,11 +7097,7 @@ class FlowDash(Viewer):
                 self.sync_loading_bar()
 
         render_in_turn(
-            (
-                partial(swap, instance_id, self._inspect_tiles[instance_id], view)
-                for instance_id, view in swaps
-                if instance_id in self._inspect_tiles
-            ),
+            (partial(self._show_ready_view, iid, generation) for iid in self._coming_views),
             on_done=done,
         )
 
@@ -10593,32 +10605,56 @@ class FlowDash(Viewer):
         to the browser while a slow component runs. The outputs each produces
         reach the components downstream of it, which run after it.
         """
+        generation = self._coming_generation
         try:
-            while (held := self._next_held_inputs()) is not None:
-                node_id, inputs = held
-                if node_id not in self._component_instances:
-                    continue
-                run = asyncio.ensure_future(asyncio.to_thread(inputs.apply, list(inputs.names)))
-                try:
-                    await asyncio.shield(run)
-                except asyncio.CancelledError:
-                    # The thread cannot be stopped, so the component finishes before the rest is dropped.
-                    await run
-                    self._deferred_inputs = None
-                    self.sync_loading_bar()
-                    raise
+            # Without a saved layout, wait for the grid's first layout tick
+            # before a slow view can block the browser's requests for styles.
+            if (
+                self._deferred_inputs
+                and self._coming_views
+                and self.dashboard is not None
+                and self.dashboard.tile_layout
+            ):
+                # Controls and KPIs are already mounted. Fill those first,
+                # then send each chart before computing the next row's data.
+                mounted = [iid for iid in self._deferred_inputs if iid not in self._coming_views]
+                for iid in [*mounted, *self._coming_views]:
+                    if not self._deferred_inputs or generation != self._coming_generation:
+                        break
+                    await self._settle_inputs(self._dataflow_graph.upstream_of(iid) | {iid})
+                    if iid in self._coming_views:
+                        with pn.io.hold():
+                            self._show_ready_view(iid, generation)
+            await self._settle_inputs()
         finally:
             if self._deferred_inputs is not None:
                 try:
                     self._apply_deferred_inputs()
                 finally:
                     self._deferred_inputs = None
+                    if self._coming_generation == generation and self._coming_views:
+                        self._render_views_later()
                     self.sync_loading_bar()
+
+    async def _settle_inputs(self, wanted: set[str] | None = None):
+        while (held := self._next_held_inputs(wanted)) is not None:
+            node_id, inputs = held
+            if node_id not in self._component_instances:
+                continue
+            run = asyncio.ensure_future(asyncio.to_thread(inputs.apply, list(inputs.names)))
+            try:
+                await asyncio.shield(run)
+            except asyncio.CancelledError:
+                # The thread cannot be stopped, so finish before dropping the rest.
+                await run
+                self.drop_held_inputs()
+                raise
 
     def drop_held_inputs(self):
         """Forget the inputs a load in `holding_inputs` held, as its page is not shown after all."""
         if self._deferred_inputs is not None:
             self._deferred_inputs = None
+            self._coming_views.clear()
             self.sync_loading_bar()
 
     def _defer_inputs(
