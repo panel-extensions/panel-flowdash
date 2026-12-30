@@ -157,6 +157,15 @@ def accepts_filters(component: t.Any) -> bool:
     return callable(getattr(component, "__flowdash_apply_filters__", None))
 
 
+def may_select(component: t.Any) -> bool:
+    """Whether *component* can publish a selection. Components may say they cannot.
+
+    A view answers with ``__flowdash_selects__()``, e.g. a chart without selection params.
+    """
+    selects = getattr(component, "__flowdash_selects__", None)
+    return not callable(selects) or bool(selects())
+
+
 def needs_input_filtering(component: t.Any) -> bool:
     """Filter incoming frames only for views that do not handle filtering themselves."""
     return not accepts_filters(component) and not callable(

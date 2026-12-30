@@ -45,6 +45,7 @@ from panel_flowdash.global_filters import (
     frame_columns,
     hint_detail,
     hint_text,
+    may_select,
     needs_input_filtering,
     plain_value,
     predicate,
@@ -549,6 +550,27 @@ class GlobalFilters(param.Parameterized):
             return True
         item = self._tile_item(self.editor, iid)
         return item is not None and self.editor._node_role(item["component_id"]) == "view"
+
+    def selection_may_reach(self, iid: str) -> bool:
+        """Whether a selection can reach a shown view, from itself or a linked source.
+
+        Answers True unless every source that could reach it says it cannot select.
+        """
+        editor = self.editor
+        targets = set(self.targets())
+        if editor is None or iid not in targets or not self.can_link(iid):
+            return True
+        groups = self.selections or [{}]
+        instances = editor._component_instances
+        return any(
+            source in targets
+            and any(
+                iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
+                for group in groups
+            )
+            and may_select(instances.get(source))
+            for source in self.selection_sources
+        )
 
     def _selections_for(self, iid: str) -> tuple[Selection, ...]:
         if not self._published or iid not in self._targets or not self.can_link(iid):

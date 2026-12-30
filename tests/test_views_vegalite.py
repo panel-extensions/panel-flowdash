@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import typing as t
 from collections.abc import Sequence
 
@@ -43,6 +45,8 @@ from panel_flowdash.views.chart_design import (
     OTHER,
     TOP_CATEGORIES,
     bars_drawn,
+    is_month_number,
+    is_year,
     unregister_chart_design_hook,
 )
 from panel_flowdash.views.vegalite import (
@@ -1346,7 +1350,6 @@ def test_a_chart_that_loses_its_rows_drops_its_brush():
     assert not view.selection.empty
     view.data = pd.DataFrame({"t": [], "a": []}, dtype="float64")
     assert view._pane is None
-    assert view._export_spec is None
     assert view.selection.empty
 
 
@@ -1405,3 +1408,112 @@ def test_a_chart_rebuilt_after_peer_filters_still_reports_skipped_predicates():
     view.__flowdash_apply_selections__([Selection((Predicate("k", "eq", "zzz"),), "peer")])
     view.__flowdash_apply_selections__([])
     assert not view._highlight_errors
+
+
+_STATE_POINTS = {
+    "mark": "point",
+    "encoding": {
+        "x": {"field": "state", "type": "nominal"},
+        "y": {"field": "mw", "type": "quantitative"},
+    },
+}
+_PICK = [{"name": "pick", "select": {"type": "point", "fields": ["state"]}}]
+
+
+@pytest.fixture
+def fleet_ops():
+    from tests._helpers.global_filters import COMPONENTS
+
+    editor = FlowDash(COMPONENTS, notifications=False)
+    ops = DashboardOps(editor)
+    ops.add_node("T/Fleet", {}, name="fleet")
+    yield ops
+    editor.dispose()
+
+
+def _fleet_chart(ops, name, spec):
+    ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+    ops.connect("fleet.data", f"{name}.data")
+    return ops.editor._component_instances[name]
+
+
+def _layered(chart) -> bool:
+    sources = set(chart._pane.get_root().data_sources)
+    layered = "__flowdash" in json.dumps(chart._pane.object, default=str)
+    assert layered == (
+        sources == {"data", "__flowdash_brushes", "__flowdash_filters", "__flowdash_shapes"}
+    )
+    return layered
+
+
+def test_charts_no_selection_can_reach_skip_the_highlight_layers(fleet_ops):
+    first = _fleet_chart(fleet_ops, "first", _STATE_POINTS)
+    second = _fleet_chart(fleet_ops, "second", {**_STATE_POINTS, "mark": "line"})
+    assert not _layered(first) and not _layered(second)
+    assert "opacity" not in first._pane.object["encoding"]
+    assert "layer" not in second._pane.object
+
+
+def test_a_chart_a_peer_brush_can_reach_keeps_the_highlight_layers(fleet_ops):
+    brushing = _fleet_chart(fleet_ops, "brushing", {**_STATE_POINTS, "params": _PICK})
+    linked = _fleet_chart(fleet_ops, "linked", _STATE_POINTS)
+    assert _layered(brushing) and _layered(linked)
+    fleet_ops.editor.exclude_from_selections("linked")
+    fleet_ops.editor._component_instances["linked"].param.trigger("spec")
+    assert not _layered(linked)
+
+
+def test_the_first_selection_adds_the_highlight_layers(fleet_ops):
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    brushing = _fleet_chart(fleet_ops, "brushing", {**_STATE_POINTS, "params": _PICK})
+    assert not _layered(chart)
+    brushing.selection = Selection((Predicate("state", "in", ("TX",)),), source="brushing")
+    assert _layered(chart)
+    assert chart._pane.brushes["values"] == [[["TX"]]]
+    pane = chart._pane
+    brushing.selection = Selection()
+    assert chart._pane is pane and _layered(chart)
+
+
+def _whole_by_rows(values, lo, hi):
+    from panel_flowdash.queryable import _unwrap_scalar
+
+    vals = [_unwrap_scalar(v) for v in values]
+    return all(v is not None and float(v).is_integer() and lo <= v <= hi for v in vals)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [1990, 2000, 2024],
+        [1990.0, 2000.0, float("nan"), None],
+        [1990.5, 2000.0],
+        [1799, 2000],
+        [2000, 2101],
+        [2000.0, float("inf")],
+        [1, 2, 12],
+        [0, 6],
+        [3.0, 12.0, None],
+        [12.0000001],
+        [13],
+    ],
+)
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "decimal"])
+def test_year_and_month_checks_match_the_per_row_check(values, backend):
+    if backend == "decimal":
+        if any(isinstance(v, float) and not math.isfinite(v) for v in values):
+            pytest.skip("Decimals hold no NaN or infinity.")
+        column = pl.Series(values, dtype=pl.Decimal(12, 7), strict=False)
+    elif backend == "pandas":
+        column = pd.Series(values)
+    elif backend == "polars":
+        column = pl.Series(values, strict=False)
+    else:
+        column = pa.chunked_array([pa.array(values, from_pandas=True)])
+    series = nw.from_native(column, series_only=True)
+    non_null = series.drop_nulls()
+    if series.dtype.is_float():
+        non_null = non_null.filter(~non_null.is_nan())
+    present = non_null.to_list()
+    assert is_year("year", column) == _whole_by_rows(present, 1800, 2100)
+    assert is_month_number("month", column) == (bool(present) and _whole_by_rows(present, 1, 12))

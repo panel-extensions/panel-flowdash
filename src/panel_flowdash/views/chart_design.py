@@ -216,6 +216,17 @@ def _to_nw_series(column: t.Any) -> nw.Series[t.Any] | None:
     return wrapped if isinstance(wrapped, nw.Series) else None
 
 
+def _whole_numbers_within(series: nw.Series[t.Any], lo: float, hi: float) -> bool:
+    """Return whether every value of a non-null *series* is a whole number in ``[lo, hi]``."""
+    dtype = series.dtype
+    if not (dtype.is_integer() or dtype.is_float()):
+        vals = [_unwrap_scalar(v) for v in series.to_list()]
+        return all(v is not None and float(v).is_integer() and lo <= v <= hi for v in vals)
+    if not lo <= _unwrap_scalar(series.min()) <= _unwrap_scalar(series.max()) <= hi:
+        return False
+    return dtype.is_integer() or bool((series.round(0) == series).all())
+
+
 def is_year(name: str, column: t.Any) -> bool:
     """Return whether *column* named *name* holds whole-number years (e.g. ``p_year``)."""
     series = _to_nw_series(column)
@@ -227,8 +238,7 @@ def is_year(name: str, column: t.Any) -> bool:
         non_null = non_null.filter(~non_null.is_nan())
     if len(non_null) == 0:
         return True
-    vals = [_unwrap_scalar(v) for v in non_null.to_list()]
-    return all(v is not None and float(v).is_integer() and YEARS[0] <= v <= YEARS[1] for v in vals)
+    return _whole_numbers_within(non_null, *YEARS)
 
 
 def _month_name(name: str) -> bool:
@@ -247,8 +257,7 @@ def is_month_number(name: str, column: t.Any) -> bool:
         non_null = non_null.filter(~non_null.is_nan())
     if len(non_null) == 0:
         return False
-    vals = [_unwrap_scalar(v) for v in non_null.to_list()]
-    return all(v is not None and float(v).is_integer() and 1 <= v <= 12 for v in vals)
+    return _whole_numbers_within(non_null, 1, 12)
 
 
 def is_month_text(column: t.Any) -> bool:
