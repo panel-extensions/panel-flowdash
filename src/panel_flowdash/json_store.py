@@ -300,6 +300,8 @@ class JSONFolderAssetStore(BaseAssetStore):
             self._write(
                 dataclasses.replace(dashboard, revision=revision, _creation_id=creation_id)
             )
+            if not stored:
+                self._delete_leftovers(dashboard.asset_id)
         dashboard._creation_id = creation_id
         dashboard.revision = revision
 
@@ -434,6 +436,11 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     def _delete_files(self, asset_id):
         (self.path / f"{asset_id}.json").unlink(missing_ok=True)
+        self._delete_leftovers(asset_id)
+
+    def _delete_leftovers(self, asset_id):
+        # A dashboard file removed outside the store (by hand, by git or by a
+        # delete cut short) leaves these behind for the next asset given its id.
         self._history_path(asset_id).unlink(missing_ok=True)
         self._comments_path(asset_id).unlink(missing_ok=True)
         self._created_path(asset_id).unlink(missing_ok=True)
@@ -576,10 +583,12 @@ class JSONFolderAssetStore(BaseAssetStore):
                 permission=initial_permission(user_id, kind),
                 report=blank_report() if kind == REPORT_KIND else None,
             )
-            try:
-                self._write(dashboard, exclusive=True)
-            except FileExistsError:
-                continue
+            with self._locked():
+                try:
+                    self._write(dashboard, exclusive=True)
+                except FileExistsError:
+                    continue
+                self._delete_leftovers(asset_id)
             break
         return dashboard
 

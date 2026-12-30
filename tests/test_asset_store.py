@@ -135,6 +135,52 @@ class TestDashboardStoreBasic:
         assert store.load_asset("jose", dashboard.asset_id).title == "Sales"
 
 
+def _remove_outside_store(store, asset_id):
+    """Drop an asset's record the way a hand edit, git or a cut-short delete would."""
+    if isinstance(store, JSONFolderAssetStore):
+        (store.path / f"{asset_id}.json").unlink()
+    elif isinstance(store, AssetStore):
+        with closing(sqlite3.connect(store._db_path)) as conn, conn:
+            conn.execute("DELETE FROM assets WHERE asset_id = ?", (asset_id,))
+        store._invalidate_cache(asset_id)
+    else:
+        import sqlalchemy as sa
+
+        store.db.run(
+            lambda conn: conn.execute(
+                sa.delete(store._assets).where(store._assets.c.asset_id == asset_id)
+            )
+        )
+
+
+@pytest.mark.parametrize("store", ["sqlite", "json", "sql"], indirect=True)
+class TestReusedIds:
+    @pytest.fixture
+    def leftover(self, store):
+        old = store.create_asset("alice", "Sales")
+        store.append_history(old.asset_id, {"revision": 1, "note": "old"})
+        store.update_comments(old.asset_id, lambda _: {"comments": [{"id": "c1"}]})
+        assert store.load_history(old.asset_id)
+        _remove_outside_store(store, old.asset_id)
+        return old.asset_id
+
+    def _assert_fresh(self, store, asset_id):
+        assert store.load_asset("bob", asset_id).user_id == "bob"
+        assert store.load_history(asset_id) == []
+        assert store.load_comments(asset_id) == {}
+
+    async def test_a_saved_asset_does_not_inherit_a_removed_ones_history(self, store, leftover):
+        store.save_asset(AssetModel(asset_id=leftover, user_id="bob", title="New"))
+        self._assert_fresh(store, leftover)
+
+    async def test_a_created_asset_reusing_an_id_starts_empty(self, store, leftover):
+        if not isinstance(store, JSONFolderAssetStore):
+            pytest.skip("only the JSON folder store derives ids from titles")
+        created = store.create_asset("bob", "Sales")
+        assert created.asset_id == leftover
+        self._assert_fresh(store, leftover)
+
+
 class TestTileLayoutPersistence:
     async def test_tile_layout_round_trip(self, store, sample_dashboard):
         store.save_asset(sample_dashboard)
