@@ -119,11 +119,11 @@ class TestDashboardBarSections:
         assert [item._models[root.ref["id"]][0] for item in items] == rendered
         assert bar.info not in bar.shown(bar.lead)
         assert bar.done_button in bar.shown(bar._actions)
-        assert not bar.edit_button.visible and bar.done_button.visible
+        assert bar.edit_button not in bar.shown(bar._actions)
         editor.editable = False
         assert bar.info in bar.shown(bar.lead)
         assert bar.shown(bar._actions)[:2] == [bar.ask_button, bar.edit_button]
-        assert bar.edit_button.visible and not bar.done_button.visible
+        assert bar.done_button not in bar.shown(bar._actions)
 
     async def test_header_placement_leaves_the_title_to_the_host(self, editor):
         editor.editable = False

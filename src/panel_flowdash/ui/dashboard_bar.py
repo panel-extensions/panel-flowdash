@@ -253,6 +253,10 @@ def _tab(editor) -> str:
     return editor.surface if editor.surface in _SURFACES else editor.mode
 
 
+def _parked_class(obj) -> str:
+    return f"fd-parkable-{id(obj):x}"
+
+
 class DashboardBar(Viewer):
     """One row of dashboard controls, with a view and an edit section.
 
@@ -771,6 +775,8 @@ class DashboardBar(Viewer):
             self.save_button,
             self.done_button,
         )
+        for obj in (*self._mode_lead, *self._mode_actions):
+            obj.css_classes = [*obj.css_classes, _parked_class(obj)]
         self.param.watch(lambda *_events: self.sync(), ["layout", "placement"])
         # Sharing is only an entry of a phone's overflow menu.
         self.param.watch(lambda _event: self._sync_overflow(), "on_share")
@@ -1315,7 +1321,9 @@ class DashboardBar(Viewer):
         """Show *shown* in *box*, keeping the *parkable* items it already holds mounted but hidden.
 
         The items keep the place *order* gives them, which every mode's list
-        follows, so switching modes only changes which are visible.
+        follows, so switching modes only changes which are hidden. One
+        stylesheet on *box* hides them, as toggling each item's visibility
+        would lay the bar out again once per item in the browser.
         """
         kept = [
             obj
@@ -1329,14 +1337,17 @@ class DashboardBar(Viewer):
         objects = sorted([*shown, *kept], key=rank)
         if list(box) != objects:
             box[:] = objects
-        for obj in objects:
-            if any(obj is p for p in parkable):
-                obj.visible = not any(obj is k for k in kept)
+        hidden = ", ".join(f".{_parked_class(obj)}" for obj in kept)
+        stylesheets = [hidden + " { display: none !important; }"] if hidden else []
+        if box.stylesheets != stylesheets:
+            box.stylesheets = stylesheets
 
     def shown(self, box) -> list:
         """Return the items of *box* the current mode shows, without those kept hidden for the other mode."""
-        parkable = (*self._mode_lead, *self._mode_actions)
-        return [obj for obj in box if obj.visible or not any(obj is p for p in parkable)]
+        hidden = {
+            selector for sheet in box.stylesheets for selector in sheet.split(" {")[0].split(", ")
+        }
+        return [obj for obj in box if f".{_parked_class(obj)}" not in hidden]
 
     def _save_state_text(self) -> tuple[str, bool]:
         editor = self.editor
