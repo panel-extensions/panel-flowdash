@@ -22,6 +22,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
     _decode_comments,
+    check_model_version,
     check_revision,
 )
 from panel_flowdash.json_store import (
@@ -305,6 +306,7 @@ class ObjectAssetStore(BaseAssetStore):
         )
 
     def _put_model(self, model, token, expected=None, *, restore=False):
+        check_model_version(model)
         now = datetime.now(UTC)
         created = model.created_at or now
         updated = model.updated_at if restore and model.updated_at else now

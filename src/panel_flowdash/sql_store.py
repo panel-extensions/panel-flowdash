@@ -50,6 +50,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
     _decode_comments,
     _enable_wal,
+    check_model_version,
     check_revision,
     decode_model,
 )
@@ -586,6 +587,7 @@ class SQLAssetStore(BaseAssetStore):
             return conn.execute(sa.select(self._assets.c.asset_id).limit(1)).first() is not None
 
     def save_asset(self, dashboard: AssetModel) -> None:
+        check_model_version(dashboard)
         c = self._assets.c
         data = dashboard.to_dict()
         values = {

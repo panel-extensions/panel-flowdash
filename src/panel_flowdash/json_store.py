@@ -35,6 +35,7 @@ from panel_flowdash.asset_store import (
     _decode_comments,
     _decode_revision,
     blank_report,
+    check_model_version,
     check_revision,
     decode_kind,
     decode_model,
@@ -774,6 +775,7 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     def _write(self, model: AssetModel, *, exclusive: bool = False) -> None:
         """Atomically write *model*; with *exclusive*, raise FileExistsError if it exists."""
+        check_model_version(model)
         target = self.path / f"{model.asset_id}.json"
         _write_atomic(
             target,

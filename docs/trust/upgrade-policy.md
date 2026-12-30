@@ -62,7 +62,10 @@ The promises behind this table:
   earlier release, so back it up before upgrading if you may roll back.
 - **Newer data is refused, not misread.** A YAML file from a newer FlowDash
   is refused with a message saying so, and an edit history in a newer
-  format is not shown and not added to, rather than overwritten.
+  format is not shown and not added to, rather than overwritten. An asset
+  a newer release stored opens, but saving, renaming, sharing or
+  reassigning it is refused, so the fields this release does not know are
+  never dropped.
 - **The next versions start above what pre-releases used**: a new asset
   model version will be 6 or above, and a new YAML format version 5 or
   above.

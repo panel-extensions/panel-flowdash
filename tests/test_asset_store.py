@@ -1409,3 +1409,34 @@ class TestMemoryAssetStoreLocking:
         assert not finished_during_copy
         assert [m.asset_id for m in models] == ["a2", "a1", "a0"]
         assert writer_done.is_set()
+
+
+def test_a_model_saved_by_a_newer_release_is_not_written_back(store, sample_dashboard):
+    sample_dashboard.version = asset_store.MODEL_VERSION + 2
+    with pytest.raises(asset_store.AssetStoreError, match="newer FlowDash"):
+        store.save_asset(sample_dashboard)
+    assert store.load_asset("user1", "d1") is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda store: store.save_asset(store.load_asset("ana", "d1")),
+        lambda store: store.rename_asset("ana", "d1", "Renamed"),
+        lambda store: store.set_permission("d1", Permission(allow_users=frozenset({"ben"}))),
+        lambda store: store.set_owner("d1", "ben"),
+    ],
+    ids=["save", "rename", "share", "owner"],
+)
+def test_a_json_file_from_a_newer_release_keeps_the_fields_this_release_does_not_know(
+    tmp_path, change
+):
+    store = JSONFolderAssetStore(tmp_path)
+    store.save_asset(AssetModel(asset_id="d1", user_id="ana", title="Sales"))
+    path = tmp_path / "d1.json"
+    fields = json.loads(path.read_text())
+    fields.update(version=asset_store.MODEL_VERSION + 2, added_later={"kept": True})
+    path.write_text(json.dumps(fields))
+    with pytest.raises(asset_store.AssetStoreError, match="newer FlowDash"):
+        change(store)
+    assert json.loads(path.read_text()) == fields

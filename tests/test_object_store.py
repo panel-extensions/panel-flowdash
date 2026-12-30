@@ -20,6 +20,7 @@ from panel_flowdash import (
     ObjectAssetStore,
     object_store,
 )
+from panel_flowdash.asset_store import MODEL_VERSION
 from panel_flowdash.auth import Permission
 from panel_flowdash.project import ProjectError, parse_project
 from panel_flowdash.routing_store import project_store
@@ -565,3 +566,23 @@ store_routing:
     assert path.is_relative_to(tmp_path.resolve())
     assert ScheduleStore(path).get(schedule.id) == router.schedules.get(schedule.id)
     router.stores["local"].close()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda store, aid: store.save_asset(store.load_asset("ana", aid)),
+        lambda store, aid: store.rename_asset("ana", aid, "Renamed"),
+        lambda store, aid: store.set_permission(aid, Permission(allow_users=frozenset({"ben"}))),
+    ],
+    ids=["save", "rename", "share"],
+)
+def test_a_model_from_a_newer_release_keeps_the_fields_this_release_does_not_know(store, change):
+    aid = store.create_asset("ana", "Sales").asset_id
+    data, _ = store._read(f"{aid}.json")
+    fields = json.loads(data)
+    fields.update(version=MODEL_VERSION + 2, added_later={"kept": True})
+    store.fs.pipe_file(f"{store.root}/{aid}.json", json.dumps(fields).encode())
+    with pytest.raises(AssetStoreError, match="newer FlowDash"):
+        change(store, aid)
+    assert json.loads(store._read(f"{aid}.json")[0]) == fields

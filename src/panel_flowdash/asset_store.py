@@ -772,6 +772,20 @@ def _migrated(version: Any) -> int:
     return version
 
 
+def check_model_version(model: AssetModel) -> None:
+    """Refuse to write *model* if a newer FlowDash stored it.
+
+    This release reads only the fields it knows, so writing such a model back would drop
+    whatever the newer release added.
+    """
+    if _migrated(model.version) > MODEL_VERSION:
+        raise AssetStoreError(
+            f"{model.title or model.asset_id!r} was saved by a newer FlowDash (stored model "
+            f"version {model.version}, this release writes {MODEL_VERSION}). Upgrade FlowDash "
+            "to change it."
+        )
+
+
 def _parse_sqlite_time(value: Any) -> datetime | None:
     """Parse a SQLite ``datetime('now')`` value, which is UTC without an offset."""
     try:
@@ -1342,6 +1356,7 @@ class MemoryAssetStore(BaseAssetStore):
             self.save_asset(copy.deepcopy(dashboard))
 
     def save_asset(self, dashboard: AssetModel) -> None:
+        check_model_version(dashboard)
         with self._lock:
             stored = self._dashboards.get(dashboard.asset_id)
             dashboard._check_metadata(stored._metadata() if stored else None)
@@ -2001,6 +2016,7 @@ class AssetStore(BaseAssetStore):
         return cursor.rowcount > 0
 
     def save_asset(self, dashboard: AssetModel) -> None:
+        check_model_version(dashboard)
         columns = {
             "title": dashboard.title,
             "version": dashboard.version,
