@@ -92,6 +92,28 @@ def _manifest(path: pathlib.Path, modified: int) -> dict[str, str]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# Without autoreload the bundles do not change while the server runs, so each
+# digest is read (two stats and a manifest lookup) once per process.
+_DIGESTS: dict[tuple[pathlib.Path, str], str] = {}
+
+
+def _asset_digest(dist: pathlib.Path, name: str, *, autoreload: bool) -> str:
+    key = (dist, name)
+    if not autoreload and (digest := _DIGESTS.get(key)):
+        return digest
+    index = dist / "manifest.json"
+    if autoreload:
+        watch(str(index))
+    digest = _manifest(index, index.stat().st_mtime_ns).get(name) if index.is_file() else None
+    if not digest or not (dist / name).is_file():
+        raise FileNotFoundError(
+            f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."
+        )
+    if not autoreload:
+        _DIGESTS[key] = digest
+    return digest
+
+
 def _server(doc: Document | None) -> bool:
     return bool(doc and doc.session_context and doc.session_context.server_context)
 
@@ -122,14 +144,7 @@ def asset_url(path: pathlib.Path, doc: Document | None, *, inline_fallback: bool
     if cdn and not config.autoreload and not notebook and not offline:
         if not served or mode == "cdn":
             return f"{cdn}/{name}"
-    index = DIST_PATH / "manifest.json"
-    if config.autoreload:
-        watch(str(index))
-    digest = _manifest(index, index.stat().st_mtime_ns).get(name) if index.is_file() else None
-    if not digest or not path.is_file():
-        raise FileNotFoundError(
-            f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."
-        )
+    digest = _asset_digest(DIST_PATH, name, autoreload=config.autoreload)
     url = prefixed(endpoint, doc) if served else notebook
     if not url:
         if path.suffix == ".js" and not inline_fallback and not isinstance(doc, _OfflineDocument):

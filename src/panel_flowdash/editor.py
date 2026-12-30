@@ -2111,6 +2111,12 @@ class FlowDash(Viewer):
         self._loading_settings = False
         self._refresh_timer = None
         self._refresh_ms = 0
+        self._refresh_began: float | None = None
+        self._refresh_duration: float | None = None
+        # Registered before any component subscribes, so the first watcher runs
+        # before every component's and the last one after all of them.
+        self.param.watch(self._on_refresh_start, "refresh")
+        self.param.watch(self._on_refresh_end, "refresh", precedence=10**6)
         self.settings.param.watch(self._on_setting_changed, self._settings_names)
         if pn.state.curdoc is not None:
             _SESSION_EDITORS[pn.state.curdoc] = weakref.ref(self)
@@ -2145,7 +2151,25 @@ class FlowDash(Viewer):
         self._output_failures: dict[str, dict[str, Exception]] = {}
         self._transform_editors: dict[str, TransformEditor] = {}
         self._load_component_extensions()
-        self._palette = self._make_palette()
+        self._palette_fold_button_obj = None
+        self._palette_panel_obj: ComponentPalette | None = None
+        self._palette_drawer_obj: PaletteDrawer | None = None
+        self._clear_dialog_obj = None
+        self._report_export_obj = None
+        self._import_message_obj = None
+        self._import_dialog_obj = None
+        self._transform_offer_obj = None
+        self._inspect_dialog_obj = None
+        self._settings_view_obj: SettingsDialog | None = None
+        self._settings_callbacks: dict[str, t.Any] = {}
+        self._on_settings_dialog: t.Callable[[t.Any], None] | None = None
+        self._move_dialog_obj = None
+        self._start_card_obj = None
+        self._empty_hint_obj = None
+        self._inspector_obj: Inspector | None = None
+        self._layout_panel_obj: LayoutPanel | None = None
+        self._status_bar_obj: StatusBar | None = None
+        self._phone_sheets_built = False
         self._flow = self._build_flow_canvas()
         self.param.watch(
             self._update_value_popup_config,
@@ -2542,15 +2566,82 @@ class FlowDash(Viewer):
         except (AttributeError, ImportError):
             pn.extension(*extensions)
 
-    def _make_palette(self):
-        self._palette_fold_button = fold_button()
-        self._palette_panel = ComponentPalette(
+    def _on_refresh_start(self, _event):
+        self._refresh_began = time.monotonic()
+
+    def _on_refresh_end(self, _event):
+        if self._refresh_began is not None:
+            self._refresh_duration = time.monotonic() - self._refresh_began
+            self._refresh_began = None
+
+    def _ensure_palette(self):
+        if self._palette_panel_obj is not None:
+            return
+        self._palette_fold_button_obj = fold_button()
+        self._palette_panel_obj = ComponentPalette(
             drag_type=_PALETTE_DRAG_TYPE,
             items=self._palette_items,
             on_click=self._on_palette_clicked,
-            header_end=self._palette_fold_button,
+            header_end=self._palette_fold_button_obj,
         )
+        self._palette_panel_obj.touch = self._phone
+        self._palette_drawer_obj = PaletteDrawer(
+            self._palette_panel_obj,
+            width=_SIDE_PANEL_WIDTH,
+            fold_button=self._palette_fold_button_obj,
+        )
+        if hasattr(self, "_split_view"):
+            self._palette_drawer_obj.open = self._split_view.preferences.palette_open
+        self._palette_drawer_obj.param.watch(self._on_palette_folded, "open")
+        panel = self._palette_drawer_obj.panel
+        panel.css_classes = [*panel.css_classes, _SIDE_PANEL_CLASS]
+        showing_canvas = self._is_split or (
+            self.editable and self.surface == "workspace" and self.mode == "wiring"
+        )
+        panel.visible = showing_canvas and not self._phone
+        if hasattr(self, "_flow"):
+            # Specs registered after a lazy import replace the node types, and give
+            # the palette real ports in place of the ones declared on `@register`.
+            self._flow.param.watch(lambda _event: self._palette_panel_obj.refresh(), "node_types")
+        # Presets can depend on the context, e.g. one per data source a host binds.
+        self.param.watch(lambda _event: self._palette_panel_obj.refresh(), "context")
+        if self._phone:
+            self._ensure_phone_sheets()
+            self._palette_drawer_obj.detach()
+            self._palette_sheet_body[:] = [self._palette_panel_obj]
+        elif hasattr(self, "_editor_row") and panel not in self._editor_row:
+            self._editor_row.insert(0, panel)
+        items = self._palette_items()
+        if items != self._palette.items:
+            self._palette.items = items
+            self._palette.expanded = [(i,) for i in range(len(items))]
+
+    @property
+    def _palette_fold_button(self):
+        self._ensure_palette()
+        return self._palette_fold_button_obj
+
+    @property
+    def _palette_panel(self) -> ComponentPalette:
+        self._ensure_palette()
+        return self._palette_panel_obj
+
+    @property
+    def _palette_section(self) -> ComponentPalette:
+        return self._palette_panel
+
+    @property
+    def _palette(self):
         return self._palette_panel.menu
+
+    @property
+    def _palette_drawer(self) -> PaletteDrawer:
+        self._ensure_palette()
+        return self._palette_drawer_obj
+
+    @property
+    def _side_panel(self):
+        return self._palette_drawer.panel
 
     def _palette_items(self) -> list[dict]:
         placed = {item["component_id"] for item in self._tile_items}
@@ -3194,7 +3285,7 @@ class FlowDash(Viewer):
             return
         with pn.io.hold():
             card.param.update(**changes)
-            if (status_bar := getattr(self, "_status_bar", None)) is not None:
+            if (status_bar := self._status_bar_obj) is not None:
                 status_bar.sync_collapse_toggle()
         if self.read_only or "preview_output" not in changes:
             return
@@ -3486,8 +3577,10 @@ class FlowDash(Viewer):
         self._how_made_shown = None
         self._turn_how_made_shown = None
         self._release_span()
-        if self._inspect_dialog.opened or self._inspect_dialog.body.objects:
-            self._inspect_dialog.close()
+        if self._inspect_dialog_obj is not None and (
+            self._inspect_dialog_obj.opened or self._inspect_dialog_obj.body.objects
+        ):
+            self._inspect_dialog_obj.close()
 
     def origin_turn(self, instance_id: str) -> AssetTurn | None:
         """Return a copy of the turn that created a node, or None if no turn is recorded."""
@@ -3862,7 +3955,11 @@ class FlowDash(Viewer):
             return
         # When the sidecar is on screen (workspace edit, or split beside Report/Explore),
         # show history there; otherwise use the side sheet.
-        if self._inspector.visible and (self.surface == "workspace" or self._is_split):
+        if (
+            self._inspector_obj is not None
+            and self._inspector_obj.visible
+            and (self.surface == "workspace" or self._is_split)
+        ):
             self._close_inspection_dialog()
             self._show_in_sidecar(instance_id, HISTORY, turn_id)
             return
@@ -3888,7 +3985,7 @@ class FlowDash(Viewer):
         # keep using the sheet unless split docks the canvas and sidecar beside them;
         # both callers only get here once the sidecar is on screen.
         shown, inspected = self._how_made_shown, self._inspected_id
-        was_open = self._inspect_dialog.opened
+        was_open = self._inspect_dialog_obj is not None and self._inspect_dialog_obj.opened
         self._close_inspection_dialog()
         if not (self.editable and was_open and inspected is not None):
             return
@@ -3909,14 +4006,20 @@ class FlowDash(Viewer):
     @param.depends("read_only", "provenance", watch=True)
     def _reshow_how_made(self):
         # The History tab redacts and is offered as the sheet is.
-        if (inspector := getattr(self, "_inspector", None)) is not None:
+        if (inspector := self._inspector_obj) is not None:
             inspector.refresh_history()
+        sheet = self._inspect_dialog_obj
         shown = self._how_made_shown
-        if shown is not None and self._inspect_dialog.opened and self._inspected_id == shown[0]:
+        if (
+            shown is not None
+            and sheet is not None
+            and sheet.opened
+            and self._inspected_id == shown[0]
+        ):
             self._render_how_made(*shown, open_sheet=False)
             return
         turn_shown = self._turn_how_made_shown
-        if turn_shown is not None and self._inspect_dialog.opened:
+        if turn_shown is not None and sheet is not None and sheet.opened:
             self._render_turn_how_made(*turn_shown, open_sheet=False)
 
     def _can_inspect_tile(self, spec: ComponentSpec | None) -> bool:
@@ -4346,7 +4449,11 @@ class FlowDash(Viewer):
         """Close the sheet if this session may no longer see what it shows."""
         how_made = self._how_made_shown is not None or self._turn_how_made_shown is not None
         allowed = self.provenance if how_made else self._can_inspect()
-        if self._inspect_dialog.opened and not allowed:
+        if (
+            self._inspect_dialog_obj is not None
+            and self._inspect_dialog_obj.opened
+            and not allowed
+        ):
             self._close_inspection_dialog()
 
     @param.depends("read_only", "settings.viewers_can_inspect", watch=True)
@@ -4409,7 +4516,11 @@ class FlowDash(Viewer):
 
     def _on_edge_clicked(self, payload, flow):
         # A click selects the edge, and the open inspector then describes it.
-        if self._inspector.visible and not self._inspector.collapsed:
+        if (
+            self._inspector_obj is not None
+            and self._inspector_obj.visible
+            and not self._inspector_obj.collapsed
+        ):
             return
         self._show_edge_value(payload, flow)
 
@@ -4713,7 +4824,7 @@ class FlowDash(Viewer):
             ]
             if names:
                 _apply_current(names)
-            inspector = getattr(owner, "_inspector", None)
+            inspector = owner._inspector_obj
             if inspector is not None and inspector._shown == ("node", node_id):
                 # The open Inspector offers the new options.
                 inspector._refresh_inputs()
@@ -4890,39 +5001,13 @@ class FlowDash(Viewer):
         self._refresh_button = bar.refresh_button
         self._settings_button = bar.settings_button
         self._save_button.on_click(lambda _event: self._save_from_button())
-        self._clear_dialog = self._build_clear_dialog()
-        from panel_flowdash.ui.report_export import ReportExport
-
-        self._report_export = ReportExport(editor=self)
         self._pending_import: AssetModel | None = None
-        self._import_message = markdown_pane()
-        self._import_dialog = self._build_import_dialog()
-        self._transform_offer = TransformOffer(self)
-        self._inspect_dialog = make_inspect_sheet()
-        self._inspect_dialog.on_dismiss = self._close_inspection_dialog
-        self._inspect_dialog.param.watch(self._sync_inspect_reserve, ["opened", "placement"])
         # Saving is only offered with unsaved changes, and rearranging is a change.
         self._flow.on("node_moved", self._on_node_moved)
         self._tile_grid.param.watch(self._on_tile_layout_edited, ["layout", "responsive_layouts"])
-        self._settings_dialog = self._build_settings_dialog()
-        self._move_dialog = MoveDialog(self)
         # Opens another dashboard or report by id; the app sets it, e.g. for the move dialog's Open.
         self.open_asset: t.Callable[[str], None] | None = None
         self._settings_button.on_click(lambda _event: self._settings_view.show("general"))
-        self._palette_section = self._palette_panel
-        # Specs registered after a lazy import replace the node types, and give
-        # the palette real ports in place of the ones declared on `@register`.
-        self._flow.param.watch(lambda _event: self._palette_panel.refresh(), "node_types")
-        # Presets can depend on the context, e.g. one per data source a host binds.
-        self.param.watch(lambda _event: self._palette_panel.refresh(), "context")
-        self._palette_drawer = PaletteDrawer(
-            self._palette_panel, width=_SIDE_PANEL_WIDTH, fold_button=self._palette_fold_button
-        )
-        self._palette_drawer.param.watch(self._on_palette_folded, "open")
-        self._side_panel = self._palette_drawer.panel
-        self._side_panel.css_classes = [*self._side_panel.css_classes, _SIDE_PANEL_CLASS]
-        self._start_card = StartCard(editor=self)
-        self._empty_hint = self._start_card.__panel__()
         # No minimum inferred from its children, so wide content does not push the
         # inspector off screen or keep the dashboard wider than a phone.
         self._workspace_area = pn.Column(
@@ -4931,11 +5016,7 @@ class FlowDash(Viewer):
             min_width=0,
             stylesheets=[stylesheet("canvas-width")],
         )
-        self._inspector = Inspector(editor=self)
-        self._layout_panel = LayoutPanel(editor=self)
-        self._layout_panel.split_preview.param.watch(self._on_split_preview, "value")
         self._sidecar = SidecarFold(self)
-        self._status_bar = StatusBar(editor=self)
         # The Full screen button may sit in an app's top bar, outside the editor.
         toggle_class = f"fd-fullscreen-toggle-{id(self)}"
         bar.fullscreen_button.css_classes = [*bar.fullscreen_button.css_classes, toggle_class]
@@ -4960,9 +5041,6 @@ class FlowDash(Viewer):
         )
         self._flow.param.watch(self._sync_tile_selection, "selection")
         self._flow.param.watch(self._on_selection_for_sidecar, "selection")
-        self._inspector.param.watch(self._on_sidecar_collapsed, "collapsed")
-        self._inspector.param.watch(self._on_sidecar_resized, ["width", "height"])
-        self._inspector.param.watch(self._sync_inspector_dock, ["dock", "sheet", "visible"])
         self._split_view.storage.param.watch(self._on_window_resized, "window_width")
         self._split_view.preferences.param.watch(lambda _event: bar._sync_overflow(), "edit_views")
         self._code_panel: CodePanel | None = None
@@ -4971,7 +5049,6 @@ class FlowDash(Viewer):
         # Change direction in place so docking never remounts the workspace or its tabs.
         self._workspace_row = pn.ui.Row(
             self._workspace_area,
-            self._inspector,
             sizing_mode="stretch_both",
             min_width=0,
             stylesheets=[stylesheet("side-panel")],
@@ -4983,7 +5060,6 @@ class FlowDash(Viewer):
         self._sync_toolbar_state()
         self._stamp_refresh()
         self._editor_row = pn.Row(
-            self._side_panel,
             self._workspace_row,
             sizing_mode="stretch_both",
             stylesheets=[stylesheet("side-panel")],
@@ -5032,50 +5108,24 @@ class FlowDash(Viewer):
             height=0,
         )
         self._dialogs = pn.Column(margin=0, width=0, height=0, sizing_mode="fixed")
+        # In every view, so an export the assistant makes downloads wherever the user is.
+        self._export_host = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
         return pn.Column(
             bar,
             self._ask_row,
-            self._status_bar,
             self._sheet_host,
             self._dialogs,
             self._tile_drag,
             DragGuard(),
             self._split_view.storage,
             self._card_bridge,
-            # In every view, so an export the assistant makes downloads wherever the user is.
-            pn.Column(
-                self._report_export.dialog,
-                self._report_export.downloader,
-                margin=0,
-                width=0,
-                height=0,
-                sizing_mode="fixed",
-            ),
+            self._export_host,
             sizing_mode="stretch_both",
         )
 
     def _build_phone_sheets(self):
-        """Make the bottom sheets and buttons standing in for the side panels on a phone."""
-        self._palette_sheet, self._palette_sheet_body = bottom_sheet(
-            "Add component", "fd-palette-sheet", "85dvh"
-        )
-        self._layout_sheet, self._layout_sheet_body = bottom_sheet(
-            "Arrange tiles", "fd-layout-sheet", "70dvh"
-        )
-        self._inspector_sheet = inspector_sheet()
-        # Close and Escape fold the inspector; the selection stays.
-        self._inspector_sheet.on_dismiss = lambda: setattr(self._inspector, "collapsed", True)
-        self._add_button = sheet_button("add", "Add component", "fd-add-component")
-        self._add_button.on_click(lambda _event: setattr(self._palette_sheet, "open", True))
-        self._layout_button = sheet_button("tune", "Arrange tiles", "fd-arrange-tiles")
-        self._layout_button.on_click(lambda _event: self._open_layout_sheet())
-        # Like the dialogs, the sheets take no room in the layout. The inspector's
-        # sheet, which is always rendered, joins them only on a phone.
-        self._sheet_host = pn.Column(
-            self._add_button,
-            self._layout_button,
-            self._palette_sheet,
-            self._layout_sheet,
+        """Prepare the empty sheet host and phone watchers; sheet widgets mount on first use."""
+        self._sheet_host = pn.ui.Column(
             margin=0,
             width=0,
             height=0,
@@ -5086,8 +5136,233 @@ class FlowDash(Viewer):
         # A tap on the selected node or connection opens a dismissed sheet again.
         self._flow.on("node_clicked", self._on_phone_tap)
         self._flow.on("edge_clicked", self._on_phone_tap)
-        self._inspector.param.watch(lambda _event: self._sync_inspector_sheet(), "collapsed")
-        self._inspector.param.watch(self._on_editing_spec, "editing_spec")
+
+    def _ensure_phone_sheets(self):
+        if self._phone_sheets_built:
+            return
+        self._phone_sheets_built = True
+        self._palette_sheet_obj, self._palette_sheet_body_obj = bottom_sheet(
+            "Add component", "fd-palette-sheet", "85dvh"
+        )
+        self._layout_sheet_obj, self._layout_sheet_body_obj = bottom_sheet(
+            "Arrange tiles", "fd-layout-sheet", "70dvh"
+        )
+        self._inspector_sheet_obj = inspector_sheet()
+        # Close and Escape fold the inspector; the selection stays.
+        self._inspector_sheet_obj.on_dismiss = lambda: setattr(self._inspector, "collapsed", True)
+        self._add_button_obj = sheet_button("add", "Add component", "fd-add-component")
+        self._add_button_obj.on_click(lambda _event: setattr(self._palette_sheet, "open", True))
+        self._layout_button_obj = sheet_button("tune", "Arrange tiles", "fd-arrange-tiles")
+        self._layout_button_obj.on_click(lambda _event: self._open_layout_sheet())
+        showing_canvas = self._is_split or (
+            self.editable and self.surface == "workspace" and self.mode == "wiring"
+        )
+        showing_grid = self.surface == "workspace" and (
+            self._is_split or self.mode == "dashboard" or not self.editable
+        )
+        interactive = (
+            self.editable
+            and not self.preview
+            and not (
+                self._layout_panel_obj is not None and self._layout_panel_obj.split_preview.value
+            )
+        )
+        self._add_button_obj.visible = showing_canvas and self.editable and not self.preview
+        self._layout_button_obj.visible = interactive and showing_grid
+        # Like the dialogs, the sheets take no room in the layout. The inspector's
+        # sheet, which is always rendered, joins them only on a phone.
+        objects = [
+            self._add_button_obj,
+            self._layout_button_obj,
+            self._palette_sheet_obj,
+            self._layout_sheet_obj,
+        ]
+        if self._phone:
+            objects.append(self._inspector_sheet_obj)
+        self._sheet_host[:] = objects
+
+    @property
+    def _palette_sheet(self):
+        self._ensure_phone_sheets()
+        return self._palette_sheet_obj
+
+    @property
+    def _palette_sheet_body(self):
+        self._ensure_phone_sheets()
+        return self._palette_sheet_body_obj
+
+    @property
+    def _layout_sheet(self):
+        self._ensure_phone_sheets()
+        return self._layout_sheet_obj
+
+    @property
+    def _layout_sheet_body(self):
+        self._ensure_phone_sheets()
+        return self._layout_sheet_body_obj
+
+    @property
+    def _inspector_sheet(self):
+        self._ensure_phone_sheets()
+        return self._inspector_sheet_obj
+
+    @property
+    def _add_button(self):
+        self._ensure_phone_sheets()
+        return self._add_button_obj
+
+    @property
+    def _layout_button(self):
+        self._ensure_phone_sheets()
+        return self._layout_button_obj
+
+    @property
+    def _clear_dialog(self):
+        if self._clear_dialog_obj is None:
+            self._clear_dialog_obj = self._build_clear_dialog()
+            self._sync_dialogs()
+        return self._clear_dialog_obj
+
+    @property
+    def _import_message(self):
+        if self._import_message_obj is None:
+            self._import_message_obj = markdown_pane()
+        return self._import_message_obj
+
+    @property
+    def _import_dialog(self):
+        if self._import_dialog_obj is None:
+            self._import_dialog_obj = self._build_import_dialog()
+            self._sync_dialogs()
+        return self._import_dialog_obj
+
+    @property
+    def _transform_offer(self):
+        if self._transform_offer_obj is None:
+            self._transform_offer_obj = TransformOffer(self)
+            self._sync_dialogs()
+        return self._transform_offer_obj
+
+    @property
+    def _inspect_dialog(self):
+        if self._inspect_dialog_obj is None:
+            sheet = make_inspect_sheet()
+            sheet.on_dismiss = self._close_inspection_dialog
+            sheet.param.watch(self._sync_inspect_reserve, ["opened", "placement"])
+            self._inspect_dialog_obj = sheet
+            self._sync_dialogs()
+        return self._inspect_dialog_obj
+
+    @property
+    def _settings_view(self) -> SettingsDialog:
+        if self._settings_view_obj is None:
+            view = SettingsDialog(self, **self._settings_callbacks)
+            self._settings_view_obj = view
+            self._sync_dialogs()
+            if self._on_settings_dialog is not None:
+                self._on_settings_dialog(view.dialog)
+        return self._settings_view_obj
+
+    @property
+    def _settings_dialog(self):
+        return self._settings_view.dialog
+
+    @property
+    def _move_dialog(self):
+        if self._move_dialog_obj is None:
+            self._move_dialog_obj = MoveDialog(self)
+            self._sync_dialogs()
+        return self._move_dialog_obj
+
+    @property
+    def _report_export(self):
+        if self._report_export_obj is None:
+            from panel_flowdash.ui.report_export import ReportExport
+
+            export = ReportExport(editor=self)
+            self._report_export_obj = export
+            self._export_host[:] = [export.dialog, export.downloader]
+        return self._report_export_obj
+
+    @property
+    def _start_card(self):
+        if self._start_card_obj is None:
+            self._start_card_obj = StartCard(editor=self)
+        return self._start_card_obj
+
+    @property
+    def _empty_hint(self):
+        if self._empty_hint_obj is None:
+            self._empty_hint_obj = self._start_card.__panel__()
+        return self._empty_hint_obj
+
+    @property
+    def _layout_panel(self) -> LayoutPanel:
+        if self._layout_panel_obj is None:
+            panel = LayoutPanel(editor=self)
+            panel.split_preview.param.watch(self._on_split_preview, "value")
+            showing_grid = self.surface == "workspace" and (
+                self._is_split or self.mode == "dashboard" or not self.editable
+            )
+            panel.visible = self.editable and not self.preview and showing_grid
+            self._layout_panel_obj = panel
+            if self._phone and self._phone_sheets_built:
+                self._layout_sheet_body_obj[:] = [panel]
+        return self._layout_panel_obj
+
+    @property
+    def _status_bar(self) -> StatusBar:
+        if self._status_bar_obj is None:
+            visible = self.editable and (self.surface == "workspace" or self._is_split)
+            bar = StatusBar(editor=self, visible=visible)
+            self._status_bar_obj = bar
+            if hasattr(self, "_view"):
+                self._view.insert(2, bar)
+        return self._status_bar_obj
+
+    @property
+    def _inspector(self) -> Inspector:
+        if self._inspector_obj is None:
+            inspector = Inspector(editor=self)
+            self._inspector_obj = inspector
+            if hasattr(self, "_split_view"):
+                preferences = self._split_view.preferences
+                inspector.param.update(
+                    width=preferences.sidecar_width,
+                    height=preferences.bottom_height,
+                    dock=preferences.code_dock,
+                )
+            inspector.sheet = self._phone
+            inspector.param.watch(self._on_sidecar_collapsed, "collapsed")
+            inspector.param.watch(self._on_sidecar_resized, ["width", "height"])
+            inspector.param.watch(self._sync_inspector_dock, ["dock", "sheet", "visible"])
+            inspector.param.watch(lambda _event: self._sync_inspector_sheet(), "collapsed")
+            inspector.param.watch(self._on_editing_spec, "editing_spec")
+            showing_grid = self.surface == "workspace" and (
+                self._is_split or self.mode == "dashboard" or not self.editable
+            )
+            showing_canvas = self._is_split or (
+                self.editable and self.surface == "workspace" and self.mode == "wiring"
+            )
+            interactive = (
+                self.editable
+                and not self.preview
+                and not (
+                    self._layout_panel_obj is not None
+                    and self._layout_panel_obj.split_preview.value
+                )
+            )
+            inspector.visible = showing_canvas or (interactive and showing_grid)
+            if self._phone:
+                self._ensure_phone_sheets()
+                self._inspector_sheet_obj.body.objects = [inspector]
+            elif hasattr(self, "_workspace_row"):
+                frame = pn.panel(inspector)
+                if frame not in self._workspace_row:
+                    self._workspace_row.append(frame)
+            if inspector.visible:
+                inspector.refresh_summary()
+        return self._inspector_obj
 
     def _open_layout_sheet(self):
         self._layout_panel.refresh()
@@ -5102,47 +5377,69 @@ class FlowDash(Viewer):
         if phone == self._phone:
             return
         self._phone = phone
-        self._palette_sheet.open = self._layout_sheet.open = False
-        # Sized for where they go before they move, so the columns they leave
-        # and join keep their own sizing.
-        self._palette_panel.touch = self._inspector.sheet = phone
-        frame = pn.panel(self._inspector)
+        if self._phone_sheets_built:
+            self._palette_sheet_obj.open = self._layout_sheet_obj.open = False
         if phone:
-            self._palette_drawer.detach()
-            if frame in self._workspace_row:
-                self._workspace_row.remove(frame)
-            self._palette_sheet_body[:] = [self._palette_section]
-            self._layout_sheet_body[:] = [self._layout_panel]
-            self._inspector_sheet.body.objects = [self._inspector]
-            self._sheet_host.append(self._inspector_sheet)
+            self._ensure_phone_sheets()
+            if self._inspector_sheet_obj not in self._sheet_host:
+                self._sheet_host.append(self._inspector_sheet_obj)
+            if self._palette_panel_obj is not None:
+                self._palette_panel_obj.touch = True
+                self._palette_drawer_obj.detach()
+                self._palette_sheet_body_obj[:] = [self._palette_panel_obj]
+            if self._layout_panel_obj is not None:
+                self._layout_sheet_body_obj[:] = [self._layout_panel_obj]
+            if self._inspector_obj is not None:
+                self._inspector_obj.sheet = True
+                frame = pn.panel(self._inspector_obj)
+                if frame in self._workspace_row:
+                    self._workspace_row.remove(frame)
+                self._inspector_sheet_obj.body.objects = [self._inspector_obj]
         else:
-            self._sheet_host.remove(self._inspector_sheet)
-            self._inspector_sheet.body.clear()
-            self._layout_sheet_body[:] = []
-            self._palette_sheet_body[:] = []
-            self._palette_drawer.attach()
-            if frame not in self._workspace_row:
-                self._workspace_row.append(frame)
+            if self._phone_sheets_built:
+                if self._inspector_sheet_obj in self._sheet_host:
+                    self._sheet_host.remove(self._inspector_sheet_obj)
+                self._inspector_sheet_obj.body.clear()
+                self._layout_sheet_body_obj[:] = []
+                self._palette_sheet_body_obj[:] = []
+            if self._palette_panel_obj is not None:
+                self._palette_panel_obj.touch = False
+                self._palette_drawer_obj.attach()
+                panel = self._palette_drawer_obj.panel
+                if panel not in self._editor_row:
+                    self._editor_row.insert(0, panel)
+            if self._inspector_obj is not None:
+                self._inspector_obj.sheet = False
+                frame = pn.panel(self._inspector_obj)
+                if frame not in self._workspace_row:
+                    self._workspace_row.append(frame)
             # A sheet dismissed on the phone is not a fold of the column.
             self._sidecar.left_phone()
         self._sync_min_width()
         self._apply_mode_state()
         self._place_output()
-        if self._inspector.visible:
+        if self._inspector_obj is not None and self._inspector_obj.visible:
             # Fit to the canvas's new width once the browser has laid it out.
             pn.state.execute(self._fit_canvas, schedule=True)
 
     def _sync_phone_panels(self, showing_canvas: bool, layout: bool):
         """Show the side panels beside the workspace, or on a phone the buttons opening their sheets."""
         phone = self._phone
-        self._side_panel.visible = showing_canvas and not phone
+        if showing_canvas:
+            self._side_panel.visible = not phone
+        elif self._palette_drawer_obj is not None:
+            self._palette_drawer_obj.panel.visible = False
         # Shown on phones only, by their stylesheet.
-        self._add_button.visible = showing_canvas and self.editable and not self.preview
-        self._layout_button.visible = layout
-        if not showing_canvas:
-            self._palette_sheet.open = False
-        if not layout:
-            self._layout_sheet.open = False
+        add_visible = showing_canvas and self.editable and not self.preview
+        if add_visible or layout or phone:
+            self._ensure_phone_sheets()
+        if self._phone_sheets_built:
+            self._add_button_obj.visible = add_visible
+            self._layout_button_obj.visible = layout
+            if not showing_canvas:
+                self._palette_sheet_obj.open = False
+            if not layout:
+                self._layout_sheet_obj.open = False
         self._sync_inspector_sheet()
 
     def _on_phone_tap(self, _payload):
@@ -5167,14 +5464,18 @@ class FlowDash(Viewer):
         self._flow.viewport = {"x": x, "y": y, "zoom": zoom}
 
     def _on_editing_spec(self, event):
+        if not self._phone and not self._phone_sheets_built:
+            return
         height = INSPECTOR_SHEET_TALL_HEIGHT if event.new else INSPECTOR_SHEET_HEIGHT
         self._inspector_sheet.sheet_height = height
         self._sync_inspector_sheet()
 
     def _sync_inspector_sheet(self):
         """Open the inspector's sheet on a phone while something is selected and it is not dismissed."""
-        inspector = self._inspector
-        is_open = self._inspector_sheet.opened = (
+        inspector = self._inspector_obj
+        if inspector is None or not self._phone_sheets_built:
+            return
+        is_open = self._inspector_sheet_obj.opened = (
             self._phone
             and inspector.visible
             and not inspector.collapsed
@@ -5188,10 +5489,10 @@ class FlowDash(Viewer):
             lifted.append(BEHIND_SHEET_CLASS)
         classes = [
             c
-            for c in self._add_button.css_classes
+            for c in self._add_button_obj.css_classes
             if c not in (ABOVE_SHEET_CLASS, BEHIND_SHEET_CLASS)
         ]
-        self._add_button.css_classes = [*classes, *lifted] if is_open else classes
+        self._add_button_obj.css_classes = [*classes, *lifted] if is_open else classes
 
     @property
     def explore_feed(self):
@@ -5298,15 +5599,24 @@ class FlowDash(Viewer):
         self._sync_min_width()
         if surface != "workspace":
             self.fullscreen = False
-        if surface == "workspace" and self._inspector.visible and self._inspect_dialog.opened:
+        if (
+            surface == "workspace"
+            and self._inspector_obj is not None
+            and self._inspector_obj.visible
+            and self._inspect_dialog_obj is not None
+            and self._inspect_dialog_obj.opened
+        ):
             self._close_sheet_for_mode()
         self._place_output()
         if surface == "workspace" or self._is_split:
-            self._status_bar.visible = self.editable
+            if self.editable:
+                self._status_bar.visible = True
+            elif self._status_bar_obj is not None:
+                self._status_bar_obj.visible = False
             if surface == "workspace":
                 self._sync_tile_drag()
-        else:
-            self._status_bar.visible = False
+        elif self._status_bar_obj is not None:
+            self._status_bar_obj.visible = False
 
     @property
     def ask_docked(self) -> bool:
@@ -5759,26 +6069,29 @@ class FlowDash(Viewer):
         dialog.param.watch(_on_closed, "open")
         return dialog
 
-    def _build_settings_dialog(self):
-        self._settings_view = SettingsDialog(self)
-        return self._settings_view.dialog
-
     @param.depends("dirty", "read_only", "_pending_edits", watch=True)
     def _sync_toolbar_state(self):
         """Reflect canvas contents and save state in the dashboard bar and palette."""
         self._dashboard_bar.sync()
-        hint = [] if self._tile_items else [self._empty_hint]
+        hint = (
+            []
+            if self._tile_items
+            else (
+                [self._empty_hint] if (self.editable or self._start_card_obj is not None) else []
+            )
+        )
         if self._unresolved_edges:
             hint.append(self._broken_edges_listing())
         if self._flow.bottom_panel != hint:
             self._flow.bottom_panel = hint
 
-        items = self._palette_items()
-        if items != self._palette.items:
-            # MenuList remaps `expanded` onto new items, which would override an
-            # `expanded` set in the same update.
-            self._palette.items = items
-            self._palette.expanded = [(i,) for i in range(len(items))]
+        if self._palette_panel_obj is not None:
+            items = self._palette_items()
+            if items != self._palette.items:
+                # MenuList remaps `expanded` onto new items, which would override an
+                # `expanded` set in the same update.
+                self._palette.items = items
+                self._palette.expanded = [(i,) for i in range(len(items))]
 
     @property
     def _tile_grid(self):
@@ -5940,7 +6253,7 @@ class FlowDash(Viewer):
         return base_band(grid.breakpoints, grid.reference_width)
 
     def _sync_preview_band(self, *_events):
-        layout_panel = getattr(self, "_layout_panel", None)
+        layout_panel = self._layout_panel_obj
         if layout_panel is None:
             return
         self._tile_grid.preview_band = self._preview_band()
@@ -6301,18 +6614,22 @@ class FlowDash(Viewer):
         """Host the modal dialogs and inspection sheet alongside every surface."""
         # Closed before it may be unmounted below, so the span and reserved space are released.
         self._close_sheet_without_rights()
-        dialogs: list[Viewable] = [
-            self._clear_dialog,
-            self._import_dialog,
-            self._settings_dialog,
-            self._transform_offer.dialog,
-            self._move_dialog.dialog,
-        ]
+        dialogs: list[Viewable] = []
+        if self._clear_dialog_obj is not None:
+            dialogs.append(self._clear_dialog_obj)
+        if self._import_dialog_obj is not None:
+            dialogs.append(self._import_dialog_obj)
+        if self._settings_view_obj is not None:
+            dialogs.append(self._settings_view_obj.dialog)
+        if self._transform_offer_obj is not None:
+            dialogs.append(self._transform_offer_obj.dialog)
+        if self._move_dialog_obj is not None:
+            dialogs.append(self._move_dialog_obj.dialog)
         shared_dialog = page_dialog() if self.include_page_dialog else None
         if shared_dialog is not None:
             dialogs.append(shared_dialog)
-        if self.inspect_outputs or self.provenance:
-            dialogs.insert(0, self._inspect_dialog)
+        if (self.inspect_outputs or self.provenance) and self._inspect_dialog_obj is not None:
+            dialogs.insert(0, self._inspect_dialog_obj)
         if list(self._dialogs) != dialogs:
             self._dialogs[:] = dialogs
 
@@ -6335,23 +6652,47 @@ class FlowDash(Viewer):
         )
         # TileGrid installs its drag handlers only when mounted editable.
         # Reset Preview when its bar goes away so the grid remounts editable on return.
-        if not self._show_split_bar:
-            self._layout_panel.split_preview.value = False
-        interactive = (
-            self.editable and not self.preview and not self._layout_panel.split_preview.value
+        if not self._show_split_bar and self._layout_panel_obj is not None:
+            self._layout_panel_obj.split_preview.value = False
+        split_preview_on = (
+            self._layout_panel_obj is not None and self._layout_panel_obj.split_preview.value
         )
+        interactive = self.editable and not self.preview and not split_preview_on
         showing_canvas = split or (
             self.editable and self.surface == "workspace" and self.mode == "wiring"
         )
         self._sync_bar_visible()
         self._dashboard_bar.sync()
         # The sidecar is one panel whenever editing the canvas or the tile grid.
-        self._inspector.visible = showing_canvas or (interactive and showing_grid)
-        if self._inspector.visible and self._inspect_dialog.opened:
+        want_inspector = showing_canvas or (interactive and showing_grid)
+        if want_inspector:
+            self._inspector.visible = True
+        elif self._inspector_obj is not None:
+            self._inspector_obj.visible = False
+        if (
+            self._inspector_obj is not None
+            and self._inspector_obj.visible
+            and self._inspect_dialog_obj is not None
+            and self._inspect_dialog_obj.opened
+        ):
             self._close_sheet_for_mode()
-        self._layout_panel.visible = interactive and showing_grid
-        self._sync_phone_panels(showing_canvas, self._layout_panel.visible)
-        self._status_bar.visible = self.editable and (self.surface == "workspace" or split)
+        layout_visible = interactive and showing_grid
+        if layout_visible:
+            self._layout_panel.visible = True
+        elif self._layout_panel_obj is not None:
+            self._layout_panel_obj.visible = False
+        self._sync_phone_panels(showing_canvas, layout_visible)
+        want_status = self.editable and (self.surface == "workspace" or split)
+        if want_status:
+            self._status_bar.visible = True
+        elif self._status_bar_obj is not None:
+            self._status_bar_obj.visible = False
+        if showing_canvas and not self._tile_items:
+            hint = [self._empty_hint]
+            if self._unresolved_edges:
+                hint.append(self._broken_edges_listing())
+            if self._flow.bottom_panel != hint:
+                self._flow.bottom_panel = hint
         self._split_view.events.active = split or (
             showing_canvas and self._flow.viewport is not None
         )
@@ -6422,7 +6763,8 @@ class FlowDash(Viewer):
         self._sync_split_sizes(auto_fold_palette=True)
         if self._report_view is not None:
             self._report_view.sync_selection_active()
-        self._inspector.refresh_summary()
+        if self._inspector_obj is not None:
+            self._inspector_obj.refresh_summary()
 
     @property
     def _show_split_bar(self) -> bool:
@@ -6498,12 +6840,14 @@ class FlowDash(Viewer):
     def _on_split_preferences_loaded(self):
         self._apply_edit_view()
         preferences = self._split_view.preferences
-        self._inspector.param.update(
-            width=preferences.sidecar_width,
-            height=preferences.bottom_height,
-            dock=preferences.code_dock,
-        )
-        self._palette_drawer.open = self._split_view.preferences.palette_open
+        if self._inspector_obj is not None:
+            self._inspector_obj.param.update(
+                width=preferences.sidecar_width,
+                height=preferences.bottom_height,
+                dock=preferences.code_dock,
+            )
+        if self._palette_drawer_obj is not None:
+            self._palette_drawer_obj.open = self._split_view.preferences.palette_open
         self._auto_folded_palette = False
         self._ask_dock.width = self._split_view.preferences.ask_width
         if self._code_panel is not None:
@@ -6751,8 +7095,8 @@ class FlowDash(Viewer):
             # The inspector edits specs itself where the panel cannot.
             self._code_panel_was_allowed = allowed
             self._sync_card_edit()
-            if getattr(self, "_inspector", None) is not None:
-                self._inspector.refresh_node()
+            if self._inspector_obj is not None:
+                self._inspector_obj.refresh_node()
 
     def _on_window_resized(self, _event):
         width = self._split_view.storage.window_width
@@ -6832,11 +7176,14 @@ class FlowDash(Viewer):
     def _sync_split_sizes(self, *, auto_fold_palette: bool = False):
         """Keep the report pane readable in split mode, folding the palette when tight."""
         report_split = self._is_split and self.surface == "report"
-        if not report_split or self._inspector.collapsed:
+        inspector = self._inspector_obj
+        drawer = self._palette_drawer_obj
+        if not report_split or (inspector is not None and inspector.collapsed):
             if self._auto_folded_palette:
                 self._auto_folded_palette = False
-                self._set_palette_auto(self._split_view.preferences.palette_open)
-        elif auto_fold_palette and self._palette_drawer.open and not self._sidecar.fits():
+                if drawer is not None:
+                    self._set_palette_auto(self._split_view.preferences.palette_open)
+        elif auto_fold_palette and drawer is not None and drawer.open and not self._sidecar.fits():
             self._auto_folded_palette = True
             self._set_palette_auto(False)
         if not self._is_split:
@@ -6847,9 +7194,10 @@ class FlowDash(Viewer):
         available = None
         if width is not None:
             taken = 0
-            if self._side_panel.visible:
-                taken += self._side_panel.width or 0
-            taken += self._inspector.current_width
+            if drawer is not None and drawer.panel.visible:
+                taken += drawer.panel.width or 0
+            if inspector is not None:
+                taken += inspector.current_width
             if self._sidecar.drawer_open:
                 taken += self._sidecar.drawer_width
             available = width - taken
@@ -7725,7 +8073,7 @@ class FlowDash(Viewer):
         self._refresh_group_inspector(group.id)
 
     def _refresh_group_inspector(self, group_id: str):
-        inspector = getattr(self, "_inspector", None)
+        inspector = self._inspector_obj
         if inspector is not None and inspector._shown == ("group", group_id):
             inspector.refresh(force=True)
 
@@ -10204,8 +10552,10 @@ class FlowDash(Viewer):
             return
         self._patch_canvas_props("edge", edge_id, self._chip_edge(edge_id, mapping))
         self._request_canvas_layout()
-        self._status_bar.sync()
-        self._inspector.refresh_summary()
+        if self._status_bar_obj is not None:
+            self._status_bar_obj.sync()
+        if self._inspector_obj is not None:
+            self._inspector_obj.refresh_summary()
 
     def _on_selection_changed(self, event):
         """Follow the selection in the code panel, and reload a newly selected edge's transform editor."""
@@ -10778,7 +11128,8 @@ class FlowDash(Viewer):
         }
         self.dirty = False
         self._stamp_refresh()
-        self._layout_panel.band = None
+        if self._layout_panel_obj is not None:
+            self._layout_panel_obj.band = None
         self._apply_mode_state()
         self._sync_toolbar_state()
         self._notify_unresolved()
@@ -11005,7 +11356,8 @@ class FlowDash(Viewer):
         self._reset_canvas()
         self._pending_tile_layout = []
         self._pending_grid_config = dict(_EMPTY_GRID_CONFIG)
-        self._layout_panel.band = None
+        if self._layout_panel_obj is not None:
+            self._layout_panel_obj.band = None
         self._apply_settings(model.settings)
         self._turn_log.reset([])
         self.dashboard = model
@@ -11600,7 +11952,8 @@ class FlowDash(Viewer):
                     self._unresolved_edges.append(UnresolvedEdge(edge, result))
         self._match_order(model)
         self._sync_card_bridge()
-        self._status_bar.sync_collapse_toggle()
+        if self._status_bar_obj is not None:
+            self._status_bar_obj.sync_collapse_toggle()
         moved = {
             iid: (after[iid].x, after[iid].y)
             for iid in kept
@@ -11734,7 +12087,7 @@ class FlowDash(Viewer):
             self._refresh_inspector_inputs()
 
     def _refresh_inspector_inputs(self):
-        if (inspector := getattr(self, "_inspector", None)) is not None:
+        if (inspector := self._inspector_obj) is not None:
             inspector._refresh_inputs()
 
     def _live_parameter(self, instance_id: str, port: InputPort) -> param.Parameter | None:
@@ -12475,7 +12828,7 @@ class FlowDash(Viewer):
 
     def _has_unsent_edits(self) -> bool:
         """Whether the inspector holds typed text not applied yet, which a save should include."""
-        inspector = getattr(self, "_inspector", None)
+        inspector = self._inspector_obj
         if inspector is not None and inspector.has_unsent_text():
             return True
         return bool(self._pending_edits) or self._has_code_drafts()
@@ -12498,14 +12851,16 @@ class FlowDash(Viewer):
     def _forget_config_edit(self, node_id):
         if node_id in self._pending_edits:
             self._pending_edits = {k: v for k, v in self._pending_edits.items() if k != node_id}
-        self._inspector._check_results.pop(node_id, None)
-        self._inspector._check_runs.pop(node_id, None)
+        if self._inspector_obj is not None:
+            self._inspector_obj._check_results.pop(node_id, None)
+            self._inspector_obj._check_runs.pop(node_id, None)
 
     def _drop_config_edits(self):
         self._draft_generation += 1
         self._pending_edits = {}
-        self._inspector._check_results.clear()
-        self._inspector._check_runs.clear()
+        if self._inspector_obj is not None:
+            self._inspector_obj._check_results.clear()
+            self._inspector_obj._check_runs.clear()
 
     def _save_from_button(self):
         return self._after_config_checks(self._on_save_clicked)

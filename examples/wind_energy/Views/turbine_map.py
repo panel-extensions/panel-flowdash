@@ -64,6 +64,8 @@ class app(pn.viewable.Viewer):
         values = df[COLOR_COLUMNS[self.color_by]].astype(float).to_numpy()
         rgb = _colors(values)
         return df.assign(
+            xlong=df["xlong"].astype(np.float32),
+            ylat=df["ylat"].astype(np.float32),
             r=rgb[:, 0],
             g=rgb[:, 1],
             b=rgb[:, 2],

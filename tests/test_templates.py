@@ -799,3 +799,29 @@ class TestAgentRules:
             await ops.new_dashboard_from_template_async(
                 "package:table-explorer", {"data": "Data/sales", "filter_1": "region"}
             )
+
+
+def test_load_template_dir_caches_unchanged_files_and_reloads_on_change(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    from panel_flowdash import templates as templates_mod
+
+    file = tmp_path / "sales.yaml"
+    file.write_text(TEMPLATE, encoding="utf-8")
+    templates_mod._parse_template_file.cache_clear()
+
+    with patch.object(
+        templates_mod, "parse_template", wraps=templates_mod.parse_template
+    ) as parse:
+        first = load_template_dir(tmp_path, origin="project")
+        second = load_template_dir(tmp_path, origin="project")
+        assert [t.name for t in first] == ["Sales overview"]
+        assert [t.name for t in second] == ["Sales overview"]
+        assert parse.call_count == 1
+
+        file.write_text(
+            TEMPLATE.replace("Sales overview", "Updated sales overview"), encoding="utf-8"
+        )
+        third = load_template_dir(tmp_path, origin="project")
+        assert [t.name for t in third] == ["Updated sales overview"]
+        assert parse.call_count == 2

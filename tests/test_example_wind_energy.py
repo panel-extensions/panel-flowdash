@@ -203,3 +203,28 @@ def test_seeded_cards_do_not_overlap_with_previews(editor, asset_id):
         for other_x, other_y, other_height in boxes[i + 1 :]:
             if x == other_x:
                 assert y + height <= other_y or other_y + other_height <= y
+
+
+def test_turbine_map_uses_float32_coordinates(project):
+    import numpy as np
+
+    turbine_map = importlib.import_module(f"{project.__name__}.Views.turbine_map")
+    turbines = pd.DataFrame(
+        {
+            "xlong": [-101.25, -97.5],
+            "ylat": [35.5, 31.25],
+            "p_name": ["North Wind", "South Wind"],
+            "t_manu": ["GE", "Vestas"],
+            "p_year": [2010, 2021],
+            "t_cap": [1500, 3600],
+        }
+    )
+    view = turbine_map.app(turbines=turbines)
+    points = view._points(turbines)
+    assert points["xlong"].dtype == np.float32
+    assert points["ylat"].dtype == np.float32
+    assert np.allclose(points["xlong"].to_numpy(), turbines["xlong"].to_numpy(), rtol=1e-6)
+    assert np.allclose(points["ylat"].to_numpy(), turbines["ylat"].to_numpy(), rtol=1e-6)
+    spec = view._spec()
+    state = spec["initialViewState"]
+    assert all(np.isfinite([state["longitude"], state["latitude"], state["zoom"]]))

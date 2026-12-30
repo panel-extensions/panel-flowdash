@@ -45,6 +45,7 @@ import logging
 import re
 import typing as t
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from panel_flowdash.labels import acronym_case
@@ -328,6 +329,18 @@ def _template_id(path: Path, origin: str) -> str:
     return f"{origin}:{path.stem}"
 
 
+@lru_cache(maxsize=64)
+def _parse_template_file(
+    resolved: Path,
+    inode: int,
+    mtime_ns: int,
+    size: int,
+    template_id: str,
+    origin: str,
+) -> Template:
+    return parse_template(resolved.read_bytes(), template_id=template_id, origin=origin)
+
+
 def load_template_dir(directory: str | Path, origin: str = "project") -> list[Template]:
     """Read the templates in *directory*, skipping and logging each file that is not one.
 
@@ -347,14 +360,20 @@ def load_template_dir(directory: str | Path, origin: str = "project") -> list[Te
             resolved = path.resolve(strict=True)
             if resolved.parent != root:
                 raise TemplateError("document", "is a link to a file outside the folder.")
-            size = resolved.stat().st_size
-            if size > MAX_FILE_SIZE:
+            stat = resolved.stat()
+            if stat.st_size > MAX_FILE_SIZE:
                 raise TemplateError(
-                    "document", f"Too large: {size:,} bytes, at most {MAX_FILE_SIZE:,}."
+                    "document", f"Too large: {stat.st_size:,} bytes, at most {MAX_FILE_SIZE:,}."
                 )
-            text = resolved.read_bytes()
             templates.append(
-                parse_template(text, template_id=_template_id(path, origin), origin=origin)
+                _parse_template_file(
+                    resolved,
+                    stat.st_ino,
+                    stat.st_mtime_ns,
+                    stat.st_size,
+                    _template_id(path, origin),
+                    origin,
+                )
             )
         except (OSError, TemplateError) as exc:
             logger.warning("Skipping the dashboard template %s: %s", path, exc)

@@ -473,3 +473,28 @@ def test_autoreload_keeps_using_compiled_urls(component):
         model = component().get_root()
     assert model.bundle == "url"
     assert model.esm.startswith(f"./static/extensions/panel-flowdash/{component._bundle.name}?v=")
+
+
+def test_asset_url_caches_manifest_and_file_stats_when_autoreload_is_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    monkeypatch.delitem(resources.EXTENSION_CDN, tmp_path, raising=False)
+    monkeypatch.setattr(compiled, "_DIGESTS", {})
+    manifest = tmp_path / "manifest.json"
+    sheet = tmp_path / "css" / "sample.css"
+    sheet.parent.mkdir()
+    sheet.write_text(".x {}", encoding="utf-8")
+    manifest.write_text('{"css/sample.css": "abc123"}', encoding="utf-8")
+
+    with pn.config.set(autoreload=False, inline=False), set_resource_mode("server"):
+        first = compiled.asset_url(sheet, None)
+        assert first == "./static/extensions/panel-flowdash/css/sample.css?v=abc123"
+        with patch.object(compiled, "_manifest", side_effect=AssertionError("re-read manifest")):
+            assert compiled.asset_url(sheet, None) == first
+            assert compiled.AssetSheet("sample").url(None) is None
+
+    manifest.write_text('{"css/sample.css": "def456"}', encoding="utf-8")
+    with pn.config.set(autoreload=True, inline=False), set_resource_mode("server"):
+        assert (
+            compiled.asset_url(sheet, None)
+            == "./static/extensions/panel-flowdash/css/sample.css?v=def456"
+        )

@@ -304,3 +304,46 @@ class TestDialog:
         view._save_button.clicks += 1
         assert store._load_any(other.asset_id).title == "Renamed"
         assert app._current_dashboard.title == "Current"
+
+    async def test_app_defers_edit_panels_dialogs_and_unused_nav_drawer(self, monkeypatch):
+        store = MemoryAssetStore()
+        dash = store.create_asset("alice", "Overview")
+        app = _app(store, ALICE, monkeypatch)
+        editor = app._editor
+
+        assert app._nav_drawer_obj is None
+        assert editor._settings_view_obj is None
+        assert editor._palette_panel_obj is None
+        assert editor._inspector_obj is None
+        assert editor._layout_panel_obj is None
+        assert editor._status_bar_obj is None
+        assert not editor._phone_sheets_built
+        assert editor._clear_dialog_obj is None
+        assert editor._import_dialog_obj is None
+        assert editor._move_dialog_obj is None
+        assert editor._transform_offer_obj is None
+        assert editor._inspect_dialog_obj is None
+        assert editor._report_export_obj is None
+        assert editor._start_card_obj is None
+        assert not editor._dashboard_bar.health_popover._body_built
+
+        # Opening a dashboard in view mode keeps edit-only UI and dialogs unbuilt.
+        app._load_dashboard_sync(dash.asset_id, edit=False)
+        assert editor._settings_view_obj is None
+        assert editor._palette_panel_obj is None
+        assert editor._inspector_obj is None
+        assert editor._layout_panel_obj is None
+        assert editor._status_bar_obj is None
+        assert not editor._dashboard_bar.health_popover._body_built
+
+        # Opening Settings builds the settings dialog and mounts it in both hosts.
+        app._open_share_dialog(dash.asset_id, "Overview")
+        assert editor._settings_view_obj is not None
+        assert editor._settings_dialog in editor._dialogs.objects
+        assert editor._settings_dialog in app._share_dialog_host.objects
+
+        # Entering edit mode builds the edit-mode chrome cleanly.
+        app._show_edit_mode("dataflow")
+        assert editor._palette_panel_obj is not None
+        assert editor._inspector_obj is not None
+        assert editor._status_bar_obj is not None

@@ -72,8 +72,10 @@ class HealthPopover(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self.pipeline = PipelineStrip()
-        self.banner = IssueBanner(health=self.health, on_show=self._show_issues)
+        self._pipeline_obj: PipelineStrip | None = None
+        self._banner_obj: IssueBanner | None = None
+        self._ok_note_obj: pn.ui.Typography | None = None
+        self._body_built = False
         self.chip = pn.ui.Button(
             label="",
             variant="text",
@@ -85,16 +87,7 @@ class HealthPopover(Viewer):
             stylesheets=[stylesheet("bar-actions")],
         )
         self.chip.on_click(self._toggle)
-        self._ok_note = pn.ui.Typography(
-            "Every tile shows current data.",
-            variant="body2",
-            margin=0,
-            sx={"color": "text.secondary"},
-        )
         self.popup = pn.ui.Popup(
-            self.pipeline,
-            self._ok_note,
-            self.banner._banner,
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
             modal=False,
@@ -112,13 +105,12 @@ class HealthPopover(Viewer):
                 },
             },
         )
-        self.banner._banner.margin = 0
+        self.popup.param.watch(self._on_popup_open, "open")
         # The popup takes the chip beside it as its trigger, and the reveal
-        # must stay mounted while the popup is closed.
-        self._view = pn.Row(
+        # joins once the popup body builds so it stays mounted after closing.
+        self._view = pn.ui.Row(
             self.chip,
             self.popup,
-            self.banner._focus,
             margin=0,
             align="center",
             # Only as wide as the chip, so the chip flows inline with the text around it.
@@ -126,7 +118,45 @@ class HealthPopover(Viewer):
         )
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles", "origins"])
 
+    def _ensure_body(self):
+        if self._body_built:
+            return
+        self._body_built = True
+        self._pipeline_obj = PipelineStrip()
+        self._banner_obj = IssueBanner(health=self.health, on_show=self._show_issues)
+        self._banner_obj._banner.margin = 0
+        self._ok_note_obj = pn.ui.Typography(
+            "Every tile shows current data.",
+            variant="body2",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._sync_body()
+        self.popup[:] = [self._pipeline_obj, self._ok_note_obj, self._banner_obj._banner]
+        self._view.append(self._banner_obj._focus)
+
+    @property
+    def pipeline(self) -> PipelineStrip:
+        self._ensure_body()
+        return self._pipeline_obj
+
+    @property
+    def banner(self) -> IssueBanner:
+        self._ensure_body()
+        return self._banner_obj
+
+    @property
+    def _ok_note(self):
+        self._ensure_body()
+        return self._ok_note_obj
+
+    def _on_popup_open(self, event):
+        if event.new:
+            self._ensure_body()
+
     def _toggle(self, _event=None):
+        if not self.popup.open:
+            self._ensure_body()
         self.popup.open = not self.popup.open
 
     def _show_issues(self, affected: list[str]):
@@ -145,16 +175,21 @@ class HealthPopover(Viewer):
             titles[item["instance_id"]] = title or (entry.title if entry else item["component_id"])
         return titles
 
-    def sync(self, *_events):
-        """Re-read the health and the dataflow graph."""
-        editor = self.editor
+    def _sync_body(self):
         health = self.health
         status = FAILED if health.failed else WAITING if health.waiting else OK
-        stages = pipeline_stages(editor._dataflow_graph.edges, self._titles(), health.status)
+        stages = pipeline_stages(self.editor._dataflow_graph.edges, self._titles(), health.status)
+        self._pipeline_obj.update(stages)
+        self._ok_note_obj.visible = status == OK
+
+    def sync(self, *_events):
+        """Re-read the health and the dataflow graph."""
+        health = self.health
+        status = FAILED if health.failed else WAITING if health.waiting else OK
         label = chip_label(health)
         with pn.io.hold():
-            self.pipeline.update(stages)
-            self._ok_note.visible = status == OK
+            if self._body_built:
+                self._sync_body()
             self.chip.param.update(
                 label=label,
                 visible=bool(label),

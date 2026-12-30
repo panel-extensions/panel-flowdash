@@ -129,8 +129,10 @@ class SidecarFold(param.Parameterized):
 
     def _shares_slot(self) -> bool:
         width = self._window()
+        inspector = self.editor._inspector_obj
+        bottom = inspector.bottom if inspector is not None else False
         # Before the browser reports its width the two share a slot, the narrower case.
-        return not self.editor._inspector.bottom and (width is None or width < SHARED_SLOT_BELOW)
+        return not bottom and (width is None or width < SHARED_SLOT_BELOW)
 
     def room(self) -> int | None:
         """Return the width left to the canvas or the grid beside the open sidecar, or None if unknown."""
@@ -138,9 +140,14 @@ class SidecarFold(param.Parameterized):
         if width is None:
             return None
         editor = self.editor
-        taken = 0 if editor._inspector.bottom else editor._inspector.width
-        if editor._side_panel.visible:
-            taken += editor._side_panel.width or 0
+        inspector = editor._inspector_obj
+        if inspector is None:
+            taken = SIDECAR_WIDTH
+        else:
+            taken = 0 if inspector.bottom else inspector.width
+        drawer = editor._palette_drawer_obj
+        if drawer is not None and drawer.panel.visible:
+            taken += drawer.panel.width or 0
         if self.drawer_open:
             taken += self.drawer_width
         return width - taken
@@ -181,8 +188,8 @@ class SidecarFold(param.Parameterized):
 
     def sync(self):
         """Fold or open the sidecar as :meth:`folded` decides."""
-        inspector = self.editor._inspector
-        if not inspector.visible:
+        inspector = self.editor._inspector_obj
+        if inspector is None or not inspector.visible:
             return
         collapsed = self.folded()
         if inspector.collapsed == collapsed:

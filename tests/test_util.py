@@ -488,20 +488,28 @@ class TestLayout:
         editor.include_page_dialog = True
         assert editor._dialogs.objects.count(page_dialog()) == 1
 
+    def test_editable_editor_mounts_its_edit_panels(self):
+        editor = FlowDash({}, notifications=False)
+        assert any(o is pn.panel(editor._status_bar) for o in editor._view)
+        assert pn.panel(editor._inspector) in editor._workspace_row
+        assert editor._side_panel in editor._editor_row
+
     def test_editor_outside_a_session_has_no_page_dialog(self):
         editor = FlowDash({}, notifications=False)
-        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]
-        assert dialogs == [
+        assert [o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)] == []
+        expected = [
             editor._clear_dialog,
             editor._import_dialog,
             editor._settings_dialog,
             editor._transform_offer.dialog,
             editor._move_dialog.dialog,
         ]
+        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]
+        assert dialogs == expected
 
     def test_editor_constructed_before_a_session_mounts_page_dialog_when_rendered(self):
         editor = FlowDash({}, notifications=False)
-        assert len([o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]) == 5
+        assert [o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)] == []
 
         doc = Document()
         token = pn.state._curdoc.set(doc)
