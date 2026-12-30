@@ -6970,6 +6970,7 @@ class FlowDash(Viewer):
         grid_views, grid_ids = [], []
         self._grid_areas, self._area_entries = {}, {}
         deferred = self.take_views_later("grid")
+        streaming = self._hold_loaded_inputs and self._stream_grid_views()
         maps = set()
         self._coming_generation += 1
         self._coming_views = {}
@@ -7000,7 +7001,7 @@ class FlowDash(Viewer):
                 view = markdown_pane(f"*{escape_markdown(tile_layout.tile_title(self, item))}*")
             elif deferred and self._renders_later(item, view):
                 entry = self._component_entries.get(item["component_id"])
-                if entry and "deckgl" in entry.metadata.extensions:
+                if streaming and entry and "deckgl" in entry.metadata.extensions:
                     maps.add(instance_id)
                 self._coming_views[instance_id] = view
                 loading = self._loading_tiles.get(instance_id)
@@ -7029,9 +7030,21 @@ class FlowDash(Viewer):
         self._sync_tile_selection()
         if self._coming_views:
             self._order_coming_views(entries, maps)
-            if not self._hold_loaded_inputs:
+            if not streaming:
                 self._render_views_later()
         self.sync_loading_bar()
+
+    def _stream_grid_views(self) -> bool:
+        """Stream the heavier failure-wrapped views into their saved tile frames.
+
+        Plain views already render cheaply on the following ticks. Without a
+        saved layout the grid needs its layout tick before a slow view renders.
+        """
+        return (
+            self.propagate_failures
+            and self.dashboard is not None
+            and bool(self.dashboard.tile_layout)
+        )
 
     def _order_coming_views(self, entries: dict[str, dict], maps: set[str]):
         """Paint from the top down, leaving hidden tiles until last.
@@ -10606,15 +10619,9 @@ class FlowDash(Viewer):
         reach the components downstream of it, which run after it.
         """
         generation = self._coming_generation
+        streaming = self._stream_grid_views() and bool(self._coming_views)
         try:
-            # Without a saved layout, wait for the grid's first layout tick
-            # before a slow view can block the browser's requests for styles.
-            if (
-                self._deferred_inputs
-                and self._coming_views
-                and self.dashboard is not None
-                and self.dashboard.tile_layout
-            ):
+            if streaming and self._deferred_inputs:
                 # Controls and KPIs are already mounted. Fill those first,
                 # then send each chart before computing the next row's data.
                 mounted = [iid for iid in self._deferred_inputs if iid not in self._coming_views]
@@ -10632,7 +10639,7 @@ class FlowDash(Viewer):
                     self._apply_deferred_inputs()
                 finally:
                     self._deferred_inputs = None
-                    if self._coming_generation == generation and self._coming_views:
+                    if streaming and self._coming_generation == generation and self._coming_views:
                         self._render_views_later()
                     self.sync_loading_bar()
 
