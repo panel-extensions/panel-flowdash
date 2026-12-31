@@ -32,9 +32,6 @@ from panel_flowdash.project import Project
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.text import escape_markdown
 
-if t.TYPE_CHECKING:
-    pass
-
 ALL = ""
 
 #: The review states offered, by label.
@@ -152,11 +149,11 @@ class FeedbackAdmin(AdminSection):
     def refresh(self):
         """Read the feedback again and show it."""
         store = self._store()
-        if not self.allowed() or store is None:
+        if not self.allowed(write=False) or store is None:
             self._items = []
-            self._alert.param.update(object="Only admins can review feedback.", visible=True)
+            self.show_problems("Only admins can review feedback.")
         else:
-            self._alert.visible = False
+            self.show_problems(None)
             self._items = all_feedback(store)
         self._show()
 
@@ -231,28 +228,25 @@ class FeedbackAdmin(AdminSection):
         """Mark the item *key* reviewed, or not, and log it."""
         item = self._find(key)
         store = self._store()
-        if item is None or store is None or not self.allowed() or not self.editable:
+        if item is None or store is None or not self.allowed():
             self._table.reset_edits()
             return None
-        user = self._app._identity.user
+        user = self.user
         try:
             updated = set_reviewed(store, item.asset_id, item.run, item.node, reviewed, user)
         except AssetStoreError as error:
             self._table.reset_edits()
-            self._alert.param.update(
-                object=f"Could not update the chat: {escape_markdown(error)}", visible=True
-            )
+            self.show_problems(f"Could not update the chat: {error}")
             return None
         if updated is None:
             self.refresh()
-            self._alert.param.update(
-                object="The chat or its feedback changed or is gone; the list is reloaded.",
-                visible=True,
+            self.show_problems(
+                "The chat or its feedback changed or is gone; the list is reloaded."
             )
             return None
-        self._alert.visible = False
+        self.show_problems(None)
         self._items[self._items.index(item)] = updated
-        self._app._audit(
+        self.audit(
             "feedback",
             action="reviewed" if reviewed else "reopened",
             rating=updated.rating,
@@ -274,11 +268,11 @@ class FeedbackAdmin(AdminSection):
 
     def export(self) -> str:
         """Return the reviewed items as eval cases (YAML), and log the export."""
-        if not self.allowed():
+        if not self.allowed(write=False):
             return ""
         store = self._store()
         items = [item for item in all_feedback(store) if item.reviewed] if store else []
-        self._app._audit("feedback", action="exported", count=len(items))
+        self.audit("feedback", action="exported", count=len(items))
         return to_eval_cases(items)
 
     def _cases_file(self) -> io.StringIO:

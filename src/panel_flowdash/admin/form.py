@@ -33,9 +33,6 @@ from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
 
-if t.TYPE_CHECKING:
-    pass
-
 NOT_ADMIN = "You are no longer an admin of this project, so this was not saved."
 
 __all__ = [

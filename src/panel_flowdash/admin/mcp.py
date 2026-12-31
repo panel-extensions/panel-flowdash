@@ -1127,7 +1127,7 @@ class MCPSettings(AdminSection):
 
         self._drawer = edit_drawer(
             [
-                pn.Column(
+                pn.ui.Column(
                     self._drawer_title,
                     self._drawer_subtitle,
                     margin=0,
@@ -1142,7 +1142,7 @@ class MCPSettings(AdminSection):
                 self._description,
                 toolbar(
                     self._enabled,
-                    pn.layout.HSpacer(),
+                    pn.ui.HSpacer(),
                     self._offered,
                     styles={"gap": "8px"},
                 ),
@@ -1151,7 +1151,7 @@ class MCPSettings(AdminSection):
                 self._http_box,
                 self._stdio_box,
                 section_label("Timeouts"),
-                pn.Row(
+                pn.ui.Row(
                     self._init_timeout,
                     self._timeout,
                     margin=0,
@@ -1176,7 +1176,7 @@ class MCPSettings(AdminSection):
                 ),
                 self._access_box,
             ],
-            [self._remove_btn, pn.layout.HSpacer(), cancel, self._save_btn],
+            [self._remove_btn, pn.ui.HSpacer(), cancel, self._save_btn],
             css_class="flowdash-admin-mcp-drawer",
             size=480,
         )

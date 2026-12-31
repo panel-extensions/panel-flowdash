@@ -28,6 +28,7 @@ from panel_flowdash.admin.permission_editor import (
 )
 from panel_flowdash.admin.permissions import PERMISSIONS, PermissionsForm
 from panel_flowdash.admin.sections import GENERAL, THEME, project_admins, project_overrides
+from panel_flowdash.admin.sources import SourceForm
 from panel_flowdash.admin.users import USERS_SECTION, UsersAdmin
 from panel_flowdash.admin.wizard import SetupWizard, WizardStep
 
@@ -50,6 +51,7 @@ __all__ = [
     "Setting",
     "SettingsForm",
     "SetupWizard",
+    "SourceForm",
     "UsersAdmin",
     "WizardStep",
     "admin_path",

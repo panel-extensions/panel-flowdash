@@ -431,7 +431,7 @@ class ComponentsSettings(AdminSection):
         if app is None:
             return
         try:
-            app._usage_ledger().record(app._identity.user, action, component=component_id)
+            app._usage_ledger().record(self.user, action, component=component_id)
         except Exception:
             pass
 
@@ -522,7 +522,7 @@ class ComponentsSettings(AdminSection):
         self._drawer = edit_drawer(
             [
                 self._drawer_icon,
-                pn.Column(
+                pn.ui.Column(
                     self._drawer_title,
                     self._drawer_subtitle,
                     margin=0,
@@ -541,7 +541,7 @@ class ComponentsSettings(AdminSection):
                 self._approval,
                 self._approval_note,
             ],
-            [open_list, pn.layout.HSpacer(), done],
+            [open_list, pn.ui.HSpacer(), done],
             css_class="flowdash-admin-component-drawer",
         )
         self._drawer.param.watch(self._on_drawer_open, "open")

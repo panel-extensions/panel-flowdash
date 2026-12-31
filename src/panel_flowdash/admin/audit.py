@@ -23,9 +23,6 @@ from panel_flowdash.project import Project
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.text import escape_markdown
 
-if t.TYPE_CHECKING:
-    pass
-
 ALL = ""
 
 #: The time ranges offered, in hours (0 for any time).
@@ -230,11 +227,11 @@ class AuditAdmin(AdminSection):
 
     def refresh(self):
         """Read the log again and show it."""
-        if not self.allowed():
+        if not self.allowed(write=False):
             self._entries = []
-            self._alert.param.update(object="Only admins can read the audit log.", visible=True)
+            self.show_problems("Only admins can read the audit log.")
         else:
-            self._alert.visible = False
+            self.show_problems(None)
             # The latest entries are enough to browse; Export CSV reads the whole log.
             self._entries = self._app._audit_trail().entries(limit=MEMORY_SIZE)
         self._update_options()
@@ -318,7 +315,7 @@ class AuditAdmin(AdminSection):
         self._count.object = escape_markdown(shown)
 
     def _csv_file(self) -> io.StringIO:
-        if not self.allowed():
+        if not self.allowed(write=False):
             return io.StringIO("")
         return io.StringIO(to_csv(self.filtered(self._app._audit_trail().entries())))
 

@@ -67,9 +67,6 @@ from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
-if t.TYPE_CHECKING:
-    pass
-
 logger = logging.getLogger(__name__)
 
 NOT_ADMIN = "You are no longer an admin of this project, so this was not done."
@@ -642,10 +639,10 @@ class SchedulesAdmin(AdminSection):
 
     def save_settings(self, settings: DeliverySettings) -> None:
         """Write *settings* to the project file's ``delivery`` section, and log it."""
-        if not self.editable or not self.allowed():
+        if not self.allowed():
             raise PermissionError(NOT_ADMIN)
         self.project.set(DELIVERY_SECTION, settings)
-        self._app._audit("schedule", action="changed the email settings")
+        self.audit("schedule", action="changed the email settings")
         self.refresh()
 
     def channel_names(self) -> list[str]:
@@ -676,9 +673,9 @@ class SchedulesAdmin(AdminSection):
     def refresh(self):
         """Read the schedules and deliveries again and show them."""
         store = self._store()
-        if not self.allowed() or store is None:
+        if not self.allowed(write=False) or store is None:
             self._schedules = []
-            self._alert.param.update(object="Only admins can manage schedules.", visible=True)
+            self.show_problems("Only admins can manage schedules.")
             self._table.object, self._history.object = [], []
             return
         self._alert.visible = False
@@ -783,7 +780,7 @@ class SchedulesAdmin(AdminSection):
         what it sends or to whom, it becomes theirs, so nobody sends a report
         with another person's rights to a place of their choosing.
         """
-        if not self.editable or not self.allowed():
+        if not self.allowed():
             raise PermissionError(NOT_ADMIN)
         model = self._app.store._load_any(schedule.asset_id)
         if model is None:
@@ -807,7 +804,7 @@ class SchedulesAdmin(AdminSection):
             # Another admin may have paused or resumed it since this one loaded it.
             schedule.enabled = current.enabled
         saved = store.save(schedule)
-        self._app._audit(
+        self.audit(
             "schedule",
             action="added" if new else "changed",
             schedule=saved.id,
@@ -822,25 +819,23 @@ class SchedulesAdmin(AdminSection):
     def set_enabled(self, schedule_id: str, enabled: bool) -> Schedule | None:
         """Pause or resume the schedule *schedule_id*."""
         schedule = self._store().get(schedule_id)
-        if schedule is None or not self.editable or not self.allowed():
+        if schedule is None or not self.allowed():
             self._table.reset_edits()
             return None
         schedule.enabled = enabled
         saved = self._store().save(schedule)
-        self._app._audit(
-            "schedule", action="resumed" if enabled else "paused", schedule=schedule_id
-        )
+        self.audit("schedule", action="resumed" if enabled else "paused", schedule=schedule_id)
         self.refresh()
         return saved
 
     def delete(self, schedule_id: str) -> bool:
         """Delete the schedule *schedule_id*; its deliveries stay in the history."""
-        if not self.editable or not self.allowed():
-            self._alert.param.update(object=NOT_ADMIN, visible=True)
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             return False
         deleted = self._store().delete(schedule_id)
         if deleted:
-            self._app._audit("schedule", action="deleted", schedule=schedule_id)
+            self.audit("schedule", action="deleted", schedule=schedule_id)
         self.refresh()
         return deleted
 
@@ -849,14 +844,14 @@ class SchedulesAdmin(AdminSection):
         schedule = self._store().get(schedule_id)
         if schedule is None or schedule_id in self._sending:
             return None
-        if not self.editable or not self.allowed():
-            self._alert.param.update(object=NOT_ADMIN, visible=True)
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             return None
         model = self._app.store._load_any(schedule.asset_id)
         if model is not None and not may_view(
             model, self._app._identity, default_allow=self._app._default_allow()
         ):
-            self._alert.param.update(object="You may not open this report.", visible=True)
+            self.show_problems("You may not open this report.")
             return None
         self._sending.add(schedule_id)
         self._table.object = [self._row(s) for s in self._schedules]
@@ -866,9 +861,7 @@ class SchedulesAdmin(AdminSection):
             )
         except Exception as error:
             logger.exception("Send now failed")
-            self._alert.param.update(
-                object=f"Could not send: {escape_markdown(error_text(error))}", visible=True
-            )
+            self.show_problems(f"Could not send: {error_text(error)}")
             record = None
         finally:
             self._sending.discard(schedule_id)

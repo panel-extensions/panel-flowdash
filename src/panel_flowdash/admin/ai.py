@@ -718,7 +718,7 @@ class AISettings(AdminSection):
         )
         self._drawer = edit_drawer(
             [
-                pn.Column(
+                pn.ui.Column(
                     self._drawer_title,
                     self._drawer_subtitle,
                     margin=0,
@@ -729,7 +729,7 @@ class AISettings(AdminSection):
             [
                 self._drawer_alert,
                 self._model_id,
-                pn.Row(
+                pn.ui.Row(
                     self._label,
                     self._description,
                     margin=0,
@@ -741,23 +741,23 @@ class AISettings(AdminSection):
                 self._offered_note,
                 self._groups,
                 section("Model settings"),
-                pn.Row(
+                pn.ui.Row(
                     self._settings_inputs["temperature"],
                     self._settings_inputs["max_tokens"],
                     margin=0,
                     sizing_mode="stretch_width",
                     styles={"gap": "12px"},
                 ),
-                pn.Row(
+                pn.ui.Row(
                     self._settings_inputs["timeout"],
-                    pn.Spacer(sizing_mode="stretch_width"),
+                    pn.ui.Spacer(sizing_mode="stretch_width"),
                     margin=0,
                     sizing_mode="stretch_width",
                     styles={"gap": "12px"},
                 ),
                 info,
                 section("Spending"),
-                pn.Row(
+                pn.ui.Row(
                     self._limit,
                     self._person_limit,
                     margin=0,
@@ -772,7 +772,7 @@ class AISettings(AdminSection):
                     styles={"gap": "8px"},
                 ),
             ],
-            [self._remove, pn.layout.HSpacer(), cancel, self._save_model],
+            [self._remove, pn.ui.HSpacer(), cancel, self._save_model],
             css_class="flowdash-admin-model-drawer",
         )
 

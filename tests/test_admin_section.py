@@ -90,10 +90,12 @@ def test_a_section_is_allowed_only_while_the_session_is_an_admin(tmp_path, name)
 
     section.editable = False
     assert not section.allowed()
+    assert section.allowed(write=False)
     section.editable = True
 
     (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [someone-else]\n")
     assert not section.allowed()
+    assert not section.allowed(write=False)
 
 
 @pytest.mark.parametrize("name", SECTIONS)
@@ -144,6 +146,35 @@ def test_components_without_an_app_are_not_turned_off(tmp_path):
     assert "components" not in load_project(tmp_path / PROJECT_FILE).data
 
 
+async def test_sources_without_an_app_change_nothing():
+    section = SourcesAdmin(Project())
+    assert not (await section.test()).ok
+    assert await section.save() is None
+    assert not await section.disconnect("warehouse")
+    assert "admin" in section._alert.object
+
+
+@pytest.mark.parametrize("name", ["audit", "feedback", "schedules", "users"])
+def test_an_admin_reads_a_section_that_is_not_editable(tmp_path, name):
+    app = _app(tmp_path)
+    section = _section(app, name)
+    section.editable = False
+    section.refresh()
+    assert not section._alert.visible
+
+
+def test_a_read_only_section_still_refuses_changes(tmp_path):
+    app = _app(tmp_path)
+    schedules, users = _section(app, "schedules"), _section(app, "users")
+    schedules.editable = users.editable = False
+    assert not schedules.delete("weekly")
+    assert "no longer an admin" in schedules._alert.object
+    with pytest.raises(PermissionError):
+        schedules.save_settings(schedules.settings())
+    assert users._write(lambda directory: pytest.fail("changed a read-only directory")) is None
+    assert users.open_invite() is None
+
+
 def test_transfer_without_an_app_does_not_export():
     section = ProjectTransfer(Project())
     assert not section.export()
@@ -179,6 +210,8 @@ def test_a_section_is_listed_only_in_the_apps_it_applies_to(tmp_path):
     lumen, plain = _app(tmp_path / "a", title="Lumen"), _app(tmp_path / "b")
     assert "metrics" in lumen._admin_view(f"{ADMIN_ROUTE}/metrics").sections
     assert "metrics" not in plain._admin_view(f"{ADMIN_ROUTE}/metrics").sections
+    with pytest.raises(KeyError):
+        plain._admin_view(f"{ADMIN_ROUTE}/metrics").view("metrics")
     assert "metrics" not in [s.name for s in admin_sections()]
     assert "metrics" in [s.name for s in admin_sections(lumen)]
 

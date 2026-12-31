@@ -182,7 +182,7 @@ class SourceForm(Viewer):
         self.allowed_env = tuple(allowed_env)
         self.fields = form_fields(self.schema)
         self.widgets = {f.name: self._widget(f, (values or {}).get(f.name)) for f in self.fields}
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": "16px"},
@@ -208,7 +208,10 @@ class SourceForm(Viewer):
         elif f.type == "boolean":
             params.pop("helper_text", None)
             widget = pn.ui.Checkbox(
-                label=f.title, value=bool(value), margin=0, css_classes=params["css_classes"]
+                label=f.title,
+                value=bool(f.default if value is None else value),
+                margin=0,
+                css_classes=params["css_classes"],
             )
         elif f.secret:
             if self.editing and not value:
@@ -714,7 +717,7 @@ class SourcesAdmin(AdminSection):
 
     def _request(self) -> tuple[SourceRequest | None, list[str]]:
         kind = self._current_kind()
-        if kind is None:
+        if kind is None or self._source_form is None:
             return None, ["Choose the kind of source."]
         values, problems = self._source_form.validated()
         name = self._typed_name()

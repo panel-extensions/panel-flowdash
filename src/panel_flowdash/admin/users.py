@@ -47,9 +47,6 @@ from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import ago
 
-if t.TYPE_CHECKING:
-    pass
-
 logger = logging.getLogger(__name__)
 
 SAVE_FAILED = "The change wasn't saved. See the server log."
@@ -471,8 +468,11 @@ class UsersAdmin(AdminSection):
         self._dialog_slot[:] = []
 
     def _guard(self) -> bool:
-        """Return whether this session is still an admin, denying it if not."""
-        if self.allowed():
+        """Return whether this session is still an admin, denying it if not.
+
+        It may read the directory; changes also need `editable`, which they check.
+        """
+        if self.allowed(write=False):
             return True
         self._deny()
         return False

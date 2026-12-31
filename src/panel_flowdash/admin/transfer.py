@@ -39,9 +39,6 @@ from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
-if t.TYPE_CHECKING:
-    pass
-
 logger = logging.getLogger(__name__)
 
 PLAN_COLUMNS = [
@@ -208,9 +205,9 @@ class ProjectTransfer(AdminSection):
     def _audit(self):
         return self._app._audit_trail() if self._app is not None else None
 
-    def allowed(self) -> bool:
-        """Whether an admin change may be made now; says why not when it may not."""
-        if super().allowed():
+    def allowed(self, *, write: bool = True) -> bool:
+        """Whether the session may act as an admin now; says why not when it may not."""
+        if super().allowed(write=write):
             return True
         self.show_problems("Only admins can export or import the project.")
         return False

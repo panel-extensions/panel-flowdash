@@ -211,13 +211,15 @@ class AdminSection(Viewer):
         """The app the section belongs to, None when it was built outside one."""
         return self._app
 
-    def allowed(self) -> bool:
-        """Whether an admin change may be made now: an editable section of a session still an admin.
+    def allowed(self, *, write: bool = True) -> bool:
+        """Whether the session may act as an admin now.
 
-        The project file and permissions are read again. Fails closed: a section
-        without an app, or an app that can't tell, is not allowed.
+        With *write* (the default) that is a change, which also needs an editable
+        section; without it, reading what the section shows. The project file and
+        permissions are read again. Fails closed: a section without an app, or an
+        app that can't tell, is not allowed.
         """
-        if not self.editable or self._app is None:
+        if (write and not self.editable) or self._app is None:
             return False
         try:
             return self._app.still_admin() is True
@@ -315,7 +317,7 @@ def edit_drawer(
     *head* is the heading row's objects (its title and a close button),
     *fields* scroll between it and the row of *footer* actions.
     """
-    head_row = pn.Row(
+    head_row = pn.ui.Row(
         *head,
         margin=0,
         sizing_mode="stretch_width",
@@ -327,7 +329,7 @@ def edit_drawer(
             "flex": "0 0 auto",
         },
     )
-    body = pn.Column(
+    body = pn.ui.Column(
         *fields,
         margin=0,
         sizing_mode="stretch_width",
@@ -340,7 +342,7 @@ def edit_drawer(
             "box-sizing": "border-box",
         },
     )
-    foot = pn.Row(
+    foot = pn.ui.Row(
         *footer,
         margin=0,
         sizing_mode="stretch_width",
@@ -352,7 +354,7 @@ def edit_drawer(
             "flex": "0 0 auto",
         },
     )
-    column = pn.Column(
+    column = pn.ui.Column(
         head_row,
         body,
         foot,

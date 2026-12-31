@@ -300,7 +300,7 @@ def ago(
     if seconds < recent:
         return just_now
     if seconds < 3600:
-        minutes = int(seconds // 60)
+        minutes = max(1, int(seconds // 60))
         if long:
             return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
         return f"{minutes} min ago"

@@ -58,9 +58,6 @@ from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import ago, error_text
 
-if t.TYPE_CHECKING:
-    pass
-
 logger = logging.getLogger(__name__)
 
 FILTERS = {
@@ -760,9 +757,9 @@ class AssetsAdmin(AdminSection):
             self._dialog_alert.param.update(object=self._alert.object, visible=True)
         return done
 
-    def allowed(self) -> bool:
-        """Whether an admin change may be made now; says why not when it may not."""
-        if super().allowed():
+    def allowed(self, *, write: bool = True) -> bool:
+        """Whether the session may act as an admin now; says why not when it may not."""
+        if super().allowed(write=write):
             return True
         self.show_problems("Only admins can change other people's assets.")
         return False
@@ -773,7 +770,7 @@ class AssetsAdmin(AdminSection):
             return
         titles = {r.id: r.model.title for r in self._rows}
         ledger.record(
-            self._app._identity.user,
+            self.user,
             action,
             [{"id": i, "title": titles.get(i, i)} for i in ids],
             **details,
