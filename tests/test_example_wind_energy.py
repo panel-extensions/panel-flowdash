@@ -152,6 +152,32 @@ def test_overview_edge_transform_keeps_the_ten_largest_projects(editor):
     assert table["capacity_mw"].tolist() == projects["capacity_mw"].nlargest(10).tolist()
 
 
+def test_map_sends_compact_colors_and_preserves_tooltip_values(project):
+    view = build_registry(EXAMPLE)["Views/turbine_map"].load()()
+    turbines = pd.DataFrame(
+        {
+            "xlong": [-102.123456, -99.5],
+            "ylat": [45.0, 40.0],
+            "p_name": ["One", "Two"],
+            "t_manu": [None, "Maker"],
+            "p_year": [1990, 2020],
+            "t_cap": [None, 4500],
+        }
+    )
+    points = view._points(turbines)
+    assert points[["r", "g", "b"]].values.tolist() == [[68, 1, 84], [253, 231, 37]]
+    assert points["p_year"].tolist() == [1990, 2020]
+    assert points["t_cap"].tolist() == [0, 4500]
+    assert points["xlong"].equals(turbines["xlong"])
+    assert [points[c].dtype.itemsize for c in ("r", "g", "b", "p_year", "t_cap")] == [
+        1,
+        1,
+        1,
+        2,
+        2,
+    ]
+
+
 def test_deep_dive_waits_for_a_project(editor):
     editor.load("wind-state-deep-dive")
     assert editor.graph.get_state("state").state == "TX"

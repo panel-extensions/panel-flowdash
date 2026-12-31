@@ -1,6 +1,7 @@
 """Turbine locations on a deck.gl map, coloured by commissioning year or size."""
 
 import numpy as np
+import pandas as pd
 import panel as pn
 import param
 
@@ -29,7 +30,7 @@ def _colors(values):
     position = norm * (len(_RAMP) - 1)
     lower = np.floor(position).astype(int).clip(0, len(_RAMP) - 2)
     frac = (position - lower)[:, None]
-    return (_RAMP[lower] * (1 - frac) + _RAMP[lower + 1] * frac).astype(int)
+    return (_RAMP[lower] * (1 - frac) + _RAMP[lower + 1] * frac).astype(np.uint8)
 
 
 @register(
@@ -71,8 +72,12 @@ class app(pn.viewable.Viewer):
             b=rgb[:, 2],
             p_name=df["p_name"].astype(object).fillna(""),
             t_manu=df["t_manu"].astype(object).fillna("unknown"),
-            p_year=df["p_year"].astype(float).fillna(0).astype(int),
-            t_cap=df["t_cap"].astype(float).fillna(0).astype(int),
+            p_year=pd.to_numeric(
+                df["p_year"].astype(float).fillna(0).astype(int), downcast="unsigned"
+            ),
+            t_cap=pd.to_numeric(
+                df["t_cap"].astype(float).fillna(0).astype(int), downcast="unsigned"
+            ),
         )[["xlong", "ylat", "r", "g", "b", "p_name", "t_manu", "p_year", "t_cap"]]
 
     @param.depends("turbines", "color_by", "basemap", "max_points")

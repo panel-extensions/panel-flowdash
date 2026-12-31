@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 import duckdb
 import narwhals as nw
+import numpy as np
 import pandas as pd
 import panel as pn
 import polars as pl
@@ -444,6 +445,32 @@ class TestVegaLiteView:
         dataset = "__flowdash_filters" if filtered else "__flowdash_brushes"
         assert model.data_sources[dataset].data["values"] == [[["TX"]]]
         assert "vlSelectionTest" in pane.object["encoding"]["opacity"]["condition"]["test"]
+
+    @pytest.mark.parametrize(
+        ("values", "width"),
+        [
+            ([0, 255], 1),
+            ([-128, 127], 1),
+            ([-1, 255], 2),
+            ([0, 65535], 2),
+            ([-32768, 32767], 2),
+            ([-32769, 65536], 4),
+            ([1, 2**40], 8),
+            ([1.5, 2.5], 8),
+        ],
+    )
+    def test_chart_integer_buffers_follow_the_range_of_each_dataset(self, values, width):
+        spec = {"mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}}}
+        view = VegaLite(data=pd.DataFrame({"x": values}), spec=spec)
+        source = view._pane.get_root().data_sources["data"]
+        assert source.data["x"].tolist() == values
+        assert source.data["x"].itemsize <= width
+        assert [row["x"] for row in view._pane.object["data"]["values"]] == values
+
+        for new, size in [([1, 70000], 4), ([-10, 0], 1)]:
+            view._update_data(nw.from_native(pd.DataFrame({"x": new})))
+            assert source.data["x"].tolist() == new
+            assert source.data["x"].itemsize <= size
 
     def test_standalone_view_highlights_its_own_sourceless_brush(self):
         spec = {
@@ -1405,3 +1432,38 @@ def test_a_chart_rebuilt_after_peer_filters_still_reports_skipped_predicates():
     view.__flowdash_apply_selections__([Selection((Predicate("k", "eq", "zzz"),), "peer")])
     view.__flowdash_apply_selections__([])
     assert not view._highlight_errors
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype"),
+    [
+        ([1, 6, 12], "int8"),
+        ([0, 200], "uint8"),
+        ([1961, 2025], "int16"),
+        ([-1, 40_000], "int32"),
+        ([0, 2**40], "int64"),
+        ([1.0, float("nan"), -3.0, float("inf")], "float32"),
+        ([0.237, 1.5], "float64"),
+        ([2.0**25, 1.0], "float64"),
+        ([True, False], "bool"),
+        (["a", "b"], "<U1"),
+    ],
+)
+def test_vega_columns_are_sent_in_the_smallest_exact_dtype(values, dtype):
+    from panel_flowdash.views.vegalite import _compact_column
+
+    original = np.asarray(values)
+    compact = _compact_column(original)
+    assert compact.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(compact.astype(original.dtype), original)
+
+
+def test_vega_data_sources_hold_compact_columns_after_updates():
+    pdf = pd.DataFrame({"g": list("aabbc"), "v": range(5), "keep": [False] * 4 + [True]})
+    spec = {**_bar_sum_spec(), "transform": [{"filter": "datum.v > 0"}]}
+    view = VegaLite(data=pdf, spec=spec, filter_selections=True, row_limit=2)
+    model = view._pane.get_root()
+    assert model.data_sources["data"].data["v"].dtype == np.int8
+    view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),), source="map")])
+    assert model.data_sources["data"].data["v"].dtype == np.int8
+    assert list(model.data_sources["data"].data["v"]) == [4]
