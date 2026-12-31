@@ -45,6 +45,7 @@ is under.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import dataclasses
 import datetime as dt
@@ -57,7 +58,7 @@ import secrets
 import threading
 import typing as t
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1510,6 +1511,12 @@ def record(
     return True
 
 
+# The directories each gate opened in the current `AccessGate.one_check`, by gate and ``create``.
+_CHECK_DIRECTORIES: contextvars.ContextVar[dict[tuple[t.Any, bool], t.Any] | None] = (
+    contextvars.ContextVar("flowdash_check_directories", default=None)
+)
+
+
 class AccessGate:
     """Lets the signed-in people the access settings allow in, and sends the rest away.
 
@@ -1553,14 +1560,36 @@ class AccessGate:
         """The server's prefix: ``url_prefix`` without the mount."""
         return self.url_prefix[: len(self.url_prefix) - len(self.mount)]
 
+    @contextlib.contextmanager
+    def one_check(self) -> Iterator[None]:
+        """Open the directory once for everything the block asks, e.g. one session's access check.
+
+        Only what is opened is kept, for the block in this thread or task:
+        what the directory holds is read on every call as before.
+        """
+        token = _CHECK_DIRECTORIES.set({})
+        try:
+            yield
+        finally:
+            _CHECK_DIRECTORIES.reset(token)
+
     def directory(self, create: bool = False) -> UserDirectory | None:
         """Return the user directory; raises `DirectoryUnavailable` when it can't be opened."""
+        opened = _CHECK_DIRECTORIES.get()
+        if opened is not None and (self, create) in opened:
+            return opened[(self, create)]
         try:
-            return self._directory(create=create)
+            directory = self._directory(create=create)
         except DirectoryUnavailable:
             raise
         except Exception as exc:
             raise DirectoryUnavailable(f"The user directory can't be opened: {exc}") from exc
+        if opened is not None:
+            opened[(self, create)] = directory
+            if create and directory is not None:
+                # Made now, so it is also what a read without `create` finds.
+                opened[(self, False)] = directory
+        return directory
 
     def audit_trail(self) -> AuditTrail | None:
         """Return the audit log, or None when it can't be opened, so logging never stops a refusal."""
