@@ -1713,7 +1713,7 @@ class MCPSettings(AdminSection):
             servers[name] = entry
             data["servers"] = servers
             if not self.write(data):
-                self._drawer_alert.param.update(object=self._alert.object, visible=True)
+                self.show_problems(self._problems, alert=self._drawer_alert)
                 self._alert.visible = False
                 return False
         user = self.user or "someone"

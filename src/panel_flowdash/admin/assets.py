@@ -754,7 +754,7 @@ class AssetsAdmin(AdminSection):
             self._pending = None
             self._dialog.open = False
         else:
-            self._dialog_alert.param.update(object=self._alert.object, visible=True)
+            self.show_problems(self._problems, alert=self._dialog_alert)
         return done
 
     def allowed(self, *, write: bool = True) -> bool:

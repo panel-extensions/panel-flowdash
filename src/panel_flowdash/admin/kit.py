@@ -205,6 +205,7 @@ class AdminSection(Viewer):
         self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
+        self._problems: list[str] = []
 
     @property
     def app(self) -> FlowDashApp | None:
@@ -271,6 +272,8 @@ class AdminSection(Viewer):
         if problems is None or isinstance(problems, (str, Problem)):
             problems = [problems] if problems else []
         messages = [p.message if isinstance(p, Problem) else str(p) for p in problems]
+        if alert is None:
+            self._problems = messages
         (self._alert if alert is None else alert).param.update(
             object="\n\n".join(escape_markdown(m) for m in messages), visible=bool(messages)
         )

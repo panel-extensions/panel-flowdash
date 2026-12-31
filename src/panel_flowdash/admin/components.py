@@ -480,7 +480,7 @@ class ComponentsSettings(AdminSection):
             else:
                 own.pop("approval", None)
         if not self._write(settings):
-            self._drawer_alert.param.update(object=self._alert.object, visible=True)
+            self.show_problems(self._problems, alert=self._drawer_alert)
             return False
         self.refresh()
         return True

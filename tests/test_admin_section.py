@@ -121,6 +121,22 @@ def test_problems_show_as_text(tmp_path, name):
     assert not section._alert.visible
 
 
+@pytest.mark.parametrize(
+    "name, alert",
+    [
+        ("ai", "_drawer_alert"),
+        ("components", "_drawer_alert"),
+        ("mcp", "_drawer_alert"),
+        ("assets", "_dialog_alert"),
+    ],
+)
+def test_problems_shown_again_in_a_drawer_stay_text(tmp_path, name, alert):
+    section = _section(_app(tmp_path), name)
+    section.show_problems([Problem(PAYLOAD)])
+    section.show_problems(section._problems, alert=getattr(section, alert))
+    _assert_shown_as_text(getattr(section, alert))
+
+
 def test_ai_settings_without_an_app_write_nothing(tmp_path):
     (tmp_path / PROJECT_FILE).write_text("general: {}\n")
     project = load_project(tmp_path / PROJECT_FILE)
