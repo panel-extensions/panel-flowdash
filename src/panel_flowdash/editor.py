@@ -5687,7 +5687,8 @@ class FlowDash(Viewer):
         self.fullscreen = event.new
 
     def _name_fullscreen_toolbar(self, *_):
-        title = self.dashboard.title if self.dashboard is not None else "Untitled dashboard"
+        shown = self.shown_asset
+        title = shown.title if shown is not None else "Untitled dashboard"
         self._fullscreen.label = f"{title}, full screen controls"
 
     @pn.io.hold()
