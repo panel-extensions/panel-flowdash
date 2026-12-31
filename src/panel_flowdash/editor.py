@@ -33,6 +33,8 @@ from types import MappingProxyType
 import panel as pn
 import panel_reactflow as pr
 import param
+from bokeh.settings import settings as _settings
+from panel.io.resource_spec import lazy_load_available
 from panel.layout.base import ListLike
 from panel.layout.spacer import Spacer
 from panel.pane.base import ReplacementPane
@@ -170,7 +172,7 @@ from panel_flowdash.turns import (
 )
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.code_panel import CodePanel
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, _server, stylesheet
 from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
     DashboardBar,
@@ -2498,23 +2500,25 @@ class FlowDash(Viewer):
     # ------------------------------------------------------------------
 
     def _load_component_extensions(self):
-        """Load the Panel extensions every offered component declares, and the inspector's.
-
-        Components are imported lazily, after the page has fetched its
-        JavaScript, so an extension first loaded by a dropped component would
-        never reach the browser and its view would break the canvas.
-        """
-        extensions = sorted(
-            {
-                ext
-                for entry in self._component_entries.values()
-                for ext in entry.metadata.extensions
-            }
-            # The inspector edits code fields in Panel's CodeEditor and card pop-outs use Tabulator.
-            | {"codeeditor", "tabulator"}
+        """Load project extensions up front, plus view and inspector libraries Panel can't defer."""
+        curdoc = pn.state.curdoc
+        # Panel sets its resource mode only when it bundles the page, after editor setup.
+        lazy = (
+            _server(curdoc)
+            and lazy_load_available()
+            and not pn.config.inline
+            and _settings.resources(default="server") != "inline"
         )
-        if not extensions:
-            return
+        # Panel 1.12's DeckGLPlotView.initialize() can read CartoLibrary before it loads.
+        required = {
+            ext
+            for entry in self._component_entries.values()
+            for ext in entry.metadata.extensions
+            if not (lazy and entry.namespace == CORE and ext in {"tabulator", "vega"})
+        }
+        if not lazy:
+            required.update(("codeeditor", "tabulator"))
+        extensions = sorted(required)
         # Workaround for holoviz/panel#9305: skip already-loaded extensions and
         # register them on curdoc so repeated sessions do not grow _loaded_extensions.
         try:
@@ -2543,7 +2547,6 @@ class FlowDash(Viewer):
             if missing_global or not panel_extension._loaded:
                 pn.extension(*(missing_global or extensions))
 
-            curdoc = pn.state.curdoc
             if curdoc is not None:
                 doc_exts = pn.state._extensions_.get(curdoc)
                 if doc_exts is None:
