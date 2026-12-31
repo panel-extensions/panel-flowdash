@@ -24,7 +24,7 @@ hatch-vcs = "*"
 # pinned to ESBUILD_VERSION in scripts/compile_components.py so the bundles are reproducible,
 # and the camera's with the library on its import map from npm.
 esbuild = "==0.28.1"
-nodejs = "*"
+nodejs = "26.*"
 panel = { version = ">=1.12.0", channel = "pyviz" }
 panel-material-ui = { version = ">=0.18.0", channel = "pyviz" }
 
@@ -42,13 +42,13 @@ pyyaml = "*"
 
 [dependencies]
 panel_flowdash = { path = "." }
-# The compile task; the same pin as in [package.host-dependencies].
+# The compile task; the same pins as in [package.host-dependencies] and [feature.build].
 esbuild = "==0.28.1"
-nodejs = "*"
-# The rail needs panel-material-ui 0.18's NavigationRail. Panel and panel-material-ui have
-# to come from conda (the pyviz channel, until conda-forge has 1.12 and 0.18), as conda
-# packages depending on Panel (such as holoviews) would otherwise pull a Panel that pins
-# panel-material-ui below 0.18.
+nodejs = "26.*"
+# The rail needs panel-material-ui 0.18's NavigationRail. Panel and panel-material-ui come
+# from conda rather than PyPI, as conda packages depending on Panel (such as holoviews)
+# would otherwise pull a Panel that pins panel-material-ui below 0.18. They come from the
+# pyviz channel, which gets their releases first.
 panel = { version = ">=1.12.0", channel = "pyviz" }
 # 0.18 has the Table that fd's tables subclass, including the admin handlers' row and edit
 # messages, plus the NavigationRail, Feed and Page features the UI builds on.
@@ -59,8 +59,9 @@ panel-material-ui = { version = ">=0.18.0", channel = "pyviz" }
 compile = "python scripts/compile_components.py"
 
 [pypi-dependencies]
+# panel-tiles, panel-agents and panel-mde have no conda package yet; panel-reactflow and
+# panel-splitjs are on conda-forge and could move to [dependencies].
 panel-splitjs = ">=0.4.0"
-# TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
 panel_tiles = ">=0.8.0"
 # 0.3.1 has the PendingDock above the chat input, beside the NoticeStack, for approvals, questions and queued follow-ups.
@@ -74,7 +75,7 @@ panel-mde = ">=0.1.0"
 httpx = ">=0.27,<1"
 openpyxl = ">=3.1.5"
 defusedxml = "*"
-pytest = ">=6"
+pytest = ">=7"
 # tests/test_build.py runs the build hook.
 hatchling = "*"
 pytest-cov = "*"
@@ -145,7 +146,12 @@ pydantic-ai-slim = { version = "*", extras = ["mcp"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
 fastmcp-slim = { version = ">=3.3.0", extras = ["server"] }
 
+# The release build. `python -m build` builds in an isolated venv, but the build hook runs
+# esbuild and npm from the PATH, so these pins decide what compiles the released bundles.
 [feature.build.dependencies]
+python = "3.14.*"
+esbuild = "==0.28.1"
+nodejs = "26.*"
 python-build = "*"
 twine = "*"
 wheel = "*"
@@ -260,5 +266,5 @@ test-314t = ["py314t", "test", "agent"]
 test-ui = ["py312", "test", "test-gil", "test-ui", "agent"]
 test-postgres = ["py314", "test", "test-gil", "postgres"]
 docs = ["docs"]
-build = ["build"]
+build = { features = ["build"], no-default-feature = true }
 lint = { features = ["lint"], no-default-feature = true }
