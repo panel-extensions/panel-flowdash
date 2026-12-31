@@ -2993,7 +2993,8 @@ class FlowDash(Viewer):
                 _add_all(flow.add_edges, flow.add_edge, edges)
             self._sync_card_bridge()
             self._lay_out_canvas()
-            if nodes:
+            # Loading and restoring sync the toolbar once they are done.
+            if nodes and not self._hydrating:
                 self._sync_toolbar_state()
 
     def _forget_node(self, node_id: str):
@@ -3049,7 +3050,8 @@ class FlowDash(Viewer):
             self._tile_signatures.pop(node_id, None)
         if (inspector := getattr(self, "_inspector", None)) is not None:
             inspector.forget(node_id)
-        self._sync_toolbar_state()
+        if not self._hydrating:
+            self._sync_toolbar_state()
 
     def _forget_layout(self, node_id: str):
         self._grid_ids = [None if i == node_id else i for i in self._grid_ids]
@@ -8975,7 +8977,10 @@ class FlowDash(Viewer):
             return
         name = self.node_name(instance_id)
         self._record_edit(
-            f"Changed the config of {name}", op="set_config", args={"name": name, "keys": keys}
+            f"Changed the config of {name}",
+            op="set_config",
+            args={"name": name, "keys": keys},
+            configured=[instance_id],
         )
 
     def add_component(
@@ -10993,7 +10998,8 @@ class FlowDash(Viewer):
             placeholder_item["copied_from"] = copy.deepcopy(item.copied_from)
         self._tile_items.append(placeholder_item)
         self._tile_objects.append(view)
-        self._sync_toolbar_state()
+        if not self._hydrating:
+            self._sync_toolbar_state()
         return item.instance_id
 
     def _placeholders(self) -> dict[str, Placeholder]:
@@ -11879,6 +11885,7 @@ class FlowDash(Viewer):
             f"{'Cleared' if cleared else 'Set'} {labels} of {name}",
             op="set_input",
             args={"name": name, "keys": sorted(changed)},
+            configured=[instance_id],
         )
 
     def _set_input_values(self, instance_id: str, values: t.Mapping[str, t.Any]) -> dict[str, str]:

@@ -125,13 +125,17 @@ class HealthPopover(Viewer):
             styles={"width": "fit-content", "flex": "0 0 auto"},
         )
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles", "origins"])
+        self.popup.param.watch(self._on_open, "open")
 
     def _toggle(self, _event=None):
+        self.popup.open = not self.popup.open
+
+    def _on_open(self, event):
+        if not event.new:
+            return
         if not self.popup.objects:
             self.popup.objects = [self.pipeline, self._ok_note, self.banner._banner]
-        if not self.popup.open:
-            self._sync_pipeline()
-        self.popup.open = not self.popup.open
+        self._sync_pipeline()
 
     def _show_issues(self, affected: list[str]):
         editor = self.editor

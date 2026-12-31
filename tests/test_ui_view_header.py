@@ -263,6 +263,17 @@ class TestPropagatedFailures:
         assert bar.health.failed == []
         assert bar.health_chip.label == "2/2 up to date"
 
+    async def test_opening_the_popover_without_the_chip_fills_the_pipeline(self):
+        editor = FlowDash(
+            {RAISER: Raiser, SHOUTER: Shouter}, notifications=False, propagate_failures=True
+        )
+        raiser = editor.add_component(RAISER)
+        shouter = editor.add_component(SHOUTER)
+        editor.connect(raiser, "checked", shouter, "ticker")
+        popover = _view(editor).health_popover
+        popover.popup.open = True
+        assert [s.label for s in popover.pipeline.stages] == ["raiser", "shouter"]
+
 
 class TestIssueBanner:
     @pytest.mark.parametrize(

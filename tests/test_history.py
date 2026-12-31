@@ -844,12 +844,16 @@ def test_removed_nodes_leave_no_bookkeeping_behind(editor):
         node = editor.add_component("T/doubler", instance_id=f"n{i}")
         editor.connect(base, "value", node, "value")
         editor._inspector._choices[node] = {}
+        editor._inspector._check_runs[node] = 1
+        editor._inspector._check_results[node] = ({}, (), None)
         editor.param.trigger("edited")
         editor.end_turn()
         editor.remove_component(node)
     assert set(editor._origins) == {base}
     assert set(editor._tile_signatures) <= {base}
     assert editor._inspector._choices == {}
+    assert editor._inspector._check_runs == {}
+    assert editor._inspector._check_results == {}
 
 
 def test_undo_keeps_the_origin_of_a_node_it_brings_back(editor):

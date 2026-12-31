@@ -139,9 +139,11 @@ class GlobalFilters(param.Parameterized):
         self._active: dict[str, Predicate] = {}
         self._targets: set[str] = set()
         self._chips: dict[str, list[tuple[str, str]]] = {}
-        # The views _sync_chips last looked at, and those of them with columns.
-        self._chip_views: list[str] = []
+        # The views _sync_chips last looked at, those of them with columns,
+        # and those whose inputs changed since, so their columns are read again.
+        self._chip_views: frozenset[str] = frozenset()
         self._data_views: set[str] = set()
+        self._chip_stale: set[str] = set()
         self._hold_depth = 0
         self._held_revision = False
         self._held_chips = False
@@ -706,6 +708,7 @@ class GlobalFilters(param.Parameterized):
         A view applying filters itself is asked for its columns again, since
         any input, e.g. a query, can change them.
         """
+        self._chip_stale.add(instance_id)
         if not self.filters and instance_id not in self._linked:
             return
         instance = self.editor._component_instances.get(instance_id)
@@ -915,6 +918,9 @@ class GlobalFilters(param.Parameterized):
         self._reported.pop(instance_id, None)
         self._declared.pop(instance_id, None)
         self._chips.pop(instance_id, None)
+        self._data_views.discard(instance_id)
+        self._chip_stale.discard(instance_id)
+        self._chip_views = frozenset()
 
     # ------------------------------------------------------------------
     # Notes on tiles
@@ -956,22 +962,27 @@ class GlobalFilters(param.Parameterized):
 
         A Filter node feeding every view would put the same chip on each
         tile, so the filter bar shows it once instead. With *only*, the
-        columns of the other views are taken to be as they were last time.
+        columns of the other views are taken to be as they were last time,
+        unless their inputs changed since.
         """
         editor = self.editor
         sources = self._sources()
         chips = {}
         for iid in shown:
             chips[iid] = [(n, editor._instance_title(n)) for n in self.local_filters(iid, sources)]
-        if only is None or shown != self._chip_views:
-            only = shown
+        views = frozenset(shown)
+        if only is None or views != self._chip_views:
+            only = views
+        else:
+            only = {*only, *self._chip_stale}
         known = self._data_views
         data_views = [
             iid
             for iid in shown
             if (self.columns(iid) is not None if iid in only else iid in known)
         ]
-        self._chip_views, self._data_views = list(shown), set(data_views)
+        self._chip_views, self._data_views = views, set(data_views)
+        self._chip_stale.clear()
         shared: list[tuple[str, str]] = []
         if len(data_views) > 1:
             first = chips[data_views[0]]
