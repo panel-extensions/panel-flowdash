@@ -218,7 +218,7 @@ def test_with_sign_in_a_key_is_stored_only_with_flowdash_secret_key(
 
     pytest.importorskip("cryptography")
     monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
-    monkeypatch.setattr("panel_flowdash.admin.ai.has_sign_in", lambda identity: True)
+    monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
     if with_key:
         monkeypatch.setenv(KEY_ENV, fernet_key())
     else:

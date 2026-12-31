@@ -35,6 +35,7 @@ from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
+from panel_flowdash.value_text import ago
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -58,28 +59,8 @@ _CONTROL_WIDTH = 20.0
 
 
 def relative_time(when: datetime | None, now: datetime | None = None) -> str | None:
-    """Describe *when* relative to *now*, e.g. "12 minutes ago" or "yesterday"."""
-    if when is None:
-        return None
-    now = now or datetime.now(UTC)
-    seconds = (now - when).total_seconds()
-    if seconds < 60:
-        return "just now"
-    minutes = int(seconds // 60)
-    if minutes < 60:
-        return "1 minute ago" if minutes == 1 else f"{minutes} minutes ago"
-    hours = minutes // 60
-    if hours < 24:
-        return "1 hour ago" if hours == 1 else f"{hours} hours ago"
-    local, today = when.astimezone(), now.astimezone().date()
-    days = (today - local.date()).days
-    if days <= 1:
-        return "yesterday"
-    if days < 7:
-        return f"{days} days ago"
-    if local.year == today.year:
-        return f"on {local:%b} {local.day}"
-    return f"on {local:%b} {local.day}, {local.year}"
+    """Describe *when* relative to *now*, e.g. "12 minutes ago" or "yesterday"; None without *when*."""
+    return None if when is None else ago(when, now, long=True)
 
 
 def unique_title(store: BaseAssetStore, user: str, title: str, kind: str = DASHBOARD_KIND) -> str:

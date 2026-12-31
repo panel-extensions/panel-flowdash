@@ -19,7 +19,6 @@ import difflib
 import logging
 import os
 import re
-import types
 import typing as t
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -29,9 +28,9 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import entry_matches, has_sign_in
-from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
+from panel_flowdash.admin.ai import NOT_ADMIN
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, _text, clear_text, esc, toolbar
+from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, _text, clear_text, esc, redact_log, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -599,7 +598,7 @@ class AIStep(WizardStep):
             css_classes=["flowdash-wizard-key"],
         )
         # Panel's debug log records each value a widget receives; never this one's.
-        self._key._log = types.MethodType(_redacted_log, self._key)
+        redact_log(self._key)
         self._pending_key: str | None = None
         self._key_note = AssetHTML(
             "", stylesheets=[KIT_CSS], margin=m(t=3), sizing_mode="stretch_width"
@@ -1014,8 +1013,8 @@ def _section_step(project: Project, section: ProjectSection) -> WizardStep:
 
 
 def wizard_steps(project: Project, app: FlowDashApp | None = None) -> list[WizardStep]:
-    """Return the wizard's steps before Review, extension steps included."""
-    extra = [s for s in sections().values() if s.wizard_view is not None]
+    """Return the wizard's steps before Review, with the extension steps that apply to *app*."""
+    extra = [s for s in sections().values() if s.wizard_view is not None and s.applies_to(app)]
     data = [_section_step(project, s) for s in extra if s.group == "Data"]
     others = [_section_step(project, s) for s in extra if s.group != "Data"]
     return [
