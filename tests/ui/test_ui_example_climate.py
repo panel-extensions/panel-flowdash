@@ -7,6 +7,7 @@ import pytest
 
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.command.serve import _load_project_init
+from panel_flowdash.ui.states import VIEW_LOADING_CLASS
 
 from .util import serve_component
 
@@ -89,3 +90,68 @@ def test_city_climate_dashboard_and_report(page, project, width, dark):
     expect(report.get_by_text("1.63 °C warmer")).to_be_visible(timeout=20000)
     expect(report.get_by_text("14.6 more warm nights")).to_be_visible(timeout=20000)
     expect(report.get_by_text("{{")).to_have_count(0)
+
+
+def test_a_city_filter_updates_the_map_and_charts_in_place(page, project):
+    """The map keeps its basemap and the charts their views; only their rows change."""
+    page.add_init_script("""
+        window.mapsCreated = 0
+        const wrap = setInterval(() => {
+            const lib = window.maplibregl
+            if (!lib) return
+            clearInterval(wrap)
+            const Map = lib.Map
+            lib.Map = function(...args) { window.mapsCreated++; return new Map(...args) }
+            lib.Map.prototype = Map.prototype
+        }, 1)
+    """)
+    _serve_climate(page, project)
+    expect(page.locator(".vega-embed svg.marks")).to_have_count(3, timeout=30000)
+    expect(page.locator(".bk-panel-models-deckgl-DeckGLPlot canvas").first).to_be_visible(
+        timeout=20000
+    )
+    page.wait_for_function("window.mapsCreated > 0", timeout=20000)
+    # Every placeholder has made way for its view, so the page is done loading.
+    expect(page.locator(f".{VIEW_LOADING_CLASS}")).to_have_count(0, timeout=20000)
+    page.wait_for_function("Bokeh.documents[0].is_idle", timeout=20000)
+    views = """() => [...Bokeh.documents[0]._all_models.values()]
+        .filter(m => /(DeckGLPlot|VegaPlot)$/.test(m.type)).map(m => m.id).sort()"""
+    rows = """() => [...Bokeh.documents[0]._all_models.values()]
+        .find(m => /DeckGLPlot$/.test(m.type)).data_sources[0].get_length()"""
+    before, all_rows = page.evaluate(views), page.evaluate(rows)
+    assert len(before) == 4
+    # Keep the Vega views on screen to tell a re-embed apart from the same model.
+    page.evaluate("""() => {
+        window.mapsBefore = window.mapsCreated
+        window.vegaViews = [...Bokeh.documents[0]._all_models.values()]
+            .filter(m => /VegaPlot$/.test(m.type))
+            .map(m => Bokeh.index.find_one_by_id(m.id).vega_view)
+    }""")
+    assert page.evaluate("window.vegaViews.filter(Boolean).length") == 3
+    # The charts render inside shadow roots, which document.querySelectorAll cannot see.
+    marks = page.locator(".vega-embed svg.marks")
+    assert (
+        marks.evaluate_all("""svgs => {
+        window.marksSvgs = svgs
+        window.marksBefore = svgs.map(svg => svg.innerHTML)
+        return svgs.length
+    }""")
+        == 3
+    )
+
+    page.get_by_role("combobox", name="City").click()
+    page.get_by_role("listbox").get_by_text("Berlin", exact=True).click()
+    page.keyboard.press("Escape")
+    expect(page.get_by_text("+0.63 °C", exact=True).first).to_be_visible(timeout=15000)
+    page.wait_for_function(f"({rows})() < {all_rows}", timeout=15000)
+    page.wait_for_function(
+        """() => window.marksSvgs.every(
+            (svg, i) => svg.isConnected && svg.innerHTML !== window.marksBefore[i])""",
+        timeout=15000,
+    )
+
+    assert page.evaluate(views) == before
+    assert page.evaluate("""() => window.vegaViews.every((view, i) => view === [
+        ...Bokeh.documents[0]._all_models.values()].filter(m => /VegaPlot$/.test(m.type))
+        .map(m => Bokeh.index.find_one_by_id(m.id).vega_view)[i])""")
+    assert page.evaluate("window.mapsCreated - window.mapsBefore") == 0
