@@ -548,7 +548,7 @@ class TestDefinedSources:
         assert _entries(app)[-1]["action"] == "checked"
         notes = []
         monkeypatch.setattr(
-            view, "_notify", lambda severity, message: notes.append((severity, message))
+            view, "notify", lambda severity, message: notes.append((severity, message))
         )
         assert not asyncio.run(view.check("atlas")).ok
         assert notes == [("error", "atlas cannot be checked from here.")]

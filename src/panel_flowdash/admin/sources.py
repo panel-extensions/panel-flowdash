@@ -17,22 +17,23 @@ keystroke against that copy, never against the registry.
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 import hashlib
 import logging
-import types
 import typing as t
 import weakref
 
 import panel as pn
-from panel.viewable import Viewer
 
 from panel_flowdash import freshness
-from panel_flowdash.admin.access import has_sign_in
-from panel_flowdash.admin.ai import _redacted_log
-from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, clear_text, heading
-from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.admin.kit import (
+    AdminSection,
+    caption,
+    clear_text,
+    heading,
+    redact_log,
+    virtual_section,
+)
+from panel_flowdash.project import Project
 from panel_flowdash.sources import (
     ConnectedSource,
     FormField,
@@ -52,7 +53,7 @@ from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, used_by_icons, what_breaks_markup, what_breaks_pane
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.util import run_locked
-from panel_flowdash.value_text import error_text, redact_secrets
+from panel_flowdash.value_text import ago, error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -87,22 +88,7 @@ SOURCE_COLUMNS = [
 
 
 def _when(text: str | None) -> str:
-    if not text:
-        return "Never"
-    try:
-        when = dt.datetime.fromisoformat(text)
-    except ValueError:
-        return text
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=dt.UTC)
-    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
-    return f"{when.day} {when:%b %Y}"
+    return ago(text, days=0, year=True) if text else "Never"
 
 
 def _tables(tables: t.Sequence[str]) -> dict[str, t.Any]:
@@ -130,7 +116,7 @@ def _refreshed(source: str, policy: freshness.FreshnessPolicy | None) -> dict[st
         lines.append(f"Refreshed every {freshness.duration_text(policy.refresh_every)}.")
     stale_tables = []
     for table, at in sorted(tables.items()):
-        lines.append(f"{table}: {freshness.age_text(at)}")
+        lines.append(f"{table}: {ago(at, days=None, yesterday=False)}")
         table_state = freshness.check(source, table, policy)
         if table_state.stale:
             stale_tables.append(table)
@@ -139,7 +125,7 @@ def _refreshed(source: str, policy: freshness.FreshnessPolicy | None) -> dict[st
         return {"text": "Unknown", "muted": True, "title": "\n".join(lines) or None, "sort": 0}
     stale = state.stale if when is not None else bool(stale_tables)
     cell: dict[str, t.Any] = {
-        "text": freshness.age_text(latest if when is None else when),
+        "text": ago(latest if when is None else when, days=None, yesterday=False),
         "title": "\n".join(lines) or None,
         "sort": latest.timestamp(),
     }
@@ -165,7 +151,7 @@ def _message(exc: BaseException) -> str:
     return redact_secrets(error_text(exc))
 
 
-class SourcesAdmin(Viewer):
+class SourcesAdmin(AdminSection):
     """The admin view's Sources section, backed by the app's `SourceRegistry`."""
 
     def __init__(
@@ -176,10 +162,7 @@ class SourcesAdmin(Viewer):
         app: t.Any = None,
         **params,
     ):
-        super().__init__(**params)
-        self.project = project
-        self.editable = editable
-        self._app = app if app is not None else current_app()
+        super().__init__(project, editable, app=app, **params)
         self._registry = getattr(self._app, "source_registry", None)
         self._editing: str | None = None
         self._passed: str | None = None
@@ -193,13 +176,7 @@ class SourcesAdmin(Viewer):
         self._shown: list[str] = []
         self._refreshing: set[str] = set()
 
-        self._alert = pn.ui.Alert(
-            object="",
-            severity="error",
-            visible=False,
-            sizing_mode="stretch_width",
-            margin=(0, 0, 8, 0),
-        )
+        self._alert.margin = (0, 0, 8, 0)
         self._connect_button = pn.ui.Button(
             label="Connect a source",
             icon="add",
@@ -276,41 +253,10 @@ class SourcesAdmin(Viewer):
         remove = freshness.add_listener(refreshed)
         doc.on_session_destroyed(lambda _context: remove())
 
-    def _still_admin(self) -> bool:
-        if not self.editable:
-            return False
-        if self._app is None:
-            return True
-        return bool(self._app.still_admin())
-
-    def _person(self) -> str | None:
-        identity = getattr(self._app, "_identity", None)
-        return getattr(identity, "user", None)
-
-    def _signed_in(self) -> bool:
-        return has_sign_in(getattr(self._app, "_identity", None))
-
     def _audit(self, action: str, name: str, kind: str | None, ok: bool = True) -> None:
-        if self._app is None:
-            return
-        try:
-            self._app._audit(
-                "source",
-                action=action,
-                source=name,
-                source_kind=kind,
-                status="ok" if ok else "failed",
-            )
-        except Exception:
-            # The action already happened; a failed audit write must not hide that.
-            logger.exception("Could not record the source %s of %r in the audit log", action, name)
-
-    def _notify(self, severity: str, message: str) -> None:
-        if self._app is not None:
-            self._app._notify(severity, message, duration=5000)
-
-    def _show_problem(self, message: str | None) -> None:
-        self._alert.param.update(object=escape_markdown(message or ""), visible=bool(message))
+        self.audit(
+            "source", action=action, source=name, source_kind=kind, status="ok" if ok else "failed"
+        )
 
     def kinds(self) -> list[SourceKind]:
         """Return the kinds of source the registry offered when last read."""
@@ -325,7 +271,7 @@ class SourcesAdmin(Viewer):
             return list(await call(method))
         except Exception as exc:
             logger.exception("The source registry could not list its %s", what)
-            self._show_problem(f"The {what} could not be listed: {_message(exc)}")
+            self.show_problems(f"The {what} could not be listed: {_message(exc)}")
             return []
 
     async def reload(self) -> None:
@@ -370,7 +316,7 @@ class SourcesAdmin(Viewer):
         """Redraw the list from the kinds and sources last read from the registry."""
         if self._registry is None:
             self._table.object = []
-            self._show_problem(
+            self.show_problems(
                 "This app has no source registry, so sources cannot be connected here."
             )
             return
@@ -467,7 +413,7 @@ class SourcesAdmin(Viewer):
     def _used_cell(self, name: str):
         uses = self._usage.get(name, [])
         chats = [u for u in uses if u.kind == "chat"]
-        mine = [u for u in chats if u.owner == self._person()]
+        mine = [u for u in chats if u.owner == self.user]
         return used_by_icons([u for u in uses if u.kind != "chat"] + mine, len(chats) - len(mine))
 
     def _on_action(self, name: str, action: str) -> None:
@@ -482,15 +428,15 @@ class SourcesAdmin(Viewer):
 
     async def check(self, name: str) -> SourceCheck:
         """Test source *name* again and redraw the list."""
-        if not self._still_admin():
-            self._notify("error", NOT_ADMIN)
+        if not self.allowed():
+            self.notify("error", NOT_ADMIN)
             return SourceCheck(False, NOT_ADMIN)
         source = self._source(name)
         if source is None:
-            self._notify("error", f"There is no source called {name}.")
+            self.notify("error", f"There is no source called {name}.")
             return SourceCheck(False, f"There is no source called {name}.")
         if not source.can_check:
-            self._notify("error", f"{name} cannot be checked from here.")
+            self.notify("error", f"{name} cannot be checked from here.")
             return SourceCheck(False, f"{name} cannot be checked from here.")
         try:
             result = await call(self._registry.check, name)
@@ -498,39 +444,39 @@ class SourcesAdmin(Viewer):
             result = SourceCheck(False, _message(exc))
         self._audit("checked", name, source.kind, result.ok)
         await self.reload()
-        self._notify(
+        self.notify(
             "success" if result.ok else "error", f"{name}: {result.message or 'Connected'}"
         )
         return result
 
     async def refresh_now(self, name: str) -> bool:
         """Reload the data of source *name* now, through the registry, and redraw the list."""
-        if not self._still_admin():
-            self._notify("error", NOT_ADMIN)
+        if not self.allowed():
+            self.notify("error", NOT_ADMIN)
             return False
         source = self._source(name)
         if source is None:
-            self._notify("error", f"There is no source called {name}.")
+            self.notify("error", f"There is no source called {name}.")
             return False
         if not source.can_refresh:
-            self._notify("error", f"{name} cannot be refreshed from here.")
+            self.notify("error", f"{name} cannot be refreshed from here.")
             return False
         self._refreshing.add(name)
         self.refresh()
         try:
-            await freshness.refresh_source(self._registry, name, self._person())
+            await freshness.refresh_source(self._registry, name, self.user)
         except Exception as exc:
             if not isinstance(exc, SourceError):
                 logger.exception("Refreshing the source %r failed", name)
             self._audit("refreshed", name, source.kind, ok=False)
-            self._notify("error", f"{name} could not be refreshed: {_message(exc)}")
+            self.notify("error", f"{name} could not be refreshed: {_message(exc)}")
             return False
         finally:
             self._refreshing.discard(name)
             self.refresh()
         self._audit("refreshed", name, source.kind)
         await self.reload()
-        self._notify("success", f"{name} is refreshed.")
+        self.notify("success", f"{name} is refreshed.")
         return True
 
     def _build_dialog(self) -> None:
@@ -633,7 +579,7 @@ class SourcesAdmin(Viewer):
             else:
                 widget = pn.ui.PasswordInput(value=str(value or ""), **params)
             # Panel's debug log records each value a widget receives; never a secret's.
-            widget._log = types.MethodType(_redacted_log, widget)
+            redact_log(widget)
         elif f.multiline:
             widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
         else:
@@ -707,9 +653,9 @@ class SourcesAdmin(Viewer):
             kind=kind.name,
             name=name,
             values=values,
-            person=self._person(),
+            person=self.user,
             replaces=self._editing,
-            signed_in=self._signed_in(),
+            signed_in=self.signed_in(),
         )
         return request, problems
 
@@ -742,11 +688,11 @@ class SourcesAdmin(Viewer):
         kinds = self._kinds
         source = self._source(name) if name else None
         if name and source is None:
-            self._show_problem(f"There is no source {name!r} any more.")
+            self.show_problems(f"There is no source {name!r} any more.")
             self._execute(self.reload)
             return
         if source is not None and source.locked:
-            self._show_problem(_locked_reason(source))
+            self.show_problems(_locked_reason(source))
             return
         self._editing = name
         available = {k.label: k.name for k in kinds if not k.missing}
@@ -779,7 +725,7 @@ class SourcesAdmin(Viewer):
 
     async def test(self) -> SourceCheck:
         """Test the connection the dialog describes."""
-        if not self._still_admin():
+        if not self.allowed():
             self._result.param.update(object=NOT_ADMIN, severity="error", visible=True)
             return SourceCheck(False, NOT_ADMIN)
         request, problems = self._request()
@@ -821,7 +767,7 @@ class SourcesAdmin(Viewer):
 
     async def save(self) -> ConnectedSource | None:
         """Connect the source the dialog describes, after a test of these details passed."""
-        if not self._still_admin():
+        if not self.allowed():
             self._result.param.update(object=NOT_ADMIN, severity="error", visible=True)
             return None
         request, problems = self._request()
@@ -853,9 +799,9 @@ class SourcesAdmin(Viewer):
             "Admin: %s %s the source %r (%s).", request.person, action, request.name, request.kind
         )
         self.close_dialog()
-        self._show_problem(None)
+        self.show_problems(None)
         await self.reload()
-        self._notify(
+        self.notify(
             "success", f"{request.name} is {'saved' if request.replaces else 'connected'}."
         )
         return source
@@ -906,7 +852,7 @@ class SourcesAdmin(Viewer):
             return
         source = self._source(name)
         if source is not None and source.locked:
-            self._show_problem(_locked_reason(source))
+            self.show_problems(_locked_reason(source))
             return
         self._removing = name
         dependents = self.dependents(name)
@@ -927,26 +873,26 @@ class SourcesAdmin(Viewer):
         if not name:
             return False
         self._remove_dialog.open = False
-        if not self._still_admin():
-            self._show_problem(NOT_ADMIN)
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             return False
         source = self._source(name)
         if source is not None and source.locked:
-            self._show_problem(_locked_reason(source))
+            self.show_problems(_locked_reason(source))
             return False
         kind = source.kind if source else None
         try:
-            await call(self._registry.disconnect, name, self._person())
+            await call(self._registry.disconnect, name, self.user)
         except Exception as exc:
             self._audit("disconnected", name, kind, False)
-            self._show_problem(f"{name} could not be disconnected: {_message(exc)}")
+            self.show_problems(f"{name} could not be disconnected: {_message(exc)}")
             return False
         self._audit("disconnected", name, kind)
-        logger.info("Admin: %s disconnected the source %r.", self._person(), name)
+        logger.info("Admin: %s disconnected the source %r.", self.user, name)
         self._removing = None
-        self._show_problem(None)
+        self.show_problems(None)
         await self.reload()
-        self._notify("success", f"{name} is disconnected.")
+        self.notify("success", f"{name} is disconnected.")
         return True
 
     def __panel__(self):
@@ -954,14 +900,10 @@ class SourcesAdmin(Viewer):
         return self._layout
 
 
-def _no_section(section):
-    raise ProjectError([Problem("`data_sources` is not a project file section.")])
-
-
 # Listed in the admin view when the app has a source registry; the registry keeps the sources.
-SOURCES = ProjectSection(
+SOURCES = virtual_section(
     "data_sources",
-    _no_section,
+    SourcesAdmin,
     title="Sources",
     icon="storage",
     description=(
@@ -969,6 +911,5 @@ SOURCES = ProjectSection(
         "code; their credentials are stored encrypted and never shown again. Sources defined in "
         "code or the project file are listed locked."
     ),
-    settings_view=SourcesAdmin,
     group="Data",
 )

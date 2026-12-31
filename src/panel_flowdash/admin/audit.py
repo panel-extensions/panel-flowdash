@@ -15,18 +15,16 @@ import typing as t
 
 import panel as pn
 import param
-from panel.viewable import Viewer
 
-from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, toolbar
+from panel_flowdash.admin.kit import AdminSection, caption, toolbar, virtual_section
 from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
 from panel_flowdash.feedback import RATINGS
-from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.project import Project
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.text import escape_markdown
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
+    pass
 
 ALL = ""
 
@@ -124,7 +122,7 @@ AUDIT_COLUMNS = [
 ]
 
 
-class AuditAdmin(Viewer):
+class AuditAdmin(AdminSection):
     """The admin view's Audit section: the audit log as a filterable table, with CSV export."""
 
     person = param.String(default=ALL, doc="Only entries by this person; empty for everyone.")
@@ -140,10 +138,7 @@ class AuditAdmin(Viewer):
     )
 
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(**params)
-        self.project = project
-        self.editable = editable
-        self._app: FlowDashApp | None = current_app()
+        super().__init__(project, editable, **params)
         self._entries: list[dict[str, t.Any]] = []
         self._selects = {
             name: pn.ui.Select(
@@ -189,9 +184,6 @@ class AuditAdmin(Viewer):
             css_classes=["flowdash-audit-export"],
         )
         self._count = caption("", styles={"white-space": "nowrap"})
-        self._alert = pn.ui.Alert(
-            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
-        )
         filters = toolbar(
             *self._selects.values(),
             self._since,
@@ -223,10 +215,6 @@ class AuditAdmin(Viewer):
         )
         self.refresh()
 
-    def _allowed(self) -> bool:
-        app = self._app
-        return app is not None and app._still_admin()
-
     def _where(self) -> str:
         if self._app is None:
             return ""
@@ -242,7 +230,7 @@ class AuditAdmin(Viewer):
 
     def refresh(self):
         """Read the log again and show it."""
-        if not self._allowed():
+        if not self.allowed():
             self._entries = []
             self._alert.param.update(object="Only admins can read the audit log.", visible=True)
         else:
@@ -330,7 +318,7 @@ class AuditAdmin(Viewer):
         self._count.object = escape_markdown(shown)
 
     def _csv_file(self) -> io.StringIO:
-        if not self._allowed():
+        if not self.allowed():
             return io.StringIO("")
         return io.StringIO(to_csv(self.filtered(self._app._audit_trail().entries())))
 
@@ -339,20 +327,14 @@ class AuditAdmin(Viewer):
         return self._layout
 
 
-def _no_section(section):
-    raise ProjectError([Problem("`audit` is not a project file section.")])
-
-
-# Listed in the admin view, but not a section of the project file: it is not registered.
-AUDIT = ProjectSection(
+AUDIT = virtual_section(
     "audit",
-    _no_section,
+    AuditAdmin,
     title="Audit",
     icon="policy",
     description=(
         "Every approval decision, tool call, model call and data access, with who, "
         "on which asset and when. Arguments are kept with their credentials masked, never results or rows."
     ),
-    settings_view=AuditAdmin,
     group="Content",
 )

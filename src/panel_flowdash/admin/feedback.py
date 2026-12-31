@@ -16,11 +16,9 @@ import typing as t
 
 import panel as pn
 import param
-from panel.viewable import Viewer
 
 from panel_flowdash.admin.audit import _when
-from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, toolbar
+from panel_flowdash.admin.kit import AdminSection, caption, toolbar, virtual_section
 from panel_flowdash.asset_store import AssetStoreError
 from panel_flowdash.feedback import (
     DATASET_NAME,
@@ -30,12 +28,12 @@ from panel_flowdash.feedback import (
     set_reviewed,
     to_eval_cases,
 )
-from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.project import Project
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.text import escape_markdown
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
+    pass
 
 ALL = ""
 
@@ -66,7 +64,7 @@ FEEDBACK_COLUMNS = [
 ]
 
 
-class FeedbackAdmin(Viewer):
+class FeedbackAdmin(AdminSection):
     """The admin view's Feedback section: ratings to review, and the reviewed ones as eval cases."""
 
     rating = param.String(default=ALL, doc="Only items with this rating; empty for every rating.")
@@ -76,10 +74,7 @@ class FeedbackAdmin(Viewer):
     )
 
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(**params)
-        self.project = project
-        self.editable = editable
-        self._app: FlowDashApp | None = current_app()
+        super().__init__(project, editable, **params)
         self._items: list[FeedbackItem] = []
         self._rating = pn.ui.Select(
             label="Rating",
@@ -116,9 +111,6 @@ class FeedbackAdmin(Viewer):
             css_classes=["flowdash-feedback-export"],
         )
         self._count = caption("", styles={"white-space": "nowrap"})
-        self._alert = pn.ui.Alert(
-            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
-        )
         filters = toolbar(
             self._rating,
             self._state,
@@ -154,17 +146,13 @@ class FeedbackAdmin(Viewer):
         self.param.watch(lambda *_events: self._show(), ["rating", "state"])
         self.refresh()
 
-    def _allowed(self) -> bool:
-        app = self._app
-        return app is not None and app._still_admin()
-
     def _store(self):
         return self._app.store if self._app is not None else None
 
     def refresh(self):
         """Read the feedback again and show it."""
         store = self._store()
-        if not self._allowed() or store is None:
+        if not self.allowed() or store is None:
             self._items = []
             self._alert.param.update(object="Only admins can review feedback.", visible=True)
         else:
@@ -243,7 +231,7 @@ class FeedbackAdmin(Viewer):
         """Mark the item *key* reviewed, or not, and log it."""
         item = self._find(key)
         store = self._store()
-        if item is None or store is None or not self._allowed() or not self.editable:
+        if item is None or store is None or not self.allowed() or not self.editable:
             self._table.reset_edits()
             return None
         user = self._app._identity.user
@@ -286,7 +274,7 @@ class FeedbackAdmin(Viewer):
 
     def export(self) -> str:
         """Return the reviewed items as eval cases (YAML), and log the export."""
-        if not self._allowed():
+        if not self.allowed():
             return ""
         store = self._store()
         items = [item for item in all_feedback(store) if item.reviewed] if store else []
@@ -301,20 +289,14 @@ class FeedbackAdmin(Viewer):
         return self._layout
 
 
-def _no_section(section):
-    raise ProjectError([Problem("`feedback` is not a project file section.")])
-
-
-# Listed in the admin view, but not a section of the project file: it is not registered.
-FEEDBACK = ProjectSection(
+FEEDBACK = virtual_section(
     "feedback",
-    _no_section,
+    FeedbackAdmin,
     title="Feedback",
     icon="thumbs_up_down",
     description=(
         "Ratings people gave their chats' answers, with their notes: review them, "
         "and export the reviewed ones as eval cases."
     ),
-    settings_view=FeedbackAdmin,
     group="Content",
 )

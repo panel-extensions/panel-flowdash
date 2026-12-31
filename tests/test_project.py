@@ -706,9 +706,16 @@ def test_how_to_examples_run(registry, tmp_path):
     _write(path, "# kept\nbranding:\n  logo: logo.svg\n")
     project = load_project(path)
     register_section(namespace["BRANDING"])
-    view = namespace["branding_settings"](project, True)
-    view.objects[0].value = "new.svg"
-    view.objects[1].clicks += 1
+    outside = namespace["BrandingSettings"](project, True)
+    outside._logo.value = "new.svg"
+    outside._save.clicks += 1
+    assert load_project(path).get("branding").logo == "logo.svg"
+    assert "Only admins" in outside._alert.object
+
+    admin = types.SimpleNamespace(still_admin=lambda: True)
+    view = namespace["BrandingSettings"](project, True, app=admin)
+    view._logo.value = "new.svg"
+    view._save.clicks += 1
     assert load_project(path).get("branding") == namespace["Branding"]("new.svg")
     assert path.read_text().startswith("# kept\n")
 

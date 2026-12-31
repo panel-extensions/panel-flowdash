@@ -17,10 +17,18 @@ from functools import partial
 
 import panel as pn
 import param
-from panel.viewable import Viewer
 
-from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import DRAWER_SX, caption, cell, chip, esc, lock, toolbar
+from panel_flowdash.admin.form import current_section
+from panel_flowdash.admin.kit import (
+    AdminSection,
+    caption,
+    cell,
+    chip,
+    edit_drawer,
+    esc,
+    lock,
+    toolbar,
+)
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.component_settings import (
     SCHEMA as COMPONENTS_SCHEMA,
@@ -147,10 +155,8 @@ def _size(entry: RegistryEntry) -> str:
     return ", ".join(bits) or "Default"
 
 
-class ComponentsSettings(Viewer):
+class ComponentsSettings(AdminSection):
     """The Components section: the table of registered components and a drawer for one of them."""
-
-    editable = param.Boolean(default=True)
 
     filter = param.Selector(default="all", objects=list(FILTERS))
 
@@ -159,12 +165,7 @@ class ComponentsSettings(Viewer):
     selected = param.String(default=None, allow_None=True, doc="The component the drawer shows.")
 
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(editable=editable, **params)
-        self.project = project
-        self._app = current_app()
-        self._alert = pn.ui.Alert(
-            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
-        )
+        super().__init__(project, editable, **params)
         self._chips = {
             key: role_chip(label, "filter", css_classes=[f"filter-{key}"])
             for key, label in FILTERS.items()
@@ -212,7 +213,7 @@ class ComponentsSettings(Viewer):
         try:
             return copy.deepcopy(dict(current_section(self.project, "components") or {}))
         except ProjectError as exc:
-            self._show_problems(exc.problems)
+            self.show_problems(exc.problems)
             return {}
 
     def _entries(self) -> t.Mapping[str, RegistryEntry]:
@@ -417,19 +418,13 @@ class ComponentsSettings(Viewer):
         try:
             self.project.set("components", settings)
         except ProjectError as exc:
-            self._show_problems(exc.problems)
+            self.show_problems(exc.problems)
             return False
         except OSError as exc:
-            self._show_problems([Problem(f"Could not write the project file: {error_text(exc)}")])
+            self.show_problems([Problem(f"Could not write the project file: {error_text(exc)}")])
             return False
         self._alert.visible = False
         return True
-
-    def _show_problems(self, problems: t.Sequence[Problem]):
-        self._alert.param.update(
-            object="\n\n".join(escape_markdown(p.message) for p in problems),
-            visible=bool(problems),
-        )
 
     def _record(self, action: str, component_id: str):
         app = self._app
@@ -442,8 +437,8 @@ class ComponentsSettings(Viewer):
 
     def set_enabled(self, component_id: str, enabled: bool) -> bool:
         """Turn *component_id* on or off for everyone, writing the project file at once."""
-        if self._app is not None and not self._app._still_admin():
-            self._show_problems([Problem("Only admins can turn components on or off.")])
+        if not self.allowed():
+            self.show_problems("Only admins can turn components on or off.")
             self.refresh()
             self._table.reset_edits()
             return False
@@ -467,9 +462,9 @@ class ComponentsSettings(Viewer):
         self, component_id: str, placed_by: t.Sequence[str], approval: bool | None = None
     ) -> bool:
         """Save who may place *component_id* and whether the agent needs approval to."""
-        if self._app is not None and not self._app._still_admin():
-            self._drawer_alert.param.update(
-                object="Only admins can change who may place a component.", visible=True
+        if not self.allowed():
+            self.show_problems(
+                "Only admins can change who may place a component.", self._drawer_alert
             )
             return False
         settings = self.settings()
@@ -524,73 +519,30 @@ class ComponentsSettings(Viewer):
         overline = lambda text: text_typography(
             text, variant="overline", sx=_OVERLINE_SX, margin=(12, 0, 0, 0)
         )
-        head = pn.Row(
-            self._drawer_icon,
-            pn.Column(
-                self._drawer_title, self._drawer_subtitle, margin=0, sizing_mode="stretch_width"
-            ),
-            close,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "align-items": "flex-start",
-                "gap": "8px",
-                "padding": "24px 24px 12px 24px",
-                "box-sizing": "border-box",
-                "flex": "0 0 auto",
-            },
-        )
-        fields = pn.Column(
-            self._drawer_alert,
-            self._details,
-            overline("Presets in the component list"),
-            self._presets_list,
-            overline("Access"),
-            self._placed_by,
-            self._code_rules,
-            self._approval,
-            self._approval_note,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "gap": "12px",
-                "padding": "4px 24px 24px 24px",
-                "overflow-y": "auto",
-                "flex": "1 1 auto",
-                "min-height": "0",
-                "box-sizing": "border-box",
-            },
-        )
-        foot = pn.Row(
-            open_list,
-            pn.layout.HSpacer(),
-            done,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "gap": "8px",
-                "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 24px",
-                "box-sizing": "border-box",
-                "flex": "0 0 auto",
-            },
-        )
-        body = pn.Column(
-            head,
-            fields,
-            foot,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "height": "100vh",
-                "display": "flex",
-                "flex-direction": "column",
-                "box-sizing": "border-box",
-            },
-            css_classes=["flowdash-admin-component-drawer"],
-        )
-        self._drawer = pn.ui.Drawer(
-            body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
+        self._drawer = edit_drawer(
+            [
+                self._drawer_icon,
+                pn.Column(
+                    self._drawer_title,
+                    self._drawer_subtitle,
+                    margin=0,
+                    sizing_mode="stretch_width",
+                ),
+                close,
+            ],
+            [
+                self._drawer_alert,
+                self._details,
+                overline("Presets in the component list"),
+                self._presets_list,
+                overline("Access"),
+                self._placed_by,
+                self._code_rules,
+                self._approval,
+                self._approval_note,
+            ],
+            [open_list, pn.layout.HSpacer(), done],
+            css_class="flowdash-admin-component-drawer",
         )
         self._drawer.param.watch(self._on_drawer_open, "open")
 

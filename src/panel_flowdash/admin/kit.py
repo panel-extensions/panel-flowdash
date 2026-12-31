@@ -1,16 +1,31 @@
-"""Building blocks of the admin sections: headings, chips and form helpers."""
+"""Building blocks of the admin sections: their base class, headings, chips, drawers and form helpers."""
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import html
+import logging
+import types
 import typing as t
+from collections.abc import Sequence
 
 import panel as pn
+import param
 from panel.util import edit_readonly
+from panel.viewable import Viewer
 
+from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
-from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.auth import Identity
+
+logger = logging.getLogger(__name__)
 
 KIT_CSS = AssetSheet("admin-kit")
 
@@ -127,7 +142,230 @@ def _text(widget) -> str:
     return (value or "").strip()
 
 
+def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
+    type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
+
+
+def redact_log(widget):
+    """Keep what *widget* holds, e.g. a secret, out of Panel's debug log; return *widget*."""
+    widget._log = types.MethodType(_redacted_log, widget)
+    return widget
+
+
 def clear_text(widget) -> None:
     """Empty a text field, including what the browser last reported typing."""
     with edit_readonly(widget):
         widget.param.update(value="", value_input="")
+
+
+_APP: contextvars.ContextVar[FlowDashApp | None] = contextvars.ContextVar(
+    "panel_flowdash_admin_app", default=None
+)
+
+
+def current_app() -> FlowDashApp | None:
+    """Return the app whose admin view is building a section's settings view, if any."""
+    return _APP.get()
+
+
+@contextlib.contextmanager
+def using_app(app: FlowDashApp | None):
+    """Make *app* the `current_app` while a settings view is built."""
+    token = _APP.set(app)
+    try:
+        yield
+    finally:
+        _APP.reset(token)
+
+
+class AdminSection(Viewer):
+    """The base of an admin section that saves on its own.
+
+    It holds the *project*, the *app* the section belongs to (the
+    `current_app` by default) and who it acts for, and gives every section
+    the same authority check, notifications, audit entries and error alert.
+    Without an app nobody is an admin: `allowed` is False.
+    """
+
+    editable = param.Boolean(default=True, doc="Whether the section offers its admin controls.")
+
+    def __init__(
+        self,
+        project: Project | None = None,
+        editable: bool = True,
+        *,
+        app: FlowDashApp | None = None,
+        identity: Identity | None = None,
+        **params,
+    ):
+        super().__init__(editable=editable, **params)
+        self.project = project
+        self._app = app if app is not None else current_app()
+        self._explicit_identity = identity
+        self._alert = pn.ui.Alert(
+            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
+        )
+
+    @property
+    def app(self) -> FlowDashApp | None:
+        """The app the section belongs to, None when it was built outside one."""
+        return self._app
+
+    def allowed(self) -> bool:
+        """Whether an admin change may be made now: an editable section of a session still an admin.
+
+        The project file and permissions are read again. Fails closed: a section
+        without an app, or an app that can't tell, is not allowed.
+        """
+        if not self.editable or self._app is None:
+            return False
+        try:
+            return self._app.still_admin() is True
+        except Exception:
+            logger.exception("Could not check whether the session is still an admin")
+            return False
+
+    @property
+    def identity(self) -> Identity | None:
+        """Who the section acts for: the identity it was given, or the app's."""
+        if self._explicit_identity is not None:
+            return self._explicit_identity
+        return getattr(self._app, "_identity", None)
+
+    @property
+    def user(self) -> str | None:
+        """The user name the section acts for, e.g. as the owner of what it makes; None without one."""
+        return getattr(self.identity, "user", None)
+
+    def signed_in(self) -> bool:
+        """Whether people sign in, which decides where encrypted secrets may be kept."""
+        return has_sign_in(self.identity)
+
+    def notify(self, severity: str, message: str, duration: int = 5000) -> None:
+        """Show *message* as a notification of the app, if there is one."""
+        if self._app is not None:
+            self._app._notify(severity, message, duration=duration)
+
+    def audit(self, kind: str, **fields: t.Any) -> None:
+        """Record an entry of *kind* in the app's audit log; a failed write is logged, never raised."""
+        if self._app is None:
+            return
+        try:
+            self._app._audit(kind, **fields)
+        except Exception:
+            # The action already happened; a failed audit write must not hide that.
+            logger.exception("Could not record a %s entry in the audit log", kind)
+
+    def show_problems(
+        self,
+        problems: Sequence[Problem | str] | Problem | str | None,
+        alert: pn.ui.Alert | None = None,
+    ) -> None:
+        """Show *problems* in *alert* (the section's own by default), escaped; hide it for none.
+
+        Problem text can quote project file values and people's input, so it is
+        always shown as plain text.
+        """
+        if problems is None or isinstance(problems, (str, Problem)):
+            problems = [problems] if problems else []
+        messages = [p.message if isinstance(p, Problem) else str(p) for p in problems]
+        (self._alert if alert is None else alert).param.update(
+            object="\n\n".join(escape_markdown(m) for m in messages), visible=bool(messages)
+        )
+
+
+def virtual_section(
+    name: str,
+    settings_view: t.Callable[[Project, bool], t.Any],
+    *,
+    title: str,
+    icon: str,
+    description: str,
+    group: str = "Content",
+) -> ProjectSection:
+    """Return a section listed in the admin view that is not part of the project file.
+
+    It is not registered, and loading data for it is refused.
+    """
+
+    def loader(section):
+        raise ProjectError([Problem(f"`{name}` is not a project file section.")])
+
+    return ProjectSection(
+        name,
+        loader,
+        title=title,
+        icon=icon,
+        description=description,
+        settings_view=settings_view,
+        group=group,
+    )
+
+
+def edit_drawer(
+    head: Sequence[t.Any],
+    fields: Sequence[t.Any],
+    footer: Sequence[t.Any],
+    *,
+    css_class: str,
+    size: int = 460,
+) -> pn.ui.Drawer:
+    """Return a closed side drawer that edits one item.
+
+    *head* is the heading row's objects (its title and a close button),
+    *fields* scroll between it and the row of *footer* actions.
+    """
+    head_row = pn.Row(
+        *head,
+        margin=0,
+        sizing_mode="stretch_width",
+        styles={
+            "align-items": "flex-start",
+            "gap": "8px",
+            "padding": "24px 24px 12px 24px",
+            "box-sizing": "border-box",
+            "flex": "0 0 auto",
+        },
+    )
+    body = pn.Column(
+        *fields,
+        margin=0,
+        sizing_mode="stretch_width",
+        styles={
+            "gap": "12px",
+            "padding": "4px 24px 24px 24px",
+            "overflow-y": "auto",
+            "flex": "1 1 auto",
+            "min-height": "0",
+            "box-sizing": "border-box",
+        },
+    )
+    foot = pn.Row(
+        *footer,
+        margin=0,
+        sizing_mode="stretch_width",
+        styles={
+            "gap": "8px",
+            "border-top": "1px solid var(--mui-palette-divider)",
+            "padding": "16px 24px",
+            "box-sizing": "border-box",
+            "flex": "0 0 auto",
+        },
+    )
+    column = pn.Column(
+        head_row,
+        body,
+        foot,
+        margin=0,
+        sizing_mode="stretch_width",
+        styles={
+            "height": "100vh",
+            "display": "flex",
+            "flex-direction": "column",
+            "box-sizing": "border-box",
+        },
+        css_classes=[css_class],
+    )
+    return pn.ui.Drawer(
+        column, anchor="right", variant="temporary", size=size, open=False, sx=DRAWER_SX
+    )

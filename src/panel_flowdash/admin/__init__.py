@@ -16,7 +16,7 @@ from panel_flowdash.admin.form import (
     settings_schema,
     using_app,
 )
-from panel_flowdash.admin.kit import caption, cell, chip, heading
+from panel_flowdash.admin.kit import AdminSection, caption, cell, chip, heading
 from panel_flowdash.admin.mcp import MCP, MCPSettings
 from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage, admin_sections
 from panel_flowdash.admin.permission_editor import (
@@ -41,6 +41,7 @@ __all__ = [
     "USERS_SECTION",
     "AISettings",
     "AdminPage",
+    "AdminSection",
     "Group",
     "MCPSettings",
     "PermissionDialog",

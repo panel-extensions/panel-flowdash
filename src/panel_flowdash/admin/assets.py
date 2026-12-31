@@ -21,11 +21,20 @@ from pathlib import Path
 
 import panel as pn
 import param
-from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import admin_name
-from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import _text, caption, cell, clear_text, esc, heading, toolbar
+from panel_flowdash.admin.form import current_section
+from panel_flowdash.admin.kit import (
+    AdminSection,
+    _text,
+    caption,
+    cell,
+    clear_text,
+    esc,
+    heading,
+    toolbar,
+    virtual_section,
+)
 from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.asset_store import (
     CHAT_KIND,
@@ -37,7 +46,7 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
 from panel_flowdash.lineage import Dependents
-from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.project import Project, ProjectError
 from panel_flowdash.project_archive import strip_secrets
 from panel_flowdash.routing_store import RoutingAssetStore
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
@@ -47,10 +56,10 @@ from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.value_text import error_text
+from panel_flowdash.value_text import ago, error_text
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -86,22 +95,7 @@ ASSET_COLUMNS = [
 
 
 def _when(value: dt.datetime | None) -> str:
-    if value is None:
-        return "-"
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=dt.UTC)
-    seconds = (dt.datetime.now(dt.UTC) - value).total_seconds()
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
-    if seconds < 2 * 86400:
-        return "yesterday"
-    if seconds < 7 * 86400:
-        return f"{int(seconds // 86400)} days ago"
-    return f"{value.day} {value:%b %Y}" if seconds > 300 * 86400 else f"{value.day} {value:%b}"
+    return "-" if value is None else ago(value)
 
 
 def _bytes(size: int) -> str:
@@ -151,7 +145,7 @@ def history_stats(records: t.Sequence[dict[str, t.Any]]) -> tuple[int, int, str 
     return len(published), sum(map(_size, published)), by
 
 
-class AssetsAdmin(Viewer):
+class AssetsAdmin(AdminSection):
     """The Assets section: the table, its filters, the bulk bar and their dialogs."""
 
     filter = param.Selector(default="all", objects=list(FILTERS))
@@ -165,15 +159,9 @@ class AssetsAdmin(Viewer):
     )
 
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(**params)
-        self.project = project
-        self.editable = editable
-        self._app: FlowDashApp | None = current_app()
+        super().__init__(project, editable, **params)
         self.selection: set[str] = set()
         self._rows: list[AssetRow] = []
-        self._alert = pn.ui.Alert(
-            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
-        )
         self._chips = {
             key: role_chip(label, "filter", css_classes=[f"filter-{key}"])
             for key, label in FILTERS.items()
@@ -296,7 +284,7 @@ class AssetsAdmin(Viewer):
             models = store.all_assets(None if self.kind == "all" else self.kind)
         except Exception as exc:
             logger.exception("Could not list the dashboards")
-            self._show_error(f"Could not list the assets: {error_text(exc)}")
+            self.show_problems(f"Could not list the assets: {error_text(exc)}")
             return []
         ledger = self._ledger()
         opened = ledger.dashboards() if ledger is not None else {}
@@ -772,13 +760,11 @@ class AssetsAdmin(Viewer):
             self._dialog_alert.param.update(object=self._alert.object, visible=True)
         return done
 
-    def _show_error(self, message: str):
-        self._alert.param.update(object=escape_markdown(message), visible=True)
-
-    def _allowed(self) -> bool:
-        if self._app is not None and self.editable and self._app._still_admin():
+    def allowed(self) -> bool:
+        """Whether an admin change may be made now; says why not when it may not."""
+        if super().allowed():
             return True
-        self._show_error("Only admins can change other people's assets.")
+        self.show_problems("Only admins can change other people's assets.")
         return False
 
     def _record(self, action: str, ids: t.Sequence[str], **details):
@@ -810,15 +796,15 @@ class AssetsAdmin(Viewer):
             else:
                 ids.append(did)
         if chats and not ids:
-            self._show_error("Chats are private to their owner.")
+            self.show_problems("Chats are private to their owner.")
         return ids
 
     def share(self, asset_ids: t.Sequence[str], who: str, names: t.Sequence[str] = ()) -> bool:
         """Set who can view the dashboards: ``everyone``, the ``owner`` only or ``names``."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         if who == "names" and not names:
-            self._show_error("Pick the groups or people to share with.")
+            self.show_problems("Pick the groups or people to share with.")
             return False
         groups = set(self._app._known_groups())
         store = self._store()
@@ -840,7 +826,7 @@ class AssetsAdmin(Viewer):
             try:
                 store.set_permission(did, permission)
             except Exception as exc:
-                self._show_error(f"Could not share {model.title}: {error_text(exc)}")
+                self.show_problems(f"Could not share {model.title}: {error_text(exc)}")
                 return False
             changed.append(did)
         self._record("shared", changed, access=who if who != "names" else sorted(names))
@@ -849,11 +835,11 @@ class AssetsAdmin(Viewer):
 
     def change_owner(self, asset_ids: t.Sequence[str], owner: str) -> bool:
         """Give the assets to *owner*."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         owner = owner.strip()
         if not owner:
-            self._show_error("Name the new owner.")
+            self.show_problems("Name the new owner.")
             return False
         store = self._store()
         ids = self._not_chats(asset_ids)
@@ -865,7 +851,7 @@ class AssetsAdmin(Viewer):
                 if store.set_owner(did, owner):
                     changed.append(did)
             except Exception as exc:
-                self._show_error(f"Could not change the owner: {error_text(exc)}")
+                self.show_problems(f"Could not change the owner: {error_text(exc)}")
                 return False
         self._record("gave", changed, owner=owner)
         self._done(f"{owner} now owns {len(changed)} asset{'' if len(changed) == 1 else 's'}.")
@@ -873,7 +859,7 @@ class AssetsAdmin(Viewer):
 
     def prune(self, asset_ids: t.Sequence[str], keep: int) -> bool:
         """Drop all but the latest *keep* versions of each dashboard's history."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         keep = max(1, int(keep))
         store = self._store()
@@ -883,7 +869,7 @@ class AssetsAdmin(Viewer):
             try:
                 kept = store.rewrite_history(did, lambda records: compact(records, keep, None))
             except Exception as exc:
-                self._show_error(f"Could not prune the history: {error_text(exc)}")
+                self.show_problems(f"Could not prune the history: {error_text(exc)}")
                 return False
             dropped += before - history_stats(kept)[0]
         self._record("pruned the history of", asset_ids, kept=keep, dropped=dropped)
@@ -892,7 +878,7 @@ class AssetsAdmin(Viewer):
 
     def delete(self, asset_ids: t.Sequence[str]) -> bool:
         """Delete the assets and their history."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         store = self._store()
         titles = {r.id: r.model.title for r in self._rows}
@@ -905,7 +891,7 @@ class AssetsAdmin(Viewer):
                 if store.delete_asset(owner, did):
                     deleted.append(did)
             except Exception as exc:
-                self._show_error(f"Could not delete {titles.get(did, did)}: {error_text(exc)}")
+                self.show_problems(f"Could not delete {titles.get(did, did)}: {error_text(exc)}")
                 break
         if deleted:
             self._record("deleted", deleted)
@@ -942,7 +928,7 @@ class AssetsAdmin(Viewer):
 
     def download(self, asset_ids: t.Sequence[str]) -> bool:
         """Download the assets as YAML, several in a zip file."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         from panel_flowdash.ui.launcher import export_filename, export_model, export_text
 
@@ -1010,7 +996,7 @@ class AssetsAdmin(Viewer):
 
     def duplicate(self, asset_id: str) -> str | None:
         """Copy a dashboard as ``"<title> copy"``, owned by the admin and not shared."""
-        if not self._allowed():
+        if not self.allowed():
             return None
         from panel_flowdash.ui.launcher import copy_dashboard, unique_title
 
@@ -1024,7 +1010,7 @@ class AssetsAdmin(Viewer):
                 store, source, user, unique_title(store, user, f"{source.title} copy")
             )
         except Exception as exc:
-            self._show_error(f"Could not duplicate {source.title}: {error_text(exc)}")
+            self.show_problems(f"Could not duplicate {source.title}: {error_text(exc)}")
             return None
         self._record("duplicated", [asset_id])
         self._done(f'Created "{model.title}".')
@@ -1032,25 +1018,25 @@ class AssetsAdmin(Viewer):
 
     def make_home(self, asset_id: str) -> bool:
         """Make *asset_id* the app's home page, in the project file's ``general`` section."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         locked = self.home_locked()
         if locked:
-            self._show_error(f"The home page is set in code ({locked}).")
+            self.show_problems(f"The home page is set in code ({locked}).")
             return False
         model = self._store()._load_any(asset_id)
         if model is not None and model.kind == CHAT_KIND:
-            self._show_error("A chat is private to its owner, so it cannot be the home page.")
+            self.show_problems("A chat is private to its owner, so it cannot be the home page.")
             return False
         try:
             general = dict(current_section(self.project, "general") or {})
             general["home_dashboard"] = asset_id
             self.project.set("general", general)
         except ProjectError as exc:
-            self._show_error("\n\n".join(p.message for p in exc.problems))
+            self.show_problems("\n\n".join(p.message for p in exc.problems))
             return False
         except OSError as exc:
-            self._show_error(f"Could not write the project file: {error_text(exc)}")
+            self.show_problems(f"Could not write the project file: {error_text(exc)}")
             return False
         self._app.home_dashboard = asset_id
         self._record("made the home page", [asset_id])
@@ -1062,20 +1048,14 @@ class AssetsAdmin(Viewer):
         return self._layout
 
 
-def _no_section(section):
-    raise ProjectError([Problem("`assets` is not a project file section.")])
-
-
 #: The name the Assets section had before, still accepted in links and app settings until 0.2.0.
 OLD_SECTION_NAMES = {"dashboards": "assets"}
 
-# Listed in the admin view, but not a section of the project file: it is not registered.
-ASSETS = ProjectSection(
+ASSETS = virtual_section(
     "assets",
-    _no_section,
+    AssetsAdmin,
     title="Assets",
     icon="dashboard",
     description="Every dashboard and chat in the store, whoever owns it.",
-    settings_view=AssetsAdmin,
     group="Content",
 )
