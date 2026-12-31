@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import contextvars
 import copy
 import hashlib
 import importlib.metadata
@@ -57,12 +58,15 @@ __all__ = [
     "PROJECT_FILE",
     "Problem",
     "Project",
+    "ProjectEnviron",
     "ProjectError",
     "ProjectSection",
     "Section",
     "SectionError",
+    "bind_environ",
     "current_raw_section",
     "current_section",
+    "environ_for",
     "expand_env",
     "find_project",
     "load_entry_points",
@@ -71,8 +75,10 @@ __all__ = [
     "parse_project_data",
     "register_section",
     "resolve_project",
+    "restrict_env",
     "sections",
     "unregister_section",
+    "use_environ",
 ]
 
 PROJECT_FILE = "flowdash.yaml"
@@ -321,20 +327,134 @@ def _qualname(loader: Loader) -> str:
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
-def expand_env(value: Any, environ: Mapping[str, str] | None = None) -> Any:
+class ProjectEnviron(Mapping[str, str]):
+    """The environment as a project file in workspace mode sees it: only the variables *allowed* names.
+
+    `expand_env` refuses a ``${NAME}`` reference to any other variable with
+    an error that names the variable and never reads its value; plain
+    lookups (``get``, ``in``) find nothing, so an operator setting such as
+    ``FLOWDASH_DATABASE_URL`` is not read either.
+    """
+
+    def __init__(self, allowed: Iterable[str], environ: Mapping[str, str] | None = None):
+        self.allowed = frozenset(allowed)
+        self._environ = os.environ if environ is None else environ
+
+    def __getitem__(self, name: str) -> str:  # noqa: D105
+        if name not in self.allowed:
+            raise KeyError(name)
+        return self._environ[name]
+
+    def __iter__(self):  # noqa: D105
+        return (name for name in self.allowed if name in self._environ)
+
+    def __len__(self) -> int:  # noqa: D105
+        return sum(1 for _ in self)
+
+    def refuses(self, name: str) -> bool:
+        """Whether a reference to *name* is refused."""
+        return name not in self.allowed
+
+
+_ENV_LOCK = threading.Lock()
+_RESTRICTED: dict[Path, ProjectEnviron] = {}
+_CURRENT_ENVIRON: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
+    "flowdash_environ", default=None
+)
+_DOCUMENT_ENVIRON = "_flowdash_environ"
+
+
+def restrict_env(
+    directory: str | os.PathLike, allowed: Iterable[str] | ProjectEnviron | None
+) -> ProjectEnviron | None:
+    """Let the project file in *directory* read only the environment variables *allowed* names.
+
+    This is workspace mode: several apps share the process's environment,
+    so a project file must not read another's secrets or the server's.
+    None lifts the restriction; a `ProjectEnviron` is used as it is, so
+    several directories of one app share it. Returns the restricted
+    environment.
+    """
+    key = Path(directory).resolve()
+    with _ENV_LOCK:
+        if allowed is None:
+            _RESTRICTED.pop(key, None)
+            return None
+        environ = allowed if isinstance(allowed, ProjectEnviron) else ProjectEnviron(allowed)
+        _RESTRICTED[key] = environ
+        return environ
+
+
+@contextlib.contextmanager
+def use_environ(environ: Mapping[str, str]):
+    """Make *environ* what ``${NAME}`` references read inside the block and the tasks started from it."""
+    token = _CURRENT_ENVIRON.set(environ)
+    try:
+        yield environ
+    finally:
+        _CURRENT_ENVIRON.reset(token)
+
+
+def bind_environ(doc: Any, environ: Mapping[str, str] | None) -> None:
+    """Make *environ* what ``${NAME}`` references read in the session of *doc*."""
+    if doc is not None:
+        # Kept on the document, as `users.set_session_mount` does, so it goes with the session.
+        setattr(doc, _DOCUMENT_ENVIRON, environ)
+
+
+def environ_for(directory: str | os.PathLike | None = None) -> Mapping[str, str]:
+    """Return the environment a project file reads: *directory*'s restricted one, the current app's, or the process's.
+
+    The current app's is the one `use_environ` set, else its session's
+    (`bind_environ`).
+    """
+    if directory is not None and _RESTRICTED:
+        with _ENV_LOCK:
+            restricted = _RESTRICTED.get(Path(directory).resolve())
+        if restricted is not None:
+            return restricted
+    environ = _CURRENT_ENVIRON.get()
+    if environ is not None:
+        return environ
+    try:
+        import panel as pn
+
+        doc = pn.state.curdoc
+    except Exception:
+        doc = None
+    if doc is not None and (environ := getattr(doc, _DOCUMENT_ENVIRON, None)) is not None:
+        return environ
+    return os.environ
+
+
+def expand_env(
+    value: Any,
+    environ: Mapping[str, str] | None = None,
+    *,
+    directory: str | os.PathLike | None = None,
+) -> Any:
     """Replace ``${NAME}`` and ``${NAME:-default}`` references with environment values.
 
     Text in ``value``, or in the lists and mappings it holds, is expanded;
     other values are returned as they are. Raises ``ValueError`` naming a
     variable that is not set and has no default. A loader keeps the
     reference and expands it where it is used, so ``dump`` writes the
-    reference back and never the secret.
+    reference back and never the secret. Without *environ* the references
+    read `environ_for` *directory*: in workspace mode a reference to a
+    variable the workspace does not allow raises ``ValueError`` naming it,
+    default or not.
     """
-    env = os.environ if environ is None else environ
+    env = environ_for(directory) if environ is None else environ
     if isinstance(value, str):
+        refuses = getattr(env, "refuses", None)
 
         def replace(match: re.Match) -> str:
             name, default = match.group(1), match.group(2)
+            if refuses is not None and refuses(name):
+                raise ValueError(
+                    f"The project file may not read the environment variable {name}: "
+                    "list it in the workspace's env allowlist."
+                )
             if name in env:
                 return env[name]
             if default is not None:

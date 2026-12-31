@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextvars
 import dataclasses
 import functools
 import getpass
@@ -1049,8 +1050,11 @@ async def _fetch_entra_groups_async(
         return _follower_timed_out(user_id)
 
     try:
+        # Unlike asyncio.to_thread, run_in_executor drops the contextvars, among them
+        # the app's environment the Graph client secret is read from.
         work = loop.run_in_executor(
             _entra_graph_executor(),
+            contextvars.copy_context().run,
             _run_entra_graph_leader,
             user_id,
             config,

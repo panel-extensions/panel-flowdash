@@ -1180,7 +1180,8 @@ def directory_url(
     section = section or {}
     prefix = section.get("prefix") or getattr(database, "prefix", None) or "flowdash_"
     if section.get("url"):
-        return project_sqlite_url(expand_env(section["url"], env), project_dir), prefix
+        url = expand_env(section["url"], environ, directory=project_dir)
+        return project_sqlite_url(url, project_dir), prefix
     if env.get(USERS_DATABASE_ENV):
         return env[USERS_DATABASE_ENV], prefix
     if database is not None:
