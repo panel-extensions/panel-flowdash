@@ -304,16 +304,16 @@ from panel_flowdash.value_text import (
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, TEXT_COMPONENTS
 
 try:
-    from panel_reactflow.base import _validate_data as _validate_node_data
+    from jsonschema.exceptions import best_match as _best_match
+    from jsonschema.validators import validator_for as _validator_for
 except ImportError:
-    _validate_node_data = None
+    _validator_for = None
 
 
 @cache
 def _warn_validation_unavailable():
     logger.warning(
-        "panel_reactflow no longer provides _validate_data, so node data added "
-        "while loading a dashboard is not validated against its schema."
+        "jsonschema is not installed, so node data is not validated against its schema."
     )
 
 
@@ -326,6 +326,19 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger("panel_flowdash")
 
 PlacementReason = t.Literal["new", "load", "restore"]
+
+#: Edits that change neither the graph, a node's outputs nor which views are shown,
+#: so what the global filters reach stays as it was.
+_FILTER_NEUTRAL_OPS = frozenset(
+    {
+        "set_description",
+        "set_title",
+        "preview_output",
+        "rename_group",
+        "collapse_group",
+        "arrange_canvas",
+    }
+)
 
 #: The component class method that adjusts a copy's config to the copy's new node names.
 RENAMED_HOOK = "__flowdash_renamed__"
@@ -1956,6 +1969,8 @@ class FlowDash(Viewer):
         self._download_format = "json"
         self._muted = False
         self._canvas_batch: tuple[list[dict], list[dict]] | None = None
+        # Per node type, the schema a validator was built for and the validator.
+        self._node_validators: dict[str, tuple[dict, t.Any]] = {}
         self._grid_populated = False
         self._edge_count = 0
         self._edge_id_map: dict[str, tuple[str, str, str, str]] = {}
@@ -2699,6 +2714,8 @@ class FlowDash(Viewer):
             editable=True,
             editor_mode="side",
             enable_connect=True,
+            # _place checks each node's data once, with a validator kept per node type.
+            validate_on_add=False,
             # Fitting the view uses the whole pane, so a corner minimap would cover
             # the nodes there; the status bar offers it for large graphs instead.
             show_minimap=False,
@@ -2930,17 +2947,22 @@ class FlowDash(Viewer):
             return
         for key, default in _NODE_DEFAULTS.items():
             node.setdefault(key, dict(default) if isinstance(default, dict) else default)
-        self._check_node_data(node["type"], node["data"])
         self._canvas_batch[0].append(node)
 
     def _check_node_data(self, node_type: str, data: dict):
         """Raise ValueError if *data* does not match the schema of *node_type* on the canvas."""
-        if not self._flow.validate_on_add:
+        schema = (self._flow.node_types.get(node_type) or {}).get("schema")
+        if schema is None:
             return
-        if _validate_node_data is None:
+        if _validator_for is None:
             _warn_validation_unavailable()
             return
-        _validate_node_data(data, (self._flow.node_types.get(node_type) or {}).get("schema"))
+        cached = self._node_validators.get(node_type)
+        if cached is None or cached[0] is not schema:
+            cached = self._node_validators[node_type] = (schema, _validator_for(schema)(schema))
+        if (error := _best_match(cached[1].iter_errors(data))) is not None:
+            path = ".".join(str(p) for p in error.absolute_path) or "(root)"
+            raise ValueError(f"Validation failed at {path}: {error.message}")
 
     def _add_canvas_edge(self, edge: dict):
         if self._canvas_batch is None:
@@ -2971,6 +2993,8 @@ class FlowDash(Viewer):
                 _add_all(flow.add_edges, flow.add_edge, edges)
             self._sync_card_bridge()
             self._lay_out_canvas()
+            if nodes:
+                self._sync_toolbar_state()
 
     def _forget_node(self, node_id: str):
         """Drop a node from the graph, the tile bookkeeping and the edge map.
@@ -4503,6 +4527,7 @@ class FlowDash(Viewer):
         self._record_edit(
             label,
             op="set_config" if applied else "set_input",
+            configured=[node_id],
             args={
                 "name": name,
                 "keys": sorted(applied) + [f"inputs.{p}" for p in sorted(changed)],
@@ -6371,6 +6396,15 @@ class FlowDash(Viewer):
     )
     def _apply_mode_state(self):
         """Reconcile the dashboard bar, side panel and workspace with the display params."""
+        with self._holding_bar():
+            self._reconcile_mode_state()
+
+    def _holding_bar(self):
+        """Sync the dashboard bar once, as the block ends, however often the block asks."""
+        bar = getattr(self, "_dashboard_bar", None)
+        return bar.hold() if bar is not None else nullcontext()
+
+    def _reconcile_mode_state(self):
         was_split = self._split_shown
         split = self._is_split
         showing_grid = self.surface == "workspace" and (
@@ -8709,13 +8743,16 @@ class FlowDash(Viewer):
         op: str = "edit",
         args: dict[str, t.Any] | None = None,
         created: t.Iterable[str] = (),
+        configured: t.Collection[str] = (),
     ) -> AssetTurn | None:
         """Mark the canvas changed, note the change in its turn and record it in the history.
 
         *op* and *args* name the edit in its history version (see
         :mod:`panel_flowdash.history`), and the turn becomes the origin of
-        the nodes in *created*. Returns the turn. While a dashboard is being
-        loaded nothing is noted, and None is returned.
+        the nodes in *created*. An edit that only changed the config or
+        inputs of the nodes in *configured* reapplies the global filters to
+        them and the nodes downstream only. Returns the turn. While a
+        dashboard is being loaded nothing is noted, and None is returned.
         """
         if not self._hydrating:
             self._prune_parameters()
@@ -8732,9 +8769,9 @@ class FlowDash(Viewer):
         if turn is not None:
             self._history.record(op, args or {}, label_for(labels), turn)
             self.param.trigger("edited")
-        if not self._hydrating:
+        if not self._hydrating and op not in _FILTER_NEUTRAL_OPS:
             # A new connection can put a view behind a Filter node, or give it other columns.
-            self._global_filters.apply()
+            self._global_filters.apply(self._downstream(configured) if configured else None)
         return turn
 
     def _note_turn(self, *labels: str) -> AssetTurn:
@@ -9402,7 +9439,9 @@ class FlowDash(Viewer):
             self._component_wiring.setdefault(instance_id, []).append(
                 partial(failures.param.unwatch, watcher)
             )
-        self._sync_toolbar_state()
+        # A load and a batch sync the toolbar once they end.
+        if not self._hydrating and self._canvas_batch is None:
+            self._sync_toolbar_state()
         return instance_id
 
     def _set_item_identity(
@@ -10595,6 +10634,7 @@ class FlowDash(Viewer):
         grid = self._holding_tile_grid() if self._loading_tiles else nullcontext()
         with (
             self._holding_controls(),
+            self._holding_bar(),
             self._global_filters.hold(),
             self._inputs_applied_once(),
             grid,

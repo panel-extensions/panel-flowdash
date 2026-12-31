@@ -62,8 +62,9 @@ class HealthPopover(Viewer):
     The chip is coloured by the worst tile status and counts the failed and
     waiting tiles. Its popover shows the pipeline strip (source, transform
     and view stages, each with a status dot) and, while some tiles failed or
-    wait, the issue banner with its Show issues action. :meth:`sync` re-reads
-    the editor's graph; the health's own changes are followed automatically.
+    wait, the issue banner with its Show issues action. The health's changes
+    are followed automatically; the pipeline is read from the editor's graph
+    when the popover opens, and by :meth:`sync` while it is open.
     """
 
     editor = param.Parameter(doc="The FlowDash editor whose tiles are reported.")
@@ -84,6 +85,7 @@ class HealthPopover(Viewer):
             sx=_chip_sx(OK),
             stylesheets=[stylesheet("bar-actions")],
         )
+        self._status = OK
         self.chip.on_click(self._toggle)
         self._ok_note = pn.ui.Typography(
             "Every tile shows current data.",
@@ -127,6 +129,8 @@ class HealthPopover(Viewer):
     def _toggle(self, _event=None):
         if not self.popup.objects:
             self.popup.objects = [self.pipeline, self._ok_note, self.banner._banner]
+        if not self.popup.open:
+            self._sync_pipeline()
         self.popup.open = not self.popup.open
 
     def _show_issues(self, affected: list[str]):
@@ -146,23 +150,30 @@ class HealthPopover(Viewer):
         return titles
 
     def sync(self, *_events):
-        """Re-read the health and the dataflow graph."""
-        editor = self.editor
+        """Re-read the health, and the dataflow graph while the popover is open."""
         health = self.health
         status = FAILED if health.failed else WAITING if health.waiting else OK
-        stages = pipeline_stages(editor._dataflow_graph.edges, self._titles(), health.status)
         label = chip_label(health)
         with pn.io.hold():
-            self.pipeline.update(stages)
+            if self.popup.open:
+                self._sync_pipeline()
             self._ok_note.visible = status == OK
+            if status != self._status:
+                self._status = status
+                self.chip.sx = _chip_sx(status)
             self.chip.param.update(
                 label=label,
                 visible=bool(label),
-                sx=_chip_sx(status),
                 description=f"{health.summary()}. Show the pipeline and any issues.",
             )
             if not label:
                 self.popup.open = False
+
+    def _sync_pipeline(self):
+        """Fill the pipeline strip, which only the open popover shows."""
+        health = self.health
+        stages = pipeline_stages(self.editor._dataflow_graph.edges, self._titles(), health.status)
+        self.pipeline.update(stages)
 
     def __panel__(self):
         """Render the chip with its popover."""

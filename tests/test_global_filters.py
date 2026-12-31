@@ -394,6 +394,26 @@ def instance(ops, name):
     return ops.editor._component_instances[ops._instance(name)]
 
 
+@register(
+    component=True,
+    page=False,
+    config=["columns"],
+    provides=[{"key": "spec", "type": "dict"}],
+)
+class ColumnSpec(Viewer):
+    """A source whose config names the columns of the query it hands on."""
+
+    columns = param.List(default=[])
+
+    @param.output(param.Dict)
+    @param.depends("columns")
+    def spec(self):
+        return {"columns": list(self.columns)}
+
+    def __panel__(self):
+        return pn.ui.Str("columns")
+
+
 class TestLateColumns:
     def test_a_new_query_at_an_input_reads_the_columns_again(self, late):
         query = instance(late, "late")
@@ -403,6 +423,33 @@ class TestLateColumns:
         assert query.received[-1] == {"state": Predicate("state", "in", ("TX",))}
         assert notes(late, "late")[1] == ""
         assert "year" in late.editor._global_filters.available_columns()
+
+    def test_a_config_edit_reapplies_the_filters_downstream_only(self, monkeypatch):
+        editor = FlowDash({**COMPONENTS, "T/ColumnSpec": ColumnSpec}, notifications=False)
+        ops = DashboardOps(editor)
+        for source, view in (("spec", "late"), ("other_spec", "other")):
+            ops.add_node("T/ColumnSpec", {}, name=source)
+            ops.add_node("T/LateQuery", {}, name=view)
+            ops.connect(f"{source}.spec", f"{view}.spec")
+        editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
+        filters = editor._global_filters
+        updated = []
+        update = filters._update
+        monkeypatch.setattr(
+            filters,
+            "_update",
+            lambda iid, *args, **kw: updated.append(iid) or update(iid, *args, **kw),
+        )
+        ops.set_config("spec", {"columns": ["state"]})
+        assert instance(ops, "late").received[-1] == {"state": Predicate("state", "in", ("TX",))}
+        assert notes(ops, "late")[1] == ""
+        assert ops._instance("other") not in updated
+        updated.clear()
+        editor.set_node_description(ops._instance("late"), "Late rows")
+        assert updated == []
+        ops.disconnect("other_spec.spec", "other.spec")
+        assert ops._instance("other") in updated
+        editor.dispose()
 
     def test_request_filters_hands_the_filters_over_again(self, late):
         query = instance(late, "late")

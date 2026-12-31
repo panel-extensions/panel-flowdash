@@ -59,6 +59,14 @@ def _view(editor):
     return editor._dashboard_bar
 
 
+def _open_pipeline(editor):
+    """Open the health popover, as a click on its chip does, and return the pipeline it shows."""
+    popover = editor._dashboard_bar.health_popover
+    if not popover.popup.open:
+        popover._toggle()
+    return popover.pipeline.stages
+
+
 def _supply(editor, instance_id, value="AAPL"):
     editor._dataflow_graph.get_state(instance_id).ticker = value
 
@@ -246,7 +254,7 @@ class TestPropagatedFailures:
         assert bar.health.failed == [shouter]
         assert bar.health.origins == [raiser]
         assert bar.health_chip.label == "1 failed"
-        stages = editor._dashboard_bar.health_popover.pipeline.stages
+        stages = _open_pipeline(editor)
         assert [(s.label, s.status) for s in stages] == [
             ("raiser", "failed"),
             ("shouter", "failed"),
@@ -397,7 +405,7 @@ class TestControlsBar:
         chart = editor.add_component(CHART)
         editor.connect(side, "ticker", chart, "ticker")
         editor.editable = False
-        stages = editor._dashboard_bar.health_popover.pipeline.stages
+        stages = _open_pipeline(editor)
         assert [s.label for s in stages] == ["Filter", "Chart"]
 
     async def test_pipeline_follows_failures(self, editor):
@@ -405,8 +413,9 @@ class TestControlsBar:
         chart = editor.add_component(CHART)
         editor.connect(side, "ticker", chart, "ticker")
         editor.editable = False
+        assert [s.status for s in _open_pipeline(editor)] != ["failed", "failed"]
         _fail(editor, chart, side)
-        stages = editor._dashboard_bar.health_popover.pipeline.stages
+        stages = _open_pipeline(editor)
         assert [s.status for s in stages] == ["failed", "failed"]
 
     async def test_controls_are_not_rewrapped(self, editor):
