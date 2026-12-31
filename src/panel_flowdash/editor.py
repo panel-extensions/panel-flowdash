@@ -6753,6 +6753,8 @@ class FlowDash(Viewer):
             self._split_view.clear()
             self._stash_tile_layout()
             self._workspace_area[:] = []
+            # The report and the feed still use the placed controls and the dashboard's health.
+            self._rebuild_sidebar()
         if split != was_split and self.surface != "workspace":
             self._place_output()
         if showing_canvas:
