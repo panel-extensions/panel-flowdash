@@ -106,7 +106,7 @@ def _overlap(a, b):
     )
 
 
-@pytest.mark.parametrize("surface", ["report", "workspace"])
+@pytest.mark.parametrize("surface", ["report", "canvas"])
 def test_filters_and_controls_share_one_row(page, surface):
     row = _serve(page, 1440, surface)
     airport, slider, airports = _widgets(page, row)

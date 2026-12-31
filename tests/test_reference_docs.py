@@ -111,9 +111,15 @@ def test_section_schemas_list_the_keys_their_loaders_accept():
 
 
 def test_settings_schema_follows_the_settings(reference):
-    from panel_flowdash.admin.sections import GENERAL, GENERAL_SETTINGS, THEME, THEME_SETTINGS
+    from panel_flowdash.admin.sections import (
+        GENERAL,
+        GENERAL_SETTINGS,
+        OLD_GENERAL_KEYS,
+        THEME,
+        THEME_SETTINGS,
+    )
 
-    assert set(GENERAL.schema["properties"]) == set(GENERAL_SETTINGS)
+    assert set(GENERAL.schema["properties"]) == set(GENERAL_SETTINGS) | set(OLD_GENERAL_KEYS)
     assert set(THEME.schema["properties"]) == set(THEME_SETTINGS)
     explore = GENERAL.schema["properties"]["explore"]
     assert explore["default"] == GENERAL_SETTINGS["explore"].default

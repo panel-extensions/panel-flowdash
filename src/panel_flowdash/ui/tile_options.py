@@ -161,7 +161,7 @@ class TileOptions:
             sx={"textTransform": "none"},
         )
         self.arrange_button.on_click(
-            lambda _event: editor.param.update(surface="workspace", mode="dashboard", split=False)
+            lambda _event: editor.param.update(surface="canvas", mode="dashboard", split=False)
         )
         # One button per area, shown for the areas the component can move to. They
         # and the rest of the tab are kept across moves, as the browser drops the

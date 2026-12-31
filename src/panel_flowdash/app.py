@@ -4283,8 +4283,8 @@ class FlowDashApp(Viewer):
         else:
             if self._chat_opened:
                 self._editor.explore = False
-            if self._editor.surface != "workspace":
-                self._editor.surface = "workspace"
+            if self._editor.surface != "canvas":
+                self._editor.surface = "canvas"
         self._chat_opened = dashboard.kind == CHAT_KIND
         if edit:
             view = _edit_view(search)
@@ -4839,7 +4839,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.agent.starters import StarterContext, data_tables
 
         # A new dashboard shows its canvas, and the drawer its chat, whatever was open before.
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         session.drawer.tab = "chat"
         # A drawer that covers the canvas, as on a phone, holds the questions until it is
         # opened. The editor learns it is on a phone once shown, the drawer the window's width

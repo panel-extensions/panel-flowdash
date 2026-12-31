@@ -149,12 +149,12 @@ def test_another_view_is_shown_while_pictured_then_the_users_view_is_back(ops):
     ops.camera.capture = capture
     _, caption = asyncio.run(look(ops, "report"))
     assert seen == ["report"]
-    assert editor.surface == "workspace"
+    assert editor.surface == "canvas"
     assert "The user had the dashboard on screen; it is shown again." in caption
 
 
 def test_the_canvas_of_a_report_is_shown_while_pictured():
-    # A report's editor shows the report whenever it shows the workspace
+    # A report's editor shows the report whenever it shows the canvas
     # outside the canvas, so the canvas is shown in one step.
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Notes", kind=REPORT_KIND)
@@ -172,7 +172,7 @@ def test_the_canvas_of_a_report_is_shown_while_pictured():
     ops.camera = FakeCamera()
     ops.camera.capture = capture
     asyncio.run(look(ops, "canvas"))
-    assert seen == [(editor._flow, "workspace", "wiring")]
+    assert seen == [(editor._flow, "canvas", "wiring")]
     assert editor.surface == "report"
     editor.dispose()
 

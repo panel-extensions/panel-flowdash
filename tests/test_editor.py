@@ -25,6 +25,7 @@ from panel.tests.util import async_wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import DashboardSettings, current_dashboard, register
+from panel_flowdash._deprecated import reset_warnings
 from panel_flowdash.asset_store import (
     AssetConflictError,
     AssetEdge,
@@ -1606,13 +1607,13 @@ class TestDisplayModes:
     async def test_wiring_mode_shows_the_canvas_under_the_bar(self, editor):
         assert editor.mode == "wiring"
         assert editor._view.objects[0] is editor._dashboard_bar.__panel__()
-        assert editor._workspace_area.objects[0] is editor._flow
+        assert editor._canvas_area.objects[0] is editor._flow
         assert editor._flow.top_panel == []
         assert editor._side_panel.visible
 
     async def test_dashboard_mode_shows_the_grid_under_the_bar(self, editor):
         editor.mode = "dashboard"
-        assert editor._workspace_area.objects[:2] == [
+        assert editor._canvas_area.objects[:2] == [
             editor._view_controls.__panel__(),
             editor._tile_grid,
         ]
@@ -1622,8 +1623,8 @@ class TestDisplayModes:
     async def test_canvas_returns_after_the_grid(self, editor):
         editor.mode = "dashboard"
         editor.mode = "wiring"
-        assert editor._workspace_area.objects[0] is editor._flow
-        assert editor._tile_grid not in editor._workspace_area.objects
+        assert editor._canvas_area.objects[0] is editor._flow
+        assert editor._tile_grid not in editor._canvas_area.objects
 
     async def test_the_hidden_ask_dock_adds_nothing_to_the_canvas_minimum_width(self, editor):
         row = editor._ask_row.get_root()
@@ -1638,7 +1639,7 @@ class TestDisplayModes:
             editor._transform_offer.dialog,
         ]
         assert editor._dialogs in editor._view.objects
-        for surface in ("workspace", "explore", "report"):
+        for surface in ("canvas", "explore", "report"):
             editor.surface = surface
             for mode in ("wiring", "dashboard"):
                 editor.mode = mode
@@ -1652,13 +1653,13 @@ class TestDisplayModes:
         assert editor._settings_dialog in editor._dialogs.objects
         assert editor._dialogs in editor._view.objects
         assert (editor._dialogs.width, editor._dialogs.height) == (0, 0)
-        assert editor._workspace_area.get_root().min_width == 0
+        assert editor._canvas_area.get_root().min_width == 0
         editor.editable = False
         assert editor._view.get_root().min_width == 0
 
     async def test_non_editable_always_shows_the_grid(self, editor):
         editor.editable = False
-        assert editor._tile_grid in editor._workspace_area.objects
+        assert editor._tile_grid in editor._canvas_area.objects
         assert editor._dashboard_bar.mode_tabs not in editor._dashboard_bar._actions.objects
         assert not editor._side_panel.visible
 
@@ -2670,7 +2671,7 @@ class TestInspectOutputs:
         assert not tile.inspectable
         assert "inspect" not in [item["action"] for item in tile.menu]
         assert editor._inspect_dialog not in editor._dialogs.objects
-        assert editor._inspect_dialog not in editor._workspace_area.objects
+        assert editor._inspect_dialog not in editor._canvas_area.objects
 
     async def test_action_only_on_components_with_outputs(self, editor):
         editor.add_component(SELECTOR)
@@ -2719,10 +2720,10 @@ class TestInspectOutputs:
 
     async def test_sheet_is_mounted_across_modes_and_surfaces(self, editor):
         assert editor._dialogs in editor._view.objects
-        for surface in ("workspace", "explore", "report"):
+        for surface in ("canvas", "explore", "report"):
             editor.surface = surface
             assert editor._inspect_dialog in editor._dialogs.objects
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         editor.mode = "dashboard"
         assert editor._inspect_dialog in editor._dialogs.objects
 
@@ -4369,7 +4370,7 @@ class TestRefreshButton:
         editor.editable = False
         bar = editor._dashboard_bar
         assert editor._refresh_button in bar._actions.objects
-        assert editor._workspace_area.objects[:2] == [
+        assert editor._canvas_area.objects[:2] == [
             editor._view_controls.__panel__(),
             editor._tile_grid,
         ]
@@ -4840,3 +4841,18 @@ class TestHiddenChromeIsMadeOnFirstUse:
         await bar.toggle_info()
         assert bar.info_popup.open
         assert list(bar.info_popup.objects[0]) == [bar._about, bar._lineage]
+
+
+@pytest.mark.parametrize("how", ["init", "set", "update"])
+def test_the_old_workspace_surface_still_shows_the_canvas_with_a_warning(how):
+    reset_warnings()
+    with pytest.warns(DeprecationWarning, match="surface 'workspace'.*'canvas'"):
+        if how == "init":
+            editor = FlowDash(COMPONENTS, notifications=False, surface="workspace")
+        else:
+            editor = FlowDash(COMPONENTS, notifications=False, surface="report")
+            if how == "set":
+                editor.surface = "workspace"
+            else:
+                editor.param.update(surface="workspace")
+    assert editor.surface == "canvas"

@@ -44,7 +44,7 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
         report.locator(".fd-report-controls .noUi-target, .fd-report-controls .MuiSlider-root")
     ).to_have_count(1)
 
-    in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
+    in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
     expect(_report(page)).to_have_count(0)
     editor._component_instances["level"].value = 55
     expect(page.get_by_text("55 MW")).to_be_visible()
@@ -55,7 +55,7 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
     ask_button(page).click()
     expect(page.locator(".flowdash-explore")).to_be_visible()
     expect(_report(page).get_by_text("55 MW")).to_be_visible()
-    in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
+    in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
     expect(_report(page)).to_have_count(0)
     expect(page.locator(".flowdash-explore")).to_be_visible()
     editor._component_instances["level"].value = 60
@@ -76,7 +76,7 @@ def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
         )
         in_session(page, editor, lambda: setattr(editor, "surface", "report"))
         expect(_report(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-        in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
+        in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
         expect(_report(page)).to_have_count(0)
         expect(page.get_by_text("40 MW")).to_be_visible()
 
@@ -852,7 +852,7 @@ def test_select_on_canvas_from_the_block_menu(page):
     serve_component(page, editor)
     _open_report(page)
     _pick(page, 0, "Select on canvas")
-    wait_until(lambda: editor.surface == "workspace" and editor.mode in ("wiring", "split"), page)
+    wait_until(lambda: editor.surface == "canvas" and editor.mode in ("wiring", "split"), page)
     wait_until(lambda: (editor._flow.selection or {}).get("nodes") == ["output"], page)
     expect(page.locator(".react-flow__node.selected")).to_have_count(1)
     reported = []

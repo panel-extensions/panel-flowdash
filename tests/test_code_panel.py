@@ -848,17 +848,17 @@ class TestSpecTab:
 
     def test_phone_transitions_move_only_the_inspector_once(self, setup):
         editor, _ = setup
-        workspace = editor._workspace_row
+        row = editor._canvas_row
         extra = pn.Spacer()
-        workspace.insert(1, extra)
-        original = list(workspace)
+        row.insert(1, extra)
+        original = list(row)
         for _ in range(2):
             editor._on_phone_changed(True)
-            assert list(workspace) == [editor._workspace_area, extra]
+            assert list(row) == [editor._canvas_area, extra]
             assert list(editor._sheet_host).count(editor._inspector_sheet) == 1
         for _ in range(2):
             editor._on_phone_changed(False)
-            assert list(workspace) == original
+            assert list(row) == original
             assert editor._inspector_sheet not in editor._sheet_host
 
     def test_a_phone_sheet_does_not_change_the_desktop_dock(self, setup):

@@ -284,7 +284,7 @@ def shown_view(editor: FlowDash) -> str | None:
     """Return which of VIEWS the editor shows, or None when it shows another one, e.g. Explore."""
     if editor.surface == "report":
         return "report"
-    if editor.surface != "workspace":
+    if editor.surface != "canvas":
         return None
     if editor.editable and editor.mode == "wiring":
         return "canvas"
@@ -295,13 +295,13 @@ def show_view(editor: FlowDash, view: str) -> dict[str, str]:
     """Show *view* of VIEWS in the editor; return the parameters that changed and their new values.
 
     The surface and the mode change together: a report's editor puts its
-    surface back to the report as soon as it shows the workspace outside
+    surface back to the report as soon as it shows the canvas outside
     the canvas.
     """
     if view == "report":
         switched = {"surface": "report"}
     else:
-        switched = {"surface": "workspace"}
+        switched = {"surface": "canvas"}
         if view == "canvas":
             switched["mode"] = "wiring"
         elif editor.editable and editor.mode == "wiring":

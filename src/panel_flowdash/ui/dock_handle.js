@@ -28,7 +28,7 @@ export function render({ el, model }) {
   function highest(target) {
     const parent = container(target)
     let room = vertical ? window.innerWidth : window.innerHeight
-    // The node editor leaves a strip of workspace; Ask uses a share of the window.
+    // The node editor leaves a strip of canvas; Ask uses a share of the window.
     if (parent && (model.reserve != null || !vertical)) room = extent(parent.getBoundingClientRect())
     if (model.reserve != null) return Math.max(model.min_size, Math.floor(room - model.reserve))
     return Math.round(Math.min(room * model.max_ratio, model.max_size == null ? Infinity : model.max_size))
@@ -75,7 +75,7 @@ export function render({ el, model }) {
   function resize(target, size) {
     describe(size)
     if (model.reserve != null) {
-      // CSS caps the preferred size on reload and when the workspace shrinks.
+      // CSS caps the preferred size on reload and when the canvas shrinks.
       target.style[vertical ? "width" : "height"] = `${size}px`
     } else if (vertical) {
       // Within its share of the window as the window narrows, as dragging keeps it.

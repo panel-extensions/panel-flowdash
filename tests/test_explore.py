@@ -848,7 +848,7 @@ def test_the_docked_feed_never_shows_a_dashboard_view_beside_the_dashboard(edito
         # Shown in place of the dashboard, the feed shows the views, until docked again.
         editor.surface = "explore"
         assert _views_in(editor.explore_feed, views) > 0
-        editor.surface = "workspace"
+        editor.surface = "canvas"
     assert editor.ask_docked and _views_in(dock, views) == 0
 
 
@@ -861,7 +861,7 @@ def test_a_docked_card_names_the_dashboard_view_it_cannot_show(editor):
     # Beside the report the dashboard is out of sight.
     editor.surface = "report"
     assert caption.object == "On the dashboard; switch to Dashboard to see it."
-    editor.surface = "workspace"
+    editor.surface = "canvas"
     assert caption.object == "Shown on the dashboard."
     editor.surface = "explore"
     assert feed._output(instance_id).objects[0] in editor._tile_objects

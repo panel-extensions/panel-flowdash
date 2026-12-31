@@ -703,10 +703,10 @@ async def test_a_docked_cards_slot_names_it_and_is_placed_below_the_tiles(store,
     feed.sync()
     (card,) = feed._cards.values()
     assert card.slot == "New capacity by year online"
-    assert feed._slot in app._editor._workspace_area.objects
+    assert feed._slot in app._editor._canvas_area.objects
 
 
-async def test_the_docked_slot_stays_below_the_tiles_when_the_workspace_is_rebuilt(
+async def test_the_docked_slot_stays_below_the_tiles_when_the_canvas_is_rebuilt(
     store, monkeypatch
 ):
     app, feed, _card, _run = await _asked(store, monkeypatch, kind="dashboard")
@@ -715,12 +715,12 @@ async def test_the_docked_slot_stays_below_the_tiles_when_the_workspace_is_rebui
     editor = app._editor
     editor.preview = not editor.preview
     editor.preview = not editor.preview
-    assert feed._slot in editor._workspace_area.objects
+    assert feed._slot in editor._canvas_area.objects
     feed.docked = False
-    assert feed._slot not in editor._workspace_area.objects
+    assert feed._slot not in editor._canvas_area.objects
 
 
-async def test_the_docked_slot_is_only_offered_on_the_workspace(store, monkeypatch):
+async def test_the_docked_slot_is_only_offered_on_the_canvas(store, monkeypatch):
     app, feed, _card, _run = await _asked(store, monkeypatch, kind="dashboard")
     feed.docked = True
     feed.sync()
@@ -728,7 +728,7 @@ async def test_the_docked_slot_is_only_offered_on_the_workspace(store, monkeypat
     feed.refresh()
     (card,) = feed._cards.values()
     assert card.slot == ""
-    assert feed._slot not in app._editor._workspace_area.objects
+    assert feed._slot not in app._editor._canvas_area.objects
 
 
 def test_the_card_uses_panel_agents_bundle():

@@ -21,6 +21,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.kit import EDGE_INSET, _text, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
@@ -206,22 +207,29 @@ def _setting_schema(setting: Setting) -> dict[str, t.Any]:
     return schema
 
 
-def settings_schema(groups: Sequence[Group]) -> dict[str, t.Any]:
-    """Return the JSON Schema of a section made of the *groups*' settings, for ``ProjectSection.schema``."""
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {key: _setting_schema(s) for key, s in _leaves(groups).items()},
-    }
+def settings_schema(
+    groups: Sequence[Group], renamed: Mapping[str, str] | None = None
+) -> dict[str, t.Any]:
+    """Return the JSON Schema of a section made of the *groups*' settings, for ``ProjectSection.schema``.
+
+    *renamed* maps old keys still read to their new key; they are marked deprecated.
+    """
+    properties = {key: _setting_schema(s) for key, s in _leaves(groups).items()}
+    for old, new in (renamed or {}).items():
+        properties[old] = {**properties[new], "deprecated": True}
+    return {"type": "object", "additionalProperties": False, "properties": properties}
 
 
-def settings_loader(groups: Sequence[Group]) -> Callable:
+def settings_loader(groups: Sequence[Group], renamed: Mapping[str, str] | None = None) -> Callable:
     """Return a section loader that checks a mapping of the *groups*' settings.
 
     The loaded value is a dict of the keys the file sets. Every problem is
-    reported at its key, an unknown key where it is written.
+    reported at its key, an unknown key where it is written. *renamed* maps
+    old keys still read to their new key, which the loaded value uses; a
+    file setting both keeps the new key's value.
     """
     known = _leaves(groups)
+    renamed = dict(renamed or {})
 
     def load(section):
         value = section.value
@@ -232,8 +240,18 @@ def settings_loader(groups: Sequence[Group]) -> Callable:
                 f"`{section.name}` is a mapping of settings, e.g. `{next(iter(known))}: ...`."
             )
         problems = []
+        loaded = {}
         for key, item in value.items():
-            setting = known.get(key)
+            name = renamed.get(key, key)
+            if name != key:
+                warn_deprecated(
+                    f"The project file setting {section.name}.{key}",
+                    f"{section.name}.{name}",
+                    category=FutureWarning,
+                )
+                if name in value:
+                    continue
+            setting = known.get(name)
             if setting is None:
                 names = ", ".join(f"`{name}`" for name in known)
                 problems.append(
@@ -245,9 +263,10 @@ def settings_loader(groups: Sequence[Group]) -> Callable:
                 message = setting.validate(item, section)
             if message:
                 problems.append(section.problem((key,), message))
+            loaded[name] = item
         if problems:
             raise ProjectError(problems)
-        return dict(value)
+        return loaded
 
     return load
 

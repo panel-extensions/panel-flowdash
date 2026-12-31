@@ -251,7 +251,7 @@ async def test_a_new_dashboard_from_the_explore_view_opens_the_assistant(store, 
     app._load_dashboard_sync(model.asset_id)
     app._editor.surface = "explore"
     assert app._create_new_dashboard("Fresh")
-    assert app._editor.surface == "workspace" and not app._editor.explore
+    assert app._editor.surface == "canvas" and not app._editor.explore
     assert app._agent_session.drawer.open and app._agent_session.starters.view.visible
 
 
