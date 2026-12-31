@@ -1,6 +1,7 @@
 """A dashboard or report shows its outputs loading in the page it opens in, which loading then fills."""
 
 import asyncio
+import threading
 from dataclasses import replace
 
 import panel as pn
@@ -160,14 +161,18 @@ class MapReading(Reading):
     ("map_width", "order"),
     [(40, ["first", "second", "hidden"]), (100, ["second", "first", "hidden"])],
 )
-async def test_a_map_waits_for_the_chart_beside_it_but_not_for_one_below_it(map_width, order):
+@pytest.mark.parametrize("read_only", [False, True])
+async def test_a_map_waits_for_the_chart_beside_it_but_not_for_one_below_it(
+    map_width, order, read_only
+):
     editor = FlowDash(
         {"t/unit": Unit, "t/chart": Reading, "t/map": MapReading},
         include_builtin_components=False,
         notifications=False,
         editable=False,
         propagate_failures=True,
-        read_only=True,
+        show_in_editor=lambda iid: None,
+        read_only=not read_only,
     )
     doc = _SessionDoc()
     model = _model(
@@ -181,17 +186,103 @@ async def test_a_map_waits_for_the_chart_beside_it_but_not_for_one_below_it(map_
             editor.load_model(model)
         tiles = editor._inspect_tiles
         assert all(is_view_loading(tile.view) for tile in tiles.values())
+        editor.read_only = read_only
         seen = []
         for iid in tiles:
+            editor._component_instances[iid].param.watch(
+                lambda event, iid=iid: seen.append((iid, is_view_loading(tiles[order[0]].view))),
+                "unit",
+            )
+        await editor.settle_held_inputs()
+        assert seen == [(order[0], True), (order[1], False), (order[2], False)]
+        doc.run_ticks()
+        for tile in tiles.values():
+            assert not is_view_loading(tile.view)
+            assert tile.view.actions[0].visible is not read_only
+        assert not editor.loading_view
+    editor.dispose()
+
+
+@register(page=False, component=True, title="Data", requires=[{"key": "unit"}], tags=["transform"])
+class DataReading(Reading):
+    pass
+
+
+async def test_a_hidden_data_leaf_waits_for_visible_charts():
+    editor = FlowDash(
+        {"t/unit": Unit, "t/chart": Reading, "t/data": DataReading},
+        include_builtin_components=False,
+        notifications=False,
+        editable=False,
+        propagate_failures=True,
+    )
+    model = _model(
+        edges=[AssetEdge("unit", "picked", iid, "unit") for iid in ("hidden", "first", "second")]
+    )
+    model.items[-1].component_id = "t/data"
+    with set_curdoc(_SessionDoc()):
+        editor.show_loading_view(model)
+        with editor.holding_inputs():
+            editor.load_model(model)
+        assert not editor._inspect_tiles["hidden"].shown
+        seen = []
+        for iid in editor._inspect_tiles:
             editor._component_instances[iid].param.watch(
                 lambda event, iid=iid: seen.append(iid), "unit"
             )
         await editor.settle_held_inputs()
-        assert seen == order
+        assert seen == ["second", "first", "hidden"]
+    editor.dispose()
+
+
+@pytest.mark.parametrize("propagate_failures", [False, True])
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_superseded_load_leaves_the_next_dashboards_inputs_and_views_alone(
+    propagate_failures, cancel
+):
+    loop = asyncio.get_running_loop()
+    started, release = asyncio.Event(), threading.Event()
+
+    @register(page=False, component=True, title="Slow", requires=[{"key": "unit"}])
+    class SlowReading(Reading):
+        @param.depends("unit", watch=True)
+        def wait_for_data(self):
+            loop.call_soon_threadsafe(started.set)
+            release.wait()
+
+    store = MemoryAssetStore()
+    first = store.create_asset(resolve_identity().user, "First")
+    first.items = [AssetItem("unit", "t/unit"), AssetItem("first", "t/slow")]
+    first.edges = [AssetEdge("unit", "picked", "first", "unit")]
+    first.tile_layout = LAYOUT[1:2]
+    store.save_asset(first)
+    app = FlowDashApp(
+        registry=normalize_components({"t/unit": Unit, "t/slow": SlowReading, "t/chart": Reading}),
+        store=store,
+        notifications=False,
+        propagate_failures=propagate_failures,
+    )
+    editor, doc = app._editor, _SessionDoc()
+    with set_curdoc(doc):
+        load = app._load_dashboard(first.asset_id)
+        loading = asyncio.create_task(app._run_navigation_task(load) if cancel else load)
+        try:
+            await started.wait()
+            app._begin_navigation()
+            second = replace(_model(edges=first.edges), asset_id="other")
+            editor.show_loading_view(second)
+            with editor.holding_inputs():
+                editor.load_model(second)
+        finally:
+            release.set()
+        await loading
+        reading = editor._component_instances["first"]
+        assert reading.unit is None
+        assert editor.loading_view
+        await editor.settle_held_inputs()
         doc.run_ticks()
-        for tile in tiles.values():
-            assert not is_view_loading(tile.view)
-            assert not tile.view.actions[0].visible
+        assert reading.unit == "kW"
+        assert not is_view_loading(editor._inspect_tiles["first"].view)
         assert not editor.loading_view
     editor.dispose()
 

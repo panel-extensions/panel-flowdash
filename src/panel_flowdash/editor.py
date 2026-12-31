@@ -7049,8 +7049,9 @@ class FlowDash(Viewer):
     def _order_coming_views(self, entries: dict[str, dict], maps: set[str]):
         """Paint from the top down, leaving hidden tiles until last.
 
-        Within a row, don't make other charts wait for a map's data transfer
-        and WebGL initialization. Only the base layout is known at load time.
+        Only streaming uses this order to compute inputs, so put maps last in
+        each row to avoid blocking charts on map data and WebGL startup. Plain
+        views swap on separate ticks and keep their saved order within a row.
         """
         order = [iid for iid in self._grid_ids if entries.get(iid, {}).get("visible") is not False]
         if maps:
@@ -10581,9 +10582,7 @@ class FlowDash(Viewer):
         ran meanwhile receives that output in the same update. Inside
         `holding_inputs` they are kept for `settle_held_inputs` instead.
         """
-        if self._deferred_inputs is not None:
-            yield
-            return
+        # A previous load's worker may still be finishing, even for the same node ids.
         self._deferred_inputs = {}
         held = False
         try:
@@ -10618,23 +10617,38 @@ class FlowDash(Viewer):
         to the browser while a slow component runs. The outputs each produces
         reach the components downstream of it, which run after it.
         """
+        deferred = self._deferred_inputs
+        if deferred is None:
+            return
         generation = self._coming_generation
         streaming = self._stream_grid_views() and bool(self._coming_views)
         try:
-            if streaming and self._deferred_inputs:
-                # Controls and KPIs are already mounted. Fill those first,
-                # then send each chart before computing the next row's data.
-                mounted = [iid for iid in self._deferred_inputs if iid not in self._coming_views]
+            if streaming and deferred:
+                # Fill mounted controls and KPIs first. Hidden data nodes can
+                # wait until a chart needs them or all charts are ready.
+                mounted = [
+                    iid
+                    for iid in deferred
+                    if iid not in self._coming_views
+                    and ((tile := self._inspect_tiles.get(iid)) is None or tile.shown)
+                ]
                 for iid in [*mounted, *self._coming_views]:
-                    if not self._deferred_inputs or generation != self._coming_generation:
+                    if not deferred or generation != self._coming_generation:
                         break
-                    await self._settle_inputs(self._dataflow_graph.upstream_of(iid) | {iid})
+                    wanted = self._dataflow_graph.upstream_of(iid) | {iid}
+                    await self._settle_inputs(deferred, wanted)
+                    if self._deferred_inputs is not deferred:
+                        return
                     if iid in self._coming_views:
                         with pn.io.hold():
                             self._show_ready_view(iid, generation)
-            await self._settle_inputs()
+            await self._settle_inputs(deferred)
+        except asyncio.CancelledError:
+            if self._deferred_inputs is deferred and self._coming_generation == generation:
+                self.drop_held_inputs()
+            raise
         finally:
-            if self._deferred_inputs is not None:
+            if self._deferred_inputs is deferred:
                 try:
                     self._apply_deferred_inputs()
                 finally:
@@ -10643,8 +10657,13 @@ class FlowDash(Viewer):
                         self._render_views_later()
                     self.sync_loading_bar()
 
-    async def _settle_inputs(self, wanted: set[str] | None = None):
-        while (held := self._next_held_inputs(wanted)) is not None:
+    async def _settle_inputs(
+        self, deferred: dict[str, _HeldInputs], wanted: set[str] | None = None
+    ):
+        while self._deferred_inputs is deferred:
+            held = self._next_held_inputs(wanted)
+            if held is None:
+                break
             node_id, inputs = held
             if node_id not in self._component_instances:
                 continue
@@ -10654,7 +10673,6 @@ class FlowDash(Viewer):
             except asyncio.CancelledError:
                 # The thread cannot be stopped, so finish before dropping the rest.
                 await run
-                self.drop_held_inputs()
                 raise
 
     def drop_held_inputs(self):

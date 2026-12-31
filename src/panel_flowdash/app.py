@@ -4109,7 +4109,8 @@ class FlowDashApp(Viewer):
         try:
             await self._editor.settle_held_inputs()
         finally:
-            self._editor.drop_held_inputs()
+            if self._is_current_navigation(generation):
+                self._editor.drop_held_inputs()
         if not self._is_current_navigation(generation):
             return
         with pn.io.hold():
