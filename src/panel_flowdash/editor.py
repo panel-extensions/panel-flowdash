@@ -2259,6 +2259,7 @@ class FlowDash(Viewer):
         # must frame the node's next view in a new tile rather than reuse this one.
         self._inspect_tiles.pop(instance_id, None)
         self._gate_refreshes.pop(instance_id, None)
+        self._dataflow_graph.clear_deferred_outputs(instance_id)
         releases = self._component_wiring.pop(instance_id, [])
         for release in releases:
             try:
@@ -5791,8 +5792,7 @@ class FlowDash(Viewer):
     @param.depends("dirty", "read_only", "_pending_edits", watch=True)
     def _sync_toolbar_state(self):
         """Reflect canvas contents and save state in the dashboard bar and palette."""
-        # Both loading and patching sync once the whole batch is on the canvas.
-        if self._loading_toolbar or self._canvas_batch is not None:
+        if self._loading_toolbar:
             return
         self._dashboard_bar.sync()
         hint = [] if self._tile_items else [self._empty_hint]
@@ -9240,10 +9240,12 @@ class FlowDash(Viewer):
             return view
         item = self._tile_items[index]
         iid = item["instance_id"]
-        instance = self._component_instances[iid]
-        wiring = self._component_wiring[iid]
-        editor = weakref.ref(self)
+        instance = self._component_instances.get(iid)
         node_state = self._dataflow_graph.get_state(iid)
+        if instance is None or node_state is None:
+            return None
+        wiring = self._component_wiring.setdefault(iid, [])
+        editor = weakref.ref(self)
         try:
             with _creating(editor, iid, wiring, "load"):
                 view = panel_viewer(instance, runs=_ViewRuns(editor, iid, wiring))
@@ -10774,8 +10776,8 @@ class FlowDash(Viewer):
         config = {
             "breakpoints": list(model.breakpoints or []),
             "responsive_layouts": {
-                band: _key_saved_layout(layout, legacy_ids)
-                for band, layout in (model.responsive_layouts or {}).items()
+                band: _key_saved_layout(band_layout, legacy_ids)
+                for band, band_layout in (model.responsive_layouts or {}).items()
             },
             "reference_width": model.reference_width,
         }
@@ -11558,7 +11560,7 @@ class FlowDash(Viewer):
         # Loading the whole model replaces the dashboard, whose stored title stays as it was.
         stored_title = self._stored_title
         self.ensure_components_loaded(self._model_component_ids(model))
-        with self._quiet_history(), _placing("restore"):
+        with self._quiet_history(), _placing("restore"), self._holding_toolbar():
             self._hydrating = True
             try:
                 patched = self._patch_canvas(model)
@@ -11743,7 +11745,6 @@ class FlowDash(Viewer):
         self._global_filters.selections = model.selections
         self._global_filters.load(model.filters)
         self._sync_placed()
-        self._sync_toolbar_state()
         return True
 
     def _match_order(self, model: AssetModel):

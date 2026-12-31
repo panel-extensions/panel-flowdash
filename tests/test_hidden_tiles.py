@@ -7,10 +7,10 @@ import param
 import pytest
 from bokeh.document import Document
 
-from panel_flowdash import FlowDash, register
+from panel_flowdash import FlowDash, Predicate, Selection, register
 from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel, MemoryAssetStore
 from panel_flowdash.editor import current_node_id, placement_context
-from panel_flowdash.export import show_node
+from panel_flowdash.export import Text, build_document, show_node
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.tile import Tile
 
@@ -35,18 +35,29 @@ class Reading(pn.viewable.Viewer):
         return pn.ui.Markdown(f"Reading: {self.value}")
 
 
+@register(page=False, component=True, title="Brush", tags=["view"])
+class Brush(Reading):
+    @param.output(param.ClassSelector(class_=Selection))
+    @param.depends("value")
+    def selection(self):
+        return Selection((Predicate("reading", "in", (self.value,)),))
+
+
 @register(page=False, component=True, title="Display")
 class Display(pn.viewable.Viewer):
     number = param.Integer(default=None, allow_None=True)
 
+    views = 0
+
     def __panel__(self):
+        self.views += 1
         return pn.ui.Markdown(self.param.number.rx().rx.pipe(str))
 
 
 @pytest.fixture
 def reader():
     editor = FlowDash(
-        components={"T/reading": Reading, "T/display": Display},
+        components={"T/reading": Reading, "T/display": Display, "T/brush": Brush},
         include_builtin_components=False,
         editable=False,
         notifications=False,
@@ -92,7 +103,7 @@ def test_unconnected_hidden_source_waits_for_demand(reader):
     assert source.outputs == [42]
 
 
-@pytest.mark.parametrize("demand", ["state", "edit"])
+@pytest.mark.parametrize("demand", ["state", "edit", "edge_input", "relay"])
 def test_reading_or_editing_starts_outputs_without_building_hidden_data_views(reader, demand):
     reader.load_model(_dashboard())
     source = reader._component_instances["sensor"]
@@ -100,9 +111,67 @@ def test_reading_or_editing_starts_outputs_without_building_hidden_data_views(re
     if demand == "edit":
         reader.editable = True
         assert source.outputs == [1]
+    elif demand == "edge_input":
+        assert reader.graph.edge_input("sensor", "number", "display", "number") == 1
+    elif demand == "relay":
+        assert reader.graph._relay("sensor", "number").value == 1
     assert reader.graph.get_state("sensor").number == 1
     assert source.outputs == [1]
     assert not source.views
+
+
+def test_hidden_selection_is_published_without_a_saved_edge(reader):
+    model = _dashboard()
+    model.items[0].component_id = "T/brush"
+    reader.load_model(model)
+    brush = reader._component_instances["sensor"]
+    published = reader._global_filters._published
+    assert published["sensor"] == Selection((Predicate("reading", "in", (1,)),), source="sensor")
+    brush.value = 2
+    assert published["sensor"].predicates == (Predicate("reading", "in", (2,)),)
+    assert not brush.views
+
+
+@pytest.mark.parametrize("demand", ["report", "compact_report", "html", "explore"])
+def test_only_the_requested_hidden_view_is_built(reader, demand):
+    model = _dashboard(report={"blocks": [{"node": "display"}]})
+    model.tile_layout[1]["visible"] = False
+    model.items[1].inputs = {"number": 42}
+    reader.load_model(model)
+    source = reader._component_instances["sensor"]
+    display = reader._component_instances["display"]
+    assert display.views == 0
+    if demand == "html":
+        document = build_document(reader, format="html")
+        assert any(isinstance(b, Text) and b.markdown == "42" for b in document.walk())
+    else:
+        if demand == "explore":
+            body = reader.explore_feed._output("display")
+        else:
+            reader.settings.compact_rows = demand == "compact_report"
+            reader.surface = "report"
+            body = reader.report_view._blocks
+        assert any(pane.object == "42" for pane in body.select(pn.ui.Markdown))
+    assert display.views == 1
+    assert not source.views and not source.outputs
+
+
+@pytest.mark.parametrize("removed", ["component", "node"])
+def test_disposed_hidden_viewer_cannot_be_started_again(reader, removed):
+    reader.load_model(_dashboard(report={"blocks": [{"node": "sensor"}]}))
+    source = reader._component_instances["sensor"]
+    if removed == "component":
+        reader._dispose_component("sensor")
+        assert reader.graph.get_state("sensor").number is None
+    else:
+        reader.graph.remove_node("sensor")
+        with pytest.raises(KeyError, match="sensor"):
+            reader.graph.edge_input("sensor", "number", "display", "number")
+    tile_layout.update_tile(reader, "sensor", visible=True)
+    assert show_node(reader, "sensor") is None
+    reader.settings.compact_rows = True
+    reader.surface = "report"
+    assert not source.outputs and not source.views
 
 
 def test_reload_drops_unstarted_outputs(reader):
@@ -152,20 +221,39 @@ def test_visible_in_one_band_builds_the_view(reader):
     assert reader._component_instances["sensor"].views == [("sensor", "load")]
 
 
-def test_loading_does_not_sync_the_toolbar_for_partial_canvases(reader, monkeypatch):
+@pytest.mark.parametrize("method", ["_view_actions", "_update_view_meta"])
+def test_loading_does_not_sync_the_toolbar_for_partial_canvases(reader, monkeypatch, method):
     synced = []
     bar = reader._dashboard_bar
-    actions = bar._view_actions
+    update = getattr(bar, method)
 
     def record():
         synced.append(len(reader._tile_items))
-        return actions()
+        return update()
 
-    monkeypatch.setattr(bar, "_view_actions", record)
-    reader.load_model(_dashboard())
+    monkeypatch.setattr(bar, method, record)
+    reader.load_model(_dashboard(settings={"description": "Sensor readings"}))
     assert synced == [2]
     assert bar.title.object == "Readings"
+    assert bar.description.object == "Sensor readings"
     assert not reader._flow.bottom_panel
+
+
+def test_failed_canvas_patch_updates_the_empty_hint(reader, monkeypatch):
+    model = _dashboard()
+    model.items = [AssetItem("replacement", "T/reading")]
+    model.tile_layout = []
+    reader.load_model(model)
+    version, _ = reader.edit_history.snapshot()
+    reader.load_model(_dashboard())
+
+    def fail(*args, **kwargs):
+        raise ValueError("bad replacement")
+
+    monkeypatch.setattr(reader, "_place", fail)
+    with pytest.raises(ValueError, match="bad replacement"):
+        reader._restore_version(version)
+    assert reader._flow.bottom_panel == [reader._empty_hint]
 
 
 class _Preview(param.Parameterized):

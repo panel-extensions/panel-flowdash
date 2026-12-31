@@ -436,7 +436,7 @@ class DataflowGraph:
                 target = self._nodes[target_id]
                 setattr(target, target_port, getattr(target, target_port))
 
-        self._deferred_outputs.pop(instance_id, None)
+        self.clear_deferred_outputs(instance_id)
         state = self._nodes.pop(instance_id, None)
         self._failures.pop(instance_id, None)
         self._held.pop(instance_id, None)
@@ -555,7 +555,7 @@ class DataflowGraph:
         entry = self._relays.get((node_id, port))
         if entry is not None:
             return entry[0]
-        state = self._nodes[node_id]
+        state = self._source_state(node_id)
         relay = _Relay(name=f"{node_id}.{port}", value=getattr(state, port))
         hold = self._hold
 
@@ -913,10 +913,16 @@ class DataflowGraph:
         except ValueError as exc:
             return [], f"Invalid transform: {error_text(exc)}"
 
+    def _source_state(self, node_id: str) -> param.Parameterized:
+        state = self.get_state(node_id)
+        if state is None:
+            raise KeyError(node_id)
+        return state
+
     def _edge_value(self, key: EdgeKey, steps: list[Transform]):
         """Return the source's current value converted and run through *steps*, raising if one fails."""
         chain, steps = self._conversion(key, steps)
-        value = getattr(self.get_state(key[0]), key[1], None)
+        value = getattr(self._source_state(key[0]), key[1], None)
         if chain:
             value = _Conversion(chain, self._instance(key[0]))(value)
         return apply_transform(steps, value)
@@ -974,7 +980,7 @@ class DataflowGraph:
         """
         key = (source_id, source_port, target_id, target_port)
         chain, _ = self._conversion(key, parse_transform(transform))
-        value = getattr(self._nodes[source_id], source_port, None)
+        value = getattr(self._source_state(source_id), source_port, None)
         return _Conversion(chain, self._instance(source_id))(value) if chain else value
 
     def edge_conversion(
@@ -1363,6 +1369,10 @@ class DataflowGraph:
     def defer_outputs(self, instance_id: str, bind: Callable[[], None]):
         """Wait to bind a hidden node's outputs until a consumer asks for them."""
         self._deferred_outputs[instance_id] = bind
+
+    def clear_deferred_outputs(self, instance_id: str):
+        """Discard the binding when a component is detached, even if its node stays."""
+        self._deferred_outputs.pop(instance_id, None)
 
     def start_outputs(self):
         """Start all remaining outputs, e.g. for previews on the canvas."""

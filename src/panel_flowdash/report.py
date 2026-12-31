@@ -546,7 +546,11 @@ def compact_groups(
                 cap = entry["max_width"]
                 if isinstance(cap, (int, float)) and 0 < cap < math.inf:
                     limits[iid] = (minimum, cap)
-            elif editor._has_natural_width(item, view) and not shows_table(editor, item, block):
+            elif (
+                view is not None
+                and editor._has_natural_width(item, view)
+                and not shows_table(editor, item, block)
+            ):
                 # Static HTML has no live pane to measure. Use its declared width,
                 # falling back to the component's hints or the HTML card basis.
                 width = (
