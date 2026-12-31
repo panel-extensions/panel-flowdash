@@ -174,6 +174,28 @@ def test_defaults_without_project_init(project, monkeypatch):
     assert calls["title"] == "FlowDash"
 
 
+def test_project_credentials_are_write_only_and_runtime_objects_are_omitted():
+    fields = ["database_url", "agent_model_settings", "mcp_servers"]
+    schema = FlowDashApp.param.schema(
+        subset=[*fields, "agent", "explore_agent", "oauth_manager", "auth_config"]
+    )
+    assert set(schema) == set(fields)
+    assert all(p["writeOnly"] and "default" not in p for p in schema.values())
+
+
+def test_invalid_options_are_reported_together(project, monkeypatch, capsys):
+    _write_init(
+        project, "breakpoints = 123\nnav_variant = 'top'\ndatabase_url = ['test-password']\n"
+    )
+    with pytest.raises(SystemExit):
+        _serve(project, monkeypatch)
+    err = capsys.readouterr().err
+    for name in ("breakpoints", "nav_variant", "database_url"):
+        assert f"invalid `{name}`" in err
+    assert "FlowDashApp.breakpoints" in err
+    assert "test-password" not in err
+
+
 def test_none_leaves_an_option_unset(project, monkeypatch):
     _write_init(project, "title = None\nsettings_class = None\n")
 

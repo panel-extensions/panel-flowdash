@@ -442,6 +442,7 @@ class FlowDashApp(Viewer):
     )
 
     agent = param.Parameter(
+        serializable=False,
         default=None,
         doc="""
         The AI agent that helps the signed-in user build and change
@@ -455,6 +456,7 @@ class FlowDashApp(Viewer):
     )
 
     explore_agent = param.Parameter(
+        serializable=False,
         default=None,
         doc="""
         The AI agent the Explore view asks, which answers questions about
@@ -738,6 +740,7 @@ class FlowDashApp(Viewer):
     )
 
     mcp_servers = param.Dict(
+        secret=True,
         default={},
         doc="""
         Programmatic MCP servers keyed by server id: each value is a
@@ -786,6 +789,7 @@ class FlowDashApp(Viewer):
     )
 
     oauth_manager = param.Parameter(
+        serializable=False,
         default=None,
         doc="""
         Optional :class:`panel_flowdash.oauth.OAuthTokenManager` used for OAuth 2.1
@@ -912,6 +916,7 @@ class FlowDashApp(Viewer):
     )
 
     agent_model_settings = param.Dict(
+        secret=True,
         default=None,
         allow_None=True,
         doc="""
@@ -921,6 +926,7 @@ class FlowDashApp(Viewer):
 
     auth_config = param.ClassSelector(
         class_=AuthConfig,
+        serializable=False,
         doc="""
         Project-level authorization configuration controlling group discovery,
         the admin groups and the default access policy.""",
@@ -1066,6 +1072,7 @@ class FlowDashApp(Viewer):
     )
 
     database_url = param.String(
+        secret=True,
         default=None,
         doc="""
         A SQLAlchemy database URL, e.g. ``postgresql+psycopg://user:pw@host/db``,
@@ -6387,7 +6394,7 @@ class FlowDashApp(Viewer):
         if saved is not None:
             # Settings never stored are at their defaults, which `to_model` writes out.
             defaults = editor._stored_settings(saved.settings, quiet=True)
-            stored = {name: getattr(defaults, name) for name in editor._settings_names}
+            stored = defaults.param.to_dict(subset=editor._settings_names, safe=False)
             saved = dataclasses.replace(saved, settings={**stored, **saved.settings})
         titles = {cid: entry.title for cid, entry in self._component_entries.items()}
         changes = describe_changes(saved, editor.to_model(), titles)
