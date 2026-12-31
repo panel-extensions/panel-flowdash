@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.metadata
+import sys
 import warnings
 from typing import TYPE_CHECKING
 
@@ -322,7 +323,7 @@ def __getattr__(name: str) -> object:
         return value
     if name in _OLD_NAMES:
         warn_deprecated(f"panel_flowdash.{name}", f"panel_flowdash.{_OLD_NAMES[name]}")
-        return __getattr__(_OLD_NAMES[name])
+        return getattr(sys.modules[__name__], _OLD_NAMES[name])
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

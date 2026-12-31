@@ -291,6 +291,18 @@ class TestBuildRegistryPackage:
         with pytest.raises(SystemExit):
             Serve(parser).invoke(parser.parse_args([str(tmp_path / "missing")]))
         assert gc.isenabled()
+        assert gc.get_freeze_count() == 0
+
+    def test_serve_leaves_collection_off_when_the_caller_disabled_it(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(PanelServe, "invoke", lambda self, args: None)
+        parser = argparse.ArgumentParser()
+        gc.disable()
+        try:
+            with pytest.raises(SystemExit):
+                Serve(parser).invoke(parser.parse_args([str(tmp_path / "missing")]))
+            assert not gc.isenabled()
+        finally:
+            gc.enable()
 
     def test_serve_on_several_loops(self, package_project, monkeypatch):
         from panel.io.loops import validate_options

@@ -441,12 +441,14 @@ class Serve(_PanelServe):
         # parameters), and the full collections that triggers find next to nothing:
         # about a fifth of the start time. Collect nothing until the app is built, then
         # freeze what startup made so later collections don't scan it again.
+        was_enabled = gc.isenabled()
         gc.disable()
         try:
             self._prepare(args)
-        finally:
             gc.freeze()
-            gc.enable()
+        finally:
+            if was_enabled:
+                gc.enable()
         super().invoke(args)
 
     def _prepare(self, args: argparse.Namespace):

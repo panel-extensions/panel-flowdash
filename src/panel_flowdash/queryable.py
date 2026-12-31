@@ -1839,8 +1839,13 @@ def __getattr__(name: str) -> t.Any:
     if name == "XarrayQueryable":
         from panel_flowdash.queryable_xarray import XarrayQueryable
 
+        globals()[name] = XarrayQueryable
         return XarrayQueryable
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | {"XarrayQueryable"})
 
 
 __all__ = [

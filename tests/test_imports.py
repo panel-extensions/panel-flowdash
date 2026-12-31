@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 
@@ -119,12 +120,17 @@ import importlib, json, os, pathlib, sys, traceback
 import panel_flowdash
 
 # Third-party imports don't take part in FlowDash's cycles; loading them once here
-# keeps each child to FlowDash's own modules.
-for lib in ("pandas", "pyarrow", "panel_agents", "panel_reactflow", "panel_tiles", "shapely"):
+# keeps each child to FlowDash's own modules. pandas and pyarrow start threads on
+# import, so the children load those themselves: the parent must stay single-threaded
+# to fork safely.
+for lib in ("panel_agents", "panel_reactflow", "panel_tiles", "shapely"):
     try:
         importlib.import_module(lib)
     except ImportError:
         pass
+threads = len(os.listdir("/proc/self/task"))
+if threads != 1:
+    raise RuntimeError(f"cannot fork safely: the parent runs {threads} threads")
 
 root = pathlib.Path(panel_flowdash.__file__).parent
 names = sorted(
@@ -142,7 +148,7 @@ while names or running:
             os.close(read)
             try:
                 __import__(name)
-            except ImportError as exc:
+            except (ImportError, AttributeError) as exc:
                 if "partially initialized" in str(exc):
                     os.write(write, traceback.format_exc().encode())
             except BaseException:
@@ -160,14 +166,20 @@ print(json.dumps(cycles))
 """
 
 
+_BLAS_THREAD_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="forks a child per module")
 def test_every_module_can_be_imported_first():
     """No circular import depends on which FlowDash module a process imports first."""
+    # One BLAS thread keeps the parent single-threaded, so forking it is safe.
+    env = {**os.environ, **dict.fromkeys(_BLAS_THREAD_VARS, "1")}
     result = subprocess.run(
-        [sys.executable, "-W", "ignore", "-c", _IMPORT_EACH_FIRST],
+        [sys.executable, "-c", _IMPORT_EACH_FIRST],
         capture_output=True,
         text=True,
-        check=True,
+        env=env,
     )
+    assert result.returncode == 0, result.stderr
     cycles = json.loads(result.stdout.strip().splitlines()[-1])
     assert cycles == {}, "\n".join(cycles.values())
