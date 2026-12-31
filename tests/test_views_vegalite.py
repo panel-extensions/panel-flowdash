@@ -446,6 +446,32 @@ class TestVegaLiteView:
         assert model.data_sources[dataset].data["values"] == [[["TX"]]]
         assert "vlSelectionTest" in pane.object["encoding"]["opacity"]["condition"]["test"]
 
+    @pytest.mark.parametrize(
+        ("values", "width"),
+        [
+            ([0, 255], 1),
+            ([-128, 127], 1),
+            ([-1, 255], 2),
+            ([0, 65535], 2),
+            ([-32768, 32767], 2),
+            ([-32769, 65536], 4),
+            ([1, 2**40], 8),
+            ([1.5, 2.5], 8),
+        ],
+    )
+    def test_chart_integer_buffers_follow_the_range_of_each_dataset(self, values, width):
+        spec = {"mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}}}
+        view = VegaLite(data=pd.DataFrame({"x": values}), spec=spec)
+        source = view._pane.get_root().data_sources["data"]
+        assert source.data["x"].tolist() == values
+        assert source.data["x"].itemsize <= width
+        assert [row["x"] for row in view._pane.object["data"]["values"]] == values
+
+        for new, size in [([1, 70000], 4), ([-10, 0], 1)]:
+            view._update_data(nw.from_native(pd.DataFrame({"x": new})))
+            assert source.data["x"].tolist() == new
+            assert source.data["x"].itemsize <= size
+
     def test_standalone_view_highlights_its_own_sourceless_brush(self):
         spec = {
             "mark": "point",
