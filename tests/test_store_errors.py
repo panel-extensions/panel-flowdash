@@ -133,9 +133,11 @@ class TestCreateRefused:
         with caplog.at_level(logging.INFO, logger="panel_flowdash"):
             app._create_new_dashboard("Fresh")
 
-        assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
-            (logging.INFO, f"Store refused to create dashboard: {REFUSAL}")
-        ]
+        assert [
+            (r.levelno, r.getMessage())
+            for r in caplog.records
+            if r.name.startswith("panel_flowdash")
+        ] == [(logging.INFO, f"Store refused to create dashboard: {REFUSAL}")]
 
     async def test_read_only_json_folder_refusal_is_shown(self, make_app, tmp_path):
         app = await make_app(JSONFolderAssetStore(tmp_path / "dashboards", read_only=True))

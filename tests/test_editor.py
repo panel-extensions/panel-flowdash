@@ -4617,12 +4617,75 @@ class TestSubscriptionLifetime:
 
 
 class TestComponentExtensionDeduplication:
+    @pytest.mark.parametrize("builtins", [True, False])
+    def test_server_defers_only_lazy_safe_extensions(self, builtins):
+        """An empty session list keeps globally loaded models out of this page's bundle."""
+        from panel.io.resources import extension_declared
+        from panel.models.ace import AcePlot
+        from panel.models.tabulator import DataTabulator
+        from panel.models.vega import VegaPlot
+
+        doc, session = _session_doc()
+        session.server_context = object()
+        with set_curdoc(doc), pn.config.set(lazy_resources=True, notifications=False):
+            editor = FlowDash({}, include_builtin_components=builtins, notifications=False)
+            try:
+                assert pn.state._extensions_[doc] == (["deckgl"] if builtins else [])
+                assert not extension_declared(VegaPlot)
+                assert not extension_declared(DataTabulator)
+                assert not extension_declared(AcePlot)
+            finally:
+                editor.dispose()
+
+    @pytest.mark.parametrize("mode", ["strict", "panel-inline", "bokeh-inline", "inline"])
+    def test_server_loads_extensions_before_bundling(self, mode):
+        """Inline settings must take effect even before Panel updates its resource mode."""
+        from bokeh.settings import settings
+        from panel.io.resources import set_resource_mode
+
+        doc, session = _session_doc()
+        session.server_context = object()
+        with (
+            set_curdoc(doc),
+            pn.config.set(lazy_resources=mode != "strict", inline=mode == "panel-inline"),
+            set_resource_mode("inline" if mode == "inline" else "server"),
+        ):
+            if mode == "bokeh-inline":
+                settings.resources.set_value("inline")
+            editor = FlowDash({}, notifications=False)
+            try:
+                declared = pn.state._extensions_[doc]
+                assert {"codeeditor", "deckgl", "tabulator", "vega"} <= set(declared)
+            finally:
+                editor.dispose()
+
+    def test_server_keeps_explicit_extensions(self):
+        """Both pn.extension and project declarations take precedence over lazy loading."""
+
+        @register(component=True, page=False, extensions=["tabulator"])
+        class CustomTable(Viewer):
+            def __panel__(self):
+                return pn.ui.Tabulator(pd.DataFrame({"value": [1]}))
+
+        doc, session = _session_doc()
+        session.server_context = object()
+        with set_curdoc(doc), pn.config.set(lazy_resources=True):
+            pn.extension("vega")
+            editor = FlowDash({"Test/table": CustomTable}, notifications=False)
+            try:
+                declared = pn.state._extensions_[doc]
+                assert declared.count("vega") == 1
+                assert declared.count("tabulator") == 1
+                assert "codeeditor" not in declared
+            finally:
+                editor.dispose()
+
     def test_load_component_extensions_dedupes_and_tracks_curdoc(self, monkeypatch):
         """Repeated FlowDash sessions register curdoc extensions without growing _loaded_extensions."""
         from bokeh.core.has_props import _default_resolver
         from bokeh.resources import Resources
         from panel.config import panel_extension
-        from panel.io.resources import bundle_resources, extension_declared
+        from panel.io.resources import bundle_resources, extension_declared, set_resource_mode
         from panel.models.ace import AcePlot
         from panel.models.tabulator import DataTabulator
         from panel.reactive import ReactiveHTMLMetaclass
@@ -4678,7 +4741,8 @@ class TestComponentExtensionDeduplication:
                 assert extension_declared(DataTabulator)
                 assert extension_declared(AcePlot)
                 tab = pn.widgets.Tabulator(pd.DataFrame({"a": [1]}))
-                bundle = bundle_resources([tab.get_root(doc2)], Resources(mode="cdn"))
+                with set_resource_mode("cdn"):
+                    bundle = bundle_resources([tab.get_root(doc2)], Resources(mode="cdn"))
                 assert any("tabulator" in str(url) for url in bundle.js_files)
 
             # Headless (no curdoc) repeat calls must not duplicate _loaded_extensions.
@@ -4721,3 +4785,58 @@ class TestComponentExtensionDeduplication:
             assert calls == [("codeeditor", "deckgl", "tabulator", "vega")]
         finally:
             editor.dispose()
+
+
+class TestHiddenChromeIsMadeOnFirstUse:
+    async def test_a_desktop_editor_makes_no_phone_sheets_until_it_is_on_a_phone(self, editor):
+        assert editor._inspector_sheet is None and editor._add_button is None
+        assert list(editor._sheet_host) == []
+        editor._on_phone_changed(True)
+        assert editor._add_button.visible
+        assert list(editor._sheet_host) == [
+            editor._add_button,
+            editor._layout_button,
+            editor._palette_sheet,
+            editor._layout_sheet,
+            editor._inspector_sheet,
+        ]
+        editor._on_phone_changed(False)
+        assert editor._inspector_sheet not in editor._sheet_host
+
+    async def test_the_phone_sheet_is_made_tall_while_a_spec_is_edited(self, editor):
+        from panel_flowdash.ui.sheet import INSPECTOR_SHEET_TALL_HEIGHT
+
+        editor._inspector.editing_spec = True
+        editor._ensure_phone_sheets()
+        assert editor._inspector_sheet.sheet_height == INSPECTOR_SHEET_TALL_HEIGHT
+
+    async def test_the_ask_dock_is_filled_the_first_time_ask_docks(self, editor):
+        assert editor._ask_body is None and list(editor._ask_dock) == []
+        editor.param.update(editable=False, ask=True)
+        assert editor._ask_dock[0] is editor._ask_body
+        assert list(editor._ask_body) == [editor.explore_feed.__panel__()]
+
+    async def test_the_report_export_dialog_is_mounted_the_first_time_it_opens(self, editor):
+        export = editor._report_export
+        assert export._dialog is None and export._button is None
+        assert list(export.host) == [export.downloader]
+        export.close()
+        assert export._dialog is None
+        export.open()
+        assert list(export.host) == [export.downloader, export.dialog] and export.dialog.open
+        export.close()
+        assert not export.dialog.open
+
+    async def test_the_header_popups_are_filled_the_first_time_they_open(self, editor):
+        bar = editor._dashboard_bar
+        health = bar.health_popover
+        # Mounted empty beside their buttons, which they take as their triggers.
+        assert health.popup in health.__panel__() and bar.info_popup in bar.info
+        assert health.popup.objects == [] and bar.info_popup.objects == []
+        health._toggle()
+        assert health.popup.open
+        assert len(health.popup.objects) == 3 and health._ok_note in health.popup.objects
+        editor.editable = False
+        await bar.toggle_info()
+        assert bar.info_popup.open
+        assert list(bar.info_popup.objects[0]) == [bar._about, bar._lineage]
