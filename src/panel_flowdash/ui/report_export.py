@@ -32,51 +32,69 @@ class ReportExport(param.Parameterized):
     exporting = param.Boolean(default=False, doc="Whether an export is being built.")
 
     def __init__(self, **params):
-        from panel_flowdash.export import FORMATS
-
         super().__init__(**params)
-        self.button = pn.ui.Button(
-            label="Export",
-            icon="download",
-            variant="text",
-            size="small",
-            margin=0,
-            align="center",
-            css_classes=["fd-report-export"],
-        )
-        self.button.on_click(lambda _event: self.open())
-        self._format = pn.ui.RadioBoxGroup(
-            label="Format",
-            options={f.label: f.name for f in FORMATS.values()},
-            value="html",
-            inline=False,
-            margin=(0, 0, 8, 0),
-            css_classes=["fd-report-export-format"],
-        )
-        self._pending = pn.ui.Switch(
-            label=PENDING_LABEL,
-            value=False,
-            margin=(0, 0, 8, 0),
-            css_classes=["fd-report-export-pending"],
-        )
-        self._note = pn.ui.Typography(
-            EXPORT_NOTE, variant="body2", margin=0, sx={"color": "text.secondary"}
-        )
-        self._cancel = cancel_button()
-        self._cancel.on_click(lambda _event: self.close())
-        self._confirm = primary_button("Export", css_classes=["fd-report-export-confirm"])
-        self._confirm.on_click(self._on_export)
-        self.dialog = make_dialog(
-            self._format,
-            self._pending,
-            self._note,
-            title="Export report",
-            primary=self._confirm,
-            cancel=self._cancel,
-            css_classes=["fd-report-export-dialog"],
-        )
-        # The editor mounts the dialog and the download beside its views.
+        self._button: pn.ui.Button | None = None
+        self._dialog: pn.ui.Dialog | None = None
+        # The editor mounts the host beside its views. The download is always
+        # in it, for exports the assistant makes; the dialog joins it the first
+        # time it opens.
         self.downloader = build_downloader()
+        self.host = pn.ui.Column(self.downloader, margin=0, width=0, height=0, sizing_mode="fixed")
+
+    @property
+    def button(self) -> pn.ui.Button:
+        """The Report view's Export button, made on first use."""
+        if self._button is None:
+            self._button = pn.ui.Button(
+                label="Export",
+                icon="download",
+                variant="text",
+                size="small",
+                margin=0,
+                align="center",
+                css_classes=["fd-report-export"],
+            )
+            self._button.on_click(lambda _event: self.open())
+        return self._button
+
+    @property
+    def dialog(self) -> pn.ui.Dialog:
+        """The dialog picking the format, made and mounted the first time it is needed."""
+        if self._dialog is None:
+            from panel_flowdash.export import FORMATS
+
+            self._format = pn.ui.RadioBoxGroup(
+                label="Format",
+                options={f.label: f.name for f in FORMATS.values()},
+                value="html",
+                inline=False,
+                margin=(0, 0, 8, 0),
+                css_classes=["fd-report-export-format"],
+            )
+            self._pending = pn.ui.Switch(
+                label=PENDING_LABEL,
+                value=False,
+                margin=(0, 0, 8, 0),
+                css_classes=["fd-report-export-pending"],
+            )
+            self._note = pn.ui.Typography(
+                EXPORT_NOTE, variant="body2", margin=0, sx={"color": "text.secondary"}
+            )
+            self._cancel = cancel_button()
+            self._cancel.on_click(lambda _event: self.close())
+            self._confirm = primary_button("Export", css_classes=["fd-report-export-confirm"])
+            self._confirm.on_click(self._on_export)
+            self._dialog = make_dialog(
+                self._format,
+                self._pending,
+                self._note,
+                title="Export report",
+                primary=self._confirm,
+                cancel=self._cancel,
+                css_classes=["fd-report-export-dialog"],
+            )
+            self.host.append(self._dialog)
+        return self._dialog
 
     def _has_pending(self) -> bool:
         from panel_flowdash.report import report_blocks
@@ -89,12 +107,14 @@ class ReportExport(param.Parameterized):
 
     def open(self):
         """Open the dialog, offering pending questions only when the report has some."""
+        dialog = self.dialog
         self._pending.visible = self._has_pending()
-        self.dialog.open = True
+        dialog.open = True
 
     def close(self):
         """Close the dialog."""
-        self.dialog.open = False
+        if self._dialog is not None:
+            self._dialog.open = False
 
     def send(self, file: ExportFile):
         """Make the browser save *file*."""

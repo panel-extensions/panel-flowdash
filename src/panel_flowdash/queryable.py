@@ -130,6 +130,14 @@ def _is_na(value: t.Any) -> bool:
     return False
 
 
+def vectorisable(dtype: t.Any) -> bool:
+    """Whether column reductions handle *dtype* on every backend: integers, float32 or float64.
+
+    Other numeric dtypes, e.g. half floats or decimals, take the per-value path.
+    """
+    return dtype.is_integer() or dtype in (nw.Float32, nw.Float64)
+
+
 def _unwrap_scalar(value: t.Any) -> t.Any:
     """Return a plain Python scalar for numpy, pandas, or PyArrow scalar objects."""
     if _is_na(value):
