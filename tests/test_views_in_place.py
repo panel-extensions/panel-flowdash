@@ -7,6 +7,7 @@ import pytest
 from bokeh.document import Document
 
 from panel_flowdash import DeckGL, Predicate, Table, VegaLite
+from panel_flowdash.queryable import queryable_frame
 
 ROWS = pd.DataFrame(
     {
@@ -81,17 +82,75 @@ def test_a_vegalite_filter_sends_the_new_rows_to_the_chart_on_screen():
     assert len(pane.object["data"]["values"]) == 1
 
 
-def test_a_deckgl_filter_sends_the_new_rows_and_clears_stale_highlights():
+def test_a_deckgl_filter_sends_the_new_rows_to_the_map_on_screen():
     view = DeckGL(data=ROWS, spec=POINTS)
     _mounted(view)
     deck = view._pane
-    deck.tags = [{"mask": [True, False, False, False]}]
 
     view.__flowdash_apply_filters__(TEXAS)
 
     assert view._pane is deck
-    assert deck.tags == []
     assert len(deck.object["layers"][0]["data"]) == 2
+
+
+@pytest.mark.parametrize("cleared", [False, True], ids=["active", "cleared"])
+def test_a_map_that_showed_linked_highlights_is_built_again_for_new_rows(cleared):
+    # The browser replaced its layers with highlighted copies, which Panel no
+    # longer updates from the column sources.
+    view = DeckGL(data=ROWS, spec=POINTS)
+    pane, _ = _mounted(view)
+    view._highlight([Predicate("lon", "gt", -100.0)], None)
+    assert view._pane.tags
+    if cleared:
+        view._highlight([], None)
+        assert view._pane.tags == []
+
+    view.__flowdash_apply_filters__(TEXAS)
+
+    assert view._container.objects[0] is not pane
+    assert len(view._pane.object["layers"][0]["data"]) == 2
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"layers": [*POINTS["layers"], {**POINTS["layers"][0], "getRadius": 5}]},
+        {"layers": [{**POINTS["layers"][0], "@@type": "HeatmapLayer"}]},
+        {**POINTS, "tooltip": False},
+    ],
+    ids=["layers", "kind", "tooltip"],
+)
+def test_a_new_map_structure_on_the_same_basemap_builds_a_new_map(spec):
+    view = DeckGL(data=ROWS, spec=POINTS)
+    pane, _ = _mounted(view)
+
+    view.spec = spec
+
+    assert view._container.objects[0] is not pane
+
+
+def test_a_datashaded_map_releases_the_deckgl_map(monkeypatch):
+    from types import SimpleNamespace
+
+    import panel as pn
+
+    from panel_flowdash.views import _points
+
+    class FakePointMap:
+        def __init__(self, view, spec, queryable, schema):
+            self.pane = pn.ui.Column()
+            self.layout = pn.ui.Column(self.pane)
+            self.data = SimpleNamespace(frame=queryable_frame(queryable))
+
+    monkeypatch.setattr(_points, "PointMap", FakePointMap)
+    view = DeckGL(data=ROWS, spec=POINTS)
+    _mounted(view)
+    assert view._wrapper is not None
+
+    view.spec = {"layers": [{"@@type": "DatashaderLayer", "getPosition": "@@=[lon, lat]"}]}
+
+    assert isinstance(view._points, FakePointMap), view._error
+    assert view._wrapper is None
 
 
 def test_a_table_filter_returns_to_the_first_page():
@@ -104,6 +163,32 @@ def test_a_table_filter_returns_to_the_first_page():
     assert view._container.objects[0] is table
     assert table.page == 1
     assert table.value["state"].tolist() == ["TX", "TX"]
+
+
+def test_a_table_with_new_columns_is_built_again_under_a_live_sorter():
+    view = Table(data=ROWS, spec={"page_size": 2})
+    table, _ = _mounted(view)
+    table.sorters = [{"field": "capacity", "dir": "desc"}]
+    table.header_filters = True
+
+    view.data = pd.DataFrame({"other": [1, 2, 3]})
+
+    shown = view._container.objects[0]
+    assert shown is not table
+    assert view._rendered is shown
+    assert shown.value.columns.tolist() == ["other"]
+
+
+def test_a_vegalite_chart_with_row_masks_is_built_again_for_new_rows():
+    # Shape and mask predicates are matched to rows in the browser and not
+    # recomputed when only the rows change.
+    view = VegaLite(data=ROWS, spec=BARS)
+    pane, _ = _mounted(view)
+    pane.shapes = ({"op": "mask", "values": [True, False, True, False]},)
+
+    view.__flowdash_apply_filters__(TEXAS)
+
+    assert view._container.objects[0] is not pane
 
 
 def test_a_new_spec_builds_a_new_pane():

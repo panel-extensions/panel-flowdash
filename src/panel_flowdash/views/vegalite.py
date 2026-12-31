@@ -1633,6 +1633,9 @@ class VegaLite(ChartView):
         if (
             pane is None
             or self._rendered is not pane
+            # Shape and mask predicates are evaluated per row in the browser and
+            # only recomputed when they change, so new rows need a new chart.
+            or pane.shapes
             or pane.theme != theme
             or (pane.filters is None) != (filters is None)
             or (pane.brushes is None) != (brushes is None)

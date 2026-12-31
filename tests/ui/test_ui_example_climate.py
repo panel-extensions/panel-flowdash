@@ -98,8 +98,8 @@ def test_a_city_filter_updates_the_map_and_charts_in_place(page, project):
         window.mapsCreated = 0
         const wrap = setInterval(() => {
             const lib = window.maplibregl
-            if (!lib || lib.fdCounted) return
-            lib.fdCounted = true
+            if (!lib) return
+            clearInterval(wrap)
             const Map = lib.Map
             lib.Map = function(...args) { window.mapsCreated++; return new Map(...args) }
             lib.Map.prototype = Map.prototype
@@ -120,7 +120,14 @@ def test_a_city_filter_updates_the_map_and_charts_in_place(page, project):
         .find(m => /DeckGLPlot$/.test(m.type)).data_sources[0].get_length()"""
     before, all_rows = page.evaluate(views), page.evaluate(rows)
     assert len(before) == 4
-    page.evaluate("window.mapsBefore = window.mapsCreated")
+    # Keep the Vega views on screen to tell a re-embed apart from the same model.
+    page.evaluate("""() => {
+        window.mapsBefore = window.mapsCreated
+        window.vegaViews = [...Bokeh.documents[0]._all_models.values()]
+            .filter(m => /VegaPlot$/.test(m.type))
+            .map(m => Bokeh.index.find_one_by_id(m.id).vega_view)
+    }""")
+    assert page.evaluate("window.vegaViews.filter(Boolean).length") == 3
 
     page.get_by_role("combobox", name="City").click()
     page.get_by_role("listbox").get_by_text("Berlin", exact=True).click()
@@ -129,4 +136,7 @@ def test_a_city_filter_updates_the_map_and_charts_in_place(page, project):
     page.wait_for_function(f"({rows})() < {all_rows}", timeout=15000)
 
     assert page.evaluate(views) == before
+    assert page.evaluate("""() => window.vegaViews.every((view, i) => view === [
+        ...Bokeh.documents[0]._all_models.values()].filter(m => /VegaPlot$/.test(m.type))
+        .map(m => Bokeh.index.find_one_by_id(m.id).vega_view)[i])""")
     assert page.evaluate("window.mapsCreated - window.mapsBefore") == 0

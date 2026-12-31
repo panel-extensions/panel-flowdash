@@ -10593,19 +10593,12 @@ class FlowDash(Viewer):
         to the browser while a slow component runs. The outputs each produces
         reach the components downstream of it, which run after it.
         """
-        doc = pn.state.curdoc
-
-        def apply(inputs: _HeldInputs) -> None:
-            # What a component and the views it feeds change reaches the browser as one patch.
-            with pn.io.hold(doc):
-                inputs.apply(list(inputs.names))
-
         try:
             while (held := self._next_held_inputs()) is not None:
                 node_id, inputs = held
                 if node_id not in self._component_instances:
                     continue
-                run = asyncio.ensure_future(asyncio.to_thread(apply, inputs))
+                run = asyncio.ensure_future(asyncio.to_thread(inputs.apply, list(inputs.names)))
                 try:
                     await asyncio.shield(run)
                 except asyncio.CancelledError:

@@ -597,13 +597,21 @@ class Table(SpecView):
             opts.pop("pagination", None)
             opts["page_size"] = size
             return _PagedTable(pdf, count, disabled=True, sizing_mode="stretch_both", **opts)
+        # Sorters, header filters and formatters on screen refer to columns by name.
+        layout = (
+            opts,
+            tuple(map(str, pdf.columns)),
+            tuple(map(str, pdf.dtypes)),
+            tuple(map(str, pdf.index.names)),
+            str(pdf.index.dtype),
+        )
         shown = self._rendered
-        if type(shown) is pn.ui.Tabulator and getattr(shown, "_fd_options", None) == opts:
-            # Same columns and options: only the rows change in the table on screen.
+        if type(shown) is pn.ui.Tabulator and getattr(shown, "_fd_layout", None) == layout:
+            # Same schema and options: only the rows change in the table on screen.
             shown.param.update(value=pdf, page=1)
             return shown
         table = pn.ui.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
-        table._fd_options = opts
+        table._fd_layout = layout
         return table
 
     def _display_frame(
