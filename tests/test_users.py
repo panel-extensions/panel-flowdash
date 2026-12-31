@@ -511,10 +511,8 @@ def test_one_pending_invite_per_address(directory):
         "groups_json": "[]",
         "created_at": users._now(),
     }
-    with pytest.raises(IntegrityError):
-        directory.db.run(
-            lambda conn: conn.execute(sa.insert(directory._invites).values(id="x", **row)),
-        )
+    with pytest.raises(IntegrityError), directory.db.begin(write=True) as conn:
+        conn.execute(sa.insert(directory._invites).values(id="x", **row))
 
 
 def test_a_removed_person_stays_refused_until_invited_again(oauth, directory):

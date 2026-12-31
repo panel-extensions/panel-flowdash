@@ -19,7 +19,7 @@ import time
 import uuid
 import weakref
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -1729,36 +1729,132 @@ def _close_all(connections: list[_OpenConnection], lock: threading.Lock) -> None
         connections.clear()
 
 
-_ROW_CACHE_MAX = 512
-_ROW_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _EMPTY_PERMISSION = Permission()
 
+#: The columns of an asset row that tell whether its decoded model is still current.
+#: `AssetStore` stamps `updated_at` to the second, so deleting an asset and
+#: recreating it under the same id within that second in another process can
+#: look unchanged; ids from `create_asset` are random, so only fixed ids can.
+STAMP_COLUMNS = (
+    "asset_id",
+    "user_id",
+    "title",
+    "kind",
+    "revision",
+    "permission_json",
+    "updated_at",
+)
 
-def _row_fingerprint(row: sqlite3.Row) -> tuple[bytes, int]:
-    """Return a 16-byte row digest and summed raw byte length for cache validation."""
+
+_FETCH_BATCH = 500
+
+
+def _row_digest(row: Any) -> bytes:
+    """Return a digest of every value of a full asset row."""
     hasher = hashlib.blake2b(digest_size=16)
-    raw_bytes = 0
     for val in row:
-        if type(val) is str:
-            encoded = val.encode("utf-8", "surrogatepass")
-            raw_bytes += len(encoded)
-            hasher.update(b"s")
-            hasher.update(len(encoded).to_bytes(8, "little"))
-            hasher.update(encoded)
-        elif val is None:
+        if val is None:
             hasher.update(b"n")
-        elif type(val) is bytes:
-            raw_bytes += len(val)
-            hasher.update(b"b")
-            hasher.update(len(val).to_bytes(8, "little"))
-            hasher.update(val)
+            continue
+        if type(val) is bytes:
+            tag, encoded = b"b", val
         else:
-            encoded = str(val).encode("utf-8")
-            raw_bytes += len(encoded)
-            hasher.update(b"o")
-            hasher.update(len(encoded).to_bytes(8, "little"))
-            hasher.update(encoded)
-    return hasher.digest(), raw_bytes
+            tag = b"s" if type(val) is str else b"o"
+            encoded = str(val).encode("utf-8", "surrogatepass")
+        hasher.update(tag)
+        hasher.update(len(encoded).to_bytes(8, "little"))
+        hasher.update(encoded)
+    return hasher.digest()
+
+
+class _ModelCache:
+    """Decoded models of a database store's rows, by asset id, while their stamp holds.
+
+    Every content change the store makes bumps an asset's revision, and its
+    owner, title, kind, permission and update time are columns of their own,
+    so listings select only `STAMP_COLUMNS` and fetch and decode the rows
+    whose stamp changed, which another process's writes are seen through too.
+    A caller that already holds the full row (loading one asset) checks a
+    digest of all its values instead, so a write that bypasses the store
+    without bumping the revision is decoded, and validated, again.
+    """
+
+    def __init__(self, size: int = 512):
+        self.size = size
+        self._models: collections.OrderedDict[str, tuple[tuple, bytes, AssetModel]] = (
+            collections.OrderedDict()
+        )
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def stamp(row: Any) -> tuple:
+        # A sqlite3.Row, or a SQLAlchemy Row through its mapping.
+        fields = getattr(row, "_mapping", row)
+        return tuple(fields[name] for name in STAMP_COLUMNS)
+
+    @staticmethod
+    def _id(row: Any) -> str:
+        return getattr(row, "_mapping", row)["asset_id"]
+
+    def get(self, row: Any, *, full: bool = False) -> AssetModel | None:
+        """Return a copy of the model cached for *row*, if it is still current.
+
+        A *full* row is checked against the digest of the row the model was
+        decoded from, a stamp-only row against its stamp.
+        """
+        asset_id = self._id(row)
+        check = _row_digest(row) if full else self.stamp(row)
+        with self._lock:
+            cached = self._models.get(asset_id)
+            if cached is None or cached[1 if full else 0] != check:
+                return None
+            self._models.move_to_end(asset_id)
+        return _clone_asset_model(cached[2])
+
+    def put(self, row: Any, model: AssetModel) -> AssetModel:
+        """Cache *model*, decoded from the full *row*, and return a copy of it."""
+        asset_id = self._id(row)
+        entry = (self.stamp(row), _row_digest(row), model)
+        with self._lock:
+            self._models[asset_id] = entry
+            self._models.move_to_end(asset_id)
+            while len(self._models) > self.size:
+                self._models.popitem(last=False)
+        return _clone_asset_model(model)
+
+    def discard(self, asset_id: str) -> None:
+        with self._lock:
+            self._models.pop(asset_id, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._models.clear()
+
+    def listing(
+        self,
+        stamps: Sequence[Any],
+        fetch: Callable[[list[str]], Iterable[Any]],
+        decode: Callable[[Any], AssetModel | None],
+    ) -> list[AssetModel]:
+        """Return the models of the *stamps* rows in their order.
+
+        The rows whose stamp changed are fetched with ``fetch(asset_ids)``
+        and decoded (and cached) with ``decode(row)``.
+        """
+        ids = [self._id(row) for row in stamps]
+        found: dict[str, AssetModel] = {}
+        missing = []
+        for asset_id, row in zip(ids, stamps, strict=True):
+            if (model := self.get(row)) is None:
+                missing.append(asset_id)
+            else:
+                found[asset_id] = model
+        # Below SQLite's bound parameter limit (999 before 3.32).
+        for start in range(0, len(missing), _FETCH_BATCH):
+            for row in fetch(missing[start : start + _FETCH_BATCH]):
+                if (model := decode(row)) is not None:
+                    found[self._id(row)] = model
+        return [found[asset_id] for asset_id in ids if asset_id in found]
 
 
 def _clone_json(value: Any) -> Any:
@@ -1860,11 +1956,7 @@ class AssetStore(BaseAssetStore):
         self._connections: list[_OpenConnection] = []
         self._lock = threading.Lock()
         self._warned: set[tuple[Any, Any]] = set()
-        self._row_cache: collections.OrderedDict[str, tuple[bytes, AssetModel, int]] = (
-            collections.OrderedDict()
-        )
-        self._row_cache_bytes = 0
-        self._cache_lock = threading.Lock()
+        self._models = _ModelCache()
         weakref.finalize(self, _close_all, self._connections, self._lock)
         self._init_db()
 
@@ -1872,15 +1964,10 @@ class AssetStore(BaseAssetStore):
         """Close the connections this process opened; later calls reopen them."""
         _close_all(self._connections, self._lock)
         self._local = threading.local()
-        with self._cache_lock:
-            self._row_cache.clear()
-            self._row_cache_bytes = 0
+        self._models.clear()
 
     def _invalidate_cache(self, asset_id: str) -> None:
-        with self._cache_lock:
-            removed = self._row_cache.pop(asset_id, None)
-            if removed is not None:
-                self._row_cache_bytes -= removed[2]
+        self._models.discard(asset_id)
 
     def _connection(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -2094,25 +2181,19 @@ class AssetStore(BaseAssetStore):
         return kept
 
     def list_assets(self, user_id: str, kind: str | None = DASHBOARD_KIND) -> list[AssetModel]:
-        query = "SELECT * FROM assets WHERE user_id = ?"
+        query = "WHERE user_id = ?"
         args: tuple = (user_id,)
         if kind is not None:
             query += " AND kind = ?"
             args += (kind,)
-        with self._get_conn() as conn:
-            rows = conn.execute(f"{query} ORDER BY updated_at DESC", args).fetchall()
-        return self._rows_to_models(rows)
+        return self._listing(query, args)
 
     def all_assets(self, kind: str | None = None) -> list[AssetModel]:
         if kind is None:
             return self._all_assets()
         # Filtered in SQL rather than through _all_assets, so a subclass
         # overriding _all_assets also overrides this to honour *kind*.
-        with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM assets WHERE kind = ? ORDER BY updated_at DESC", (kind,)
-            ).fetchall()
-        return self._rows_to_models(rows)
+        return self._listing("WHERE kind = ?", (kind,))
 
     def title_exists(
         self,
@@ -2149,11 +2230,7 @@ class AssetStore(BaseAssetStore):
         return self._decode(row) if row is not None else None
 
     def _all_assets(self) -> list[AssetModel]:
-        with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM assets ORDER BY updated_at DESC",
-            ).fetchall()
-        return self._rows_to_models(rows)
+        return self._listing()
 
     def find_by_id_or_title(
         self, ref: str, identity: Identity | None = None, *, default_allow: bool = True
@@ -2164,12 +2241,7 @@ class AssetStore(BaseAssetStore):
         return self._pick_titled(self._titled(ref), identity, default_allow)
 
     def _titled(self, title: str) -> list[AssetModel]:
-        with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM assets WHERE title = ? AND kind = ? ORDER BY updated_at DESC",
-                (title, DASHBOARD_KIND),
-            ).fetchall()
-        return self._rows_to_models(rows)
+        return self._listing("WHERE title = ? AND kind = ?", (title, DASHBOARD_KIND))
 
     def set_permission(self, asset_id: str, permission: Permission) -> bool:
         """Persist a new permission set on a dashboard. Returns success."""
@@ -2326,25 +2398,27 @@ class AssetStore(BaseAssetStore):
             self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
-    def _rows_to_models(self, rows: list[sqlite3.Row]) -> list[AssetModel]:
-        return [model for model in map(self._decode, rows) if model is not None]
+    def _listing(self, where: str = "", args: tuple = ()) -> list[AssetModel]:
+        """Return the models of the rows matching *where*, most recently updated first."""
+        with self._get_conn() as conn:
+            stamps = conn.execute(
+                f"SELECT {', '.join(STAMP_COLUMNS)} FROM assets {where} ORDER BY updated_at DESC",
+                args,
+            ).fetchall()
+
+            def fetch(asset_ids: list[str]) -> list[sqlite3.Row]:
+                marks = ", ".join("?" * len(asset_ids))
+                return conn.execute(
+                    f"SELECT * FROM assets WHERE asset_id IN ({marks})", asset_ids
+                ).fetchall()
+
+            return self._models.listing(stamps, fetch, self._decode)
 
     def _decode(self, row: sqlite3.Row) -> AssetModel | None:
         """Decode one row, or log (once per revision) and return None if it is malformed."""
         asset_id = row["asset_id"]
-        row_digest: bytes | None = None
-        row_bytes = 0
-        if isinstance(asset_id, str):
-            row_digest, row_bytes = _row_fingerprint(row)
-            with self._cache_lock:
-                cached = self._row_cache.get(asset_id)
-                if cached is not None and cached[0] == row_digest:
-                    self._row_cache.move_to_end(asset_id)
-                    template = cached[1]
-                else:
-                    template = None
-            if template is not None:
-                return _clone_asset_model(template)
+        if isinstance(asset_id, str) and (model := self._models.get(row, full=True)) is not None:
+            return model
         try:
             model = self._row_to_model(row)
         except MALFORMED_ERRORS as exc:
@@ -2353,25 +2427,7 @@ class AssetStore(BaseAssetStore):
                 self._warned.add(key)
                 logger.warning("Skipping malformed dashboard row %r (%r)", asset_id, exc)
             return None
-        if isinstance(asset_id, str) and row_digest is not None:
-            cached_model = False
-            with self._cache_lock:
-                prev = self._row_cache.pop(asset_id, None)
-                if prev is not None:
-                    self._row_cache_bytes -= prev[2]
-                if row_bytes <= _ROW_CACHE_MAX_BYTES and _ROW_CACHE_MAX > 0:
-                    self._row_cache[asset_id] = (row_digest, model, row_bytes)
-                    self._row_cache_bytes += row_bytes
-                    while (
-                        len(self._row_cache) > _ROW_CACHE_MAX
-                        or self._row_cache_bytes > _ROW_CACHE_MAX_BYTES
-                    ):
-                        _, (_, _, evicted_bytes) = self._row_cache.popitem(last=False)
-                        self._row_cache_bytes -= evicted_bytes
-                    cached_model = True
-            if cached_model:
-                return _clone_asset_model(model)
-        return model
+        return self._models.put(row, model)
 
     def _row_to_model(self, row: sqlite3.Row) -> AssetModel:
         for key in ("asset_id", "user_id", "title"):
