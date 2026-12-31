@@ -1,6 +1,7 @@
 """A dashboard or report shows its outputs loading in the page it opens in, which loading then fills."""
 
 import asyncio
+import threading
 from dataclasses import replace
 
 import panel as pn
@@ -13,13 +14,14 @@ from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     REPORT_KIND,
+    AssetEdge,
     AssetItem,
     AssetModel,
     MemoryAssetStore,
 )
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.editor import FlowDash
+from panel_flowdash.editor import FlowDash, _freeze_doc_models
 from panel_flowdash.ui.states import is_view_loading
 from panel_flowdash.ui.tile import Tile
 from tests._helpers.fakes import SessionDoc as _SessionDoc
@@ -573,31 +575,144 @@ def test_show_dashboard_skips_redundant_page_main_reassignment(location):
     assert app._page.main[0] is app._editor.__panel__()
 
 
-async def test_held_load_keeps_loading_tiles_until_inputs_settle_and_releases_on_drop():
-    editor, doc = _editor(), _SessionDoc()
-    model = _model()
+class Gauge(pn.viewable.Viewer):
+    """Records each unit it receives and whether the grid still showed its loading tiles then."""
+
+    unit = param.String(default="")
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.received = []
+        self.param.watch(self._received, "unit")
+
+    def _received(self, event):
+        editor = GAUGE_STATE["editor"]
+        self.received.append((event.new, bool(editor and editor._loading_tiles)))
+        if (started := GAUGE_STATE["started"]) is not None:
+            started.set()
+            GAUGE_STATE["release"].wait(timeout=30)
+
+    def __panel__(self):
+        return pn.ui.Typography(self.param.unit, sizing_mode="stretch_both")
+
+
+GAUGE_STATE = {"editor": None, "started": None, "release": None}
+
+register(page=False, component=True, title="Gauge")(Gauge)
+
+
+def _gauge_model():
+    return AssetModel(
+        asset_id="g",
+        user_id="u",
+        title="Gauge",
+        items=[AssetItem("unit", "t/unit"), AssetItem("gauge", "t/gauge")],
+        edges=[AssetEdge("unit", "picked", "gauge", "unit")],
+        tile_layout=[{"instance_id": "gauge", "index": 0, "width": 100, "height": 300}],
+    )
+
+
+@pytest.fixture
+def gauge_editor():
+    editor = FlowDash(
+        {**COMPONENTS, "t/gauge": Gauge},
+        include_builtin_components=False,
+        notifications=False,
+        editable=False,
+    )
+    GAUGE_STATE.update(editor=editor, started=None, release=None)
+    yield editor
+    GAUGE_STATE.update(editor=None, started=None, release=None)
+    editor.dispose()
+
+
+def _assert_grid_rebuilds_without_loading_tiles(editor, shown):
+    assert editor._grid_holds == 0 and not editor._held_grid_for_inputs
+    assert not editor._loading_tiles
+    assert not {id(tile) for tile in shown.values()} & {id(o) for o in editor._tile_grid.objects}
+    editor.new_dashboard("fresh")
+    editor.add_component("t/chart")
+    assert len(editor._grid_ids) == 1
+    assert len(editor._tile_grid.objects) == 1
+
+
+async def test_held_load_keeps_loading_tiles_until_inputs_settle(gauge_editor):
+    editor, doc = gauge_editor, _SessionDoc()
+    model = _gauge_model()
     with set_curdoc(doc):
         assert editor.show_loading_view(model)
         shown = dict(editor._loading_tiles)
         with editor.holding_inputs():
             editor.load_model(model)
-        # Loading placeholders stay in place while held inputs settle off the event loop.
+        gauge = editor._component_instances["gauge"]
+        assert gauge.received == []
         assert editor._loading_tiles == shown
         assert list(editor._tile_grid.objects) == list(shown.values())
         await editor.settle_held_inputs()
+        # The held input reached the gauge, in a worker thread, before its loading tile was adopted.
+        assert gauge.received == [("kW", True)]
         assert not editor._loading_tiles
         assert editor._grid_holds == 0
-        assert all(editor._inspect_tiles[iid] is tile for iid, tile in shown.items())
+        assert editor._inspect_tiles["gauge"] is shown["gauge"]
         doc.run_ticks()
-    # Dropping held inputs before settling also releases the grid hold cleanly.
+
+
+def test_dropping_held_inputs_drops_the_loading_tiles(gauge_editor):
+    editor, doc = gauge_editor, _SessionDoc()
+    model = _gauge_model()
     with set_curdoc(doc):
         assert editor.show_loading_view(model)
+        shown = dict(editor._loading_tiles)
         with editor.holding_inputs():
             editor.load_model(model)
         editor.drop_held_inputs()
-        assert editor._grid_holds == 0
-        assert not editor._loading_tiles
-    editor.dispose()
+        assert editor._component_instances["gauge"].received == []
+        _assert_grid_rebuilds_without_loading_tiles(editor, shown)
+
+
+async def test_cancelling_held_inputs_mid_settle_drops_the_loading_tiles(gauge_editor):
+    editor, doc = gauge_editor, _SessionDoc()
+    model = _gauge_model()
+    started, release = threading.Event(), threading.Event()
+    with set_curdoc(doc):
+        assert editor.show_loading_view(model)
+        shown = dict(editor._loading_tiles)
+        with editor.holding_inputs():
+            editor.load_model(model)
+        GAUGE_STATE.update(started=started, release=release)
+        settling = asyncio.ensure_future(editor.settle_held_inputs())
+        assert await asyncio.to_thread(started.wait, 30)
+        settling.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await settling
+        GAUGE_STATE.update(started=None, release=None)
+        editor.drop_held_inputs()
+        _assert_grid_rebuilds_without_loading_tiles(editor, shown)
+
+
+def _destroy(doc):
+    def session(event):
+        pass
+
+    doc.on_change(session)
+    doc.destroy(session)
+
+
+def test_freezing_a_destroyed_document_does_nothing():
+    from bokeh.document import Document
+
+    doc = Document()
+    doc.add_root(pn.ui.Column().get_root(doc))
+    _destroy(doc)
+    with _freeze_doc_models(doc):
+        pass
+
+    doc = Document()
+    doc.add_root(pn.ui.Column().get_root(doc))
+    with _freeze_doc_models(doc):
+        _destroy(doc)
+    assert doc.models._freeze_count == 0
 
 
 def test_adopting_mounted_loading_tiles_batches_preprocess_and_wires_js_callbacks(monkeypatch):
@@ -657,3 +772,22 @@ def test_adopting_mounted_loading_tiles_batches_preprocess_and_wires_js_callback
         btn_model, _ = action_btn._models[root.ref["id"]]
         assert btn_model.js_event_callbacks or btn_model.js_property_callbacks
     editor.dispose()
+
+
+async def test_a_held_mounted_load_recomputes_the_model_graph_once(gauge_editor, monkeypatch):
+    from bokeh.document import Document
+
+    editor, doc = gauge_editor, Document()
+    model = _gauge_model()
+    with set_curdoc(doc):
+        assert editor.show_loading_view(model)
+        doc.add_root(editor.__panel__().get_root(doc))
+        recomputes = []
+        recompute = doc.models.recompute
+        monkeypatch.setattr(doc.models, "recompute", lambda: recomputes.append(1) or recompute())
+        with editor.holding_inputs():
+            editor.load_model(model)
+        assert recomputes == []
+        await editor.settle_held_inputs()
+        assert recomputes == [1]
+        assert not editor._loading_tiles

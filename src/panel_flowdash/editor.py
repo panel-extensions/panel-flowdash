@@ -319,7 +319,8 @@ except ImportError:  # pragma: no cover
 @contextmanager
 def _freeze_doc_models(doc):
     """Recompute *doc*'s model graph once after the block rather than once per updated layout."""
-    if doc is None or not doc.roots:
+    # A destroyed document has no `_roots`, as in Panel's `freeze_doc`.
+    if doc is None or not getattr(doc, "_roots", None):
         yield
         return
     # Bokeh's public `freeze()` leaves the graph frozen when the block raises.
@@ -328,7 +329,10 @@ def _freeze_doc_models(doc):
     try:
         yield
     finally:
-        models._pop_freeze()
+        if hasattr(doc, "_roots"):
+            models._pop_freeze()
+        else:
+            models._freeze_count -= 1
 
 
 @cache
@@ -2103,6 +2107,8 @@ class FlowDash(Viewer):
         self._hold_loaded_inputs = False
         # Whether `_hydrate` kept `_tile_grid` held until `settle_held_inputs` finishes.
         self._held_grid_for_inputs = False
+        # The loading tiles that hold belongs to, so releasing it drops no newer ones.
+        self._held_loading_tiles: dict[str, Tile] | None = None
         self._adopting_loading_tiles = False
         # What `show_loading` shows in place of the open surface.
         self._loading_shown: Viewable | None = None
@@ -4239,6 +4245,7 @@ class FlowDash(Viewer):
         existing = tile if tile is not None else loading
         was_mounted = bool(existing._models) if existing is not None else False
         prev_view = existing.view if existing is not None else None
+        prev_warning = existing.warning if existing is not None else None
         batch = (
             param.parameterized.batch_call_watchers(existing)
             if existing is not None
@@ -4264,7 +4271,8 @@ class FlowDash(Viewer):
             tile.set_filters(*self._global_filters.notes(instance_id))
             self._sync_tile_comments(instance_id, tile)
             self._sync_tile(instance_id, tile, spec)
-        if was_mounted and tile.view is not prev_view and updated_tiles is not None:
+        changed = tile.view is not prev_view or tile.warning is not prev_warning
+        if was_mounted and changed and updated_tiles is not None:
             updated_tiles.add(id(tile))
         return tile
 
@@ -10622,10 +10630,13 @@ class FlowDash(Viewer):
         # Built once, from the tiles shown while loading, so none leaves the grid in between.
         # When inputs are held for `settle_held_inputs`, keep the placeholders on screen
         # until the leaf components finish populating their views off the event loop.
-        defer_grid = bool(self._loading_tiles and self._hold_loaded_inputs)
+        defer_grid = bool(
+            self._loading_tiles and self._hold_loaded_inputs and not self._held_grid_for_inputs
+        )
         if defer_grid:
             self._grid_holds += 1
             self._held_grid_for_inputs = True
+            self._held_loading_tiles = self._loading_tiles
         grid = (
             nullcontext()
             if defer_grid
@@ -10633,7 +10644,8 @@ class FlowDash(Viewer):
         )
         try:
             with (
-                self._freeze_mounted_doc(),
+                # Deferred, the tiles are adopted in `_release_held_grid`, which freezes then.
+                nullcontext() if defer_grid else self._freeze_mounted_doc(),
                 self._holding_controls(),
                 self._global_filters.hold(),
                 self._inputs_applied_once(),
@@ -10641,10 +10653,8 @@ class FlowDash(Viewer):
             ):
                 self._hydrate_items(model, keep_open_turns)
         except BaseException:
-            if defer_grid and self._held_grid_for_inputs:
-                self._held_grid_for_inputs = False
-                self._grid_holds = max(0, self._grid_holds - 1)
-                self._grid_rebuild_held = False
+            if defer_grid:
+                self._release_held_grid(rebuild=False)
             raise
 
     @contextmanager
@@ -10690,20 +10700,28 @@ class FlowDash(Viewer):
         """Release the tile-grid hold kept across `settle_held_inputs`, rebuilding once if requested."""
         if not self._held_grid_for_inputs:
             return
+        held, self._held_loading_tiles = self._held_loading_tiles, None
         self._held_grid_for_inputs = False
         self._grid_holds = max(0, self._grid_holds - 1)
         if not rebuild:
             self._grid_rebuild_held = False
+            # Unless a newer `show_loading_view` replaced them meanwhile.
+            if held is not None and self._loading_tiles is held:
+                self._drop_loading_tiles()
             return
         if not self._grid_holds and self._grid_rebuild_held:
             self._grid_rebuild_held = False
             doc = pn.state.curdoc
-            with pn.io.hold(doc), self._freeze_mounted_doc(doc):
-                self._adopting_loading_tiles = True
-                try:
-                    self._rebuild_tile_grid()
-                finally:
-                    self._adopting_loading_tiles = False
+            try:
+                with pn.io.hold(doc), self._freeze_mounted_doc(doc):
+                    self._adopting_loading_tiles = True
+                    try:
+                        self._rebuild_tile_grid()
+                    finally:
+                        self._adopting_loading_tiles = False
+            except BaseException:
+                self._drop_loading_tiles()
+                raise
 
     async def settle_held_inputs(self):
         """Run the components a load in `holding_inputs` placed, each once, off the event loop.
@@ -10731,23 +10749,23 @@ class FlowDash(Viewer):
                     self.sync_loading_bar()
                     raise
         finally:
-            if self._deferred_inputs is not None:
-                try:
-                    self._apply_deferred_inputs()
-                finally:
-                    self._deferred_inputs = None
-            if not cancelled:
-                self._release_held_grid(rebuild=True)
-            self.sync_loading_bar()
+            try:
+                if self._deferred_inputs is not None:
+                    try:
+                        self._apply_deferred_inputs()
+                    finally:
+                        self._deferred_inputs = None
+            finally:
+                if not cancelled:
+                    self._release_held_grid(rebuild=True)
+                self.sync_loading_bar()
 
     def drop_held_inputs(self):
         """Forget the inputs a load in `holding_inputs` held, as its page is not shown after all."""
         if self._deferred_inputs is not None:
             self._deferred_inputs = None
             self.sync_loading_bar()
-        if self._held_grid_for_inputs:
-            self._release_held_grid(rebuild=False)
-            self._drop_loading_tiles()
+        self._release_held_grid(rebuild=False)
 
     def _defer_inputs(
         self, node_id: str, names: list[str], apply: t.Callable[[list[str]], None]
