@@ -312,6 +312,20 @@ def build_node_state_class(spec: ComponentSpec) -> type[param.Parameterized]:
     return type(class_name, (param.Parameterized,), params)
 
 
+def _node_state_class(spec: ComponentSpec) -> type[param.Parameterized]:
+    """Return *spec*'s node state class, built once per spec and shared by every session's graph.
+
+    Specs are cached on the shared registry entries, so this saves making the
+    same class again for each session; nodes are instances, with their own values.
+    """
+    cls = spec.__dict__.get("_node_state_class")
+    if cls is None:
+        cls = build_node_state_class(spec)
+        # ComponentSpec is frozen; the class is a cache, not one of its fields.
+        object.__setattr__(spec, "_node_state_class", cls)
+    return cls
+
+
 class DataflowGraph:
     """Manages node state instances and wires edges with runtime validation."""
 
@@ -382,7 +396,7 @@ class DataflowGraph:
         self.propagate_failures = propagate_failures
 
         for comp_id, spec in specs.items():
-            self._state_classes[comp_id] = build_node_state_class(spec)
+            self._state_classes[comp_id] = _node_state_class(spec)
 
     def register_specs(self, specs: dict[str, ComponentSpec]):
         """Add component specs to the graph, keeping existing nodes intact.
@@ -395,7 +409,7 @@ class DataflowGraph:
             if comp_id in self._state_classes:
                 continue
             self._specs[comp_id] = spec
-            self._state_classes[comp_id] = build_node_state_class(spec)
+            self._state_classes[comp_id] = _node_state_class(spec)
 
     def add_node(self, instance_id: str, component_id: str) -> param.Parameterized:
         """Create a new node state instance."""
