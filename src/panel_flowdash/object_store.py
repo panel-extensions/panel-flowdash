@@ -327,6 +327,10 @@ class ObjectAssetStore(BaseAssetStore):
         if stored:
             incoming.created_at = stored.created_at
         self._put_model(incoming, token, dashboard.revision)
+        if token is None:
+            # Only after winning the conditional create, so a losing writer
+            # cannot drop a racing creator's side documents.
+            self._delete_sidecars(aid)
         dashboard.revision = revision
 
     def _restore_metadata(self, model):
@@ -374,10 +378,13 @@ class ObjectAssetStore(BaseAssetStore):
                 return False
             raise
         # Remove even a side document written just before the model disappeared.
+        self._delete_sidecars(aid)
+        return True
+
+    def _delete_sidecars(self, aid):
         for key in (f"{_COMMENTS_DIR}/{aid}.json", f"{_HISTORY_DIR}/{aid}.jsonl"):
             with contextlib.suppress(*self._missing):
                 self.fs.rm_file(f"{self.root}/{key}")
-        return True
 
     def _comments(self, aid):
         if not _SAFE_ID.match(aid):

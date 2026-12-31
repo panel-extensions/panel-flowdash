@@ -9,6 +9,7 @@ import typing as t
 from collections.abc import Mapping
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
 from bokeh.events import DocumentReady
@@ -1222,12 +1223,52 @@ def _restore_brush(spec, previous):
     return restored
 
 
+_COMPACT_INTS = tuple(np.iinfo(d) for d in (np.int8, np.uint8, np.int16, np.uint16, np.int32))
+
+
+def _compact_column(values: t.Any) -> t.Any:
+    """Return ``values`` in the smallest dtype that holds every value exactly.
+
+    Integer columns shrink to the narrowest integer type covering their range, and float64
+    columns of whole numbers up to 2**24 (integers with missing values) to float32. Every
+    other column is returned unchanged, so the browser reads the same numbers.
+    """
+    if not isinstance(values, np.ndarray) or values.ndim != 1 or not len(values):
+        return values
+    if values.dtype.kind in "iu":
+        lo, hi = values.min(), values.max()
+        for info in _COMPACT_INTS:
+            if info.bits >= values.dtype.itemsize * 8:
+                break
+            if info.min <= lo and hi <= info.max:
+                return values.astype(info.dtype)
+        return values
+    if values.dtype == np.float64:
+        finite = values[np.isfinite(values)]
+        if (np.abs(finite) <= 2**24).all() and (finite == np.trunc(finite)).all():
+            return values.astype(np.float32)
+    return values
+
+
+def _compact(data: dict[str, t.Any]) -> dict[str, t.Any]:
+    return {k: _compact_column(v) for k, v in data.items()}
+
+
 class _LinkedVega(pn.pane.Vega):
     brushes = None
     shapes = ()
     filters = None
 
     def _get_sources(self, json, sources=None):
+        sources = {} if sources is None else dict(sources)
+        data = json.get("data")
+        if isinstance(data, dict) and isinstance(data.get("values"), list) and data["values"]:
+            # Panel's own handling of inline values, with compact columns.
+            cds_data = _compact(ds_as_cds(data.pop("values")))
+            if "data" in sources:
+                sources["data"].data = cds_data
+            else:
+                sources["data"] = ColumnDataSource(data=cds_data)
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
@@ -1259,6 +1300,8 @@ class _LinkedVega(pn.pane.Vega):
             if self.filters == data:
                 return
             self.filters = data
+        else:
+            data = _compact(data)
         for model, _ in self._models.values():
             model.data_sources[name].data = data
 

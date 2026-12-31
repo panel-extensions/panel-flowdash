@@ -2206,6 +2206,11 @@ class AssetStore(BaseAssetStore):
                     f"VALUES ({', '.join('?' * len(names))})",
                     (dashboard.asset_id, dashboard.user_id, *columns.values(), revision),
                 )
+                # Rows left by an asset removed outside the store are not the new asset's.
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (dashboard.asset_id,))
+                conn.execute(
+                    "DELETE FROM asset_comments WHERE asset_id = ?", (dashboard.asset_id,)
+                )
             else:
                 assignments = ", ".join(f"{name} = ?" for name in columns)
                 conn.execute(
