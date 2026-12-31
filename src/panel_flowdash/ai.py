@@ -738,6 +738,20 @@ def check_cost(cost: float | None) -> None:
         raise ValueError("Cost must be finite and non-negative.")
 
 
+def check_requests(requests: int) -> None:
+    """Reject request counts that could reduce the count or corrupt it."""
+    if isinstance(requests, bool) or not isinstance(requests, int) or requests < 0:
+        raise ValueError("Requests must be a non-negative integer.")
+
+
+def sum_costs(costs: t.Iterable[float | None]) -> float | None:
+    """Return the sum of the known *costs*, checking each, or None when none is known."""
+    known = [cost for cost in costs if cost is not None]
+    for cost in known:
+        check_cost(cost)
+    return sum(known) if known else None
+
+
 def month_key(when: dt.datetime | None = None) -> str:
     """Return the month spend is counted in, e.g. ``2026-11`` (UTC)."""
     return (when or dt.datetime.now(dt.UTC)).strftime("%Y-%m")
@@ -884,6 +898,7 @@ class UsageLedger:
     ) -> None:
         """Count *requests* by *user* to *model_id* that cost *cost* US dollars together (None: unknown)."""
         check_cost(cost)
+        check_requests(requests)
         try:
             with self._lock():
                 self._add(model_id, cost, when, user, requests)

@@ -51,7 +51,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.ai import ModelEntry, UsageLedger, check_cost, model_object, plan_model
+from panel_flowdash.ai import ModelEntry, UsageLedger, model_object, plan_model, sum_costs
 from panel_flowdash.decisions import (
     DEFAULT_INSTRUCTIONS,
     KINDS,
@@ -437,15 +437,12 @@ def result_cost(result: t.Any) -> float | None:
     """Count known charges across provider retries and validation retries."""
     from pydantic_ai.messages import ModelResponse
 
-    costs = []
-    for message in result.new_messages():
-        if not isinstance(message, ModelResponse):
-            continue
-        for cost in response_costs(message):
-            if cost is not None:
-                check_cost(cost)
-                costs.append(cost)
-    return sum(costs) if costs else None
+    return sum_costs(
+        cost
+        for message in result.new_messages()
+        if isinstance(message, ModelResponse)
+        for cost in response_costs(message)
+    )
 
 
 def result_requests(result: t.Any) -> int:

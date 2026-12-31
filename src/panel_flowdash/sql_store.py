@@ -39,7 +39,7 @@ from sqlalchemy.dialects import mysql
 from sqlalchemy.engine import URL, Connection, Engine, make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
-from panel_flowdash.ai import ADMIN_LOG_SIZE, UsageLedger, check_cost, month_key
+from panel_flowdash.ai import ADMIN_LOG_SIZE, UsageLedger, check_cost, check_requests, month_key
 from panel_flowdash.asset_store import (
     BUSY_TIMEOUT,
     DASHBOARD_KIND,
@@ -897,6 +897,7 @@ class SQLUsageLedger(UsageLedger):
         c = spend.c
         month = month_key(when)
         check_cost(cost)
+        check_requests(requests)
         amount = round(cost or 0.0, 6)
 
         def add(conn: Connection) -> None:

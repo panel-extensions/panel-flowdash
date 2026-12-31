@@ -219,6 +219,14 @@ def test_a_run_counts_its_requests_in_one_write(ledger):
     assert ledger.person_spent("openai:luna", "ada") == 0.75
 
 
+@pytest.mark.parametrize("requests", [-3, True, 1.5, "2"])
+def test_a_request_count_must_be_a_non_negative_integer(ledger, requests):
+    ledger.add("openai:luna", 0.5, requests=5)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        ledger.add("openai:luna", 0.25, requests=requests)
+    assert ledger.month("openai:luna") == (0.5, 5)
+
+
 # --------------------------------------------------------------------------
 # The audit log
 # --------------------------------------------------------------------------

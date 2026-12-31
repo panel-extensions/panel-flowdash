@@ -28,6 +28,7 @@ from panel_flowdash.ai import (
     model_choice,
     model_fingerprint,
     plan_model,
+    sum_costs,
 )
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
 from panel_flowdash.history import components_of
@@ -812,16 +813,45 @@ class AgentSession:
         it, gives way to its fallback, noted for the person; the id is None
         when the request is refused.
         """
+        picked, done = self._picked(target, surface)
+        if done is not None:
+            return done
+        return self._planned(
+            picked, *plan_model(self.entries, picked, self.ledger, self.app._user_id)
+        )
+
+    async def plan_request_async(
+        self, target: t.Any, surface: str = "assistant"
+    ) -> tuple[str | None, dict[str, t.Any], str | None]:
+        """`plan_request`, reading the spend off the event loop."""
+        picked, done = self._picked(target, surface)
+        if done is not None:
+            return done
+        planned = await asyncio.to_thread(
+            plan_model, self.entries, picked, self.ledger, self.app._user_id
+        )
+        return self._planned(picked, *planned)
+
+    def _picked(self, target: t.Any, surface: str):
+        """Return the model id picked as *target*, and the plan when it needs no budget check."""
         picked = self.model_id(target)
         offered = self._offers[surface] if self._offers is not None else None
         if offered is not None and picked not in offered:
             # The picker drops a model taken away, but nothing is left to pick when all are.
             if not offered:
-                return None, {}, "No model is offered to you any more."
-            return None, {}, f"The model {picked} is no longer offered to you: pick another one."
+                return picked, (None, {}, "No model is offered to you any more.")
+            return picked, (
+                None,
+                {},
+                f"The model {picked} is no longer offered to you: pick another one.",
+            )
         if picked is None or not self.entries:
-            return picked, {}, None
-        chosen, note = plan_model(self.entries, picked, self.ledger, self.app._user_id)
+            return picked, (picked, {}, None)
+        return picked, None
+
+    def _planned(
+        self, picked: str, chosen: str | None, note: str | None
+    ) -> tuple[str | None, dict[str, t.Any], str | None]:
         if chosen is None:
             return None, {}, note
         kwargs: dict[str, t.Any] = {}
@@ -894,7 +924,7 @@ class AgentSession:
         await asyncio.to_thread(
             self.ledger.add,
             model_id,
-            run.cost_usd,
+            sum_costs(u.cost_usd for u in run.usage),
             user=self.app._user_id,
             requests=run.requests,
         )
@@ -1497,12 +1527,11 @@ class _Budget(AbstractCapability):
         from panel_flowdash.model_node import response_costs
 
         costs = list(response_costs(response))
-        known = [cost for cost in costs if cost is not None]
         # Written before the next step's check reads the spend.
         await asyncio.to_thread(
             self.ledger.add,
             self.entry.id,
-            sum(known) if known else None,
+            sum_costs(costs),
             user=self.user,
             requests=len(costs),
         )
@@ -1638,7 +1667,9 @@ class _SessionRunner(AgentRunner):
         target = kwargs.get("model", self.model)
         if target is None:
             target = self._session.running_model(self._surface, self.agent)
-        model_id, model_kwargs, note = self._session.plan_request(target, self._surface)
+        model_id, model_kwargs, note = await self._session.plan_request_async(
+            target, self._surface
+        )
         # Said until a request plans without a note, e.g. once the month's limit is reset.
         self._session.show_notice(
             self._surface,
@@ -1803,10 +1834,10 @@ class _ExploreRunner(_SessionRunner):
 
     async def _run_request(self, prompt, answering, kwargs):
         run_id = kwargs["run_id"] = self._run_id(kwargs.get("run_id"))
-        if isinstance(prompt, str):
-            self.questions[run_id] = prompt
         exploration = self.deps.ops.exploration()
         exploration.sync()
+        if isinstance(prompt, str):
+            self.questions[run_id] = prompt
         try:
             return await super()._run_request(prompt, answering, kwargs)
         finally:

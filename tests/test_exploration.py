@@ -297,6 +297,29 @@ async def test_only_runs_with_answers_remember_the_dashboard_nodes_they_read(sto
     assert exploration.changed_since(first, "s2") == [("base", "changed")]
 
 
+async def test_a_kept_answer_on_an_evicted_runs_nodes_still_sees_dashboard_changes(
+    store, monkeypatch
+):
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    session.explorations.MAX_RUNS = 1
+    runner = session.explore_runner
+    await runner.run("Scale it")
+    first = runner.run_id
+    second = await _follow_up(
+        runner,
+        ("add_node", {"component": "T/scaled", "name": "s3"}),
+        ("connect", {"source": "s2.out", "target": "s3.value"}),
+    )
+    exploration = session.explorations.exploration()
+    assert {"sc", "s2", "s3"} <= set(_nodes(exploration.editor))
+    assert first not in exploration.seen
+    assert exploration.seen[second] == {"base": exploration.mirrors["base"].config_hash}
+    app._editor._set_config("base", {"start": 3})
+    exploration.sync()
+    assert exploration.changed_since(second, "s3") == [("base", "changed")]
+
+
 async def test_a_cancelled_run_forgets_its_question_and_copies(store, monkeypatch):
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
