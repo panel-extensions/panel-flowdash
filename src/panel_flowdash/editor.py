@@ -33,6 +33,8 @@ from types import MappingProxyType
 import panel as pn
 import panel_reactflow as pr
 import param
+from bokeh.settings import settings as _settings
+from panel.io.resource_spec import lazy_load_available
 from panel.layout.base import ListLike
 from panel.layout.spacer import Spacer
 from panel.pane.base import ReplacementPane
@@ -170,7 +172,7 @@ from panel_flowdash.turns import (
 )
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.code_panel import CodePanel
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, _server, stylesheet
 from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
     DashboardBar,
@@ -2025,6 +2027,7 @@ class FlowDash(Viewer):
         self._turn_log = TurnLog()
         self._origins: dict[str, str] = {}
         self._explore_feed = None
+        self._explore_feed_setup: list[t.Callable[[t.Any], None]] = []
         self._report_view = None
         # Whether the Explore view's feed and the report are on screen, as last placed.
         self._placed: dict[str, bool] = {}
@@ -2230,15 +2233,18 @@ class FlowDash(Viewer):
         Used once the session's Document is already destroyed, when pushing
         model updates would be pointless.
         """
-        # Unwired first: removing a node resets the inputs downstream of it,
-        # which would re-render components on the destroyed Document.
+        self._detach_graph()
+        for instance_id in [*self._component_instances, *self._component_wiring]:
+            self._dispose_component(instance_id)
+
+    def _detach_graph(self):
+        # Removing a node resets downstream inputs. Unwire all components first
+        # so those resets don't run components we are about to dispose.
         for instance_id in list(self._component_wiring):
             self._release_wiring(instance_id)
         for node_id in list(self._dataflow_graph.node_ids):
             self._dataflow_graph.remove_node(node_id)
         self._inspect_tiles.clear()
-        for instance_id in [*self._component_instances, *self._component_wiring]:
-            self._dispose_component(instance_id)
 
     def _dispose_component(self, instance_id: str):
         """Call the ``dispose`` hook of the component placed as *instance_id*, if it has one.
@@ -2501,23 +2507,25 @@ class FlowDash(Viewer):
     # ------------------------------------------------------------------
 
     def _load_component_extensions(self):
-        """Load the Panel extensions every offered component declares, and the inspector's.
-
-        Components are imported lazily, after the page has fetched its
-        JavaScript, so an extension first loaded by a dropped component would
-        never reach the browser and its view would break the canvas.
-        """
-        extensions = sorted(
-            {
-                ext
-                for entry in self._component_entries.values()
-                for ext in entry.metadata.extensions
-            }
-            # The inspector edits code fields in Panel's CodeEditor and card pop-outs use Tabulator.
-            | {"codeeditor", "tabulator"}
+        """Load project extensions up front, plus view and inspector libraries Panel can't defer."""
+        curdoc = pn.state.curdoc
+        # Panel sets its resource mode only when it bundles the page, after editor setup.
+        lazy = (
+            _server(curdoc)
+            and lazy_load_available()
+            and not pn.config.inline
+            and _settings.resources(default="server") != "inline"
         )
-        if not extensions:
-            return
+        # Panel 1.12's DeckGLPlotView.initialize() can read CartoLibrary before it loads.
+        required = {
+            ext
+            for entry in self._component_entries.values()
+            for ext in entry.metadata.extensions
+            if not (lazy and entry.namespace == CORE and ext in {"tabulator", "vega"})
+        }
+        if not lazy:
+            required.update(("codeeditor", "tabulator"))
+        extensions = sorted(required)
         # Workaround for holoviz/panel#9305: skip already-loaded extensions and
         # register them on curdoc so repeated sessions do not grow _loaded_extensions.
         try:
@@ -2546,7 +2554,6 @@ class FlowDash(Viewer):
             if missing_global or not panel_extension._loaded:
                 pn.extension(*(missing_global or extensions))
 
-            curdoc = pn.state.curdoc
             if curdoc is not None:
                 doc_exts = pn.state._extensions_.get(curdoc)
                 if doc_exts is None:
@@ -5238,7 +5245,17 @@ class FlowDash(Viewer):
             from panel_flowdash.explore import ExploreFeed
 
             self._explore_feed = ExploreFeed(self)
+            for setup in self._explore_feed_setup:
+                setup(self._explore_feed)
+            self._explore_feed_setup.clear()
         return self._explore_feed
+
+    def with_explore_feed(self, setup: t.Callable[[t.Any], None]) -> None:
+        """Call *setup* with the `explore_feed` now if it is made, else once it is."""
+        if self._explore_feed is None:
+            self._explore_feed_setup.append(setup)
+        else:
+            setup(self._explore_feed)
 
     @property
     def report_view(self):
@@ -10390,8 +10407,7 @@ class FlowDash(Viewer):
         self._drop_config_edits()
         if not self._hold_loaded_inputs:
             self.hide_loading()
-        for node_id in list(self._dataflow_graph.node_ids):
-            self._dataflow_graph.remove_node(node_id)
+        self._detach_graph()
         self._floating_nodes = set()
         self._auto_tiles = set()
         self._stacked = False
@@ -10401,7 +10417,6 @@ class FlowDash(Viewer):
         self._rejected_config = {}
         self._area_entries = {}
         self._grid_areas = {}
-        self._inspect_tiles.clear()
         self._close_inspection_dialog()
         self._edge_id_map.clear()
         self._edge_texts.clear()

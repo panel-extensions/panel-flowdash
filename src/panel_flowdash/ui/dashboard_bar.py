@@ -1149,12 +1149,16 @@ class DashboardBar(Viewer):
             self._actions[:] = actions
         self._sync_overflow()
         self.edit_button.disabled = editor.loading_view
-        self.save_button.disabled = editor.read_only or not (
-            editor.dirty or editor._has_unsent_edits()
-        )
+        self.sync_save_button()
         self.discard_button.disabled = not editor.dirty
         self.settings_button.disabled = editor.read_only
         self._sync_switchers()
+
+    def sync_save_button(self):
+        editor = self.editor
+        self.save_button.disabled = editor.read_only or not (
+            editor.dirty or editor._has_unsent_edits()
+        )
 
     def sync_loading(self):
         """Keep Edit disabled while the asset on screen is still loading or rendering its first view.
