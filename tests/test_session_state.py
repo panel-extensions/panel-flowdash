@@ -26,3 +26,15 @@ def test_mutable_fallback_is_not_shared_between_sessions():
 
     assert second.tickers == ["AAPL"]
     assert fallback == ["AAPL"]
+
+
+def test_sessions_declaring_the_same_keys_share_one_class():
+    requires = [{"key": "tickers", "fallback": "AAPL"}, "region"]
+    first = build_session_state_class(_registry(requires))
+    assert build_session_state_class(_registry(requires)) is first
+    assert build_session_state_class(_registry(["region"])) is not first
+    assert build_session_state_class(_registry([{"key": "tickers", "fallback": 1}])) is not (
+        build_session_state_class(_registry([{"key": "tickers", "fallback": True}]))
+    )
+    first().tickers = "MSFT"
+    assert first().tickers == "AAPL"
