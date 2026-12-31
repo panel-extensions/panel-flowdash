@@ -155,7 +155,7 @@ def test_another_view_is_shown_while_pictured_then_the_users_view_is_back(ops):
 
 def test_the_canvas_of_a_report_is_shown_while_pictured():
     # A report's editor shows the report whenever it shows the canvas
-    # outside the canvas, so the canvas is shown in one step.
+    # surface outside wiring mode, so the canvas is shown in one step.
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Notes", kind=REPORT_KIND)
     editor = _editor(store, inspect_outputs=True)

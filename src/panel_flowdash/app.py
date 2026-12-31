@@ -329,7 +329,7 @@ def _is_kiosk(search: str | None) -> bool:
 
 
 def _edit_view(search: str | None) -> str | None:
-    """Return the workspace named by an edit link, if any."""
+    """Return the edit view named by an edit link, if any."""
     view = parse_qs((search or "").lstrip("?")).get("view", [None])[0]
     return view if view in EDIT_VIEWS else None
 

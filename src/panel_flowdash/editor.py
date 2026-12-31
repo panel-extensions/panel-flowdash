@@ -700,7 +700,7 @@ class _Surface(param.Selector):
 
     def __set__(self, obj, val):
         if val == "workspace":
-            warn_deprecated("FlowDash surface 'workspace'", "'canvas'", stacklevel=4)
+            warn_deprecated("FlowDash surface 'workspace'", "'canvas'")
             val = "canvas"
         super().__set__(obj, val)
 

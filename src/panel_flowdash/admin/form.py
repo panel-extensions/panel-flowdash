@@ -216,7 +216,12 @@ def settings_schema(
     """
     properties = {key: _setting_schema(s) for key, s in _leaves(groups).items()}
     for old, new in (renamed or {}).items():
-        properties[old] = {**properties[new], "deprecated": True}
+        old_schema = {k: v for k, v in properties[new].items() if k != "default"}
+        properties[old] = {
+            **old_schema,
+            "description": f"Deprecated; use `{new}` instead.",
+            "deprecated": True,
+        }
     return {"type": "object", "additionalProperties": False, "properties": properties}
 
 

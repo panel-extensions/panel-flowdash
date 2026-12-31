@@ -124,6 +124,13 @@ def test_settings_schema_follows_the_settings(reference):
     explore = GENERAL.schema["properties"]["explore"]
     assert explore["default"] == GENERAL_SETTINGS["explore"].default
     assert set(explore["enum"]) == set(GENERAL_SETTINGS["explore"].resolved_options().values())
+    for old, new in OLD_GENERAL_KEYS.items():
+        schema = GENERAL.schema["properties"][old]
+        assert schema["deprecated"] and "default" not in schema
+        assert f"use `{new}`" in schema["description"]
+    page = reference.project_schema_page()
+    assert "| `general.edit_workspace` |" in page or "| `edit_workspace` |" in page
+    assert "Deprecated; use `edit_canvas` instead." in page
 
 
 def test_every_cli_option_has_help():

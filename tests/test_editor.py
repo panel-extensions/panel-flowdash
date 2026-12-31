@@ -4856,3 +4856,6 @@ def test_the_old_workspace_surface_still_shows_the_canvas_with_a_warning(how):
             else:
                 editor.param.update(surface="workspace")
     assert editor.surface == "canvas"
+    assert editor._canvas_area.objects[0] is editor._flow
+    assert editor.report_view.__panel__() not in editor._canvas_area.objects
+    editor.dispose()

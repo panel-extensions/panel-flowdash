@@ -469,7 +469,16 @@ class TestValidation:
         general._widgets["history_limit"].value = 100
         assert page.save("general")
         stored = load_project(tmp_path / PROJECT_FILE)
-        assert stored.get("general") == {"edit_canvas": "split", "history_limit": 100}
+        assert stored.raw("general") == {"edit_canvas": "split", "history_limit": 100}
+        assert "edit_workspace" not in (tmp_path / PROJECT_FILE).read_text()
+
+    def test_edit_canvas_wins_over_the_old_edit_workspace_key(self, tmp_path, sections):
+        reset_warnings()
+        path = tmp_path / PROJECT_FILE
+        path.write_text("general:\n  edit_workspace: split\n  edit_canvas: layout\n")
+        with pytest.warns(FutureWarning, match="general.edit_workspace"):
+            stored = load_project(path)
+        assert stored.get("general") == {"edit_canvas": "layout"}
 
 
 class TestLocked:
