@@ -3,6 +3,7 @@
 import panel as pn
 import pytest
 
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.editor import FlowDash
 from tests._helpers.components import COMPONENTS, SELECTOR
 from tests._helpers.fullscreen import _open
@@ -73,6 +74,13 @@ class TestEditor:
         assert chip.object == editor._dashboard_bar.health_chip.label == "1/1 up to date"
         assert chip.sx == editor._dashboard_bar.health_chip.sx
         assert pn.ui.Fullscreen.EXIT_CLASS in exit_button.css_classes
+
+    async def test_overlay_is_named_by_the_asset_shown_while_it_loads(self):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        assert editor._fullscreen.label == "Untitled dashboard, full screen controls"
+        editor._loading_asset = AssetModel(asset_id="a1", user_id="u", title="Plant")
+        editor._name_fullscreen_toolbar()
+        assert editor._fullscreen.label == "Plant, full screen controls"
 
     async def test_the_button_toggles_this_editor_from_outside_it(self, editor):
         # With the compact header the button sits in the app's top bar.
