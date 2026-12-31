@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing as t
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import panel as pn
 
@@ -167,8 +168,9 @@ class FailureOverlay(pn.Column):
     """A view with a message that covers it while any of its inputs is failed.
 
     ``objects`` stays ``[view, overlay]``; the overlay is a sibling that is
-    only visible while the failures are non-empty. ``actions`` is a row of
-    extra buttons shown next to the Details toggle, e.g. a way to the editor.
+    only visible while the failures are non-empty. Its children are mounted
+    on the first failure. ``actions`` is available from the start to add
+    buttons next to the Details toggle, e.g. a way to the editor.
     A failure that :func:`is_restricted` turns the message into a neutral
     "Restricted" one, without the names of the failed components or details,
     over an opaque scrim, whatever *describe* says. One refused input is
@@ -176,25 +178,23 @@ class FailureOverlay(pn.Column):
     message, which fails closed.
     """
 
-    def __init__(
-        self,
-        view: Viewable,
-        failures: InputFailures,
-        describe: Callable[[dict[str, InputFailure]], FailureMessage | str],
-        **params,
-    ):
-        message = failures.param.failed.rx.pipe(_describe, describe)
-        restricted = message.rx.pipe(lambda m: m.restricted)
-        self.summary = pn.ui.Typography(
-            message.rx.pipe(lambda m: RESTRICTED_TEXT if m.restricted else _sentence(m.sources)),
+    @cached_property
+    def summary(self):
+        return pn.ui.Typography(
+            self._message.rx.pipe(
+                lambda m: RESTRICTED_TEXT if m.restricted else _sentence(m.sources)
+            ),
             variant="body2",
             align="center",
             margin=(0, 16),
             max_width=560,
             sx={"color": "text.secondary", "textAlign": "center"},
         )
-        self.details = pn.ui.Typography(
-            message.rx.pipe(lambda m: escape_markdown(m.details)),
+
+    @cached_property
+    def details(self):
+        return pn.ui.Typography(
+            self._message.rx.pipe(lambda m: escape_markdown(m.details)),
             css_classes=["flowdash-failure-details"],
             variant="caption",
             align="center",
@@ -209,19 +209,68 @@ class FailureOverlay(pn.Column):
                 "whiteSpace": "pre-line",
             },
         )
-        self.details_toggle = pn.ui.Button(
+
+    @cached_property
+    def details_toggle(self):
+        toggle = pn.ui.Button(
             label="Details",
             icon="expand_more",
             size="small",
             variant="text",
             margin=(0, 4),
-            visible=restricted.rx.not_(),
+            visible=self._restricted.rx.not_(),
         )
-        self.details_toggle.on_click(self._toggle_details)
+        toggle.on_click(self._toggle_details)
+        return toggle
+
+    def __init__(
+        self,
+        view: Viewable,
+        failures: InputFailures,
+        describe: Callable[[dict[str, InputFailure]], FailureMessage | str],
+        **params,
+    ):
+        self._message = failures.param.failed.rx.pipe(_describe, describe)
+        restricted = self._message.rx.pipe(lambda m: m.restricted)
+        self._restricted = restricted
         restricted.rx.watch(self._hide_details)
         self.actions = pn.Row(margin=0, align="center", visible=restricted.rx.not_())
         overlay = pn.Column(
-            pn.layout.VSpacer(),
+            css_classes=restricted.rx.pipe(
+                lambda r: (
+                    ["flowdash-failure", "flowdash-restricted"] if r else ["flowdash-failure"]
+                )
+            ),
+            margin=0,
+            sizing_mode="stretch_both",
+            # Opaque when restricted: what shows through may be what the viewer may not see.
+            styles=restricted.rx.pipe(
+                lambda r: {**_SCRIM_STYLES, **_OPAQUE} if r else _SCRIM_STYLES
+            ),
+            visible=False,
+        )
+        super().__init__(
+            view,
+            overlay,
+            margin=0,
+            styles={"position": "relative"},
+            **{**params, **_wrapper_sizing(view, **params)},
+        )
+
+        def show(failed):
+            if failed and not overlay.objects:
+                overlay.param.update(objects=self._content(), visible=True)
+            else:
+                overlay.visible = bool(failed)
+
+        failures.param.failed.rx.watch(show)
+        if failures.failed:
+            show(failures.failed)
+
+    def _content(self):
+        restricted = self._restricted
+        return [
+            pn.ui.VSpacer(),
             pn.ui.Typography(
                 restricted.rx.pipe(
                     lambda r: (
@@ -247,27 +296,8 @@ class FailureOverlay(pn.Column):
             self.summary,
             pn.Row(self.actions, self.details_toggle, align="center", margin=(8, 0, 0, 0)),
             self.details,
-            pn.layout.VSpacer(),
-            css_classes=restricted.rx.pipe(
-                lambda r: (
-                    ["flowdash-failure", "flowdash-restricted"] if r else ["flowdash-failure"]
-                )
-            ),
-            margin=0,
-            sizing_mode="stretch_both",
-            # Opaque when restricted: what shows through may be what the viewer may not see.
-            styles=restricted.rx.pipe(
-                lambda r: {**_SCRIM_STYLES, **_OPAQUE} if r else _SCRIM_STYLES
-            ),
-            visible=failures.param.failed.rx.len() > 0,
-        )
-        super().__init__(
-            view,
-            overlay,
-            margin=0,
-            styles={"position": "relative"},
-            **{**params, **_wrapper_sizing(view, **params)},
-        )
+            pn.ui.VSpacer(),
+        ]
 
     def _hide_details(self, restricted: bool):
         if restricted and self.details.visible:

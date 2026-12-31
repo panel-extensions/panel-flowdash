@@ -340,9 +340,26 @@ def component_registry(components, builtins: bool) -> ComponentView:
     else:
         view = as_view(normalize_components(components))
     if builtins and CORE not in view.sources:
-        builtin = normalize_components(BUILTIN_COMPONENTS).values()
-        view = view.extended(builtin, CORE, "the built-in components")
+        view = view.extended(_builtin_entries(), CORE, "the built-in components")
     return view
+
+
+_BUILTIN_ENTRIES: dict[tuple, tuple[RegistryEntry, ...]] = {}
+
+
+def _builtin_entries() -> tuple[RegistryEntry, ...]:
+    """Return the built-in components' registry entries, made once per process.
+
+    Shared like a project's entries, so each built-in's spec (see
+    `build_component_spec`) is introspected once, not in every session.
+    """
+    key = tuple(BUILTIN_COMPONENTS.items())
+    entries = _BUILTIN_ENTRIES.get(key)
+    if entries is None:
+        entries = tuple(normalize_components(BUILTIN_COMPONENTS).values())
+        _BUILTIN_ENTRIES.clear()
+        _BUILTIN_ENTRIES[key] = entries
+    return entries
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -5617,6 +5634,7 @@ class FlowDash(Viewer):
             self._ask_body[:] = []
         if self._ask_row[1] is not output and self._loading_shown is None:
             self._ask_row[1] = output
+            self._bump_canvas_mounts()
         self._ask_dock.visible = docked
         # Only a change of where they are shows or hides them. The feed is hidden
         # before it leaves the dock and docked before it is shown, so its cards are
@@ -6431,6 +6449,7 @@ class FlowDash(Viewer):
             self._workspace_area[:] = []
         if split != was_split and self.surface != "workspace":
             self._place_output()
+        self._bump_canvas_mounts()
         if showing_canvas:
             self._fit_placed_nodes()
         self._sync_tile_selection()
@@ -6440,6 +6459,17 @@ class FlowDash(Viewer):
         if self._report_view is not None:
             self._report_view.sync_selection_active()
         self._inspector.refresh_summary()
+
+    def _bump_canvas_mounts(self):
+        """Tell the card bridge the canvas was put on the page, to style its cards once rendered."""
+        bridge = getattr(self, "_card_bridge", None)
+        if (
+            bridge is not None
+            and self._canvas_host is not None
+            and self._loading_shown is None
+            and self._ask_row[1] is self._editor_row
+        ):
+            bridge.canvas_mounts += 1
 
     @property
     def _show_split_bar(self) -> bool:

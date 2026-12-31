@@ -613,6 +613,28 @@ class TestFailureOverlay:
         assert overlay.details.visible
         assert overlay.details_toggle.label == "Hide details"
 
+    def test_failure_controls_join_the_view_only_on_first_failure(self):
+        failures = self._failures()
+        overlay = with_failure_overlay(pn.ui.Markdown("chart"), failures, lambda f: next(iter(f)))
+        action = pn.ui.Button(label="Retry")
+        overlay.actions.append(action)
+        scrim = overlay.objects[1]
+        assert not scrim.objects
+
+        failures.failed = {"first": object()}
+        assert action in scrim.select(pn.ui.Button)
+        details = overlay.details
+        assert details.object == "first"
+
+        failures.failed = {}
+        assert not scrim.visible
+        assert details.object == ""
+        failures.failed = {"second": object()}
+        assert scrim.visible
+        assert overlay.details is details
+        assert details.object == "second"
+        assert scrim.select(pn.ui.Button).count(action) == 1
+
     def test_plain_string_descriptions_still_work(self):
         failures = self._failures(value=object())
         overlay = with_failure_overlay(pn.pane.Markdown("x"), failures, lambda failed: "boom")
