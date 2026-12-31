@@ -11005,7 +11005,16 @@ class FlowDash(Viewer):
 
     def _saved_layout(self, model: AssetModel) -> tuple[list[dict], dict]:
         """Return *model*'s tile layout and grid configuration, keyed by current instance ids."""
-        layout, config = self._saved_layout(model)
+        legacy_ids = self._legacy_layout_ids(model)
+        layout = _key_saved_layout(model.tile_layout, legacy_ids)
+        config = {
+            "breakpoints": list(model.breakpoints or []),
+            "responsive_layouts": {
+                band: _key_saved_layout(band_layout, legacy_ids)
+                for band, band_layout in (model.responsive_layouts or {}).items()
+            },
+            "reference_width": model.reference_width,
+        }
         return layout, config
 
     def _stage_layout(self, layout: list[dict], config: dict):
