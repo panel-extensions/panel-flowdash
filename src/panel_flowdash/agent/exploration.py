@@ -136,10 +136,10 @@ class _ExplorationEditor:
     _exploration: t.Any = None
     _loads_chat_graph = True
 
-    def _instantiate_for_node(self, entry, node_state, config_state=None):
+    def _instantiate_for_node(self, entry, node_state, config_state=None, *, defer=None):
         exploration = self._exploration() if self._exploration is not None else None
         if exploration is None or node_state.name not in exploration.mirrors:
-            return super()._instantiate_for_node(entry, node_state, config_state)
+            return super()._instantiate_for_node(entry, node_state, config_state, defer=defer)
         exploration._bind(node_state.name, node_state)
         return pn.Spacer(height=0)
 

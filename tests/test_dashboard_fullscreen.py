@@ -74,6 +74,16 @@ class TestEditor:
         assert chip.sx == editor._dashboard_bar.health_chip.sx
         assert pn.ui.Fullscreen.EXIT_CLASS in exit_button.css_classes
 
+    async def test_the_overlay_is_named_by_the_dashboard_that_is_loading(self, editor):
+        model = editor.to_model("Plant")
+        model.title = "Plant"
+        fresh = FlowDash(COMPONENTS, notifications=False)
+        fresh.editable = False
+        assert fresh.show_loading_view(model)
+        assert fresh._fullscreen.label == "Plant, full screen controls"
+        fresh.load_model(model)
+        assert fresh._fullscreen.label == "Plant, full screen controls"
+
     async def test_the_button_toggles_this_editor_from_outside_it(self, editor):
         # With the compact header the button sits in the app's top bar.
         toggle_class = editor._fullscreen.toggle_class

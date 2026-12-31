@@ -72,7 +72,7 @@ class HealthPopover(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self.pipeline = PipelineStrip()
+        self._pipeline: PipelineStrip | None = None
         self.banner = IssueBanner(health=self.health, on_show=self._show_issues)
         self.chip = pn.ui.Button(
             label="",
@@ -91,10 +91,8 @@ class HealthPopover(Viewer):
             margin=0,
             sx={"color": "text.secondary"},
         )
+        # Filled the first time it opens, so a closed popover renders no content.
         self.popup = pn.ui.Popup(
-            self.pipeline,
-            self._ok_note,
-            self.banner._banner,
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
             modal=False,
@@ -126,7 +124,22 @@ class HealthPopover(Viewer):
         )
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles", "origins"])
 
+    @property
+    def pipeline(self) -> PipelineStrip:
+        if self._pipeline is None:
+            self._pipeline = PipelineStrip()
+            self._pipeline.update(self._stages())
+        return self._pipeline
+
+    def _stages(self):
+        return pipeline_stages(
+            self.editor._dataflow_graph.edges, self._titles(), self.health.status
+        )
+
+    @pn.io.hold()
     def _toggle(self, _event=None):
+        if not self.popup.objects:
+            self.popup.objects = [self.pipeline, self._ok_note, self.banner._banner]
         self.popup.open = not self.popup.open
 
     def _show_issues(self, affected: list[str]):
@@ -152,18 +165,15 @@ class HealthPopover(Viewer):
         until view mode, which syncs it again. The chip's text still follows
         the health, as the full-screen toolbar mirrors it.
         """
-        editor = self.editor
-        editing = bool(editor.editable)
+        editing = bool(self.editor.editable)
         self.banner.active = not editing
         health = self.health
         status = FAILED if health.failed else WAITING if health.waiting else OK
         label = chip_label(health)
         with pn.io.hold():
             if not editing:
-                stages = pipeline_stages(
-                    editor._dataflow_graph.edges, self._titles(), health.status
-                )
-                self.pipeline.update(stages)
+                if self._pipeline is not None:
+                    self._pipeline.update(self._stages())
                 self._ok_note.visible = status == OK
             self.chip.param.update(
                 label=label,

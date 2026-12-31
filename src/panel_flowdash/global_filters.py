@@ -80,6 +80,7 @@ import narwhals as nw
 import numpy as np
 import pandas as pd
 
+from panel_flowdash._output_cache import cached_output, is_cached_frame
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
@@ -155,6 +156,20 @@ class SelectionTarget(FilterTarget, t.Protocol):
 def accepts_filters(component: t.Any) -> bool:
     """Whether *component* applies global filters itself, see :class:`FilterTarget`."""
     return callable(getattr(component, "__flowdash_apply_filters__", None))
+
+
+def may_select(component: t.Any) -> bool:
+    """Whether *component* can publish a selection. Components may say they cannot.
+
+    A view answers with ``__flowdash_selects__()``, e.g. a chart without selection params.
+    Only an explicit ``False`` counts as cannot; a missing hook, another answer or an
+    error looking up or calling the hook (say on an invalid spec) means it may.
+    """
+    try:
+        selects = getattr(component, "__flowdash_selects__", None)
+        return not callable(selects) or selects() is not False
+    except Exception:
+        return True
 
 
 def needs_input_filtering(component: t.Any) -> bool:
@@ -542,6 +557,11 @@ def plain_value(value: t.Any) -> t.Any:
     return value.item() if hasattr(value, "item") else value
 
 
+@cached_output
+def _distinct(frame: pd.DataFrame, column: str, limit: int) -> list[t.Any]:
+    return NarwhalsQueryable(frame).distinct_values(column, limit=limit)
+
+
 def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
     """Return the distinct values of *column* across *frames* / Queryables, sorted, as plain values."""
     values: dict[t.Any, None] = {}
@@ -549,7 +569,11 @@ def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
         q = try_as_queryable(frame)
         if q is None or column not in q.schema():
             continue
-        for value in q.distinct_values(column, limit=MAX_OPTIONS):
+        if type(q) is NarwhalsQueryable and is_cached_frame(frame_data := q.to_native()):
+            options = _distinct(frame_data, column, MAX_OPTIONS)
+        else:
+            options = q.distinct_values(column, limit=MAX_OPTIONS)
+        for value in options:
             values[plain_value(value)] = None
             if len(values) >= MAX_OPTIONS:
                 break
