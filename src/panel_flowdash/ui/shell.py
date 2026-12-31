@@ -8,8 +8,6 @@ from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
 
-# The app module imports this one; its route constants are only read at runtime.
-from panel_flowdash import app as app_module
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.routing import route_path, route_url
 from panel_flowdash.sidebar import (
@@ -1238,3 +1236,8 @@ class AppShell:
     def _is_admin_route(self) -> bool:
         route = app_module.ADMIN_ROUTE
         return self._path == route or self._path.startswith(f"{route}/")
+
+
+# The app module imports this one and its route constants are only read at runtime,
+# so it is imported last: importing this module first then still finds every name here.
+from panel_flowdash import app as app_module
