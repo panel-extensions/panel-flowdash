@@ -10608,8 +10608,12 @@ class FlowDash(Viewer):
             self._history_quiet = quiet
 
     def _freeze_mounted_doc(self, doc=None):
-        """Freeze Bokeh's model graph only when this editor is already mounted in *doc*."""
-        if not self._fullscreen._models:
+        """Freeze Bokeh's model graph while the mounted editor adopts its loading tiles.
+
+        Elsewhere Panel attaches the few models an update adds without a recompute,
+        which a freeze around the whole load would turn into one full recompute.
+        """
+        if not (self._loading_tiles and self._fullscreen._models):
             return nullcontext()
         return _freeze_doc_models(pn.state.curdoc if doc is None else doc)
 
