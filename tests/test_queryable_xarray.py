@@ -1352,3 +1352,11 @@ def test_ordering_predicate_with_none_is_unapplied(column, op):
     assert res is q
     assert res.to_dataset().sizes == {"i": 3}
     assert unapplied == [UnappliedFilter(column, f"{op!r} requires a non-null value")]
+
+
+def test_xarray_queryable_is_listed_and_kept_on_the_queryable_module():
+    import panel_flowdash.queryable as queryable_module
+
+    assert "XarrayQueryable" in dir(queryable_module)
+    assert queryable_module.XarrayQueryable is XarrayQueryable
+    assert vars(queryable_module)["XarrayQueryable"] is XarrayQueryable

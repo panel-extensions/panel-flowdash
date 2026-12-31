@@ -160,6 +160,15 @@ and disconnect checks again on the server that the person is still an admin.
 Each is recorded in the audit log as a Source entry naming the source, its
 kind and whether it worked, never its values.
 
+A host app that connects sources from a dialog of its own can embed the
+same form: `panel_flowdash.admin.sources.SourceForm(kind, values)` shows a
+kind's fields with their `x-when` conditions, keeps secrets out of Panel's
+debug log, and its `validated()` returns the values and the problems the
+Sources section would show, with `${VARIABLE}` references limited to its
+`allowed_env`. Pass `editing=True` when the form edits a stored source, so
+an empty secret field keeps the stored secret, and watch its `changed`
+event to follow the typing.
+
 ## 4. Report how fresh the data is
 
 FlowDash shows when each source's data was last refreshed, warns on views

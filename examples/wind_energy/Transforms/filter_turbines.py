@@ -3,7 +3,26 @@
 import panel as pn
 import param
 
-from panel_flowdash import register
+from panel_flowdash import cached_output, register
+
+from ..Controls.year_range import FIRST_YEAR, LAST_YEAR
+
+
+def _mask(df, state, years):
+    mask = None
+    if state and state != "All":
+        mask = df["t_state"] == state
+    if years is not None:
+        in_range = df["p_year"].between(*years).fillna(False)
+        mask = in_range if mask is None else mask & in_range
+    return mask
+
+
+def _filter(df, state, years):
+    return df[_mask(df, state, years)]
+
+
+_cached_filter = cached_output(_filter)
 
 
 @register(
@@ -32,20 +51,21 @@ class app(pn.viewable.Viewer):
         df = self.turbines
         if df is None:
             return None
-        if self.state and self.state != "All":
-            df = df[df["t_state"] == self.state]
-        if self.years is not None:
-            start, end = self.years
-            df = df[df["p_year"].between(start, end).fillna(False)]
-        return df.copy()
+        if self.years is None and (not self.state or self.state == "All"):
+            return df
+        # Reuse the opening selections, not a full snapshot for each slider position.
+        if self.years is not None and self.years != (FIRST_YEAR, LAST_YEAR):
+            return _filter(df, self.state, self.years)
+        return _cached_filter(df, self.state, self.years)
 
     def _summary(self, turbines, state, years):
-        df = self.filtered()
-        if df is None:
+        if turbines is None:
             return "Waiting for turbines"
+        mask = _mask(turbines, state, years)
+        count = len(turbines) if mask is None else mask.sum()
         where = "all states" if not state or state == "All" else state
         span = f", {years[0]:.0f} to {years[1]:.0f}" if years else ""
-        return f"**{len(df):,}** of {len(turbines):,} turbines ({where}{span})"
+        return f"**{count:,}** of {len(turbines):,} turbines ({where}{span})"
 
     def __panel__(self):
         return pn.Column(

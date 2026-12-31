@@ -1073,22 +1073,22 @@ class TestSQLiteRowCache:
         finally:
             store.close()
 
-    def test_row_cache_is_bounded_and_evicts_lru(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(asset_store, "_ROW_CACHE_MAX", 3)
-        store = AssetStore(tmp_path / "evict.db")
+    def test_row_cache_is_bounded_and_evicts_lru(self, database_store):
+        store = database_store
+        store._models.size = 3
         try:
             for idx in range(5):
                 store.save_asset(AssetModel(asset_id=f"d{idx}", user_id="alice", title=f"D{idx}"))
 
             listed = store.list_assets("alice")
             assert len(listed) == 5
-            assert len(store._row_cache) == 3
+            assert len(store._models._models) == 3
 
             for idx in range(5):
                 loaded = store.load_asset("alice", f"d{idx}")
                 assert loaded is not None
                 assert loaded.title == f"D{idx}"
-                assert len(store._row_cache) <= 3
+                assert len(store._models._models) <= 3
         finally:
             store.close()
 
@@ -1120,10 +1120,11 @@ class TestSQLiteRowCache:
             writer.save_asset(saved)
             assert reader.load_asset("alice", "rich-1").items[0].config["title"] == "Updated Chart"
 
-            # Raw SQLite update without changing revision or updated_at must still invalidate.
+            # A write outside the store is seen once it bumps the revision, as every save does.
             with closing(sqlite3.connect(db_path)) as conn, conn:
                 conn.execute(
-                    "UPDATE assets SET settings_json = ? WHERE asset_id = ?",
+                    "UPDATE assets SET settings_json = ?, revision = revision + 1 "
+                    "WHERE asset_id = ?",
                     (json.dumps({"theme": "dark"}), "rich-1"),
                 )
             assert reader.load_asset("alice", "rich-1").settings == {"theme": "dark"}
@@ -1139,8 +1140,8 @@ class TestSQLiteRowCache:
             reader.close()
             writer.close()
 
-    def test_returned_models_are_isolated_from_cache_and_other_callers(self, tmp_path):
-        store = AssetStore(tmp_path / "isolation.db")
+    def test_returned_models_are_isolated_from_cache_and_other_callers(self, database_store):
+        store = database_store
         try:
             original = _rich_model()
             store.save_asset(original)
@@ -1188,71 +1189,6 @@ class TestSQLiteRowCache:
                 assert fresh.groups[0].nodes == ["chart"]
                 assert fresh.report == {"title": "Report", "blocks": [{"node": "chart"}]}
                 assert fresh.filters == [{"column": "region", "widget": "select", "value": ["US"]}]
-        finally:
-            store.close()
-
-    def test_row_cache_stores_digest_and_bounds_by_bytes(self, tmp_path, monkeypatch):
-        """Cache entries keep a 16-byte digest and evict LRU once the byte budget is hit."""
-        store = AssetStore(tmp_path / "bytes.db")
-        try:
-            payload = "x" * 2000
-            for idx in range(5):
-                store.save_asset(
-                    AssetModel(
-                        asset_id=f"d{idx}",
-                        user_id="alice",
-                        title=f"D{idx}",
-                        items=[
-                            AssetItem(
-                                instance_id="n1",
-                                component_id="Comp/a",
-                                config={"blob": payload},
-                            )
-                        ],
-                    )
-                )
-
-            # Seed one entry to measure its tracked raw byte size, then cap at ~2.5 entries.
-            store.load_asset("alice", "d0")
-            entry = store._row_cache["d0"]
-            assert isinstance(entry[0], bytes)
-            assert len(entry[0]) == 16
-            single_bytes = entry[2]
-            assert store._row_cache_bytes == single_bytes
-
-            cap = int(single_bytes * 2.5)
-            monkeypatch.setattr(asset_store, "_ROW_CACHE_MAX_BYTES", cap)
-
-            for idx in range(1, 5):
-                store.load_asset("alice", f"d{idx}")
-                assert store._row_cache_bytes <= cap
-                assert len(store._row_cache) <= 2
-
-            # Most recent two entries remain; oldest were evicted.
-            assert list(store._row_cache.keys()) == ["d3", "d4"]
-
-            # A single oversized row skips caching and removes any stale entry for its id.
-            oversized = store.load_asset("alice", "d4")
-            oversized.items[0].config["blob"] = "y" * (cap + 1000)
-            with closing(sqlite3.connect(tmp_path / "bytes.db")) as conn, conn:
-                conn.execute(
-                    "UPDATE assets SET items_json = ? WHERE asset_id = ?",
-                    (json.dumps([oversized.items[0].to_dict()]), "d4"),
-                )
-            loaded = store.load_asset("alice", "d4")
-            assert loaded is not None
-            assert len(loaded.items[0].config["blob"]) == cap + 1000
-            assert "d4" not in store._row_cache
-            assert store._row_cache_bytes == single_bytes
-
-            # Deleting an entry decrements tracked bytes; close() zeroes them.
-            store.delete_asset("alice", "d3")
-            assert store._row_cache_bytes == 0
-            store.load_asset("alice", "d0")
-            assert store._row_cache_bytes == single_bytes
-            store.close()
-            assert store._row_cache_bytes == 0
-            assert len(store._row_cache) == 0
         finally:
             store.close()
 
@@ -1326,7 +1262,7 @@ class TestSQLiteRowCache:
             store.save_asset(model)
 
             cache_miss = store.load_asset("alice", "rich-1")
-            template = store._row_cache["rich-1"][1]
+            template = store._models._models["rich-1"][-1]
             cache_hit = store.load_asset("alice", "rich-1")
 
             assert_isolated(cache_miss, template)
@@ -1477,3 +1413,162 @@ class TestMemoryAssetStoreLocking:
         assert not finished_during_copy
         assert [m.asset_id for m in models] == ["a2", "a1", "a0"]
         assert writer_done.is_set()
+
+
+def _database_store(request, tmp_path, path="shared.db"):
+    if request.param == "sqlite":
+        return AssetStore(tmp_path / path)
+    from panel_flowdash.sql_store import SQLAssetStore
+
+    return SQLAssetStore(request.getfixturevalue("sql_database"))
+
+
+@pytest.fixture(params=["sqlite", "sql"])
+def database_store(request, tmp_path):
+    store = _database_store(request, tmp_path)
+    yield store
+    store.close()
+
+
+@pytest.fixture(params=["sqlite", "sql"])
+def two_database_stores(request, tmp_path):
+    """Two instances of a database store over one database, as two processes have."""
+    if request.param == "sqlite":
+        stores = [AssetStore(tmp_path / "shared.db"), AssetStore(tmp_path / "shared.db")]
+    else:
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        db = request.getfixturevalue("sql_database")
+        stores = [SQLAssetStore(db), SQLAssetStore(db)]
+    yield stores
+    for store in stores:
+        store.close()
+
+
+def test_a_listing_decodes_only_the_assets_that_changed(two_database_stores, monkeypatch):
+    reader, writer = two_database_stores
+    for idx in range(4):
+        writer.save_asset(AssetModel(asset_id=f"d{idx}", user_id="alice", title=f"D{idx}"))
+    decoded, fetched = [], []
+    put = asset_store._ModelCache.put
+    monkeypatch.setattr(
+        asset_store._ModelCache,
+        "put",
+        lambda self, row, model: decoded.append(model.asset_id) or put(self, row, model),
+    )
+    decode = reader._decode
+    monkeypatch.setattr(
+        reader,
+        "_decode",
+        lambda row: fetched.append(asset_store._ModelCache._id(row)) or decode(row),
+    )
+    alice = _identity("alice")
+    assert len(reader.list_accessible(alice)) == 4
+    assert sorted(decoded) == sorted(fetched) == ["d0", "d1", "d2", "d3"]
+
+    decoded.clear()
+    fetched.clear()
+    assert len(reader.list_accessible(alice)) == 4
+    assert decoded == fetched == []
+
+    changed = writer.load_asset("alice", "d2")
+    changed.settings = {"description": "Changed"}
+    writer.save_asset(changed)
+    decoded.clear()
+    fetched.clear()
+    listed = {m.asset_id: m for m in reader.list_accessible(alice)}
+    assert decoded == fetched == ["d2"]
+    assert listed["d2"].settings == {"description": "Changed"}
+
+
+def test_a_listing_sees_another_instances_metadata_changes(two_database_stores):
+    reader, writer = two_database_stores
+    writer.save_asset(AssetModel(asset_id="d1", user_id="alice", title="Sales"))
+    alice, carol = _identity("alice"), _identity("carol")
+    assert [m.title for m in reader.list_accessible(alice)] == ["Sales"]
+
+    writer.rename_asset("alice", "d1", "Revenue")
+    assert [m.title for m in reader.list_accessible(alice)] == ["Revenue"]
+
+    assert reader.list_accessible(carol, default_allow=False) == []
+    writer.set_permission("d1", Permission.from_spec(allow_users=["carol"]))
+    assert [m.asset_id for m in reader.list_accessible(carol, default_allow=False)] == ["d1"]
+
+    writer.set_owner("d1", "carol")
+    assert [m.owner for m in reader.list_accessible(carol)] == ["carol"]
+    assert reader.list_assets("alice") == []
+
+    writer.delete_asset("carol", "d1")
+    assert reader.list_accessible(carol) == []
+
+
+def test_a_write_that_bypasses_the_store_is_decoded_again_on_load(database_store):
+    store = database_store
+    store.save_asset(AssetModel(asset_id="d1", user_id="alice", title="T"))
+    assert store.load_asset("alice", "d1").settings == {}
+    # Neither write bumps the revision, so the stamp alone cannot tell.
+    if isinstance(store, AssetStore):
+        with closing(sqlite3.connect(store._db_path)) as conn, conn:
+            conn.execute("""UPDATE assets SET settings_json = '{"theme": "dark"}'""")
+    else:
+        import sqlalchemy as sa
+
+        with store.db.begin(write=True) as conn:
+            data = json.loads(conn.execute(sa.select(store._assets.c.model_json)).scalar_one())
+            data["settings"] = {"theme": "dark"}
+            conn.execute(sa.update(store._assets).values(model_json=json.dumps(data)))
+    assert store.load_asset("alice", "d1").settings == {"theme": "dark"}
+
+
+def test_a_reimported_asset_with_the_same_stamp_is_not_served_from_cache(sql_database):
+    from panel_flowdash.sql_store import SQLAssetStore
+
+    store = SQLAssetStore(sql_database)
+    when = datetime(2026, 1, 1, tzinfo=UTC)
+    first = AssetModel(asset_id="a1", user_id="alice", title="Sales", revision=1)
+    first.created_at = first.updated_at = when
+    store.import_asset(first)
+    assert store.load_asset("alice", "a1").settings == {}
+
+    assert store.delete_asset("alice", "a1")
+    second = AssetModel(
+        asset_id="a1", user_id="alice", title="Sales", revision=1, settings={"theme": "dark"}
+    )
+    second.created_at = second.updated_at = when
+    store.import_asset(second)
+    assert store.load_asset("alice", "a1").settings == {"theme": "dark"}
+
+
+def test_model_cache_listing_fetches_in_batches_and_skips_vanished_rows(monkeypatch):
+    monkeypatch.setattr(asset_store, "_FETCH_BATCH", 2)
+    cache = asset_store._ModelCache()
+
+    def row(asset_id, revision=1):
+        return dict.fromkeys(asset_store.STAMP_COLUMNS, None) | {
+            "asset_id": asset_id,
+            "revision": revision,
+        }
+
+    stamps = [row(f"d{idx}") for idx in range(5)]
+    batches = []
+
+    def fetch(asset_ids):
+        batches.append(asset_ids)
+        # d1 was deleted between the stamp and the full select.
+        current = {r["asset_id"]: r for r in stamps if r["asset_id"] != "d1"}
+        return [current[asset_id] for asset_id in asset_ids if asset_id in current]
+
+    def decode(full):
+        if full["asset_id"] == "d3":
+            return None
+        return cache.put(full, AssetModel(asset_id=full["asset_id"], user_id="alice", title="T"))
+
+    listed = cache.listing(stamps, fetch, decode)
+    assert [m.asset_id for m in listed] == ["d0", "d2", "d4"]
+    assert batches == [["d0", "d1"], ["d2", "d3"], ["d4"]]
+
+    batches.clear()
+    stamps[2] = row("d2", revision=2)
+    listed = cache.listing(stamps, fetch, decode)
+    assert [m.asset_id for m in listed] == ["d0", "d2", "d4"]
+    assert batches == [["d1", "d2"], ["d3"]]

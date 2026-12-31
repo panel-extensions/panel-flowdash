@@ -27,12 +27,15 @@ Encryption needs ``cryptography`` (``pip install 'panel-flowdash[secrets]'``).
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import ipaddress
 import logging
 import os
 import re
+import tempfile
 import threading
+import time
 import typing as t
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -303,11 +306,45 @@ def _read_key_file(path: Path) -> bytes | None:
         return None
 
 
-def _write_key_file(path: Path, key: bytes) -> None:
+def _write_key_file(path: Path, key: bytes) -> bytes:
+    """Store *key* at *path* unless another thread or process got there first; return the stored key.
+
+    The key is written to a private temporary file and hard-linked into place,
+    so readers never see a partly written key and only one writer wins. Where
+    the file system has no hard links it falls back to an exclusive create.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(key + b"\n")
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(key + b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            return _wait_for_key_file(path)
+        except OSError:
+            try:
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                return _wait_for_key_file(path)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(key + b"\n")
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+    return key
+
+
+def _wait_for_key_file(path: Path, timeout: float = 5) -> bytes:
+    """Return the key another writer is storing at *path*, once it is written."""
+    deadline = time.monotonic() + timeout
+    while (key := _read_key_file(path)) is None:
+        if time.monotonic() > deadline:
+            raise SecretError(f"The key file {path} is empty; remove it to make a new key.")
+        time.sleep(0.01)
+    return key
 
 
 def _keys(create: bool = False) -> list[bytes]:
@@ -322,7 +359,7 @@ def _keys(create: bool = False) -> list[bytes]:
 
             key = Fernet.generate_key()
             if not _to_keyring(key):
-                _write_key_file(_key_file(), key)
+                key = _write_key_file(_key_file(), key)
             logger.info("Made a new key for the secrets stored in project files.")
         return [key] if key else []
 

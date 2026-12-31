@@ -68,15 +68,18 @@ _SAVED_ICON = (
 )
 
 
-def admin_sections() -> list[ProjectSection]:
+def admin_sections(app: FlowDashApp | None = None) -> list[ProjectSection]:
     """Return the sections with a settings view: the built-in ones first, then by group and title.
 
     Assets, Audit, Feedback, Schedules, Sources and Export and import, which
     work on the asset store, the audit log, the schedules, the app's source
     registry and the whole project rather than the project file, are listed
-    with them.
+    with them. A section that says which apps it applies to is listed only
+    for an *app* it applies to.
     """
-    registered = [s for s in sections().values() if s.settings_view is not None]
+    registered = [
+        s for s in sections().values() if s.settings_view is not None and s.applies_to(app)
+    ]
     registered.extend([ASSETS, AUDIT, FEEDBACK, SCHEDULES, SOURCES, TRANSFER])
     builtin = [s for name in BUILTIN_SECTIONS for s in registered if s.name == name]
     others = sorted(
@@ -120,7 +123,7 @@ class AdminPage(Viewer):
         hidden = app._hidden_admin_sections()
         if app.source_registry is None:
             hidden = {*hidden, SOURCES.name}
-        self._sections = {s.name: s for s in admin_sections() if s.name not in hidden}
+        self._sections = {s.name: s for s in admin_sections(app) if s.name not in hidden}
         self._views: dict[str, t.Any] = {}
         self._saved: set[str] = set()
 

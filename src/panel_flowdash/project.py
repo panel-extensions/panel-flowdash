@@ -181,6 +181,10 @@ class ProjectSection:
     each property with a ``description`` and, where it has one, its
     ``default``; the generated Project File Schema reference is made from it.
     The loader still does the checking.
+    ``applies(app)``, if given, says whether the section's admin page and
+    setup step are offered in the ``FlowDashApp`` *app*: sections are
+    registered for the whole process, which may serve several apps. Its
+    loader still reads the section from every project file.
     """
 
     name: str
@@ -193,6 +197,23 @@ class ProjectSection:
     group: str = "Extensions"
     wizard_view: WizardView | None = None
     schema: Mapping[str, Any] | None = None
+    applies: Callable[[Any], bool] | None = None
+
+    def applies_to(self, app: Any) -> bool:
+        """Whether the section's admin page and setup step are offered in *app*.
+
+        A section with ``applies`` is offered only in an app it returns a
+        true value for, never without an app, and not when it raises.
+        """
+        if self.applies is None:
+            return True
+        if app is None:
+            return False
+        try:
+            return bool(self.applies(app))
+        except Exception:
+            logger.exception("Could not tell whether section %r applies to the app", self.name)
+            return False
 
     @property
     def label(self) -> str:

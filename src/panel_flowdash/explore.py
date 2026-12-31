@@ -2311,7 +2311,7 @@ class ExploreFeed(Viewer):
             caption.param.update(**_escaped_note(describe()))
             self._notes[f"docked:{id(caption)}"] = (caption, describe)
             return caption
-        view = editor._tile_objects[index] if index < len(editor._tile_objects) else None
+        view = editor._tile_object(index)
         if view is None:
             return self._caption("This output has nothing to show yet.")
         if editor._node_role(item["component_id"]) == "widget":
