@@ -186,6 +186,47 @@ def test_while_the_spend_cannot_be_read_a_limited_model_gives_way(sql_database):
     assert select_model(entries, "openai:solo", ledger.spent, person)[0] is None
 
 
+def test_a_budget_decision_reads_only_the_totals_and_the_person(sql_database):
+    ledger = SQLUsageLedger(sql_database)
+    for n in range(20):
+        ledger.add("openai:luna", 1.0, user=f"user{n}")
+    ledger.add("openai:mini", 2.0, user="user3")
+    rows = []
+
+    def fetched(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            rows.append(statement)
+
+    sa.event.listen(sql_database.engine, "after_cursor_execute", fetched)
+    try:
+        spend = ledger.snapshot("user3")
+        assert spend.spent("openai:luna") == 20.0
+        assert spend.person_spent("openai:luna") == 1.0
+        assert spend.spent("openai:mini") == 2.0
+        assert spend.person_spent("openai:mini") == 2.0
+        assert spend.person_spent("openai:other") == 0.0
+    finally:
+        sa.event.remove(sql_database.engine, "after_cursor_execute", fetched)
+    assert len(rows) == 1
+    totals, people = ledger._month_spend("user3")
+    assert totals == {"openai:luna": 20.0, "openai:mini": 2.0}
+    assert people == {"openai:luna": 1.0, "openai:mini": 2.0}
+
+
+def test_a_run_counts_its_requests_in_one_write(ledger):
+    ledger.add("openai:luna", 0.75, user="ada", requests=3)
+    assert ledger.month("openai:luna") == (0.75, 3)
+    assert ledger.person_spent("openai:luna", "ada") == 0.75
+
+
+@pytest.mark.parametrize("requests", [-3, True, 1.5, "2"])
+def test_a_request_count_must_be_a_non_negative_integer(ledger, requests):
+    ledger.add("openai:luna", 0.5, requests=5)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        ledger.add("openai:luna", 0.25, requests=requests)
+    assert ledger.month("openai:luna") == (0.5, 5)
+
+
 # --------------------------------------------------------------------------
 # The audit log
 # --------------------------------------------------------------------------

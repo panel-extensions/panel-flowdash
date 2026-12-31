@@ -25,6 +25,7 @@ from panel_flowdash.ai import (
     _fetch_body,
     check_key,
     ledger_for,
+    plan_model,
     select_model,
 )
 from panel_flowdash.app import FlowDashApp
@@ -1449,6 +1450,159 @@ async def test_budget_stops_next_model_request(sections, tmp_path, monkeypatch):
     await app._agent_session.runner.run("List components", model=model)
     assert len(calls) == 1
     assert app._usage_ledger().spent("fn:main") == 1.5
+
+
+@pytest.mark.parametrize("limits", ["", ", monthly_limit: 100", ", person_limit: 100"])
+async def test_a_run_counts_each_provider_request_with_or_without_a_limit(
+    sections, tmp_path, limits
+):
+    pytest.importorskip("pydantic_ai")
+    from panel_agents import ModelChoice
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from panel_flowdash.agent.assistant import create_agent
+
+    calls = []
+
+    async def stream(messages, info):
+        calls.append(1)
+        if len(calls) < 3:
+            name = f"c{len(calls)}"
+            yield {0: DeltaToolCall(name="list_components", json_args="{}", tool_call_id=name)}
+        else:
+            yield "done"
+
+    model = FunctionModel(stream_function=stream)
+    app = _app(
+        tmp_path,
+        f"ai:\n  models: [{{id: 'fn:main'{limits}}}]\n",
+        agent=create_agent(model),
+        agent_models=[ModelChoice("fn:main", model=model)],
+    )
+    await app._agent_session.runner.run("List components", model=model)
+    assert len(calls) == 3
+    assert app._usage_ledger().month("fn:main")[1] == 3
+
+
+@pytest.mark.parametrize("limits", ["", ", monthly_limit: 100"])
+async def test_a_failed_attempt_counts_as_a_request_with_or_without_a_limit(
+    sections, tmp_path, limits
+):
+    pytest.importorskip("pydantic_ai")
+    from panel_agents import ModelChoice
+    from pydantic_ai.exceptions import ModelHTTPError
+    from pydantic_ai.models.fallback import FallbackModel
+    from pydantic_ai.models.function import FunctionModel
+
+    from panel_flowdash.agent.assistant import create_agent
+
+    async def fail(messages, info):
+        raise ModelHTTPError(503, "fn:down")
+        yield
+
+    async def answer(messages, info):
+        yield "done"
+
+    model = FallbackModel(
+        FunctionModel(stream_function=fail), FunctionModel(stream_function=answer)
+    )
+    app = _app(
+        tmp_path,
+        f"ai:\n  models: [{{id: 'fn:main'{limits}}}]\n",
+        agent=create_agent(model),
+        agent_models=[ModelChoice("fn:main", model=model)],
+    )
+    await app._agent_session.runner.run("Hello", model=model)
+    assert app._usage_ledger().month("fn:main")[1] == 2
+
+
+async def test_a_negative_attempt_cost_is_refused_before_it_is_counted(tmp_path):
+    pytest.importorskip("pydantic_ai")
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.session import _Budget
+
+    ledger = UsageLedger(tmp_path / "usage.json")
+    ledger.add("a", 0.5, user="ada")
+    budget = _Budget(ModelEntry("a", monthly_limit=10), ledger, "ada")
+    attempt = SimpleNamespace(usage=SimpleNamespace(cost=-0.25))
+    response = SimpleNamespace(usage=SimpleNamespace(cost=1.0), failed_attempts=[attempt])
+    with pytest.raises(ValueError, match="non-negative"):
+        await budget.after_model_request(None, request_context=None, response=response)
+    assert ledger.month("a") == (0.5, 1)
+
+
+async def test_a_negative_usage_cost_is_refused_when_a_run_is_counted(tmp_path):
+    pytest.importorskip("pydantic_ai")
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.session import AgentSession
+
+    ledger = UsageLedger(tmp_path / "usage.json")
+    session = SimpleNamespace(ledger=ledger, app=SimpleNamespace(_user_id="ada"))
+    usage = [SimpleNamespace(cost_usd=1.0), SimpleNamespace(cost_usd=-0.25)]
+    run = SimpleNamespace(usage=usage, requests=2, cost_usd=0.75)
+    runner = SimpleNamespace(state=SimpleNamespace(runs={"r": run}))
+    with pytest.raises(ValueError, match="non-negative"):
+        await AgentSession.record_spend(session, "a", runner, "r")
+    assert ledger.month("a") == (0.0, 0)
+
+
+def _counted_reads(monkeypatch):
+    reads = []
+    read = UsageLedger._read
+    monkeypatch.setattr(UsageLedger, "_read", lambda self: reads.append(1) or read(self))
+    return reads
+
+
+async def test_a_capped_request_reads_the_spend_once_per_decision(tmp_path, monkeypatch):
+    pytest.importorskip("pydantic_ai")
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.ops import OperationError
+    from panel_flowdash.agent.session import _Budget
+
+    ledger = UsageLedger(tmp_path / "usage.json")
+    ledger.add("a", 0.5, user="ada")
+    budget = _Budget(ModelEntry("a", monthly_limit=1, person_limit=1), ledger, "ada")
+    reads = _counted_reads(monkeypatch)
+    await budget.before_model_request(None, None)
+    assert len(reads) == 1
+    attempt = SimpleNamespace(usage=SimpleNamespace(cost=0.25))
+    response = SimpleNamespace(usage=SimpleNamespace(cost=0.25), failed_attempts=[attempt])
+    reads.clear()
+    await budget.after_model_request(None, request_context=None, response=response)
+    assert len(reads) == 1
+    assert ledger.month("a") == (1.0, 3)
+    with pytest.raises(OperationError, match="monthly limit"):
+        await budget.before_model_request(None, None)
+
+
+def test_a_fallback_chain_reads_the_spend_once(tmp_path, monkeypatch):
+    ledger = UsageLedger(tmp_path / "usage.json")
+    ledger.add("openai:luna", 60.0, user="ada")
+    entries = _entries(TestFallback.LUNA, TestFallback.MINI)
+    reads = _counted_reads(monkeypatch)
+    assert plan_model(entries, "openai:luna", ledger, "ada")[0] == "openai:mini"
+    assert len(reads) == 1
+
+
+def test_select_model_checks_each_model_once():
+    asked = []
+    spent = lambda model: asked.append(model) or 0.0
+    entries = _entries(TestFallback.LUNA, TestFallback.MINI)
+    assert select_model(entries, "openai:luna", spent) == ("openai:luna", None)
+    assert asked == ["openai:luna"]
+
+
+def test_a_reservation_reads_the_ledger_once(tmp_path, monkeypatch):
+    ledger = UsageLedger(tmp_path / "usage.json")
+    assert ledger.reserve_request("web", 1)
+    reads = _counted_reads(monkeypatch)
+    assert not ledger.reserve_request("web", 1)
+    assert ledger.reserve_request("web", 2)
+    assert len(reads) == 2
+    assert ledger.month("web") == (0.0, 2)
 
 
 def _add_spend(directory, times):

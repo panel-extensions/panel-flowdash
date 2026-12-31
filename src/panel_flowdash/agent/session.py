@@ -27,7 +27,8 @@ from panel_flowdash.ai import (
     UsageLedger,
     model_choice,
     model_fingerprint,
-    select_model,
+    plan_model,
+    sum_costs,
 )
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
 from panel_flowdash.history import components_of
@@ -509,6 +510,8 @@ class AgentSession:
             self.chat_turns.scopes.clear()
         cleanups = [runner.close for runner in [*self.runners, self.insert_runner]]
         cleanups.extend(task.cancel for task in self._checks)
+        if self.explorations is not None:
+            cleanups.append(self.explorations.dispose)
         for cleanup in [*cleanups, *self._audit_stops]:
             try:
                 cleanup()
@@ -810,26 +813,45 @@ class AgentSession:
         it, gives way to its fallback, noted for the person; the id is None
         when the request is refused.
         """
+        picked, done = self._picked(target, surface)
+        if done is not None:
+            return done
+        return self._planned(
+            picked, *plan_model(self.entries, picked, self.ledger, self.app._user_id)
+        )
+
+    async def plan_request_async(
+        self, target: t.Any, surface: str = "assistant"
+    ) -> tuple[str | None, dict[str, t.Any], str | None]:
+        """`plan_request`, reading the spend off the event loop."""
+        picked, done = self._picked(target, surface)
+        if done is not None:
+            return done
+        planned = await asyncio.to_thread(
+            plan_model, self.entries, picked, self.ledger, self.app._user_id
+        )
+        return self._planned(picked, *planned)
+
+    def _picked(self, target: t.Any, surface: str):
+        """Return the model id picked as *target*, and the plan when it needs no budget check."""
         picked = self.model_id(target)
         offered = self._offers[surface] if self._offers is not None else None
         if offered is not None and picked not in offered:
             # The picker drops a model taken away, but nothing is left to pick when all are.
             if not offered:
-                return None, {}, "No model is offered to you any more."
-            return None, {}, f"The model {picked} is no longer offered to you: pick another one."
-        if picked is None or not self.entries:
-            return picked, {}, None
-        ledger = self.ledger
-        if ledger is None:
-            chosen, note = select_model(self.entries, picked, lambda _model: 0.0)
-        else:
-            user = self.app._user_id
-            chosen, note = select_model(
-                self.entries,
-                picked,
-                ledger.spent,
-                lambda model_id: ledger.person_spent(model_id, user),
+                return picked, (None, {}, "No model is offered to you any more.")
+            return picked, (
+                None,
+                {},
+                f"The model {picked} is no longer offered to you: pick another one.",
             )
+        if picked is None or not self.entries:
+            return picked, (picked, {}, None)
+        return picked, None
+
+    def _planned(
+        self, picked: str, chosen: str | None, note: str | None
+    ) -> tuple[str | None, dict[str, t.Any], str | None]:
         if chosen is None:
             return None, {}, note
         kwargs: dict[str, t.Any] = {}
@@ -887,14 +909,25 @@ class AgentSession:
             return _Budget(entry, self.ledger, self.app._user_id)
         return None
 
-    def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
-        """Count the cost of run *run_id* against *model_id*'s monthly spend and the person's."""
+    async def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
+        """Count run *run_id*'s provider requests and cost against *model_id*'s monthly spend and the person's.
+
+        One write for the whole run, counting each request the provider was
+        sent, failed attempts included, as a capped run counts them one
+        response at a time.
+        """
         if model_id is None or self.ledger is None:
             return
         run = runner.state.runs.get(run_id)
-        if run is None:
+        if run is None or not (run.requests or run.cost_usd):
             return
-        self.ledger.add(model_id, run.cost_usd, user=self.app._user_id)
+        await asyncio.to_thread(
+            self.ledger.add,
+            model_id,
+            sum_costs(u.cost_usd for u in run.usage),
+            user=self.app._user_id,
+            requests=run.requests,
+        )
 
     @pn.io.hold()
     def _on_explore(self, *events):
@@ -1483,11 +1516,8 @@ class _Budget(AbstractCapability):
     user: str
 
     async def before_model_request(self, ctx, request_context):
-        chosen, note = select_model(
-            {self.entry.id: self.entry},
-            self.entry.id,
-            self.ledger.spent,
-            lambda model: self.ledger.person_spent(model, self.user),
+        chosen, note = await asyncio.to_thread(
+            plan_model, {self.entry.id: self.entry}, self.entry.id, self.ledger, self.user
         )
         if chosen is None:
             raise OperationError(note)
@@ -1496,8 +1526,15 @@ class _Budget(AbstractCapability):
     async def after_model_request(self, ctx, *, request_context, response):
         from panel_flowdash.model_node import response_costs
 
-        for cost in response_costs(response):
-            self.ledger.add(self.entry.id, cost, user=self.user)
+        costs = list(response_costs(response))
+        # Written before the next step's check reads the spend.
+        await asyncio.to_thread(
+            self.ledger.add,
+            self.entry.id,
+            sum_costs(costs),
+            user=self.user,
+            requests=len(costs),
+        )
         return response
 
 
@@ -1630,7 +1667,9 @@ class _SessionRunner(AgentRunner):
         target = kwargs.get("model", self.model)
         if target is None:
             target = self._session.running_model(self._surface, self.agent)
-        model_id, model_kwargs, note = self._session.plan_request(target, self._surface)
+        model_id, model_kwargs, note = await self._session.plan_request_async(
+            target, self._surface
+        )
         # Said until a request plans without a note, e.g. once the month's limit is reset.
         self._session.show_notice(
             self._surface,
@@ -1713,8 +1752,8 @@ class _SessionRunner(AgentRunner):
             finally:
                 self.deps.end_request()
                 self._session.publish_agent_layout(run_id)
-                self._session.record_spend(model_to_record, self, run_id)
                 self.select_workspace(self._session._workspace)
+                await self._session.record_spend(model_to_record, self, run_id)
 
         try:
             refusal = await self.deps.wait_to_edit(run_id) or self.deps.check_pin(run_id)
@@ -1775,7 +1814,7 @@ class _SessionRunner(AgentRunner):
             self.deps.ops.report_insert = None
             self.deps.end_request()
             self._session.publish_agent_layout(run_id)
-            self._session.record_spend(model_to_record, self, run_id)
+            await self._session.record_spend(model_to_record, self, run_id)
 
 
 class _ExploreRunner(_SessionRunner):
@@ -1795,14 +1834,16 @@ class _ExploreRunner(_SessionRunner):
 
     async def _run_request(self, prompt, answering, kwargs):
         run_id = kwargs["run_id"] = self._run_id(kwargs.get("run_id"))
-        if isinstance(prompt, str):
-            self.questions[run_id] = prompt
         exploration = self.deps.ops.exploration()
         exploration.sync()
+        if isinstance(prompt, str):
+            self.questions[run_id] = prompt
         try:
             return await super()._run_request(prompt, answering, kwargs)
         finally:
-            self.deps.ops.record_answers(exploration, run_id, self.questions.get(run_id))
+            # The answers keep the question; the run's own bookkeeping ends with it.
+            self.deps.ops.record_answers(exploration, run_id, self.questions.pop(run_id, None))
+            self.deps.ops.end_run(run_id)
             exploration.note_run(run_id, keep=self.deps.ops.MAX_RUNS)
             self.deps.ops.save_chat(exploration)
             # The feed may already have processed RunFinished before the answers existed.
