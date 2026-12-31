@@ -4721,3 +4721,58 @@ class TestComponentExtensionDeduplication:
             assert calls == [("codeeditor", "deckgl", "tabulator", "vega")]
         finally:
             editor.dispose()
+
+
+class TestHiddenChromeIsMadeOnFirstUse:
+    async def test_a_desktop_editor_makes_no_phone_sheets_until_it_is_on_a_phone(self, editor):
+        assert editor._inspector_sheet is None and editor._add_button is None
+        assert list(editor._sheet_host) == []
+        editor._on_phone_changed(True)
+        assert editor._add_button.visible
+        assert list(editor._sheet_host) == [
+            editor._add_button,
+            editor._layout_button,
+            editor._palette_sheet,
+            editor._layout_sheet,
+            editor._inspector_sheet,
+        ]
+        editor._on_phone_changed(False)
+        assert editor._inspector_sheet not in editor._sheet_host
+
+    async def test_the_phone_sheet_is_made_tall_while_a_spec_is_edited(self, editor):
+        from panel_flowdash.ui.sheet import INSPECTOR_SHEET_TALL_HEIGHT
+
+        editor._inspector.editing_spec = True
+        editor._ensure_phone_sheets()
+        assert editor._inspector_sheet.sheet_height == INSPECTOR_SHEET_TALL_HEIGHT
+
+    async def test_the_ask_dock_is_filled_the_first_time_ask_docks(self, editor):
+        assert editor._ask_body is None and list(editor._ask_dock) == []
+        editor.param.update(editable=False, ask=True)
+        assert editor._ask_dock[0] is editor._ask_body
+        assert list(editor._ask_body) == [editor.explore_feed.__panel__()]
+
+    async def test_the_report_export_dialog_is_mounted_the_first_time_it_opens(self, editor):
+        export = editor._report_export
+        assert export._dialog is None and export._button is None
+        assert list(export.host) == [export.downloader]
+        export.close()
+        assert export._dialog is None
+        export.open()
+        assert list(export.host) == [export.downloader, export.dialog] and export.dialog.open
+        export.close()
+        assert not export.dialog.open
+
+    async def test_the_header_popups_are_filled_the_first_time_they_open(self, editor):
+        bar = editor._dashboard_bar
+        health = bar.health_popover
+        # Mounted empty beside their buttons, which they take as their triggers.
+        assert health.popup in health.__panel__() and bar.info_popup in bar.info
+        assert health.popup.objects == [] and bar.info_popup.objects == []
+        health._toggle()
+        assert health.popup.open
+        assert len(health.popup.objects) == 3 and health._ok_note in health.popup.objects
+        editor.editable = False
+        await bar.toggle_info()
+        assert bar.info_popup.open
+        assert list(bar.info_popup.objects[0]) == [bar._about, bar._lineage]

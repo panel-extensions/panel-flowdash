@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import panel as pn
 import polars as pl
+import pyarrow as pa
 import pytest
 
 from panel_flowdash import (
@@ -1073,3 +1074,69 @@ class TestGridView:
         assert view._error == ""
         arr = view._hv_obj.dimension_values(2, flat=False)
         assert arr.size <= 400
+
+
+def _fit_by_rows(lons, lats):
+    import math
+
+    from panel_flowdash.queryable import _unwrap_scalar
+    from panel_flowdash.value_text import is_finite_number
+
+    pairs = [
+        (float(x), float(y))
+        for x, y in zip(map(_unwrap_scalar, lons), map(_unwrap_scalar, lats), strict=True)
+        if is_finite_number(x) and is_finite_number(y) and -180 <= x <= 180 and -90 <= y <= 90
+    ]
+    if not pairs:
+        return None
+    west, east = np.quantile([p[0] for p in pairs], [0.01, 0.99])
+    south, north = np.quantile([p[1] for p in pairs], [0.01, 0.99])
+    span = max(float(east - west), float(north - south) * 1.5, 1e-3)
+    return {
+        "longitude": round(float(west + east) / 2, 4),
+        "latitude": round(float(south + north) / 2, 4),
+        "zoom": round(min(max(math.log2(400 / span), 0), 15), 1),
+        "pitch": 0,
+        "bearing": 0,
+    }
+
+
+_LONS = [-97.5, None, 200.0, float("nan"), -80.25, float("inf"), -122.0, 10.0]
+_LATS = [35.0, 30.0, 40.0, 41.0, None, 33.0, 37.5, -95.0]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        pd.DataFrame({"lon": _LONS, "lat": _LATS}),
+        pd.DataFrame({"lon": pd.array(_LONS, dtype="Float64"), "lat": _LATS}),
+        pd.DataFrame({"lon": [-97, 181, -80, -122], "lat": [35.5, 30.0, 33.0, 37.5]}),
+        pd.DataFrame({"lon": pd.array([-97, None, -80], dtype="Int64"), "lat": [35, 30, 33]}),
+        pd.DataFrame({"lon": [-97.5, "x", -80.0], "lat": [35.0, 30.0, 33.0]}, dtype=object),
+        pl.DataFrame({"lon": _LONS, "lat": _LATS}, strict=False),
+        pl.DataFrame(
+            {"lon": [-97, 300, -80], "lat": [35, 30, 33]},
+            schema={"lon": pl.Int16, "lat": pl.UInt8},
+        ),
+        pl.DataFrame({"lon": [-97.5, -80.25], "lat": [35.0, 33.0]}).cast(pl.Decimal(10, 2)),
+        pd.DataFrame({"lon": [None, 500.0], "lat": [1.0, 2.0]}),
+        pa.table({"lon": [-90, 2**60 + 1, 10], "lat": [40, 2, 45]}),
+        pd.DataFrame(
+            {
+                "lon": pd.array([-90, 2**60 + 1, None, 10], dtype="int64[pyarrow]"),
+                "lat": [40.0, 2.0, 3.0, 45.0],
+            }
+        ),
+        pa.table(
+            {
+                "lon": pa.array(np.array([-90, 200, 10], dtype=np.float16)),
+                "lat": pa.array(np.array([40, 2, 45], dtype=np.float16)),
+            }
+        ),
+    ],
+)
+def test_fit_view_state_matches_the_per_row_fit(frame):
+    spec = {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]}
+    nw_frame = nw.from_native(frame)
+    expected = _fit_by_rows(nw_frame["lon"].to_list(), nw_frame["lat"].to_list())
+    assert fit_view_state(spec, frame) == expected

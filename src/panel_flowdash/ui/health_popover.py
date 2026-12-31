@@ -91,6 +91,7 @@ class HealthPopover(Viewer):
             margin=0,
             sx={"color": "text.secondary"},
         )
+        # Filled the first time it opens, so a closed popover renders no content.
         self.popup = pn.ui.Popup(
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},

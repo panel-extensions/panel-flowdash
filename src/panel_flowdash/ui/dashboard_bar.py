@@ -450,8 +450,8 @@ class DashboardBar(Viewer):
             variant="body2", margin=0, sx={"color": "text.secondary", "whiteSpace": "pre-wrap"}
         )
         self._lineage = lineage_pane(margin=(8, 0, 0, 0))
+        # Filled the first time it opens, so a closed popup renders no content.
         self.info_popup = pn.ui.Popup(
-            pn.Column(self._about, self._lineage, margin=0, sizing_mode="stretch_width"),
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
             modal=False,
@@ -842,6 +842,10 @@ class DashboardBar(Viewer):
         ):
             return
         show_lineage(self._lineage, markup)
+        if not self.info_popup.objects:
+            self.info_popup.objects = [
+                pn.ui.Column(self._about, self._lineage, margin=0, sizing_mode="stretch_width")
+            ]
         self.info_popup.open = True
 
     def _view_actions(self) -> list:

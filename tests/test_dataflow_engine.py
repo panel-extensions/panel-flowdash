@@ -1438,3 +1438,18 @@ class TestFailurePropagation:
 
         expr = failing_graph.get_edge_expression("s", "val", "t", "n")
         assert isinstance(expr.rx.value, param.ReactiveError)
+
+
+def test_graphs_of_different_sessions_share_a_specs_node_state_class():
+    spec = make_spec(
+        "test/shared",
+        inputs=[InputPort(name="items", type="list")],
+        outputs=[OutputPort(name="out")],
+    )
+    first, second = DataflowGraph({"test/shared": spec}), DataflowGraph({})
+    second.register_specs({"test/shared": spec})
+    a = first.add_node("a", "test/shared")
+    b = second.add_node("b", "test/shared")
+    assert type(a) is type(b)
+    a.items.append(1)
+    assert b.items == []

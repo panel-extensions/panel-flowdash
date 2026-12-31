@@ -345,6 +345,28 @@ def test_failed_tile_explains_in_plain_language(page):
 
 
 @pytest.mark.failures
+def test_healthy_tiles_do_not_send_failure_details_to_the_browser(page):
+    editor = _editor(propagate_failures=True)
+    source = editor.add_component("Test/divider")
+    target = editor.add_component("Test/divider")
+    assert editor.connect(source, "ratio", target, "divisor") is True
+    editor.editable = False
+    serve_component(page, editor)
+    expect(page.locator(".flowdash-tile")).to_have_count(2)
+
+    def detail_models():
+        return page.evaluate("""() => [...Bokeh.documents[0].all_models].filter(
+            m => m.css_classes?.includes('flowdash-failure-details')
+        ).length""")
+
+    assert detail_models() == 0
+    editor.graph.get_state(source).divisor = 0
+    page.get_by_role("button", name="Details", exact=True).click()
+    expect(page.locator(".flowdash-failure-details")).to_contain_text("ZeroDivisionError")
+    assert detail_models() == 1
+
+
+@pytest.mark.failures
 def test_refused_tile_says_restricted_without_the_error(page):
     editor = _editor(propagate_failures=True)
     source = editor.add_component("Test/guarded")

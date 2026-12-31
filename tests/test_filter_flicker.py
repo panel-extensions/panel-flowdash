@@ -91,6 +91,12 @@ def test_tiles_update_in_place(editor, asset_id, changes):
             set_control(editor, *change)
 
         assert events
-        replaced = [e for e in events if getattr(e, "attr", None) == "children"]
+        # A failure overlay mounts its content on the first failure; that is not a tile rebuild.
+        replaced = [
+            e
+            for e in events
+            if getattr(e, "attr", None) == "children"
+            and "flowdash-failure" not in (getattr(e.model, "css_classes", None) or [])
+        ]
         assert replaced == [], change
         events.clear()
