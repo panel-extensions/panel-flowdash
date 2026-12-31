@@ -13,12 +13,13 @@ import traceback
 import typing as t
 import weakref
 from contextlib import asynccontextmanager, nullcontext
-from functools import cache, partial, wraps
+from functools import cache, cached_property, partial, wraps
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 import panel as pn
 import param
 from panel.viewable import Children, Viewer
+from panel_agents.components import Snackbar
 
 from panel_flowdash import freshness, users as user_directory, web_tables
 from panel_flowdash._deprecated import warn_deprecated
@@ -68,7 +69,7 @@ from panel_flowdash.auth import (
     regroup,
     resolve_identity,
 )
-from panel_flowdash.comments import Comments, Rights as CommentRights
+from panel_flowdash.comments import Comments, Rights as CommentRights, open_counts
 from panel_flowdash.component_aliases import ComponentAliases
 from panel_flowdash.component_library import merge_libraries
 from panel_flowdash.component_settings import (
@@ -1317,14 +1318,10 @@ class FlowDashApp(Viewer):
         self._editor._on_open_asset = self._open_related_asset
         self._share_button.param.watch(self._sync_share_entry, "visible")
         self._editor.show_in_editor = self._show_in_editor
-        self._editor.explore_feed.page_actions = {
-            "rename": self._rename_open_chat,
-            "delete": self._delete_open_chat,
-            "back": lambda: self._request_navigation(f"/{CHATS_ROUTE}"),
-            "new_chat": self._ask_in_new_chat,
-            "data_chips": self._offered_chips,
-            "set_scope": self._set_open_chat_scope,
-        }
+        self._snackbar = Snackbar(bottom=24)
+        self._editor._on_explore_feed = self._configure_explore_feed
+        if self._editor._explore_feed is not None:
+            self._configure_explore_feed(self._editor._explore_feed)
         self._editor.param.watch(self._on_fullscreen, "fullscreen")
         self._preset_tasks: set[asyncio.Task] = set()
         self._preset_loading: set[str] = set()
@@ -1373,8 +1370,11 @@ class FlowDashApp(Viewer):
             watch_models(
                 pn.state.curdoc, project or self._settings_file_path(), self._refresh_models
             )
-        self._build_dialog()
-        self._build_unsaved_dialog()
+        # A stable host lets the first dialog open without replacing Page.main.
+        self._action_dialogs = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
+        self._pending_navigation: tuple[str, str] | None = None
+        self._pending_action: t.Callable[[], object] | None = None
+        self._pending_discard = False
         self._build_share_dialog()
         self._overlay = pn.Column(margin=0, sizing_mode="stretch_width")
         # Not in the page header: outside the rail variant the header is
@@ -1408,10 +1408,6 @@ class FlowDashApp(Viewer):
             )
             self._token_exchange.param.watch(self._on_admin_token, "token")
             self._page_dialogs.append(self._token_exchange)
-        from panel_agents.components import Snackbar
-
-        self._snackbar = Snackbar(bottom=24)
-        self._editor.explore_feed.use_snackbar(self._snackbar)
         self._page_dialogs.append(self._snackbar)
         self._editor.param.watch(
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts", "_pending_edits"]
@@ -3108,8 +3104,7 @@ class FlowDashApp(Viewer):
                 return
             self._page.main = [
                 self._nav_content(LoadingSkeleton()),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -3983,7 +3978,9 @@ class FlowDashApp(Viewer):
         return message
 
     def _show_dialog_name_error(self, message: str):
-        self._dialog_name_input.param.update(error_state=True, helper_text=message)
+        dialog = self.__dict__.get("_dialog")
+        if dialog is not None and dialog.open:
+            self._dialog_name_input.param.update(error_state=True, helper_text=message)
 
     @property
     def _component_entries(self) -> dict[str, RegistryEntry]:
@@ -4172,8 +4169,7 @@ class FlowDashApp(Viewer):
         else:
             self._page.main = [
                 self._nav_content(skeleton),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -4201,8 +4197,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(self._editor, route)
             self._page.main = [
                 self._nav_content(self._editor),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -4247,8 +4242,7 @@ class FlowDashApp(Viewer):
                 self._shell.sync(f"{ASSET_ROUTE_PREFIX}{asset_id}")
             self._page.main = [
                 self._nav_content(self._missing_dashboard_view(asset_id)),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -4299,8 +4293,7 @@ class FlowDashApp(Viewer):
         self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{asset_id}")
         self._page.main = [
             self._nav_content(self._editor),
-            self._dialog,
-            self._unsaved_dialog,
+            self._action_dialogs,
             *self._page_dialogs,
             self._overlay,
         ]
@@ -4361,8 +4354,7 @@ class FlowDashApp(Viewer):
         self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
         self._page.main = [
             self._nav_content(self._editor),
-            self._dialog,
-            self._unsaved_dialog,
+            self._action_dialogs,
             *self._page_dialogs,
             self._overlay,
         ]
@@ -4905,8 +4897,7 @@ class FlowDashApp(Viewer):
         elif self._on_launcher():
             self._page.main = [
                 self._nav_content(self._home_content(route_path())),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -4989,9 +4980,21 @@ class FlowDashApp(Viewer):
             self._home_page.refresh()
         return self._home_page
 
+    def _configure_explore_feed(self, feed):
+        feed.use_snackbar(self._snackbar)
+        feed.page_actions = {
+            "rename": self._rename_open_chat,
+            "delete": self._delete_open_chat,
+            "back": lambda: self._request_navigation(f"/{CHATS_ROUTE}"),
+            "new_chat": self._ask_in_new_chat,
+            "data_chips": self._offered_chips,
+            "set_scope": self._set_open_chat_scope,
+        }
+
     def _can_ask(self) -> bool:
         """Whether the session has a model to ask questions with on Home and in chats."""
-        return self._editor.explore_feed.runner is not None
+        feed = self._editor._explore_feed
+        return feed is not None and feed.runner is not None
 
     def _chats_offered(self) -> bool:
         """Whether chats are listed: with a model, to an admin, or to someone with chats to reread.
@@ -5227,8 +5230,7 @@ class FlowDashApp(Viewer):
             # which is otherwise only mounted with the editor.
             self._page.main = [
                 self._nav_content(launcher),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -5247,8 +5249,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(gallery, pathname)
             self._page.main = [
                 self._nav_content(gallery),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -5283,8 +5284,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(view, pathname)
             self._page.main = [
                 self._nav_content(view),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -5318,8 +5318,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(content, pathname)
             self._page.main = [
                 self._nav_content(self._page_wrapper(content)),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 *([self._share_dialog] if isinstance(content, Launcher) else []),
@@ -5335,8 +5334,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(None, pathname)
             main = [
                 self._route_state_view(pathname),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -5714,23 +5712,23 @@ class FlowDashApp(Viewer):
     @pn.io.hold()
     def _open_rename_dialog(self, asset_id: str, title: str):
         kind = self._kind_of(asset_id)
-        self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
-        self._dialog.title = f"Rename {kind}"
+        dialog = self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
+        dialog.title = f"Rename {kind}"
         self._show_what_breaks(asset_id, "They link to it by id, so they follow the new name.")
         self._close_nav_drawer()
-        self._dialog.open = True
+        dialog.open = True
 
     @pn.io.hold()
     def _open_delete_dialog(self, asset_id: str, title: str):
         kind = self._kind_of(asset_id)
-        self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
+        dialog = self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
         self._dialog_message.object = escape_markdown(self._delete_consequence(asset_id))
         self._show_what_breaks(
             asset_id, "They keep what they copied from it, but lose their link back to it."
         )
-        self._dialog.title = f"Delete {title}?"
+        dialog.title = f"Delete {title}?"
         self._close_nav_drawer()
-        self._dialog.open = True
+        dialog.open = True
 
     def _show_what_breaks(self, asset_id: str, effect: str) -> None:
         """Fill the dialog's what-breaks list for *asset_id* once it is worked out off the event loop."""
@@ -5803,13 +5801,13 @@ class FlowDashApp(Viewer):
             return
         report = kind == REPORT_KIND
         offered = [] if report else self._offered_templates()
-        self._reset_dialog({"action": "create", **({"kind": kind} if report else {})}, "")
+        dialog = self._reset_dialog({"action": "create", **({"kind": kind} if report else {})}, "")
         self._template_picker.reset(offered)
         self._template_picker.visible = bool(offered) and (templates or template is not None)
         if template is not None:
             self._template_picker.pick(template)
-        self._dialog.title = "Create report" if report else "Create dashboard"
-        self._dialog.open = True
+        dialog.title = "Create report" if report else "Create dashboard"
+        dialog.open = True
         self._close_nav_drawer()
 
     def _offered_templates(self) -> list:
@@ -5939,6 +5937,7 @@ class FlowDashApp(Viewer):
 
     def _reset_dialog(self, context: dict, subject: str):
         """Prepare the dashboard dialog for *context*, acting on the dashboard titled *subject*."""
+        dialog = self._dialog
         action = context["action"]
         deleting = action == "delete"
         # The context must be in place before the input value changes, since
@@ -5962,6 +5961,7 @@ class FlowDashApp(Viewer):
         self._dialog_confirm_button.param.update(
             label=label, color=color, disabled=not self._dialog_valid()
         )
+        return dialog
 
     def _validate_dashboard_name(self, title: str) -> str | None:
         """Return an error message if the title is invalid, else None.
@@ -6043,7 +6043,8 @@ class FlowDashApp(Viewer):
         self._dialog_name_input.param.update(error_state=False, helper_text="")
         self._dialog_context = {}
 
-    def _build_dialog(self):
+    @cached_property
+    def _dialog(self):
         self._dialog_context: dict = {}
         self._dialog_subject = ""
         self._dialog_name_input = pn.ui.TextInput(label="Name", sizing_mode="stretch_width")
@@ -6070,8 +6071,7 @@ class FlowDashApp(Viewer):
             # Enter also explains why an invalid name cannot be used, so it is not left to the button.
             widget.param.watch(self._on_dialog_confirm, "enter_pressed")
         self._dialog_confirm_button.on_click(self._on_dialog_confirm)
-        cancel_btn.on_click(lambda _: setattr(self._dialog, "open", False))
-        self._dialog = make_dialog(
+        dialog = make_dialog(
             self._dialog_message,
             self._dialog_breaks,
             self._dialog_name_input,
@@ -6083,6 +6083,9 @@ class FlowDashApp(Viewer):
             extra=[self._dialog_back_button],
             submit=False,
         )
+        cancel_btn.on_click(lambda _: setattr(dialog, "open", False))
+        self._action_dialogs.append(dialog)
+        return dialog
 
     def _build_share_dialog(self):
         """Give the editor's settings dialog the sharing, rename and delete actions.
@@ -6119,22 +6122,12 @@ class FlowDashApp(Viewer):
         )
         self.param.watch(self._on_comment_viewers, "comment_viewers")
         self.param.watch(self._on_comment_hook, "comment_hook")
-        self._comments_panel = CommentsPanel(
-            self._comments_service,
-            anchor_label=self._comment_anchor_label,
-            people=self._comment_mentionable,
-            on_counts=self._on_comment_counts,
-            notify=lambda severity, message: self._notify(severity, message, duration=5000),
-        )
+        self._comments_panel: CommentsPanel | None = None
         self._comments_drawer = pn.ui.Drawer(
-            self._comments_panel,
             anchor="right",
             variant="temporary",
             size=400,
             css_classes=["fd-comments-drawer"],
-        )
-        self._comments_panel.close_button.on_click(
-            lambda _event: setattr(self._comments_drawer, "open", False)
         )
         self._comments_button = pn.ui.Button(
             label="Comments",
@@ -6203,8 +6196,25 @@ class FlowDashApp(Viewer):
         model = self._editor.shown_asset
         if model is None or not self.comments:
             return
-        self._comments_panel.param.update(asset_id=model.asset_id, scope=anchor)
-        self._comments_panel.refresh()
+        panel = self._comments_panel
+        if panel is None:
+            panel = CommentsPanel(
+                self._comments_service,
+                anchor_label=self._comment_anchor_label,
+                people=self._comment_mentionable,
+                on_counts=self._on_comment_counts,
+                notify=lambda severity, message: self._notify(severity, message, duration=5000),
+            )
+            panel.close_button.on_click(
+                lambda _event: setattr(self._comments_drawer, "open", False)
+            )
+        if panel.asset_id == model.asset_id and panel.scope == anchor:
+            panel.refresh()
+        else:
+            panel.param.update(asset_id=model.asset_id, scope=anchor)
+        if self._comments_panel is None:
+            self._comments_drawer.append(panel)
+            self._comments_panel = panel
         self._comments_drawer.open = True
 
     def _on_comment_counts(self, counts: dict[str, int]):
@@ -6218,24 +6228,27 @@ class FlowDashApp(Viewer):
     def _sync_comments(self, *_events):
         """Offer comments on the asset now open, or loading in view mode, if this person may read them."""
         model = self._editor.shown_asset
-        access = (
-            self._comments_service.access(model.asset_id)
-            if self.comments and model is not None
-            else None
-        )
+        panel = self._comments_panel
+        threads = None
+        if not self.comments or model is None:
+            access = None
+        elif panel is not None and panel.asset_id == model.asset_id and self._comments_drawer.open:
+            access = self._comments_service.access(model.asset_id)
+        else:
+            access, threads = self._comments_service.read(model.asset_id)
         self._comments_offered = access is not None and access.read
         self._sync_comments_button()
-        if not self._comments_offered:
+        if panel is not None and (not self._comments_offered or panel.asset_id != model.asset_id):
             self._comments_drawer.open = False
-            self._comments_panel.asset_id = None
+            panel.param.update(asset_id=None, scope=None)
+        if not self._comments_offered:
             self._editor.param.update(on_comments=None, can_comment=False, comment_counts={})
             return
         self._editor.param.update(on_comments=self._open_comments, can_comment=access.write)
-        if self._comments_panel.asset_id != model.asset_id:
-            self._comments_drawer.open = False
-            self._comments_panel.param.update(asset_id=model.asset_id, scope=None)
+        if threads is None:
+            panel.refresh()
         else:
-            self._comments_panel.refresh()
+            self._on_comment_counts(open_counts(threads))
 
     def _known_groups(self) -> list[str]:
         """Discoverable group names to offer in the sharing dialog."""
@@ -6321,12 +6334,12 @@ class FlowDashApp(Viewer):
         self._notify("success", "Sharing updated.", duration=3000)
         return True
 
-    def _build_unsaved_dialog(self):
-        # The (path, search) the pending action navigates to, if it navigates.
-        self._pending_navigation: tuple[str, str] | None = None
-        self._pending_action: t.Callable[[], object] | None = None
-        self._pending_discard: bool = False
+    @property
+    def _unsaved_dialog(self):
+        return self._unsaved_view.dialog
 
+    @cached_property
+    def _unsaved_view(self):
         def _take_pending():
             pending = self._pending_action
             self._pending_action = None
@@ -6370,11 +6383,9 @@ class FlowDashApp(Viewer):
             if pending:
                 pending()
 
-        self._unsaved_view = UnsavedChangesDialog(
-            on_leave=_on_leave, on_save=_on_save, on_stay=_take_pending
-        )
-        self._unsaved_dialog = self._unsaved_view.dialog
-        return self._unsaved_dialog
+        view = UnsavedChangesDialog(on_leave=_on_leave, on_save=_on_save, on_stay=_take_pending)
+        self._action_dialogs.append(view.dialog)
+        return view
 
     def _unsaved_changes(self) -> list[tuple[str, str]]:
         """List what the canvas changed since the dashboard was loaded or saved."""
@@ -6481,8 +6492,7 @@ class FlowDashApp(Viewer):
         self._content_wrapper = self._shown_page = None
         self._page.main = [
             self._nav_content(alert_pane(message, alert_type="danger")),
-            self._dialog,
-            self._unsaved_dialog,
+            self._action_dialogs,
             *self._page_dialogs,
             self._overlay,
             self._share_dialog,

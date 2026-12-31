@@ -2026,6 +2026,7 @@ class FlowDash(Viewer):
         self._turn_log = TurnLog()
         self._origins: dict[str, str] = {}
         self._explore_feed = None
+        self._on_explore_feed = None
         self._report_view = None
         # Whether the Explore view's feed and the report are on screen, as last placed.
         self._placed: dict[str, bool] = {}
@@ -5218,6 +5219,8 @@ class FlowDash(Viewer):
             from panel_flowdash.explore import ExploreFeed
 
             self._explore_feed = ExploreFeed(self)
+            if self._on_explore_feed is not None:
+                self._on_explore_feed(self._explore_feed)
         return self._explore_feed
 
     @property
