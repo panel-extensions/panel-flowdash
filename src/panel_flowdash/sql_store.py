@@ -45,11 +45,13 @@ from panel_flowdash.asset_store import (
     BUSY_TIMEOUT,
     DASHBOARD_KIND,
     MALFORMED_ERRORS,
+    STAMP_COLUMNS,
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
     _decode_comments,
     _enable_wal,
+    _ModelCache,
     check_revision,
     decode_model,
 )
@@ -503,6 +505,7 @@ class SQLAssetStore(BaseAssetStore):
         self._history = self.db.tables["history"]
         self._comments = self.db.tables["comments"]
         self._warned: set[tuple[t.Any, ...]] = set()
+        self._models = _ModelCache()
 
     def __repr__(self) -> str:  # noqa: D105
         return f"{type(self).__name__}({str(self.db)!r})"
@@ -510,15 +513,23 @@ class SQLAssetStore(BaseAssetStore):
     def close(self) -> None:
         """Close the database's pooled connections."""
         self.db.dispose()
+        self._models.clear()
 
     def _select(self, *where: t.Any) -> list[AssetModel]:
-        query = sa.select(self._assets).where(*where).order_by(self._assets.c.updated_at.desc())
+        c = self._assets.c
+        query = sa.select(*(c[name] for name in STAMP_COLUMNS)).where(*where)
         with self.db.begin() as conn:
-            rows = conn.execute(query).all()
-        return [model for model in map(self._decode, rows) if model is not None]
+            stamps = conn.execute(query.order_by(c.updated_at.desc())).all()
+
+            def fetch(asset_ids: list[str]) -> list[t.Any]:
+                return conn.execute(sa.select(self._assets).where(c.asset_id.in_(asset_ids))).all()
+
+            return self._models.listing(stamps, fetch, self._decode)
 
     def _decode(self, row: t.Any) -> AssetModel | None:
         """Decode one row, or log (once per revision) and return None if it is malformed."""
+        if (model := self._models.get(row)) is not None:
+            return model
         try:
             data = json.loads(row.model_json)
             data.update(
@@ -538,7 +549,7 @@ class SQLAssetStore(BaseAssetStore):
             return None
         model.created_at = _utc(row.created_at)
         model.updated_at = _utc(row.updated_at)
-        return model
+        return self._models.put(row, model)
 
     def _warn(self, row: t.Any, name: str, exc: BaseException) -> None:
         key = (row.asset_id, row.revision, name)
@@ -670,6 +681,7 @@ class SQLAssetStore(BaseAssetStore):
         }
         if fields := {key: value for key, value in values.items() if value is not None}:
             self._update(fields, self._assets.c.asset_id == model.asset_id)
+            self._models.discard(model.asset_id)
 
     def _update(self, values: dict[str, t.Any], *where: t.Any) -> bool:
         def update(conn: Connection) -> bool:
