@@ -528,7 +528,7 @@ class SQLAssetStore(BaseAssetStore):
 
     def _decode(self, row: t.Any) -> AssetModel | None:
         """Decode one row, or log (once per revision) and return None if it is malformed."""
-        if (model := self._models.get(row)) is not None:
+        if (model := self._models.get(row, full=True)) is not None:
             return model
         try:
             data = json.loads(row.model_json)
@@ -559,9 +559,14 @@ class SQLAssetStore(BaseAssetStore):
                 "Ignoring malformed %s of asset %r (%s)", name, row.asset_id, type(exc).__name__
             )
 
+    def _load(self, *where: t.Any) -> AssetModel | None:
+        """Return the model of the one row matching *where*, checked against all its values."""
+        with self.db.begin() as conn:
+            row = conn.execute(sa.select(self._assets).where(*where)).first()
+        return self._decode(row) if row is not None else None
+
     def _load_any(self, asset_id: str) -> AssetModel | None:
-        found = self._select(self._assets.c.asset_id == asset_id)
-        return found[0] if found else None
+        return self._load(self._assets.c.asset_id == asset_id)
 
     def _all_assets(self) -> list[AssetModel]:
         return self._select()
@@ -578,10 +583,7 @@ class SQLAssetStore(BaseAssetStore):
         return self._select(*where)
 
     def load_asset(self, user_id: str, asset_id: str) -> AssetModel | None:
-        found = self._select(
-            self._assets.c.asset_id == asset_id, self._assets.c.user_id == user_id
-        )
-        return found[0] if found else None
+        return self._load(self._assets.c.asset_id == asset_id, self._assets.c.user_id == user_id)
 
     def title_exists(
         self,

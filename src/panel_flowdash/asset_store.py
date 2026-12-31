@@ -6,6 +6,7 @@ import collections
 import contextvars
 import copy
 import functools
+import hashlib
 import inspect
 import json
 import logging
@@ -1724,19 +1725,39 @@ STAMP_COLUMNS = (
 _FETCH_BATCH = 500
 
 
+def _row_digest(row: Any) -> bytes:
+    """Return a digest of every value of a full asset row."""
+    hasher = hashlib.blake2b(digest_size=16)
+    for val in row:
+        if val is None:
+            hasher.update(b"n")
+            continue
+        if type(val) is bytes:
+            tag, encoded = b"b", val
+        else:
+            tag = b"s" if type(val) is str else b"o"
+            encoded = str(val).encode("utf-8", "surrogatepass")
+        hasher.update(tag)
+        hasher.update(len(encoded).to_bytes(8, "little"))
+        hasher.update(encoded)
+    return hasher.digest()
+
+
 class _ModelCache:
     """Decoded models of a database store's rows, by asset id, while their stamp holds.
 
-    Every content change bumps an asset's revision, and its owner, title,
-    kind, permission and update time are columns of their own, so a row
-    whose `STAMP_COLUMNS` are unchanged decodes to the same model. Listings
-    select those columns first and fetch and decode only the rows whose
-    stamp changed, which another process's writes are seen through too.
+    Every content change the store makes bumps an asset's revision, and its
+    owner, title, kind, permission and update time are columns of their own,
+    so listings select only `STAMP_COLUMNS` and fetch and decode the rows
+    whose stamp changed, which another process's writes are seen through too.
+    A caller that already holds the full row (loading one asset) checks a
+    digest of all its values instead, so a write that bypasses the store
+    without bumping the revision is decoded, and validated, again.
     """
 
     def __init__(self, size: int = 512):
         self.size = size
-        self._models: collections.OrderedDict[str, tuple[tuple, AssetModel]] = (
+        self._models: collections.OrderedDict[str, tuple[tuple, bytes, AssetModel]] = (
             collections.OrderedDict()
         )
         self._lock = threading.Lock()
@@ -1751,21 +1772,27 @@ class _ModelCache:
     def _id(row: Any) -> str:
         return getattr(row, "_mapping", row)["asset_id"]
 
-    def get(self, row: Any) -> AssetModel | None:
-        """Return a copy of the model cached for *row*, if its stamp still matches."""
+    def get(self, row: Any, *, full: bool = False) -> AssetModel | None:
+        """Return a copy of the model cached for *row*, if it is still current.
+
+        A *full* row is checked against the digest of the row the model was
+        decoded from, a stamp-only row against its stamp.
+        """
         asset_id = self._id(row)
+        check = _row_digest(row) if full else self.stamp(row)
         with self._lock:
             cached = self._models.get(asset_id)
-            if cached is None or cached[0] != self.stamp(row):
+            if cached is None or cached[1 if full else 0] != check:
                 return None
             self._models.move_to_end(asset_id)
-        return _clone_asset_model(cached[1])
+        return _clone_asset_model(cached[2])
 
     def put(self, row: Any, model: AssetModel) -> AssetModel:
-        """Cache *model*, decoded from *row*, and return a copy of it."""
+        """Cache *model*, decoded from the full *row*, and return a copy of it."""
         asset_id = self._id(row)
+        entry = (self.stamp(row), _row_digest(row), model)
         with self._lock:
-            self._models[asset_id] = (self.stamp(row), model)
+            self._models[asset_id] = entry
             self._models.move_to_end(asset_id)
             while len(self._models) > self.size:
                 self._models.popitem(last=False)
@@ -2361,7 +2388,7 @@ class AssetStore(BaseAssetStore):
     def _decode(self, row: sqlite3.Row) -> AssetModel | None:
         """Decode one row, or log (once per revision) and return None if it is malformed."""
         asset_id = row["asset_id"]
-        if isinstance(asset_id, str) and (model := self._models.get(row)) is not None:
+        if isinstance(asset_id, str) and (model := self._models.get(row, full=True)) is not None:
             return model
         try:
             model = self._row_to_model(row)

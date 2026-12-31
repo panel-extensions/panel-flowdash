@@ -1262,7 +1262,7 @@ class TestSQLiteRowCache:
             store.save_asset(model)
 
             cache_miss = store.load_asset("alice", "rich-1")
-            template = store._models._models["rich-1"][1]
+            template = store._models._models["rich-1"][-1]
             cache_hit = store.load_asset("alice", "rich-1")
 
             assert_isolated(cache_miss, template)
@@ -1500,6 +1500,24 @@ def test_a_listing_sees_another_instances_metadata_changes(two_database_stores):
 
     writer.delete_asset("carol", "d1")
     assert reader.list_accessible(carol) == []
+
+
+def test_a_write_that_bypasses_the_store_is_decoded_again_on_load(database_store):
+    store = database_store
+    store.save_asset(AssetModel(asset_id="d1", user_id="alice", title="T"))
+    assert store.load_asset("alice", "d1").settings == {}
+    # Neither write bumps the revision, so the stamp alone cannot tell.
+    if isinstance(store, AssetStore):
+        with closing(sqlite3.connect(store._db_path)) as conn, conn:
+            conn.execute("""UPDATE assets SET settings_json = '{"theme": "dark"}'""")
+    else:
+        import sqlalchemy as sa
+
+        with store.db.begin(write=True) as conn:
+            data = json.loads(conn.execute(sa.select(store._assets.c.model_json)).scalar_one())
+            data["settings"] = {"theme": "dark"}
+            conn.execute(sa.update(store._assets).values(model_json=json.dumps(data)))
+    assert store.load_asset("alice", "d1").settings == {"theme": "dark"}
 
 
 def test_a_reimported_asset_with_the_same_stamp_is_not_served_from_cache(sql_database):
