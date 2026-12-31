@@ -624,6 +624,9 @@ class SQLAssetStore(BaseAssetStore):
                         **values,
                     )
                 )
+                # Rows left by an asset removed outside the store are not the new asset's.
+                self._write_history(conn, dashboard.asset_id, [])
+                self._write_comments(conn, dashboard.asset_id, {})
             else:
                 # The owner only changes through `set_owner`.
                 conn.execute(
@@ -839,10 +842,8 @@ class SQLAssetStore(BaseAssetStore):
                     updated_at=when,
                 )
             )
-            if history:
-                self._write_history(conn, model.asset_id, list(history))
-            if comments:
-                self._write_comments(conn, model.asset_id, comments)
+            self._write_history(conn, model.asset_id, list(history))
+            self._write_comments(conn, model.asset_id, comments or {})
             return True
 
         return self.db.run(add)
