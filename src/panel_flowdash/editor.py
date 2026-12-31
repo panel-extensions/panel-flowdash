@@ -340,9 +340,26 @@ def component_registry(components, builtins: bool) -> ComponentView:
     else:
         view = as_view(normalize_components(components))
     if builtins and CORE not in view.sources:
-        builtin = normalize_components(BUILTIN_COMPONENTS).values()
-        view = view.extended(builtin, CORE, "the built-in components")
+        view = view.extended(_builtin_entries(), CORE, "the built-in components")
     return view
+
+
+_BUILTIN_ENTRIES: dict[tuple, tuple[RegistryEntry, ...]] = {}
+
+
+def _builtin_entries() -> tuple[RegistryEntry, ...]:
+    """Return the built-in components' registry entries, made once per process.
+
+    Shared like a project's entries, so each built-in's spec (see
+    `build_component_spec`) is introspected once, not in every session.
+    """
+    key = tuple(BUILTIN_COMPONENTS.items())
+    entries = _BUILTIN_ENTRIES.get(key)
+    if entries is None:
+        entries = tuple(normalize_components(BUILTIN_COMPONENTS).values())
+        _BUILTIN_ENTRIES.clear()
+        _BUILTIN_ENTRIES[key] = entries
+    return entries
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
