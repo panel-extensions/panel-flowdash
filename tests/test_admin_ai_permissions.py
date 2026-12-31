@@ -1533,6 +1533,7 @@ async def test_a_negative_attempt_cost_is_refused_before_it_is_counted(tmp_path)
 
 
 async def test_a_negative_usage_cost_is_refused_when_a_run_is_counted(tmp_path):
+    pytest.importorskip("pydantic_ai")
     from types import SimpleNamespace
 
     from panel_flowdash.agent.session import AgentSession
