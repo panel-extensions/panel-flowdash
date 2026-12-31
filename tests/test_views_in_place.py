@@ -130,11 +130,10 @@ def test_a_new_map_structure_on_the_same_basemap_builds_a_new_map(spec):
 
 
 def test_a_datashaded_map_releases_the_deckgl_map(monkeypatch):
-    from types import SimpleNamespace
+    import sys
+    from types import ModuleType, SimpleNamespace
 
     import panel as pn
-
-    from panel_flowdash.views import _points
 
     class FakePointMap:
         def __init__(self, view, spec, queryable, schema):
@@ -142,7 +141,10 @@ def test_a_datashaded_map_releases_the_deckgl_map(monkeypatch):
             self.layout = pn.ui.Column(self.pane)
             self.data = SimpleNamespace(frame=queryable_frame(queryable))
 
-    monkeypatch.setattr(_points, "PointMap", FakePointMap)
+    # The real module needs the optional panel-flowdash[points] extra.
+    fake = ModuleType("panel_flowdash.views._points")
+    fake.PointMap = FakePointMap
+    monkeypatch.setitem(sys.modules, "panel_flowdash.views._points", fake)
     view = DeckGL(data=ROWS, spec=POINTS)
     _mounted(view)
     assert view._wrapper is not None
