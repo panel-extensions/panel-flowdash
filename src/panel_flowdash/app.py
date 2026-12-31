@@ -1423,7 +1423,6 @@ class FlowDashApp(Viewer):
             )
             self._token_exchange.param.watch(self._on_admin_token, "token")
             self._page_dialogs.append(self._token_exchange)
-        from panel_agents.components import Snackbar
 
         self._snackbar = Snackbar(bottom=24)
         self._editor.with_explore_feed(lambda feed: feed.use_snackbar(self._snackbar))
