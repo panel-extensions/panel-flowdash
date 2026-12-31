@@ -340,9 +340,26 @@ def component_registry(components, builtins: bool) -> ComponentView:
     else:
         view = as_view(normalize_components(components))
     if builtins and CORE not in view.sources:
-        builtin = normalize_components(BUILTIN_COMPONENTS).values()
-        view = view.extended(builtin, CORE, "the built-in components")
+        view = view.extended(_builtin_entries(), CORE, "the built-in components")
     return view
+
+
+_BUILTIN_ENTRIES: dict[tuple, tuple[RegistryEntry, ...]] = {}
+
+
+def _builtin_entries() -> tuple[RegistryEntry, ...]:
+    """Return the built-in components' registry entries, made once per process.
+
+    Shared like a project's entries, so each built-in's spec (see
+    `build_component_spec`) is introspected once, not in every session.
+    """
+    key = tuple(BUILTIN_COMPONENTS.items())
+    entries = _BUILTIN_ENTRIES.get(key)
+    if entries is None:
+        entries = tuple(normalize_components(BUILTIN_COMPONENTS).values())
+        _BUILTIN_ENTRIES.clear()
+        _BUILTIN_ENTRIES[key] = entries
+    return entries
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -5061,22 +5078,10 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             stylesheets=[stylesheet("side-panel")],
         )
-        # Ask docked left of the dashboard or the report in view mode, resized by its right edge.
-        self._ask_handle = DockHandle(
-            orientation="vertical",
-            edge="end",
-            min_size=ASK_MIN_WIDTH,
-            max_ratio=ASK_MAX_RATIO,
-            label="Resize Ask in Explore",
-            region="Ask",
-            margin=0,
-            sizing_mode="stretch_height",
-        )
-        self._ask_handle.param.watch(self._on_ask_resized, "size")
-        self._ask_body = pn.Column(sizing_mode="stretch_both", margin=0, min_width=0)
+        # Ask docked left of the dashboard or the report in view mode, resized by
+        # its right edge. Its feed and handle join it the first time Ask docks.
+        self._ask_body: pn.ui.Column | None = None
         self._ask_dock = pn.Row(
-            self._ask_body,
-            self._ask_handle,
             width=ASK_WIDTH,
             margin=0,
             sizing_mode="stretch_height",
@@ -5145,6 +5150,8 @@ class FlowDash(Viewer):
             "Arrange tiles", "fd-layout-sheet", "70dvh"
         )
         self._inspector_sheet_obj = inspector_sheet()
+        if self._inspector_obj is not None and self._inspector_obj.editing_spec:
+            self._inspector_sheet_obj.sheet_height = INSPECTOR_SHEET_TALL_HEIGHT
         # Close and Escape fold the inspector; the selection stays.
         self._inspector_sheet_obj.on_dismiss = lambda: setattr(self._inspector, "collapsed", True)
         self._add_button_obj = sheet_button("add", "Add component", "fd-add-component")
@@ -5278,7 +5285,7 @@ class FlowDash(Viewer):
 
             export = ReportExport(editor=self)
             self._report_export_obj = export
-            self._export_host[:] = [export.dialog, export.downloader]
+            self._export_host[:] = [export.host]
         return self._report_export_obj
 
     @property
@@ -5432,7 +5439,7 @@ class FlowDash(Viewer):
             self._palette_drawer_obj.panel.visible = False
         # Shown on phones only, by their stylesheet.
         add_visible = showing_canvas and self.editable and not self.preview
-        if add_visible or layout or phone:
+        if phone:
             self._ensure_phone_sheets()
         if self._phone_sheets_built:
             self._add_button_obj.visible = add_visible
@@ -5923,12 +5930,14 @@ class FlowDash(Viewer):
         docked = self.ask_docked
         if docked:
             feed = self.explore_feed.__panel__()
-            if list(self._ask_body) != [feed]:
-                self._ask_body[:] = [feed]
-        elif self._ask_body.objects:
+            body = self._ensure_ask_body()
+            if list(body) != [feed]:
+                body[:] = [feed]
+        elif self._ask_body is not None and self._ask_body.objects:
             self._ask_body[:] = []
         if self._ask_row[1] is not output and self._loading_shown is None:
             self._ask_row[1] = output
+            self._bump_canvas_mounts()
         self._ask_dock.visible = docked
         # Only a change of where they are shows or hides them. The feed is hidden
         # before it leaves the dock and docked before it is shown, so its cards are
@@ -5944,6 +5953,24 @@ class FlowDash(Viewer):
             if view is not None and placed[name] and not self._placed.get(name):
                 view.shown = True
         self._placed = placed
+
+    def _ensure_ask_body(self) -> pn.ui.Column:
+        """Fill the Ask dock with the column holding the feed and the handle resizing it."""
+        if self._ask_body is None:
+            handle = DockHandle(
+                orientation="vertical",
+                edge="end",
+                min_size=ASK_MIN_WIDTH,
+                max_ratio=ASK_MAX_RATIO,
+                label="Resize Ask in Explore",
+                region="Ask",
+                margin=0,
+                sizing_mode="stretch_height",
+            )
+            handle.param.watch(self._on_ask_resized, "size")
+            self._ask_body = pn.ui.Column(sizing_mode="stretch_both", margin=0, min_width=0)
+            self._ask_dock[:] = [self._ask_body, handle]
+        return self._ask_body
 
     def _on_ask_resized(self, event):
         if event.new is None:
@@ -6758,6 +6785,7 @@ class FlowDash(Viewer):
             self._rebuild_sidebar()
         if split != was_split and self.surface != "workspace":
             self._place_output()
+        self._bump_canvas_mounts()
         if showing_canvas:
             self._fit_placed_nodes()
         self._sync_tile_selection()
@@ -6768,6 +6796,17 @@ class FlowDash(Viewer):
             self._report_view.sync_selection_active()
         if self._inspector_obj is not None:
             self._inspector_obj.refresh_summary()
+
+    def _bump_canvas_mounts(self):
+        """Tell the card bridge the canvas was put on the page, to style its cards once rendered."""
+        bridge = getattr(self, "_card_bridge", None)
+        if (
+            bridge is not None
+            and self._canvas_host is not None
+            and self._loading_shown is None
+            and self._ask_row[1] is self._editor_row
+        ):
+            bridge.canvas_mounts += 1
 
     @property
     def _show_split_bar(self) -> bool:

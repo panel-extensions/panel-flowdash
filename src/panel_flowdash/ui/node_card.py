@@ -175,6 +175,10 @@ class CardBridge(CompiledJSComponent):
 
     canvas_class = param.String(default="")
 
+    canvas_mounts = param.Integer(
+        default=0, doc="Bumped whenever the canvas is shown, so cards are styled once it renders."
+    )
+
     handles = param.Dict(default={})
 
     def __init__(self, *, on_action: t.Callable[[dict], None] | None = None, **params):

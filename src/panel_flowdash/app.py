@@ -55,6 +55,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
     may_view,
+    reading_once,
     shared_store,
 )
 from panel_flowdash.audit import AuditTrail, bind_session, trail_for
@@ -1201,6 +1202,7 @@ class FlowDashApp(Viewer):
         "user",
     )
 
+    @reading_once()
     def __init__(self, registry: dict[str, RegistryEntry] | None = None, **params):
         self._settings_path: pathlib.Path | None = None
         # The mount `build_routes` served this session's app on, whose gate decides for it.
@@ -5126,14 +5128,15 @@ class FlowDashApp(Viewer):
     async def _load_page_layout(self):
         if not self._may_act():
             return
-        try:
-            await self._show_route()
-            shown = self._shown_page
-            if shown is not None and self._page.main is not shown[1]:
-                # Another page replaced the section's or page's column.
-                self._content_wrapper = self._shown_page = None
-        finally:
-            self._sync_document_title()
+        with reading_once():
+            try:
+                await self._show_route()
+                shown = self._shown_page
+                if shown is not None and self._page.main is not shown[1]:
+                    # Another page replaced the section's or page's column.
+                    self._content_wrapper = self._shown_page = None
+            finally:
+                self._sync_document_title()
 
     async def _show_route(self):
         if pn.state.location is None:

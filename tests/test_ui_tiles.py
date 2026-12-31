@@ -1,6 +1,7 @@
 """Tests for the framed dashboard tiles, their failed and waiting states and the inspect sheet."""
 
 import io
+import logging
 
 import pandas as pd
 import panel as pn
@@ -612,12 +613,114 @@ class TestFailureOverlay:
         assert overlay.details.visible
         assert overlay.details_toggle.label == "Hide details"
 
+    def test_failure_controls_join_the_view_only_on_first_failure(self):
+        failures = self._failures()
+        overlay = with_failure_overlay(pn.ui.Markdown("chart"), failures, lambda f: next(iter(f)))
+        action = pn.ui.Button(label="Retry")
+        overlay.actions.append(action)
+        scrim = overlay.objects[1]
+        assert not scrim.objects
+
+        failures.failed = {"first": object()}
+        assert action in scrim.select(pn.ui.Button)
+        details = overlay.details
+        assert details.object == "first"
+
+        failures.failed = {}
+        assert not scrim.visible
+        assert details.object == ""
+        failures.failed = {"second": object()}
+        assert scrim.visible
+        assert overlay.details is details
+        assert details.object == "second"
+        assert scrim.select(pn.ui.Button).count(action) == 1
+
     def test_plain_string_descriptions_still_work(self):
         failures = self._failures(value=object())
         overlay = with_failure_overlay(pn.pane.Markdown("x"), failures, lambda failed: "boom")
 
         assert overlay.details.object == "boom"
         assert overlay.summary.object.startswith("An upstream step failed")
+
+    @pytest.mark.parametrize(
+        ("view_sizing", "expected"),
+        [
+            ({"sizing_mode": "stretch_width"}, {"sizing_mode": "stretch_both"}),
+            ({"sizing_mode": "stretch_height"}, {"sizing_mode": "stretch_both"}),
+            ({"sizing_mode": "stretch_both"}, {"sizing_mode": "stretch_both"}),
+            (
+                {"sizing_mode": "stretch_width", "height": 200},
+                {"sizing_mode": "stretch_width", "height": 200},
+            ),
+            (
+                {"sizing_mode": "stretch_width", "width": 300},
+                {"sizing_mode": "stretch_both", "width": None, "min_width": 300},
+            ),
+            (
+                {"sizing_mode": "stretch_height", "height": 200},
+                {"sizing_mode": "stretch_both", "height": None, "min_height": 200},
+            ),
+            (
+                {"sizing_mode": "stretch_both", "width": 300, "height": 200},
+                {
+                    "sizing_mode": "stretch_both",
+                    "width": None,
+                    "height": None,
+                    "min_width": 300,
+                    "min_height": 200,
+                },
+            ),
+            ({"sizing_mode": "scale_width"}, {"sizing_mode": "scale_both"}),
+            (
+                {"sizing_mode": "scale_width", "height": 200},
+                {"sizing_mode": "scale_width", "height": 200},
+            ),
+            (
+                {"sizing_mode": "scale_width", "width": 300},
+                {"sizing_mode": "scale_both", "width": None, "min_width": 300},
+            ),
+            (
+                {"sizing_mode": "scale_height", "height": 200},
+                {"sizing_mode": "scale_both", "height": None, "min_height": 200},
+            ),
+            (
+                {"sizing_mode": "scale_both", "width": 300, "height": 200},
+                {
+                    "sizing_mode": "scale_both",
+                    "width": None,
+                    "height": None,
+                    "min_width": 300,
+                    "min_height": 200,
+                },
+            ),
+            ({"width": 300, "height": 200}, {"sizing_mode": None, "width": 300, "height": 200}),
+            ({}, {"sizing_mode": None}),
+        ],
+    )
+    def test_takes_the_views_sizing_without_a_warning(self, view_sizing, expected, caplog):
+        view = pn.ui.Markdown("x", sizing_mode=view_sizing.get("sizing_mode"))
+        # Set afterwards, as a view may be sized once made, so Panel keeps them
+        # as given rather than converting them itself.
+        for axis in ("width", "height"):
+            if axis in view_sizing:
+                setattr(view, axis, view_sizing[axis])
+        with caplog.at_level(logging.WARNING, logger="param"):
+            overlay = with_failure_overlay(view, self._failures(), lambda failed: "")
+            root = overlay.get_root()
+        assert not [r for r in caplog.records if "FailureOverlay" in r.name]
+        for name, value in expected.items():
+            assert getattr(overlay, name) == value
+        # The scrim stretches both ways, so only a fixed axis keeps the wrapper from doing so.
+        fixed = {axis for axis in ("width", "height") if expected.get(axis)}
+        prefix = (expected["sizing_mode"] or "stretch").partition("_")[0]
+        assert (
+            root.sizing_mode
+            == {
+                frozenset(): f"{prefix}_both",
+                frozenset({"height"}): f"{prefix}_width",
+                frozenset({"width", "height"}): None,
+            }[frozenset(fixed)]
+        )
 
     def test_keeps_view_and_overlay_as_its_objects(self):
         view = pn.pane.Markdown("x", height=120)
