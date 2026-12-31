@@ -1,15 +1,17 @@
 """Dashboard templates: the file format, loading, binding slots, the create dialog and the agent's tools."""
 
 import asyncio
+import os
 import re
 import sys
 import textwrap
+from unittest.mock import patch
 
 import panel as pn
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash import FlowDash, MemoryAssetStore, templates as templates_mod
 from panel_flowdash.admin.sections import GENERAL_GROUPS
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.app import FlowDashApp
@@ -801,11 +803,7 @@ class TestAgentRules:
             )
 
 
-def test_load_template_dir_caches_unchanged_files_and_reloads_on_change(tmp_path, monkeypatch):
-    from unittest.mock import patch
-
-    from panel_flowdash import templates as templates_mod
-
+def test_load_template_dir_caches_unchanged_files_and_reloads_on_change(tmp_path):
     file = tmp_path / "sales.yaml"
     file.write_text(TEMPLATE, encoding="utf-8")
     templates_mod._parse_template_file.cache_clear()
@@ -819,9 +817,11 @@ def test_load_template_dir_caches_unchanged_files_and_reloads_on_change(tmp_path
         assert [t.name for t in second] == ["Sales overview"]
         assert parse.call_count == 1
 
+        modified = file.stat().st_mtime_ns
         file.write_text(
             TEMPLATE.replace("Sales overview", "Updated sales overview"), encoding="utf-8"
         )
+        os.utime(file, ns=(modified + 1_000_000_000, modified + 1_000_000_000))
         third = load_template_dir(tmp_path, origin="project")
         assert [t.name for t in third] == ["Updated sales overview"]
         assert parse.call_count == 2

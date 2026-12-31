@@ -1768,7 +1768,7 @@ class FlowDashApp(Viewer):
         )
         bar.refresh_related()
         self._set_sections(self.sections)
-        if self._menu_list_obj is not None:
+        if hasattr(self, "_shell"):
             self._refresh_sidebar_dashboards()
 
     def _resolved_title(self) -> str:
@@ -5345,7 +5345,7 @@ class FlowDashApp(Viewer):
             loop = asyncio.get_running_loop()
         except RuntimeError:
             self._editor.ensure_components_loaded(pending)
-            self._editor._palette_panel.refresh()
+            self._refresh_palette()
             return
         self._preset_loading |= pending
         task = loop.create_task(self._load_preset_components(pending))
@@ -5357,7 +5357,12 @@ class FlowDashApp(Viewer):
             await self._ensure_components_loaded(component_ids)
         finally:
             self._preset_loading -= component_ids
-        self._editor._palette_panel.refresh()
+        self._refresh_palette()
+
+    def _refresh_palette(self):
+        """Refresh the palette if it is built; a later build reads the loaded presets itself."""
+        if self._editor._palette_panel_obj is not None:
+            self._editor._palette_panel_obj.refresh()
 
     def _sync_share_entry(self, event):
         """Let a phone's overflow menu share the dashboard while the Share button shows."""

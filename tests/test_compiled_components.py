@@ -1,7 +1,9 @@
 """FlowDash component assets in servers, notebooks and exports."""
 
 import hashlib
+import os
 import socket
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -488,11 +490,17 @@ def test_asset_url_caches_manifest_and_file_stats_when_autoreload_is_off(tmp_pat
     with pn.config.set(autoreload=False, inline=False), set_resource_mode("server"):
         first = compiled.asset_url(sheet, None)
         assert first == "./static/extensions/panel-flowdash/css/sample.css?v=abc123"
-        with patch.object(compiled, "_manifest", side_effect=AssertionError("re-read manifest")):
+        with (
+            patch.object(compiled, "_manifest", side_effect=AssertionError("re-read manifest")),
+            patch.object(Path, "is_file", side_effect=AssertionError("stat'ed a file")),
+        ):
             assert compiled.asset_url(sheet, None) == first
-            assert compiled.AssetSheet("sample").url(None) is None
+        assert compiled.AssetSheet("sample").url(None) is None
 
+    modified = manifest.stat().st_mtime_ns
     manifest.write_text('{"css/sample.css": "def456"}', encoding="utf-8")
+    # Same-size rewrites can land in the same mtime tick; move it on explicitly.
+    os.utime(manifest, ns=(modified + 1_000_000_000, modified + 1_000_000_000))
     with pn.config.set(autoreload=True, inline=False), set_resource_mode("server"):
         assert (
             compiled.asset_url(sheet, None)

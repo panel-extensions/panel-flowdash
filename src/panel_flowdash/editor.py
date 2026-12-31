@@ -2611,10 +2611,7 @@ class FlowDash(Viewer):
             self._palette_sheet_body[:] = [self._palette_panel_obj]
         elif hasattr(self, "_editor_row") and panel not in self._editor_row:
             self._editor_row.insert(0, panel)
-        items = self._palette_items()
-        if items != self._palette.items:
-            self._palette.items = items
-            self._palette.expanded = [(i,) for i in range(len(items))]
+        self._palette_panel_obj.refresh()
 
     @property
     def _palette_fold_button(self):
@@ -5360,6 +5357,10 @@ class FlowDash(Viewer):
                 frame = pn.panel(inspector)
                 if frame not in self._workspace_row:
                     self._workspace_row.append(frame)
+            # The dock and visibility were set before the watcher above, so a
+            # saved bottom dock has not laid out the workspace yet.
+            if inspector.bottom and inspector.visible and hasattr(self, "_view"):
+                self._sync_inspector_dock()
             if inspector.visible:
                 inspector.refresh_summary()
         return self._inspector_obj

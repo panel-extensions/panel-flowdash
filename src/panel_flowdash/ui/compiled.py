@@ -88,7 +88,7 @@ def prefixed(path: str, doc: Document | None = None) -> str:
 
 
 @lru_cache(maxsize=1)
-def _manifest(path: pathlib.Path, modified: int) -> dict[str, str]:
+def _manifest(path: pathlib.Path, modified: int, size: int) -> dict[str, str]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -104,7 +104,11 @@ def _asset_digest(dist: pathlib.Path, name: str, *, autoreload: bool) -> str:
     index = dist / "manifest.json"
     if autoreload:
         watch(str(index))
-    digest = _manifest(index, index.stat().st_mtime_ns).get(name) if index.is_file() else None
+    if index.is_file():
+        stat = index.stat()
+        digest = _manifest(index, stat.st_mtime_ns, stat.st_size).get(name)
+    else:
+        digest = None
     if not digest or not (dist / name).is_file():
         raise FileNotFoundError(
             f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."

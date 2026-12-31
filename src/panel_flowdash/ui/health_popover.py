@@ -155,9 +155,10 @@ class HealthPopover(Viewer):
             self._ensure_body()
 
     def _toggle(self, _event=None):
-        if not self.popup.open:
-            self._ensure_body()
-        self.popup.open = not self.popup.open
+        with pn.io.hold():
+            if not self.popup.open:
+                self._ensure_body()
+            self.popup.open = not self.popup.open
 
     def _show_issues(self, affected: list[str]):
         editor = self.editor
