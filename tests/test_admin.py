@@ -603,7 +603,7 @@ def test_server_base_url(address, port, ssl, url):
 
 def test_serve_prints_the_admin_link_with_the_bound_address(monkeypatch):
     shown = []
-    monkeypatch.setattr("panel_flowdash.command.serve.show_admin_link", shown.append)
+    monkeypatch.setattr("panel_flowdash.admin.access.show_admin_link", shown.append)
     serve = Serve(argparse.ArgumentParser())
     serve._admin_link_prefix = "/fd"
     serve._ssl = True
@@ -615,7 +615,7 @@ def test_serve_prints_the_admin_link_with_the_port_a_real_server_bound(monkeypat
     from bokeh.server.server import Server
 
     shown = []
-    monkeypatch.setattr("panel_flowdash.command.serve.show_admin_link", shown.append)
+    monkeypatch.setattr("panel_flowdash.admin.access.show_admin_link", shown.append)
     serve = Serve(argparse.ArgumentParser())
     serve._admin_link_prefix = "/fd"
     server = Server({}, port=0, address="127.0.0.1")

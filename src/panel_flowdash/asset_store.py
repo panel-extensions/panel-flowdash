@@ -28,14 +28,12 @@ from typing import TYPE_CHECKING, Any
 
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.auth import Identity, Permission, can_administer, can_edit, is_authorized
-from panel_flowdash.global_filters import check_selections, decode_filters
 from panel_flowdash.groups import DashboardGroup, decode_groups
 from panel_flowdash.parameters import DashboardParameter, decode_parameters
-from panel_flowdash.report import decode_report
-from panel_flowdash.turns import AssetTurn, _clone_turn, decode_turns
 
 if TYPE_CHECKING:
     from panel_flowdash.component_spec import ComponentSpec
+    from panel_flowdash.turns import AssetTurn
 
 logger = logging.getLogger(__name__)
 
@@ -701,16 +699,42 @@ class AssetModel:
         )
 
 
+# The turns, report and filter decoders live in modules that import panel_agents,
+# pandas and narwhals; importing them on first use keeps the store light for the CLI.
+def _decode_turns(value: Any) -> Any:
+    from panel_flowdash.turns import decode_turns
+
+    return decode_turns(value)
+
+
+def _decode_report(value: Any) -> Any:
+    from panel_flowdash.report import decode_report
+
+    return decode_report(value)
+
+
+def _decode_filters(value: Any) -> Any:
+    from panel_flowdash.global_filters import decode_filters
+
+    return decode_filters(value)
+
+
+def _check_selections(value: Any) -> Any:
+    from panel_flowdash.global_filters import check_selections
+
+    return check_selections(value)
+
+
 #: The optional sections of a stored dashboard and how each is decoded. Damage
 #: to one drops just that section, with a warning, not the whole dashboard.
 _SECTIONS: dict[str, Callable[[Any, bool], Any]] = {
     "settings": lambda value, fresh: decode_settings(value, _copy=not fresh),
-    "turns": lambda value, fresh: decode_turns(value),
+    "turns": lambda value, fresh: _decode_turns(value),
     "parameters": lambda value, fresh: decode_parameters(value, _copy=not fresh),
     "groups": lambda value, fresh: decode_groups(value),
-    "report": lambda value, fresh: decode_report(value),
-    "filters": lambda value, fresh: decode_filters(value),
-    "selections": lambda value, fresh: check_selections(value),
+    "report": lambda value, fresh: _decode_report(value),
+    "filters": lambda value, fresh: _decode_filters(value),
+    "selections": lambda value, fresh: _check_selections(value),
 }
 OPTIONAL_SECTIONS = tuple(_SECTIONS)
 #: How SQLite stores each section's default value, which needs no parsing.
@@ -1804,7 +1828,12 @@ def _clone_asset_model(model: AssetModel) -> AssetModel:
     bp = d["breakpoints"]
     d["breakpoints"] = list(bp) if type(bp) is list else _clone_json(bp)
     turns = d["turns"]
-    d["turns"] = [_clone_turn(turn) for turn in turns] if turns else []
+    if turns:
+        from panel_flowdash.turns import _clone_turn
+
+        d["turns"] = [_clone_turn(turn) for turn in turns]
+    else:
+        d["turns"] = []
     params = d["parameters"]
     d["parameters"] = {k: _clone_parameter(v) for k, v in params.items()} if params else {}
     groups = d["groups"]
