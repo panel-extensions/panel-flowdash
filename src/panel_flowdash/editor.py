@@ -2036,6 +2036,7 @@ class FlowDash(Viewer):
         self._turn_log = TurnLog()
         self._origins: dict[str, str] = {}
         self._explore_feed = None
+        self._explore_feed_setup: list[t.Callable[[t.Any], None]] = []
         self._report_view = None
         # Whether the Explore view's feed and the report are on screen, as last placed.
         self._placed: dict[str, bool] = {}
@@ -5228,7 +5229,17 @@ class FlowDash(Viewer):
             from panel_flowdash.explore import ExploreFeed
 
             self._explore_feed = ExploreFeed(self)
+            for setup in self._explore_feed_setup:
+                setup(self._explore_feed)
+            self._explore_feed_setup.clear()
         return self._explore_feed
+
+    def with_explore_feed(self, setup: t.Callable[[t.Any], None]) -> None:
+        """Call *setup* with the `explore_feed` now if it is made, else once it is."""
+        if self._explore_feed is None:
+            self._explore_feed_setup.append(setup)
+        else:
+            setup(self._explore_feed)
 
     @property
     def report_view(self):
