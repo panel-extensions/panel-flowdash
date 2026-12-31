@@ -237,7 +237,7 @@ def show_node(editor: FlowDash, name: str):
     names = node_names(editor._tile_items)
     for index, item in enumerate(editor._tile_items):
         if name in (names.get(item["instance_id"]), item["instance_id"]):
-            return editor._tile_objects[index]
+            return editor._tile_object(index)
     raise KeyError(f"The dashboard has no node called {name!r}.")
 
 
