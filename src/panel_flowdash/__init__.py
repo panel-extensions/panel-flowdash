@@ -21,6 +21,7 @@ if _global_design is None or _global_design is pn.ui.MaterialDesign:
 from panel_flowdash._deprecated import warn_deprecated
 
 if TYPE_CHECKING:
+    from panel_flowdash._output_cache import cached_output
     from panel_flowdash.asset_store import (
         AssetConflictError,
         AssetEdge,
@@ -185,6 +186,7 @@ _LAZY: dict[str, str] = {
     "EntraGraphConfig": "panel_flowdash.auth",
     "Identity": "panel_flowdash.auth",
     "Permission": "panel_flowdash.auth",
+    "cached_output": "panel_flowdash._output_cache",
     "can_administer": "panel_flowdash.auth",
     "can_edit": "panel_flowdash.auth",
     "is_authorized": "panel_flowdash.auth",
@@ -425,6 +427,7 @@ __all__: list[str] = [
     "build_component_specs",
     "build_node_state_class",
     "build_session_state_class",
+    "cached_output",
     "can_administer",
     "can_edit",
     "chart_notes",
