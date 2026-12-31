@@ -1736,6 +1736,16 @@ class FlowDash(Viewer):
         section of it with ``Project.set``. `FlowDashApp` supplies its own.""",
     )
 
+    freshness_log = param.ClassSelector(
+        class_=freshness.FreshnessLog,
+        default=None,
+        allow_None=True,
+        doc="""
+        Where the "Stale data" warnings read when each source was refreshed.
+        `FlowDashApp` supplies its source registry's; None reads the
+        current one (see `panel_flowdash.freshness.current_log`).""",
+    )
+
     provenance_labels = param.Boolean(
         default=False,
         doc="""
@@ -3677,7 +3687,7 @@ class FlowDash(Viewer):
     ) -> Provenance | None:
         """Return the warning about the stale data *instance* reads, by its ``__flowdash_reads__``."""
         checked = [
-            freshness.check(source, table, source_policies.get(source))
+            freshness.check(source, table, source_policies.get(source), log=self.freshness_log)
             for source, table in freshness.call_reads_hook(instance)
             if source in source_policies
         ]

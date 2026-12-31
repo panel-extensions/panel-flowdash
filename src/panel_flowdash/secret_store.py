@@ -375,11 +375,16 @@ def _decrypt(value: Mapping[str, str]) -> str:
         ) from None
 
 
-def resolve_secret(value: t.Any, environ: Mapping[str, str] | None = None) -> str | None:
+def resolve_secret(
+    value: t.Any,
+    environ: Mapping[str, str] | None = None,
+    *,
+    directory: str | os.PathLike | None = None,
+) -> str | None:
     """Return the secret *value* stands for, or None when it is not set.
 
-    A reference reads its environment variable, an encrypted value is
-    decrypted. Raises `SecretError` for a variable that is not set or a value
+    A reference reads its environment variable as `expand_env` does for a
+    project file in *directory*, an encrypted value is decrypted. Raises `SecretError` for a variable that is not set or a value
     that cannot be decrypted.
     """
     if value is None:
@@ -388,7 +393,7 @@ def resolve_secret(value: t.Any, environ: Mapping[str, str] | None = None) -> st
         if not _REFERENCE.match(value):
             raise SecretError("A secret is a ${VARIABLE} reference or an encrypted value.")
         try:
-            resolved = expand_env(value, environ)
+            resolved = expand_env(value, environ, directory=directory)
         except ValueError as exc:
             raise SecretError(str(exc)) from None
         if not resolved:
@@ -399,7 +404,12 @@ def resolve_secret(value: t.Any, environ: Mapping[str, str] | None = None) -> st
     raise SecretError("A secret is a ${VARIABLE} reference or an encrypted value.")
 
 
-def describe_secret(value: t.Any, environ: Mapping[str, str] | None = None) -> SecretInfo:
+def describe_secret(
+    value: t.Any,
+    environ: Mapping[str, str] | None = None,
+    *,
+    directory: str | os.PathLike | None = None,
+) -> SecretInfo:
     """Return where *value* comes from and whether it resolves, without its value."""
     if value is None:
         return SecretInfo(None)
@@ -407,7 +417,7 @@ def describe_secret(value: t.Any, environ: Mapping[str, str] | None = None) -> S
     source = "env" if match else "stored"
     env = match.group(1) if match else None
     try:
-        resolved = resolve_secret(value, environ)
+        resolved = resolve_secret(value, environ, directory=directory)
     except SecretError as exc:
         return SecretInfo(source, env, error=str(exc))
     return SecretInfo(

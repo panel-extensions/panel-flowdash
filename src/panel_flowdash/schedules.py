@@ -654,6 +654,8 @@ class ScheduleContext:
     workspace_groups: Callable[[str], set[str] | None] | None = None
     #: The host's verified address of a user, which wins over one written in ``Name <address>``.
     email_of: Callable[[str], str | None] | None = None
+    #: Entered around each run, e.g. so it reads its app's environment and refresh times.
+    scope: Callable[[], t.ContextManager[t.Any]] | None = None
 
     def allow_by_default(self) -> bool:
         """Whether a report without sharing rules is open to everyone, as configured now."""
@@ -730,6 +732,18 @@ def _text(rendered: Rendered, url: str | None, note: str | None) -> str:
 
 
 async def run_schedule(
+    context: ScheduleContext,
+    schedule: Schedule,
+    reason: str = "schedule",
+    by: str | None = None,
+    now: dt.datetime | None = None,
+) -> dict[str, t.Any] | None:
+    """Run *schedule* once in the context's `ScheduleContext.scope`; see `_run_schedule`."""
+    with context.scope() if context.scope is not None else contextlib.nullcontext():
+        return await _run_schedule(context, schedule, reason, by, now)
+
+
+async def _run_schedule(
     context: ScheduleContext,
     schedule: Schedule,
     reason: str = "schedule",

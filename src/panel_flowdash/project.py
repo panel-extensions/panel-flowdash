@@ -32,7 +32,6 @@ import stat
 import tempfile
 import threading
 import time
-import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -339,24 +338,27 @@ _RESTRICTED: dict[Path, ProjectEnviron] = {}
 _CURRENT_ENVIRON: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
     "flowdash_environ", default=None
 )
-_DOCUMENT_ENVIRONS: weakref.WeakKeyDictionary[Any, Mapping[str, str]] = weakref.WeakKeyDictionary()
+_DOCUMENT_ENVIRON = "_flowdash_environ"
 
 
 def restrict_env(
-    directory: str | os.PathLike, allowed: Iterable[str] | None
+    directory: str | os.PathLike, allowed: Iterable[str] | ProjectEnviron | None
 ) -> ProjectEnviron | None:
     """Let the project file in *directory* read only the environment variables *allowed* names.
 
     This is workspace mode: several apps share the process's environment,
     so a project file must not read another's secrets or the server's.
-    None lifts the restriction. Returns the restricted environment.
+    None lifts the restriction; a `ProjectEnviron` is used as it is, so
+    several directories of one app share it. Returns the restricted
+    environment.
     """
     key = Path(directory).resolve()
     with _ENV_LOCK:
         if allowed is None:
             _RESTRICTED.pop(key, None)
             return None
-        environ = _RESTRICTED[key] = ProjectEnviron(allowed)
+        environ = allowed if isinstance(allowed, ProjectEnviron) else ProjectEnviron(allowed)
+        _RESTRICTED[key] = environ
         return environ
 
 
@@ -372,12 +374,9 @@ def use_environ(environ: Mapping[str, str]):
 
 def bind_environ(doc: Any, environ: Mapping[str, str] | None) -> None:
     """Make *environ* what ``${NAME}`` references read in the session of *doc*."""
-    if doc is None:
-        return
-    if environ is None:
-        _DOCUMENT_ENVIRONS.pop(doc, None)
-    else:
-        _DOCUMENT_ENVIRONS[doc] = environ
+    if doc is not None:
+        # Kept on the document, as `users.set_session_mount` does, so it goes with the session.
+        setattr(doc, _DOCUMENT_ENVIRON, environ)
 
 
 def environ_for(directory: str | os.PathLike | None = None) -> Mapping[str, str]:
@@ -394,15 +393,14 @@ def environ_for(directory: str | os.PathLike | None = None) -> Mapping[str, str]
     environ = _CURRENT_ENVIRON.get()
     if environ is not None:
         return environ
-    if _DOCUMENT_ENVIRONS:
-        try:
-            import panel as pn
+    try:
+        import panel as pn
 
-            doc = pn.state.curdoc
-        except Exception:
-            doc = None
-        if doc is not None and (environ := _DOCUMENT_ENVIRONS.get(doc)) is not None:
-            return environ
+        doc = pn.state.curdoc
+    except Exception:
+        doc = None
+    if doc is not None and (environ := getattr(doc, _DOCUMENT_ENVIRON, None)) is not None:
+        return environ
     return os.environ
 
 

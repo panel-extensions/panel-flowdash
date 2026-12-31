@@ -19,7 +19,7 @@ from panel_flowdash.admin.audit import describe
 from panel_flowdash.admin.sources import SourcesAdmin
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
-from panel_flowdash.auth import AuthConfig
+from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.freshness import FreshnessPolicy, parse_duration, record_refresh
 from panel_flowdash.project import PROJECT_FILE, ProjectError, parse_project
 from panel_flowdash.sources import SourceError, SourceRequest
@@ -706,16 +706,47 @@ class TestPerApp:
         assert freshness.default_log().refreshed_tables("sales") == {}
 
     def test_the_admin_redraws_only_for_its_own_apps_refreshes(self, tmp_path):
-        (a, _), (b, _) = self._apps(tmp_path)
-        seen = []
-        remove = a.freshness_log.add_listener(lambda source, table: seen.append(source))
-        try:
-            b.freshness_log.record("sales")
-            assert seen == []
-            a.freshness_log.record("sales")
-            assert seen == ["sales"]
-        finally:
-            remove()
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from bokeh.document import Document
+        from panel.io.state import set_curdoc
+
+        (a, view_a), (b, _) = self._apps(tmp_path)
+        doc = Document()
+        redraws = []
+        doc.add_next_tick_callback = redraws.append
+        context = SimpleNamespace(request=None, server_context=None)
+        with patch.object(Document, "session_context", context), set_curdoc(doc):
+            view_a._follow_refreshes()
+        b.freshness_log.record("sales")
+        freshness.default_log().record("sales")
+        assert redraws == []
+        a.freshness_log.record("sales")
+        assert len(redraws) == 1
+
+    def test_a_scheduled_render_reads_its_apps_log(self, tmp_path):
+        class Reader:
+            def __flowdash_reads__(self):
+                return ["sales"]
+
+        registry = RefreshingRegistry()
+        registry.freshness_log = log = freshness.FreshnessLog()
+        log.record("sales", at=dt.datetime.now(dt.UTC) - dt.timedelta(days=2))
+        app = FlowDashApp._without_session(
+            {},
+            project_dir=tmp_path,
+            store=MemoryAssetStore(),
+            auth_config=AuthConfig(),
+            source_registry=registry,
+        )
+        context = app._schedule_context()
+        editor = context.make_editor(Identity(user=ME))
+        assert editor.freshness_log is log
+        policies = {"sales": FreshnessPolicy(stale_after=dt.timedelta(hours=1))}
+        assert editor._stale_data(Reader(), policies) is not None
+        with context.scope():
+            assert freshness.current_log() is log
 
     def test_a_session_reads_its_apps_log(self, tmp_path):
         from bokeh.document import Document

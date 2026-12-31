@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import dataclasses
 import inspect
@@ -113,11 +114,13 @@ from panel_flowdash.project import (
     ProjectError,
     bind_environ,
     current_section,
+    environ_for,
     file_present,
     file_seen,
     load_project,
     resolve_project,
     restrict_env,
+    use_environ,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.routing import (
@@ -281,11 +284,19 @@ def _restrict_env(
         return None
     from panel_flowdash.ai import PROVIDERS
 
-    allowed = {*allowlist, *(p.env for p in PROVIDERS.values() if p.env)}
-    environ = ProjectEnviron(allowed)
+    environ = ProjectEnviron({*allowlist, *(p.env for p in PROVIDERS.values() if p.env)})
     for directory in {pathlib.Path(d).resolve() for d in directories if d is not None}:
-        environ = restrict_env(directory, allowed)
+        restrict_env(directory, environ)
     return environ
+
+
+def _project_dirs(project: t.Any, project_dir: t.Any) -> tuple[t.Any, ...]:
+    """Return the directories the project file of *project* in *project_dir* is read from, before loading it."""
+    if isinstance(project, Project):
+        return (project_dir, resolve_project(project, project_dir)[1])
+    if project is not None:
+        return (project_dir, (pathlib.Path(project_dir or ".") / project).parent)
+    return (project_dir,)
 
 
 def _working_settings_dir() -> pathlib.Path:
@@ -1617,21 +1628,26 @@ class FlowDashApp(Viewer):
         if registry is None:
             registry = build_registry(pathlib.Path(self.project_dir), package=self.package)
         registry = self._with_libraries(registry, self.component_libraries)
-        if self.project is not None:
-            self.project = self._load_project(self.project, registry, self.project_dir)
-        self._environ = None
-        if self.env_allowlist is not None:
-            self._environ = _restrict_env(
-                self.env_allowlist,
-                (
-                    self.project_dir,
-                    getattr(self.project, "directory", None),
-                    self._settings_file_path().parent,
-                ),
-            )
-        self._registry = registry
-        self._apply_project_settings()
-        self._configure_stores()
+        # Restricted before the project file is read, so its sections' loaders see it too.
+        self._environ = _restrict_env(
+            self.env_allowlist, _project_dirs(self.project, self.project_dir)
+        )
+        with self._env_scope():
+            if self.project is not None:
+                self.project = self._load_project(self.project, registry, self.project_dir)
+            self._registry = registry
+            self._apply_project_settings()
+            self._configure_stores()
+
+    def _env_scope(self) -> t.ContextManager[t.Any]:
+        """Return a block in which ``${NAME}`` references read this app's environment."""
+        return contextlib.nullcontext() if self._environ is None else use_environ(self._environ)
+
+    @contextlib.contextmanager
+    def _app_scope(self) -> t.Iterator[None]:
+        """Run the block as this app outside a session: its environment and its refresh times."""
+        with self._env_scope(), freshness.use_log(freshness.log_for(self.source_registry)):
+            yield
 
     @classmethod
     def _without_session(
@@ -1647,7 +1663,8 @@ class FlowDashApp(Viewer):
         app._settings_path = None
         Viewer.__init__(app, **params)
         app._configure(registry, params)
-        app._apply_project_permissions()
+        with app._env_scope():
+            app._apply_project_permissions()
         if app.store is not None:
             cls._migrate_aliases(app.store, app._registry, app.include_builtin_components)
         return app
@@ -2114,6 +2131,7 @@ class FlowDashApp(Viewer):
                     "settings_class": app.settings_class,
                     **app._project_editor_options,
                     **options,
+                    "freshness_log": freshness.log_for(app.source_registry),
                     "notifications": False,
                     "read_only": True,
                 },
@@ -2132,6 +2150,7 @@ class FlowDashApp(Viewer):
             default_allow=app._default_allow,
             base_url=lambda: delivery_settings(app._settings_project()).base_url,
             refresh=refresh if follow_settings else None,
+            scope=self._app_scope,
         )
 
     def _start_scheduler(self) -> ReportScheduler | None:
@@ -3665,6 +3684,7 @@ class FlowDashApp(Viewer):
                 "asset_kinds": [kind for kind in KINDS if self._kind_on(kind)],
                 **self._project_editor_options,
                 **options,
+                "freshness_log": freshness.log_for(self.source_registry),
                 "toolbar_extra": toolbar_extra,
             },
         )
@@ -3704,7 +3724,13 @@ class FlowDashApp(Viewer):
         from panel_flowdash.agent.models import configured_models
 
         model = self.agent if isinstance(self.agent, str) else self.agent_model
-        return configured_models(self.agent_models, model)
+        given = bool(self.agent_models) or "agent_models" in self._explicit
+        models = self.agent_models if given else None
+        return configured_models(models, model, self._model_environ())
+
+    def _model_environ(self) -> t.Mapping[str, str]:
+        """Return where ``FLOWDASH_AGENT_MODEL(S)`` are read: this app's environment in workspace mode."""
+        return os.environ if self._environ is None else self._environ
 
     def _model_entries(self, ai: dict[str, t.Any]) -> tuple[list, str | None]:
         """Return the models of the code and the project file's ``ai`` section, and the default."""
@@ -3717,9 +3743,9 @@ class FlowDashApp(Viewer):
         )
         entries = model_entries(ai, code_models, source)
         # Only a default named in code wins over the file's; the first model is a default of neither.
-        code_default = (
-            self.agent if isinstance(self.agent, str) else self.agent_model or default_model()
-        )
+        code_default = self.agent if isinstance(self.agent, str) else self.agent_model
+        if not code_default and not (self.agent_models or "agent_models" in self._explicit):
+            code_default = default_model(self._model_environ())
         return entries, default_model_id(ai, entries, code_default)
 
     def _assistant_allowed(self) -> bool:
@@ -3741,8 +3767,8 @@ class FlowDashApp(Viewer):
             and not (
                 self.agent_model
                 or self.agent_models
-                or os.environ.get("FLOWDASH_AGENT_MODEL")
-                or os.environ.get("FLOWDASH_AGENT_MODELS")
+                or self._model_environ().get("FLOWDASH_AGENT_MODEL")
+                or self._model_environ().get("FLOWDASH_AGENT_MODELS")
                 or ai.get("models")
             )
         ):
@@ -6963,17 +6989,16 @@ class FlowDashApp(Viewer):
         registry = cls._with_libraries(registry, params.get("component_libraries", ()))
         # Loaded once, after the libraries had their chance to register sections.
         project = params.get("project")
-        if project is not None:
-            project = cls._load_project(project, registry, project_dir)
-            params["project"] = project
-        _restrict_env(
-            params.get("env_allowlist"),
-            (project_dir, getattr(project, "directory", None)),
-        )
-
-        if params.get("store") is None and project is not None and "stores" in project:
-            config = database_config(params.get("database_url"), project, project_dir=project_dir)
-            params["store"] = project_store(project, config, project_dir=project_dir)
+        environ = _restrict_env(params.get("env_allowlist"), _project_dirs(project, project_dir))
+        with contextlib.nullcontext() if environ is None else use_environ(environ):
+            if project is not None:
+                project = cls._load_project(project, registry, project_dir)
+                params["project"] = project
+            if params.get("store") is None and project is not None and "stores" in project:
+                config = database_config(
+                    params.get("database_url"), project, project_dir=project_dir
+                )
+                params["store"] = project_store(project, config, project_dir=project_dir)
 
         configured_sections = params.get("sections")
         if callable(configured_sections):
@@ -7208,13 +7233,25 @@ class FlowDashApp(Viewer):
                     return name
             return None
 
+        def scoped(fn):
+            # The gate runs outside any session: in workspace mode its project file's
+            # ${NAME} references (e.g. an Entra client secret) read only its allowlist.
+            def call(*args, **kwargs):
+                environ = environ_for(file_dir)
+                if not isinstance(environ, ProjectEnviron):
+                    return fn(*args, **kwargs)
+                with use_environ(environ):
+                    return fn(*args, **kwargs)
+
+            return call
+
         gate = user_directory.AccessGate(
-            directory=directory,
-            settings_section=lambda: user_directory.users_section(
-                current_project(strict=True), strict=True
+            directory=scoped(directory),
+            settings_section=scoped(
+                lambda: user_directory.users_section(current_project(strict=True), strict=True)
             ),
-            is_admin=is_admin_now,
-            audit=audit,
+            is_admin=scoped(is_admin_now),
+            audit=scoped(audit),
             url_prefix=url_prefix,
             provider=None,
             # Everything the decision reads: the project file (or the project given
@@ -7225,7 +7262,7 @@ class FlowDashApp(Viewer):
                 f"|{database_url or ''}|{url_prefix}|{_group_policy(code_auth, in_code, proxies)!r}"
             ),
         )
-        return gate, branding, contact, auth_config
+        return gate, branding, contact, scoped(auth_config)
 
     @classmethod
     def oauth_patterns(

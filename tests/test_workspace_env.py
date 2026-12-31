@@ -1,22 +1,27 @@
 """Env settings are defaults: explicit settings win, and a workspace's project file reads only its allowlist."""
 
+import os
 import pathlib
 
 import pytest
 
-from panel_flowdash import app as app_module, project as project_module
+from panel_flowdash import ai, app as app_module, auth, delivery, project as project_module
+from panel_flowdash.agent.models import MODEL_ENV, MODELS_ENV, configured_models
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.database import DATABASE_ENV, database_config
 from panel_flowdash.project import (
     PROJECT_FILE,
+    Project,
     ProjectEnviron,
+    environ_for,
     expand_env,
     load_project,
     restrict_env,
     use_environ,
 )
-from panel_flowdash.users import USERS_DATABASE_ENV
+from panel_flowdash.routing_store import project_store
+from panel_flowdash.users import USERS_DATABASE_ENV, directory_url
 
 SECRET = "s3cr3t-cookie-value"
 
@@ -138,3 +143,174 @@ class TestDatabase:
             assert database_config(project=project) is None
         finally:
             restrict_env(directory, None)
+
+
+OTHER = "other-workspace-secret"
+
+
+@pytest.fixture
+def others(env):
+    for name in ("FLOWDASH_WEBHOOK_OTHER", "FLOWDASH_ENTRA_OTHER", "FLOWDASH_AI_OTHER"):
+        env.setenv(name, OTHER)
+    return env
+
+
+class TestOutsideASession:
+    """Schedules, the sign-in gate and project loading run without a session but as their app."""
+
+    def _workspace(self, tmp_path, text=""):
+        directory = _project_dir(tmp_path, "a", text)
+        app = FlowDashApp._without_session(
+            {}, project_dir=directory, store=MemoryAssetStore(), env_allowlist=[]
+        )
+        return directory, app
+
+    @pytest.mark.parametrize(
+        ("resolve", "reference"),
+        [
+            (lambda v: delivery._resolve(v, "WEBHOOK"), "${FLOWDASH_WEBHOOK_OTHER}"),
+            (auth._resolve_graph_secret, "${FLOWDASH_ENTRA_OTHER}"),
+            (ai.resolve_provider_key, "${FLOWDASH_AI_OTHER}"),
+        ],
+        ids=["delivery", "entra", "ai"],
+    )
+    def test_a_schedule_reads_only_its_workspaces_variables(
+        self, others, tmp_path, resolve, reference
+    ):
+        _, app = self._workspace(tmp_path)
+        assert resolve(reference) == OTHER
+        with app._schedule_context().scope(), pytest.raises(Exception) as info:
+            resolve(reference)
+        assert reference[2:-1] in str(info.value)
+        assert OTHER not in str(info.value)
+
+    def test_each_scheduled_run_enters_the_apps_scope(self, env, tmp_path):
+        import asyncio
+        import dataclasses
+        from types import SimpleNamespace
+
+        from panel_flowdash.schedules import run_schedule
+
+        _, app = self._workspace(tmp_path)
+        seen = []
+
+        class Assets:
+            def _load_any(self, _asset_id):
+                seen.append(environ_for())
+                raise LookupError
+
+        context = dataclasses.replace(app._schedule_context(), assets=Assets())
+        schedule = SimpleNamespace(id="s", asset_id="x", channel="c")
+        with pytest.raises(LookupError):
+            asyncio.run(run_schedule(context, schedule))
+        assert seen == [app._environ]
+
+    def test_the_sign_in_gate_reads_only_its_workspaces_variables(self, env, tmp_path):
+        directory = _project_dir(tmp_path, "a")
+        FlowDashApp.build_routes(project_dir=directory, registry={}, env_allowlist=[])
+        seen = []
+        env.setattr(app_module, "trail_for", lambda *args, **kwargs: seen.append(environ_for()))
+        gate, *_ = FlowDashApp._access_gate({"project_dir": directory}, directory)
+        gate.audit_trail()
+        assert isinstance(seen[0], ProjectEnviron)
+        assert environ_for() is os.environ
+
+    def test_build_routes_restricts_the_project_file(self, env, tmp_path):
+        directory = _project_dir(tmp_path, "a")
+        FlowDashApp.build_routes(project_dir=directory, registry={}, env_allowlist=["SALES_DIR"])
+        assert expand_env("${SALES_DIR}", directory=directory) == "/data/sales"
+        with pytest.raises(ValueError, match="PANEL_OAUTH_SECRET"):
+            expand_env("${PANEL_OAUTH_SECRET}", directory=directory)
+
+    def test_the_project_file_is_read_restricted(self, env, tmp_path):
+        directory = _project_dir(tmp_path, "a")
+        seen = []
+        load = FlowDashApp._load_project.__func__
+
+        def recording(cls, *args):
+            seen.append(environ_for())
+            return load(cls, *args)
+
+        env.setattr(FlowDashApp, "_load_project", classmethod(recording))
+        FlowDashApp._without_session(
+            {},
+            project=PROJECT_FILE,
+            project_dir=directory,
+            store=MemoryAssetStore(),
+            env_allowlist=[],
+        )
+        FlowDashApp.build_routes(
+            project_dir=directory, registry={}, project=PROJECT_FILE, env_allowlist=[]
+        )
+        assert len(seen) == 2
+        assert all(isinstance(environ, ProjectEnviron) for environ in seen)
+
+    def test_an_app_without_a_project_directory_restricts_no_directory(self, env, tmp_path):
+        app = FlowDashApp._without_session(
+            {}, project=Project(), store=MemoryAssetStore(), env_allowlist=[]
+        )
+        assert project_module._RESTRICTED == {}
+        with app._env_scope(), pytest.raises(ValueError, match="SALES_DIR"):
+            expand_env("${SALES_DIR}")
+
+    def test_a_session_reads_its_workspaces_variables(self, env, tmp_path):
+        from bokeh.document import Document
+        from panel.io.state import set_curdoc
+
+        with set_curdoc(Document()):
+            _app(None, project=Project(), store=MemoryAssetStore(), env_allowlist=[])
+            with pytest.raises(ValueError, match="SALES_DIR"):
+                expand_env("${SALES_DIR}")
+        assert expand_env("${SALES_DIR}") == "/data/sales"
+
+
+class TestStores:
+    def test_a_store_path_reads_only_the_allowlist(self, env, tmp_path):
+        directory = _project_dir(
+            tmp_path,
+            "a",
+            "stores:\n  a: {type: json, path: '${PANEL_OAUTH_SECRET}'}\nstore_routing: [{default: a}]\n",
+        )
+        project = load_project(directory / PROJECT_FILE)
+        restrict_env(directory, [])
+        with pytest.raises(ValueError, match="PANEL_OAUTH_SECRET") as info:
+            project_store(project, project_dir=directory)
+        assert SECRET not in str(info.value)
+
+    def test_a_users_url_reads_only_the_allowlist(self, env, tmp_path):
+        restrict_env(tmp_path, [])
+        with pytest.raises(ValueError, match="PANEL_OAUTH_SECRET") as info:
+            directory_url({"url": "sqlite:///${PANEL_OAUTH_SECRET}.db"}, project_dir=tmp_path)
+        assert SECRET not in str(info.value)
+
+
+def _configured(directory, **params):
+    return FlowDashApp._without_session(
+        {}, project_dir=directory, store=MemoryAssetStore(), **params
+    )
+
+
+class TestAgentModels:
+    @pytest.fixture
+    def models(self, env):
+        env.setenv(MODEL_ENV, "openai:gpt-5")
+        env.setenv(MODELS_ENV, "anthropic:claude")
+        return env
+
+    def test_models_given_in_code_win_over_the_environment(self, models, tmp_path):
+        app = _configured(_project_dir(tmp_path, "a"), agent_models=["google:gemini"])
+        choices, default = app._code_models()
+        assert [c.id for c in choices] == ["google:gemini"]
+        assert default == "google:gemini"
+        assert configured_models([], None) == ([], None)
+
+    def test_the_environment_is_the_default(self, models, tmp_path):
+        choices, default = _configured(_project_dir(tmp_path, "a"))._code_models()
+        assert [c.id for c in choices] == ["openai:gpt-5", "anthropic:claude"]
+        assert default == "openai:gpt-5"
+
+    def test_a_workspace_reads_the_models_only_from_its_allowlist(self, models, tmp_path):
+        app = _configured(_project_dir(tmp_path, "a"), env_allowlist=[])
+        assert app._code_models() == ([], None)
+        app = _configured(_project_dir(tmp_path, "b"), env_allowlist=[MODEL_ENV])
+        assert [c.id for c in app._code_models()[0]] == ["openai:gpt-5"]

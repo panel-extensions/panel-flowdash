@@ -200,7 +200,7 @@ _DEFAULT_LOG = FreshnessLog()
 _CURRENT_LOG: contextvars.ContextVar[FreshnessLog | None] = contextvars.ContextVar(
     "flowdash_freshness_log", default=None
 )
-_DOCUMENT_LOGS: weakref.WeakKeyDictionary[t.Any, FreshnessLog] = weakref.WeakKeyDictionary()
+_DOCUMENT_LOG = "_flowdash_freshness_log"
 
 
 def default_log() -> FreshnessLog:
@@ -211,7 +211,11 @@ def default_log() -> FreshnessLog:
 def log_for(registry: SourceRegistry | None) -> FreshnessLog:
     """Return the log *registry* holds (its ``freshness_log``), or the default log."""
     log = getattr(registry, "freshness_log", None)
-    return log if isinstance(log, FreshnessLog) else _DEFAULT_LOG
+    if log is None:
+        return _DEFAULT_LOG
+    if not isinstance(log, FreshnessLog):
+        raise TypeError(f"freshness_log is a FreshnessLog, not {type(log).__name__}.")
+    return log
 
 
 def current_log() -> FreshnessLog:
@@ -225,10 +229,8 @@ def current_log() -> FreshnessLog:
         doc = pn.state.curdoc
     except Exception:
         doc = None
-    if doc is not None:
-        log = _DOCUMENT_LOGS.get(doc)
-        if log is not None:
-            return log
+    if doc is not None and (log := getattr(doc, _DOCUMENT_LOG, None)) is not None:
+        return log
     return _DEFAULT_LOG
 
 
@@ -245,7 +247,8 @@ def use_log(log: FreshnessLog) -> t.Iterator[FreshnessLog]:
 def bind_document(doc: t.Any, log: FreshnessLog) -> None:
     """Make *log* the current log of the session of *doc*, for code that runs in it."""
     if doc is not None:
-        _DOCUMENT_LOGS[doc] = log
+        # Kept on the document, as `users.set_session_mount` does, so it goes with the session.
+        setattr(doc, _DOCUMENT_LOG, log)
 
 
 def _utc(when: dt.datetime | str | None) -> dt.datetime:
@@ -496,7 +499,7 @@ def check(
     the data layer may not report refreshes at all. Reads *log*, else the
     `current_log`.
     """
-    refreshed = (log or current_log()).last_refreshed(source, table)
+    refreshed = (current_log() if log is None else log).last_refreshed(source, table)
     limit = policy.stale_after if policy else None
     stale = bool(limit and refreshed and _utc(now) - refreshed > limit)
     return Freshness(source, table, refreshed, limit, stale)
@@ -554,7 +557,7 @@ async def refresh_source(
     """
     from panel_flowdash.sources import SourceError, call
 
-    log = log or log_for(registry)
+    log = log_for(registry) if log is None else log
     if not log._start(name):
         raise SourceError(f"{name} is already being refreshed.")
     try:
@@ -579,7 +582,6 @@ class RefreshScheduler:
 
     def __init__(self, registry: SourceRegistry | None = None):
         self._registry = weakref.ref(registry, self._gone) if registry is not None else None
-        self._log = log_for(registry)
         self._tasks: dict[str, tuple[dt.timedelta, asyncio.Task]] = {}
         self._warned = False
 
@@ -620,6 +622,10 @@ class RefreshScheduler:
                 task = asyncio.get_running_loop().create_task(self._run(name, period))
                 self._tasks[name] = (period, task)
 
+    def _log(self) -> FreshnessLog:
+        # Read each time, so a log the registry is given after this scheduler is made applies.
+        return log_for(self.registry)
+
     def _gone(self, _ref: weakref.ref) -> None:
         # The collector may run this on any thread, so cancel on each task's own loop.
         for _period, task in list(self._tasks.values()):
@@ -636,12 +642,12 @@ class RefreshScheduler:
 
     async def _run(self, name: str, period: dt.timedelta) -> None:
         while True:
-            last = self._log.last_refreshed(name)
+            last = self._log().last_refreshed(name)
             wait = period.total_seconds()
             if last is not None:
                 wait = max(0.0, (last + period - dt.datetime.now(dt.UTC)).total_seconds())
             await asyncio.sleep(wait)
-            if (last := self._log.last_refreshed(name)) and dt.datetime.now(
+            if (last := self._log().last_refreshed(name)) and dt.datetime.now(
                 dt.UTC
             ) - last < period:
                 continue
@@ -657,11 +663,11 @@ class RefreshScheduler:
         registry = self.registry
         if registry is None:
             return False
-        if self._log.running(name):
+        if self._log().running(name):
             delay = min(period.total_seconds(), 60.0)
         else:
             try:
-                await refresh_source(registry, name, log=self._log)
+                await refresh_source(registry, name)
                 logger.info("Refreshed the source %r on its schedule.", name)
             except asyncio.CancelledError:
                 raise
