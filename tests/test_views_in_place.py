@@ -179,6 +179,56 @@ def test_a_table_with_new_columns_is_built_again_under_a_live_sorter():
     assert shown.value.columns.tolist() == ["other"]
 
 
+def _categorical(values):
+    return pd.DataFrame({"a": pd.Categorical(values), "b": [1, 2, 3]})
+
+
+@pytest.mark.parametrize(
+    "first, second, live",
+    [
+        (
+            _categorical(["abc", "ab", "b"]),
+            _categorical([1, 2, 3]),
+            {"filters": [{"field": "a", "type": "like", "value": "a"}]},
+        ),
+        (
+            pd.DataFrame({"a": ["abc", "ab", "b"]}, dtype=object),
+            pd.DataFrame({"a": [1, 2, 3]}, dtype=object),
+            {"filters": [{"field": "a", "type": "like", "value": "a"}]},
+        ),
+        (
+            pd.DataFrame({"a": [1, 2, 3]}),
+            pd.DataFrame({"a": [1, 2, 3]}, index=pd.Index([0, 1, 2], name="None")),
+            {"sorters": [{"field": "index", "dir": "asc"}]},
+        ),
+    ],
+    ids=["categorical", "object", "index-name"],
+)
+def test_a_table_with_incompatible_values_is_built_again_under_a_live_query(first, second, live):
+    view = Table(data=first, spec={"page_size": 2})
+    table, _ = _mounted(view)
+    table.show_index = True
+    for name, value in live.items():
+        setattr(table, name, value)
+
+    view.data = second
+
+    shown = view._container.objects[0]
+    assert shown is not table
+    assert shown.value.equals(second)
+
+
+def test_a_table_of_numbers_keeps_its_live_sorter_across_filters():
+    view = Table(data=ROWS[["lon", "capacity"]], spec={"page_size": 2})
+    table, _ = _mounted(view)
+    table.sorters = [{"field": "capacity", "dir": "desc"}]
+
+    view.data = ROWS[["lon", "capacity"]].iloc[:3]
+
+    assert view._container.objects[0] is table
+    assert table.sorters == [{"field": "capacity", "dir": "desc"}]
+
+
 def test_a_vegalite_chart_with_row_masks_is_built_again_for_new_rows():
     # Shape and mask predicates are matched to rows in the browser and not
     # recomputed when only the rows change.

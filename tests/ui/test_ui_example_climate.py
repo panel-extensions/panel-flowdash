@@ -128,12 +128,21 @@ def test_a_city_filter_updates_the_map_and_charts_in_place(page, project):
             .map(m => Bokeh.index.find_one_by_id(m.id).vega_view)
     }""")
     assert page.evaluate("window.vegaViews.filter(Boolean).length") == 3
+    page.evaluate("""() => {
+        window.marksBefore = [...document.querySelectorAll(".vega-embed svg.marks")]
+            .map(svg => svg.innerHTML)
+    }""")
 
     page.get_by_role("combobox", name="City").click()
     page.get_by_role("listbox").get_by_text("Berlin", exact=True).click()
     page.keyboard.press("Escape")
     expect(page.get_by_text("+0.63 °C", exact=True).first).to_be_visible(timeout=15000)
     page.wait_for_function(f"({rows})() < {all_rows}", timeout=15000)
+    page.wait_for_function(
+        """() => [...document.querySelectorAll(".vega-embed svg.marks")]
+            .every((svg, i) => svg.innerHTML !== window.marksBefore[i])""",
+        timeout=15000,
+    )
 
     assert page.evaluate(views) == before
     assert page.evaluate("""() => window.vegaViews.every((view, i) => view === [
