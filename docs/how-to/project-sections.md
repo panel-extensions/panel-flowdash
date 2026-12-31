@@ -320,3 +320,22 @@ LIMITS = ProjectSection(
     "limits", settings_loader(LIMIT_GROUPS), title="Limits", wizard_view=LimitsStep
 )
 ```
+
+## 7. Sections for some apps only
+
+Sections are registered for the whole process, and one process may serve
+several apps. A section that only some of them use says which with
+`applies`, a function of the `FlowDashApp`: its admin page and setup step
+are offered only in an app it returns True for. Its loader still reads the
+section from every project file.
+
+```python
+CUSTOMER_BRANDING = ProjectSection(
+    "branding",
+    load_branding,
+    title="Branding",
+    dump=dump_branding,
+    settings_view=BrandingSettings,
+    applies=lambda app: app.title != "Internal tools",
+)
+```

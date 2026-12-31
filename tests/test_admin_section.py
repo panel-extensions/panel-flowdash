@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("sqlalchemy")
 
 from panel_flowdash import MemoryAssetStore
-from panel_flowdash.admin import ADMIN_ROUTE
+from panel_flowdash.admin import ADMIN_ROUTE, admin_sections
 from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.admin.assets import AssetsAdmin
 from panel_flowdash.admin.audit import AuditAdmin
@@ -24,7 +24,14 @@ from panel_flowdash.admin.transfer import ProjectTransfer
 from panel_flowdash.admin.users import UsersAdmin
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
-from panel_flowdash.project import PROJECT_FILE, Problem, Project, load_project
+from panel_flowdash.project import (
+    PROJECT_FILE,
+    Problem,
+    Project,
+    ProjectSection,
+    load_project,
+    register_section,
+)
 from panel_flowdash.value_text import ago
 from tests._helpers.escaping import PAYLOAD
 from tests.fake_sources import FakeRegistry
@@ -48,7 +55,7 @@ SECTIONS = {
 pytestmark = pytest.mark.usefixtures("sections")
 
 
-def _app(tmp_path, admins=(ME,)):
+def _app(tmp_path, admins=(ME,), **params):
     (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{', '.join(admins)}]\n")
     return FlowDashApp(
         registry={},
@@ -58,6 +65,7 @@ def _app(tmp_path, admins=(ME,)):
         include_builtin_components=False,
         auth_config=AuthConfig(),
         source_registry=FakeRegistry(),
+        **params,
     )
 
 
@@ -149,6 +157,43 @@ def test_an_admin_still_writes(tmp_path):
     assert load_project(tmp_path / PROJECT_FILE).data["components"] == {
         "table": {"enabled": False}
     }
+
+
+def _lumen_section(applies):
+    return register_section(
+        ProjectSection(
+            "metrics",
+            lambda section: section.value,
+            title="Metrics",
+            group="Data",
+            settings_view=lambda project, editable: AISettings(project, editable),
+            applies=applies,
+        )
+    )
+
+
+def test_a_section_is_listed_only_in_the_apps_it_applies_to(tmp_path):
+    _lumen_section(lambda app: app.title == "Lumen")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    lumen, plain = _app(tmp_path / "a", title="Lumen"), _app(tmp_path / "b")
+    assert "metrics" in lumen._admin_view(f"{ADMIN_ROUTE}/metrics").sections
+    assert "metrics" not in plain._admin_view(f"{ADMIN_ROUTE}/metrics").sections
+    assert "metrics" not in [s.name for s in admin_sections()]
+    assert "metrics" in [s.name for s in admin_sections(lumen)]
+
+
+def test_a_section_whose_applies_fails_is_left_out(tmp_path):
+    def applies(app):
+        raise RuntimeError("broken")
+
+    section = _lumen_section(applies)
+    assert not section.applies_to(_app(tmp_path))
+
+
+def test_a_section_without_applies_is_listed_everywhere(tmp_path):
+    section = _lumen_section(None)
+    assert section.applies_to(None) and section.applies_to(_app(tmp_path))
 
 
 NOW = dt.datetime(2026, 6, 15, 12, tzinfo=dt.UTC)

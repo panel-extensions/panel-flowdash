@@ -1013,8 +1013,8 @@ def _section_step(project: Project, section: ProjectSection) -> WizardStep:
 
 
 def wizard_steps(project: Project, app: FlowDashApp | None = None) -> list[WizardStep]:
-    """Return the wizard's steps before Review, extension steps included."""
-    extra = [s for s in sections().values() if s.wizard_view is not None]
+    """Return the wizard's steps before Review, with the extension steps that apply to *app*."""
+    extra = [s for s in sections().values() if s.wizard_view is not None and s.applies_to(app)]
     data = [_section_step(project, s) for s in extra if s.group == "Data"]
     others = [_section_step(project, s) for s in extra if s.group != "Data"]
     return [
