@@ -1,10 +1,13 @@
 """Explore's answers, built in a hidden exploration beside the dashboard, and adding one to it."""
 
 import asyncio
+import contextlib
 import copy
 import cProfile
+import gc
 import pstats
 import threading
+import weakref
 from contextlib import nullcontext
 
 import pytest
@@ -129,6 +132,18 @@ def test_disposing_lets_go_of_the_dashboard(explore):
     before = watchers()
     ex.dispose()
     assert watchers() == before - 1
+
+
+def test_a_disposed_exploration_is_not_kept_alive_by_the_dashboard(explore):
+    ops, _ex = explore
+    ex = ExplorationOps(ops)
+    ex.exploration()
+    ref = weakref.ref(ex)
+    ex.dispose()
+    del ex
+    gc.collect()
+    assert ref() is None
+    ops.editor.new_dashboard("Next")
 
 
 @pytest.mark.parametrize(
@@ -259,6 +274,72 @@ async def test_an_earlier_chain_is_copied_once_per_request(store, monkeypatch):
     assert _config(exploration, "sc") == {} and _config(exploration, "s2") == {}
 
 
+async def test_only_runs_with_answers_remember_the_dashboard_nodes_they_read(store, monkeypatch):
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    runner = session.explore_runner
+    await runner.run("Scale it")
+    first = runner.run_id
+    exploration = session.explorations.exploration()
+    assert exploration.seen == {first: {"base": exploration.mirrors["base"].config_hash}}
+    for _ in range(3):
+        await _follow_up(runner, ("list_nodes", {}))
+    second = await _follow_up(runner, ("set_config", {"name": "s2", "config": {"factor": 3}}))
+    assert set(exploration.seen) == {first, second}
+    # The run's question lives on in its answers, and its copies are forgotten once it ends.
+    assert runner.questions == {} and session.explorations._copies == {}
+    assert [a.question for a in session.explorations.answers(exploration.asset_id, second)] == [
+        "Follow up"
+    ]
+    assert exploration.known_runs() >= {first, second}
+    app._editor._set_config("base", {"start": 3})
+    exploration.sync()
+    assert exploration.changed_since(first, "s2") == [("base", "changed")]
+
+
+async def test_a_cancelled_run_forgets_its_question_and_copies(store, monkeypatch):
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    runner = session.explore_runner
+    await runner.run("Scale it")
+    reached = asyncio.Event()
+
+    async def stream(messages, info):
+        if len(messages) == 1:
+            args = '{"name": "s2", "config": {"factor": 3}}'
+            yield {0: DeltaToolCall(name="set_config", json_args=args, tool_call_id="edit")}
+            return
+        reached.set()
+        await asyncio.Event().wait()
+        yield "never"
+
+    runner.agent = _agent()
+    runner.agent._model = FunctionModel(stream_function=stream)
+    runner.messages = []
+    task = asyncio.ensure_future(runner.run("Rescale"))
+    await reached.wait()
+    assert runner.questions and session.explorations._copies
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert runner.questions == {} and session.explorations._copies == {}
+
+
+async def test_closing_the_session_lets_go_of_the_explorations(store, monkeypatch):
+    app, _ = _open(store, monkeypatch, explore_agent=_exploring("twice"))
+    session = app._agent_session
+    await session.explore_runner.run("Double it")
+    state = app._editor.graph.get_state("base")
+    following = lambda: len(state.param.watchers.get("value", {}).get("value", []))
+    watching = lambda: len(app._editor.param.watchers.get("dashboard", {}).get("value", []))
+    before, dashboard = following(), watching()
+    session._destroy(None)
+    assert following() == before - 1 and watching() == dashboard - 1
+    assert session.explorations.explorations() == {}
+
+
 async def test_a_node_of_the_current_request_is_edited_in_place(store, monkeypatch):
     app, _ = _open(
         store,
@@ -355,7 +436,7 @@ async def test_a_failed_edit_of_an_earlier_answer_leaves_no_copies(store, monkey
     second = await _follow_up(runner, call)
     exploration = session.explorations.exploration()
     assert _nodes(exploration.editor) == ["base", "sc", "s2"]
-    assert exploration.made_by(second) == [] and session.explorations._copies.get(second) == {}
+    assert exploration.made_by(second) == [] and not session.explorations._copies.get(second)
     assert "copied" not in str(runner.state.tool_calls["call-1"].result)
 
 

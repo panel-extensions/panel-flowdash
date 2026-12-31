@@ -467,14 +467,21 @@ class Exploration:
         return list(dict.fromkeys(turn.run for turn in self.editor.turns if turn.run))
 
     def note_run(self, run: str, keep: int | None = None):
-        """Remember the dashboard nodes as run *run* saw them, to tell later when one changed.
+        """Remember the dashboard nodes run *run*'s answers are built on as it saw them, to tell later when one changed.
 
-        With *keep*, only the answers of the latest *keep* runs stay; the
-        nodes of older runs are removed, unless a kept answer is built on them.
+        A run that made no nodes remembers none. With *keep*, only the
+        answers of the latest *keep* runs stay; the nodes of older runs are
+        removed, unless a kept answer is built on them.
         """
-        self.seen[run] = {iid: m.config_hash for iid, m in self.mirrors.items()}
+        built_on = {iid for node in self.made_by(run) for iid in self.upstream(node)}
+        mirrors = {iid: self.mirrors[iid].config_hash for iid in built_on if iid in self.mirrors}
+        if mirrors:
+            self.seen[run] = mirrors
         self.own_runs.add(run)
         runs = self.runs()
+        held = set(runs)
+        for gone in [r for r in self.seen if r not in held]:
+            del self.seen[gone]
         if keep is None or len(runs) <= keep:
             return
         dropped = set(runs[:-keep])
@@ -576,7 +583,7 @@ class ExplorationOps(DashboardOps):
         # How to take back the copies and rewiring of the tool call in progress.
         self._undo: list[t.Callable[[], None]] = []
         self._adding: dict[tuple[str, str], asyncio.Future] = {}
-        dashboard.editor.param.watch(self._on_dashboard, "dashboard")
+        self._watcher = dashboard.editor.param.watch(self._on_dashboard, "dashboard")
 
     @property
     def placeholder_hint(self):
@@ -709,7 +716,15 @@ class ExplorationOps(DashboardOps):
         exploration = self._explorations.get(asset_id)
         return exploration is not None and node in exploration._items()
 
+    def end_run(self, run: str):
+        """Forget the copies run *run* made of earlier answers' nodes, once it ended."""
+        self._copies.pop(run, None)
+
     def dispose(self):
+        """Dispose of the explorations and stop following the dashboard editor."""
+        if self._watcher is not None:
+            self.dashboard.editor.param.unwatch(self._watcher)
+            self._watcher = None
         for exploration in self._explorations.values():
             exploration.dispose()
         self._explorations.clear()
@@ -1193,6 +1208,8 @@ class ExplorationOps(DashboardOps):
             answer = self._answers.setdefault(asset_id, {})[(run, node)] = Answer(
                 run, node, node, exploration._items()[node]["component_id"], question
             )
+        elif question is None:
+            question = answer.question
         if exploration.is_mirror(node):
             raise OperationError(f"'{node}' is already a node of the dashboard.")
         if target.editor.read_only:

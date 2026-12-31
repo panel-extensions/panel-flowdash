@@ -509,6 +509,8 @@ class AgentSession:
             self.chat_turns.scopes.clear()
         cleanups = [runner.close for runner in [*self.runners, self.insert_runner]]
         cleanups.extend(task.cancel for task in self._checks)
+        if self.explorations is not None:
+            cleanups.append(self.explorations.dispose)
         for cleanup in [*cleanups, *self._audit_stops]:
             try:
                 cleanup()
@@ -1808,7 +1810,9 @@ class _ExploreRunner(_SessionRunner):
         try:
             return await super()._run_request(prompt, answering, kwargs)
         finally:
-            self.deps.ops.record_answers(exploration, run_id, self.questions.get(run_id))
+            # The answers keep the question; the run's own bookkeeping ends with it.
+            self.deps.ops.record_answers(exploration, run_id, self.questions.pop(run_id, None))
+            self.deps.ops.end_run(run_id)
             exploration.note_run(run_id, keep=self.deps.ops.MAX_RUNS)
             self.deps.ops.save_chat(exploration)
             # The feed may already have processed RunFinished before the answers existed.
