@@ -1,7 +1,8 @@
-"""UI tests for an approval in a chat and Admin's Audit section."""
+"""UI tests for an approval in a chat, docked above its input, and Admin's Audit section."""
 
 import getpass
 import json
+import os
 import pathlib
 
 import pytest
@@ -28,6 +29,8 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+SHOTS = os.environ.get("FLOWDASH_APPROVAL_SHOTS")
 
 
 def _slack():
@@ -91,18 +94,22 @@ def test_an_mcp_call_waits_on_an_approval_card_in_the_chat(page, scheme, width):
     runner = apps[0]._editor.explore_feed.runner
     wait_until(lambda: bool(runner.state.pending_approvals), page, timeout=AGENT_RUN_TIMEOUT)
 
-    card = explore.locator(".fd-chat-approval")
-    expect(explore.get_by_text("slack · post_message")).to_be_visible()
-    expect(explore.get_by_text("Only you can approve: you asked for it.")).to_be_visible()
-    expect(explore.get_by_text("#wind-ops").first).to_be_visible()
-    expect(explore.get_by_placeholder("Waiting for your answer above")).to_be_visible()
+    dock = explore.locator(".pending-dock")
+    card = dock.locator(".fd-chat-approval")
     expect(card).to_be_visible()
+    expect(card.get_by_text("slack · post_message")).to_be_visible()
+    expect(card.get_by_text("#wind-ops").first).to_be_visible()
 
     box = card.bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
-    approve = explore.get_by_role("button", name="Approve", exact=True)
+    approve = dock.get_by_role("button", name="Approve", exact=True)
     expect(approve).to_be_in_viewport()
-    expect(explore.get_by_role("button", name="Deny", exact=True)).to_be_visible()
+    expect(dock.get_by_role("button", name="Deny", exact=True)).to_be_visible()
+    if SHOTS:
+        page.screenshot(path=os.path.join(SHOTS, f"explore-{width}-{scheme}.png"))
+    # The composer holds the reason sent with the decision.
+    reason = explore.get_by_placeholder("Reason (optional), sent with your decision")
+    reason.fill("The team should see it")
     approve.click()
 
     wait_until(
@@ -112,7 +119,9 @@ def test_an_mcp_call_waits_on_an_approval_card_in_the_chat(page, scheme, width):
     )
     expect(explore.get_by_text("Posted it.")).to_be_visible()
     expect(card).to_have_count(0)
-    expect(explore.get_by_placeholder("Waiting for your answer above")).to_have_count(0)
+    expect(reason).to_have_count(0)
+    (request,) = runner.state.approvals.values()
+    assert (request.status, request.reason) == ("approved", "The team should see it")
     kinds = [e["kind"] for e in apps[0]._audit_trail().entries()]
     assert "approval" in kinds and "tool_call" in kinds
 
@@ -143,8 +152,10 @@ def test_a_denied_call_shows_in_what_i_did(page):
     composer.press("Enter")
     runner = apps[0]._editor.explore_feed.runner
     wait_until(lambda: bool(runner.state.pending_approvals), page, timeout=AGENT_RUN_TIMEOUT)
-    explore.get_by_role("button", name="Deny", exact=True).click()
+    explore.locator(".pending-dock").get_by_role("button", name="Deny", exact=True).click()
     wait_until(lambda: not runner.state.running, page, timeout=AGENT_RUN_TIMEOUT)
+    (request,) = runner.state.approvals.values()
+    assert (request.status, request.user) == ("denied", user)
     assert posted == []
     # "What I did" keeps the step that did not run in sight, and says who denied it.
     denied = explore.locator(".pa-log-pinned .pa-row.denied")

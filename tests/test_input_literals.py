@@ -16,19 +16,29 @@ from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.schema import dashboard_schema, inputs_schema
 from panel_flowdash.agent.validation import validate_dashboard
 from panel_flowdash.agent.yaml_format import dashboard_from_yaml, dashboard_to_yaml
-from panel_flowdash.asset_store import AssetItem, AssetModel
+from panel_flowdash.asset_store import AssetItem, AssetModel, MemoryAssetStore
 from panel_flowdash.editor import export_model
 from panel_flowdash.input_literals import (
     check_literal,
     explain,
     literal_parameter,
+    live_parameter,
     takes_literal,
 )
 from panel_flowdash.ui.choice_widgets import ChoiceSelect
 from panel_flowdash.ui.input_editor import _FIELD_MARGIN, LiteralEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests._helpers.config_choices import _settle
-from tests._helpers.input_literals import Show, Years, _editor, _inspect, _placed
+from tests._helpers.input_literals import (
+    CHECKED_INPUTS,
+    RUNTIME_OPTIONS,
+    Pick,
+    Show,
+    Years,
+    _editor,
+    _inspect,
+    _placed,
+)
 
 
 def _spec(inputs):
@@ -90,6 +100,14 @@ def _show_spec():
     from panel_flowdash.registry import RegistryEntry
 
     return build_component_spec(RegistryEntry.from_app(Show, app_id="D/show"))
+
+
+def _pick_port():
+    from panel_flowdash.component_spec import build_component_spec
+    from panel_flowdash.registry import RegistryEntry
+
+    spec = build_component_spec(RegistryEntry.from_app(Pick, app_id="D/pick"))
+    return next(p for p in spec.inputs if p.name == "state")
 
 
 class TestEngine:
@@ -410,6 +428,165 @@ class TestOps:
         with pytest.raises(OperationError, match=r"has no input 'vale'\. Did you mean"):
             ops.set_inputs("show", {"vale": 1})
         assert ops.editor.input_values("show") == {}
+
+
+class TestRuntimeOptions:
+    """A Selector input whose component sets its options from its data, like state_filter."""
+
+    @pytest.fixture
+    async def picked(self):
+        store = MemoryAssetStore()
+        editor = _editor(RUNTIME_OPTIONS, store=store)
+        editor.new_dashboard("States")
+        ops = DashboardOps(editor)
+        editor.add_component("D/codes", instance_id="codes")
+        editor.add_component("D/pick", instance_id="pick")
+        ops.connect("codes.out", "pick.dataset")
+        yield ops
+        editor.dispose()
+        await _settle(0.1)
+
+    def test_a_literal_is_checked_against_the_live_options(self):
+        port = _pick_port()
+        pick = Pick()
+        pick.param.state.objects = ["CA", "IA"]
+        live = live_parameter(port, pick)
+        assert check_literal(port, "IA", live) is None
+        assert check_literal(port, "Texas", live) == "Needs one of: CA, IA."
+        assert check_literal(port, "IA") == "Needs one of: Texas."
+        assert check_literal(port, "IA", options=False) is None
+
+    def test_the_agent_sets_an_option_the_component_offers_at_runtime(self, picked):
+        ops = picked
+        instance = ops.editor._component_instances["pick"]
+        assert instance.param.state.objects == ["CA", "IA", "TX"]
+        assert instance.state == "CA"
+        with pytest.raises(OperationError, match=r"Needs one of: CA, IA, TX\."):
+            ops.set_config("pick", {}, inputs={"state": "Texas"})
+        ops.set_config("pick", {}, inputs={"state": "IA"})
+        assert ops.editor.input_values("pick") == {"state": "IA"}
+        assert instance.state == "IA"
+
+    def test_a_saved_option_reaches_the_component_once_it_offers_it(self, picked):
+        ops = picked
+        ops.set_inputs("pick", {"state": "IA"})
+        dashboard_id = ops.save()
+        reopened = _editor(RUNTIME_OPTIONS, store=ops.editor.store)
+        try:
+            DashboardOps(reopened).open_dashboard(dashboard_id)
+            assert reopened.input_values("pick") == {"state": "IA"}
+            assert reopened._component_instances["pick"].state == "IA"
+        finally:
+            reopened.dispose()
+
+    def test_replacing_the_dashboard_keeps_the_option(self, picked):
+        ops = picked
+        ops.set_inputs("pick", {"state": "IA"})
+        issues = ops.replace_yaml(ops.get_dashboard().replace("state: IA", "state: TX"))
+        assert not [i for i in issues if i.severity == "error"]
+        assert ops.editor._component_instances["pick"].state == "TX"
+        with pytest.raises(OperationError, match=r"Needs one of: CA, IA, TX\."):
+            ops.replace_yaml(ops.get_dashboard().replace("state: TX", "state: Texas"))
+
+    async def test_the_inspector_offers_the_runtime_options(self, picked):
+        editor = picked.editor
+        inspector = await _inspect(editor, "pick")
+        literal = _literal_editor(inspector, "state")
+        assert literal._holder.param.value.objects == ["CA", "IA", "TX"]
+        literal._holder.value = "IA"
+        assert editor.input_values("pick") == {"state": "IA"}
+        assert editor._component_instances["pick"].state == "IA"
+
+    def test_a_list_selector_literal_must_be_a_list_before_its_options_arrive(self):
+        port = InputPort(
+            "states", type="list", parameter=param.ListSelector(default=[], objects=["Texas"])
+        )
+        assert check_literal(port, ["IA"], options=False) is None
+        assert check_literal(port, "IA", options=False) == "Needs a list, like [1, 2]."
+        assert check_literal(port, 123, options=False) == "Needs a list, like [1, 2]."
+
+    def test_a_hidden_dashboard_is_validated_against_the_class_options(self, picked, monkeypatch):
+        ops = picked
+        draft = _with_state(ops, "IA")
+        assert not [i for i in ops.validate(draft) if i.severity == "error"]
+        monkeypatch.setattr(ops, "_source_visible", lambda model=None: False)
+        issues = [i for i in ops.validate(draft) if i.severity == "error"]
+        assert [(i.path, i.message) for i in issues] == [
+            ("nodes.pick.inputs.state", "Needs one of: Texas.")
+        ]
+
+    def test_a_config_check_gets_a_runtime_option_when_edges_change(self):
+        editor = _editor(RUNTIME_OPTIONS)
+        try:
+            ops = DashboardOps(editor)
+            editor.add_component("D/codes", instance_id="codes")
+            editor.add_component("D/checked_pick", instance_id="pick")
+            ops.connect("codes.out", "pick.dataset")
+            draft = _with_state(ops, "IA")
+            draft = draft.replace("- from: codes.out\n  to: pick.dataset\n", "")
+            assert "codes.out" not in draft
+            CHECKED_INPUTS.clear()
+            assert not [i for i in ops.validate(draft) if i.severity == "error"]
+            assert CHECKED_INPUTS and CHECKED_INPUTS[-1]["state"] == "IA"
+        finally:
+            editor.dispose()
+
+    async def test_the_inspector_shows_a_literal_the_component_no_longer_offers(self, picked):
+        editor = picked.editor
+        picked.set_inputs("pick", {"state": "IA"})
+        instance = editor._component_instances["pick"]
+        instance.param.state.objects = ["CA", "TX"]
+        inspector = await _inspect(editor, "pick")
+        literal = _literal_editor(inspector, "state")
+        assert literal.is_set and literal._holder.value == "IA"
+        assert literal._holder.param.value.objects == ["CA", "TX", "IA"]
+        assert editor.input_values("pick") == {"state": "IA"}
+        # The open inspector follows the options, keeping the held value.
+        instance.param.state.objects = ["CA", "OH"]
+        assert literal._holder.param.value.objects == ["CA", "OH", "IA"]
+        assert literal._holder.value == "IA"
+        assert editor.input_values("pick") == {"state": "IA"}
+        instance.param.state.objects = ["CA", "IA", "OH"]
+        assert literal._holder.param.value.objects == ["CA", "IA", "OH"]
+        assert instance.state == "IA"
+
+    async def test_an_open_inspector_follows_new_options(self, picked):
+        editor = picked.editor
+        inspector = await _inspect(editor, "pick")
+        literal = _literal_editor(inspector, "state")
+        editor._component_instances["pick"].param.state.objects = ["AK", "CA"]
+        assert literal._holder.param.value.objects == ["AK", "CA"]
+
+    def test_clearing_a_runtime_option_shows_a_value_the_options_have(self):
+        pick = Pick()
+        port = _pick_port()
+        live = live_parameter(port, pick)
+        literal = LiteralEditor(port, None, False, lambda value: None, live=live)
+        assert literal._holder.value == "Texas"
+        pick.param.state.objects = ["CA", "IA", "TX"]
+        literal.sync("IA", True)
+        assert literal._holder.value == "IA"
+        literal.clear()
+        assert not literal.is_set
+        assert literal._holder.value in (None, "CA", "IA", "TX")
+
+    async def test_runtime_options_a_file_cannot_hold_take_no_literal(self, picked):
+        editor = picked.editor
+        editor._component_instances["pick"].param.state.objects = [object(), object()]
+        inspector = await _inspect(editor, "pick")
+        assert "state" not in inspector._literal_editors
+        port = _pick_port()
+        assert takes_literal(port)
+        assert not takes_literal(port, editor._live_parameter("pick", port))
+
+
+def _with_state(ops, state):
+    """Return the dashboard's YAML with the literal *state* on node pick."""
+    import yaml
+
+    doc = yaml.safe_load(ops.get_dashboard())
+    doc["nodes"]["pick"]["inputs"] = {"state": state}
+    return yaml.safe_dump(doc, sort_keys=False)
 
 
 def _literal_editor(inspector, port):

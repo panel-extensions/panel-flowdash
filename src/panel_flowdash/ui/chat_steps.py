@@ -895,7 +895,14 @@ class AnswerChat(AgentChat):
     def _update_running(self, *_):
         if self.readonly:
             return
+        super()._update_running()
         running = self.state.running
+        widget = self._feed._widget
+        dock = self.pending_dock
+        # While the dock decides or answers, the input holds the reason or the typed answer and says so.
+        if dock is not None and (dock.deciding or dock.answering):
+            widget.loading = running
+            return
         if running and self.state.pending_approvals:
             placeholder = self.approval_placeholder
         elif running:
@@ -903,8 +910,7 @@ class AnswerChat(AgentChat):
         else:
             placeholder = getattr(self, "_idle_placeholder", self.placeholder)
         # Enter stays on, so a question typed meanwhile waits for the answer; the send button stops it.
-        self._feed._widget.param.update(loading=running, placeholder=placeholder)
-        super()._update_running()
+        widget.param.update(loading=running, placeholder=placeholder)
 
     async def submit(self, text: str):
         if (text or "").strip() and self.readonly:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import contextvars
 import copy
 import functools
 import hashlib
@@ -879,6 +880,154 @@ def _noting_changes(method: Callable) -> Callable:
     return wrapper
 
 
+#: Store methods whose results a `reading_once` block reuses: an asset by id, listings and comments.
+READING_METHODS = ("_load_any", "_all_assets", "all_assets", "load_comments")
+
+#: Store methods that write. Each one empties the reads a `reading_once` block kept, and reads
+#: made while one runs (a revision check inside a save, say) always go to the store.
+WRITING_METHODS = (
+    *CHANGING_METHODS,
+    "create_asset",
+    "import_asset",
+    "_restore_metadata",
+    "move",
+    "set_permission",
+    "update_comments",
+    "delete_comments",
+    "append_history",
+    "replace_history",
+    "delete_history",
+    "rewrite_history",
+)
+
+
+class _Reads:
+    """The store reads made in one `reading_once` block, shared by the threads it hands work to."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.results: dict[tuple, Any] = {}
+        # Keeps the stores whose reads are kept alive, so their ids in the keys stay theirs.
+        self.stores: dict[int, Any] = {}
+        self.writing = 0
+        # Bumped by every write, so a read that overlapped one is not kept.
+        self.generation = 0
+        self.open = True
+
+    def forget(self) -> None:
+        self.results.clear()
+        self.stores.clear()
+
+
+_reads: contextvars.ContextVar[_Reads | None] = contextvars.ContextVar(
+    "flowdash_store_reads", default=None
+)
+
+
+@contextmanager
+def reading_once():
+    """Reuse each store read made in the block, so loading one page reads an asset once.
+
+    Loading a dashboard asks the store for the same asset, listing and
+    comments from several places (access checks, breadcrumb, comments badge,
+    related reports). Inside the block each distinct read runs once per
+    store; any write through a store empties what was kept. Single assets and
+    comments are handed out as private copies, listings as new lists of the
+    shared, read-only models, as outside the block. Nested blocks share the
+    outer one. Keep a block to one page load: what another process writes
+    meanwhile is seen by the next load.
+    """
+    outer = _reads.get()
+    if outer is not None and outer.open:
+        yield
+        return
+    reads = _Reads()
+    token = _reads.set(reads)
+    try:
+        yield
+    finally:
+        # Tasks and threads started in the block copied its context; once it
+        # ends, their reads go to the store again.
+        with reads.lock:
+            reads.open = False
+            reads.forget()
+        _reads.reset(token)
+
+
+def _private(value: Any) -> Any:
+    if isinstance(value, AssetModel):
+        return _clone_asset_model(value)
+    if isinstance(value, list):
+        return list(value)
+    return copy.deepcopy(value)
+
+
+def _reading_once(method: Callable) -> Callable:
+    if getattr(method, "_flowdash_reads_once", False):
+        return method
+    name = method.__name__
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        reads = _reads.get()
+        if reads is None or not reads.open:
+            return method(self, *args, **kwargs)
+        key: tuple | None = (id(self), name, args, tuple(sorted(kwargs.items())))
+        try:
+            hash(key)
+        except TypeError:
+            return method(self, *args, **kwargs)
+        with reads.lock:
+            if reads.writing:
+                key = None
+            elif key in reads.results:
+                return _private(reads.results[key])
+            generation = reads.generation
+        result = method(self, *args, **kwargs)
+        if key is not None:
+            with reads.lock:
+                if reads.open and not reads.writing and reads.generation == generation:
+                    reads.results[key] = _private(result)
+                    reads.stores[id(self)] = self
+        return result
+
+    wrapper._flowdash_reads_once = True  # type: ignore[attr-defined]
+    return wrapper
+
+
+def _forgetting_reads(method: Callable) -> Callable:
+    if getattr(method, "_flowdash_forgets_reads", False):
+        return method
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        reads = _reads.get()
+        if reads is None:
+            return method(self, *args, **kwargs)
+        with reads.lock:
+            reads.forget()
+            reads.writing += 1
+            reads.generation += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            with reads.lock:
+                reads.writing -= 1
+                reads.forget()
+
+    wrapper._flowdash_forgets_reads = True  # type: ignore[attr-defined]
+    return wrapper
+
+
+def _wrap_store_methods(cls: type) -> None:
+    for name in READING_METHODS:
+        if name in cls.__dict__:
+            setattr(cls, name, _reading_once(cls.__dict__[name]))
+    for name in WRITING_METHODS:
+        if name in cls.__dict__:
+            setattr(cls, name, _forgetting_reads(cls.__dict__[name]))
+
+
 # Guards the comments the base store keeps in memory, see `BaseAssetStore.load_comments`.
 _memory_comments_lock = threading.RLock()
 
@@ -911,6 +1060,7 @@ class BaseAssetStore(ABC):
         for name in CHANGING_METHODS:
             if name in cls.__dict__:
                 setattr(cls, name, _noting_changes(cls.__dict__[name]))
+        _wrap_store_methods(cls)
 
     random_ids: bool = True
     """Whether dashboard ids are random, so only someone given a link knows one.
@@ -1322,6 +1472,9 @@ class BaseAssetStore(ABC):
         if self.can_administer_model(identity, dashboard, admin_groups):
             return True
         return can_edit(dashboard.permission, identity, dashboard.owner, frozenset())
+
+
+_wrap_store_methods(BaseAssetStore)
 
 
 class MemoryAssetStore(BaseAssetStore):
@@ -2052,6 +2205,11 @@ class AssetStore(BaseAssetStore):
                     f"INSERT INTO assets ({', '.join(names)}) "
                     f"VALUES ({', '.join('?' * len(names))})",
                     (dashboard.asset_id, dashboard.user_id, *columns.values(), revision),
+                )
+                # Rows left by an asset removed outside the store are not the new asset's.
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (dashboard.asset_id,))
+                conn.execute(
+                    "DELETE FROM asset_comments WHERE asset_id = ?", (dashboard.asset_id,)
                 )
             else:
                 assignments = ", ".join(f"{name} = ?" for name in columns)

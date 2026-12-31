@@ -45,6 +45,7 @@ from panel_flowdash.global_filters import (
     frame_columns,
     hint_detail,
     hint_text,
+    may_select,
     needs_input_filtering,
     plain_value,
     predicate,
@@ -550,17 +551,37 @@ class GlobalFilters(param.Parameterized):
         item = self._tile_item(self.editor, iid)
         return item is not None and self.editor._node_role(item["component_id"]) == "view"
 
+    def selection_may_reach(self, iid: str) -> bool:
+        """Whether a selection can reach a shown view, from itself or a linked source.
+
+        Answers True unless every source that could reach it says it cannot select.
+        """
+        editor = self.editor
+        targets = set(self.targets())
+        if editor is None or iid not in targets or not self.can_link(iid):
+            return True
+        instances = editor._component_instances
+        return any(
+            source in targets
+            and self._shares_group(source, iid)
+            and may_select(instances.get(source))
+            for source in self.selection_sources
+        )
+
+    def _shares_group(self, source: str, iid: str) -> bool:
+        """Whether a selection group links *source* to view *iid*, neither excluded."""
+        return any(
+            iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
+            for group in self.selections or [{}]
+        )
+
     def _selections_for(self, iid: str) -> tuple[Selection, ...]:
         if not self._published or iid not in self._targets or not self.can_link(iid):
             return ()
         return tuple(
             sel
             for source, sel in self._published.items()
-            if source in self._targets
-            and any(
-                iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
-                for group in self.selections or [{}]
-            )
+            if source in self._targets and self._shares_group(source, iid)
         )
 
     def _apply_selections(self, iid: str, instance, incoming: tuple[Selection, ...]):
@@ -688,7 +709,11 @@ class GlobalFilters(param.Parameterized):
         if accepts_filters(instance) and self.columns(instance_id) != self._declared.get(
             instance_id
         ):
-            self.refresh(instance_id)
+            # The input already refreshed the view. Sending an empty set of
+            # filters when there was nothing to clear would run its query again.
+            self.refresh(
+                instance_id, force=instance_id in self._applied or instance_id in self._linked
+            )
             return
         state = self.editor._dataflow_graph.get_state(instance_id)
         if state is None:
@@ -794,8 +819,8 @@ class GlobalFilters(param.Parameterized):
                 self._batch_filter_cache = None
                 self._batch_items = None
 
-    def refresh(self, instance_id: str):
-        """Read a view's columns again and hand it the filters that reach it, even if unchanged."""
+    def refresh(self, instance_id: str, *, force: bool = True):
+        """Read a view's columns again. By default, reapply even unchanged filters."""
         editor = self.editor
         instance = editor._component_instances.get(instance_id) if editor else None
         if instance is None:
@@ -807,7 +832,7 @@ class GlobalFilters(param.Parameterized):
         if not self._active and self.filters:
             self._active = self.active()
         targets = set(self._targets) if self.filters else set()
-        self._update(instance_id, instance, self._reaching(instance_id, instance, targets), True)
+        self._update(instance_id, instance, self._reaching(instance_id, instance, targets), force)
         # New columns may offer new filter choices, chips and notes.
         if self._hold_depth > 0:
             self._held_revision = True

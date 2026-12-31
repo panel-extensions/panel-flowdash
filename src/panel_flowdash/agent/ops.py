@@ -17,6 +17,7 @@ import time
 import typing as t
 import unicodedata
 from dataclasses import dataclass, field
+from functools import partial
 
 import panel as pn
 import param
@@ -24,7 +25,7 @@ import yaml
 
 from panel_flowdash import auto_layout, web_tables
 from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel, AssetStoreError
-from panel_flowdash.component_spec import ComponentSpec
+from panel_flowdash.component_spec import ComponentSpec, InputPort
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
@@ -88,7 +89,14 @@ from .snapshot import (
     text_revision,
     web_document,
 )
-from .validation import Issue, _check_value, _suggest, check_semantics, check_structure
+from .validation import (
+    Issue,
+    LiveInputs,
+    _check_value,
+    _suggest,
+    check_semantics,
+    check_structure,
+)
 from .yaml_format import (
     RESTRICTED_COMPONENT,
     DashboardYAMLError,
@@ -215,12 +223,18 @@ def _incoming(edges: t.Any) -> dict[str, tuple[list[str], set[str]]]:
     return groups
 
 
-def _unwired_inputs(spec, literals: dict[str, t.Any], wired: set[str]) -> dict[str, t.Any]:
+def _unwired_inputs(
+    spec,
+    literals: dict[str, t.Any],
+    wired: set[str],
+    live: t.Callable[[InputPort], param.Parameter | None] | None = None,
+) -> dict[str, t.Any]:
     """Return the values of a new node's inputs that no edge connects, by port.
 
     That is the literal a dashboard document gives an input, or else the
     value a newly placed node starts with: the port's default, or an empty
-    list for a list input.
+    list for a list input. *live* returns the Parameter an input feeds on the
+    node's running component, if it has one, see `check_literal`.
     """
     wired = {spec.resolve_name(port) for port in wired}
     ports = {p.name: p for p in spec.inputs}
@@ -236,7 +250,8 @@ def _unwired_inputs(spec, literals: dict[str, t.Any], wired: set[str]) -> dict[s
         port = ports.get(spec.resolve_name(key))
         if port is None or port.name in wired or value is None:
             continue
-        if check_literal(port, value) is None:
+        parameter = live(port) if live is not None else None
+        if check_literal(port, value, parameter) is None:
             inputs[port.name] = port_literal(port, copy.deepcopy(value))
     return inputs
 
@@ -868,7 +883,9 @@ class DashboardOps:
         model = self.editor.to_model()
         if check and not self._source_visible(model):
             raise PermissionError(_HIDDEN_SOURCE)
-        return read_canvas(self.editor, model)
+        canvas = read_canvas(self.editor, model)
+        canvas._model = model
+        return canvas
 
     def node_config(self, name: str) -> dict[str, t.Any]:
         """Return a copy of a node's config.
@@ -1545,6 +1562,9 @@ class DashboardOps:
         doc, issues = check_structure(doc)
         if issues:
             return issues, [], False
+        if not standalone and visible is None:
+            visible = self._source_visible(canvas._model)
+        hidden = standalone or not visible
         issues = check_semantics(
             doc,
             self._authorized_specs(),
@@ -1554,6 +1574,8 @@ class DashboardOps:
             singletons=[cid for cid, e in entries.items() if e.metadata.singleton],
             restricted_nodes=None if standalone else canvas.restricted,
             restricted_edges=None if standalone else canvas.restricted_edges(),
+            # The live options of a hidden dashboard's nodes would show its data.
+            live_inputs=None if hidden else self._live_inputs(canvas),
         )
         # A node already on the canvas whose component is not offered (any more)
         # is kept as is, like on import, so it does not stop the YAML loading.
@@ -1572,11 +1594,32 @@ class DashboardOps:
         issues += self._refused_nodes(doc, standalone, canvas)
         if not checks:
             return issues, [], False
-        if not standalone and visible is None:
-            visible = self._source_visible()
-        planned = self._doc_checks(doc, issues, standalone or not visible, canvas)
+        planned = self._doc_checks(doc, issues, hidden, canvas)
         reads_source = text is None or any(stored is not None for *_, stored in planned)
         return issues, planned, reads_source
+
+    def _live_inputs(self, canvas: DashboardSnapshot) -> LiveInputs:
+        """Return the live Parameters of the inputs of nodes the canvas has, see `check_semantics`."""
+        editor = self.editor
+        restricted = canvas.restricted
+        placed = {
+            name: item
+            for item in editor._tile_items
+            if (name := canvas.names.get(item["instance_id"])) is not None
+            and name not in restricted
+            and "placeholder" not in item
+        }
+
+        def live(name: str, spec: ComponentSpec, port: InputPort) -> param.Parameter | None:
+            item = placed.get(name)
+            if (
+                item is None
+                or editor._resolve_component_id(item["component_id"]) != spec.component_id
+            ):
+                return None
+            return editor._live_parameter(item["instance_id"], port)
+
+        return live
 
     def _refused_nodes(
         self, doc: dict, standalone: bool, canvas: DashboardSnapshot
@@ -1651,7 +1694,12 @@ class DashboardOps:
                 changes = {**dict.fromkeys(current), **literals}
                 inputs = planned_inputs(editor, item["instance_id"], spec, changes)
             else:
-                inputs = _unwired_inputs(spec, literals, wired)
+                inputs = _unwired_inputs(
+                    spec,
+                    literals,
+                    wired,
+                    partial(editor._live_parameter, item["instance_id"]) if same else None,
+                )
             config = effective_config(spec, node.get("config"))
             checks.append((f"nodes.{name}.config", spec, config, inputs, stored))
         return checks
@@ -2473,7 +2521,7 @@ class DashboardOps:
             raise OperationError(
                 f"inputs must be a mapping of input names to values, not {inputs!r}."
             )
-        _, item = self._changeable(name)
+        instance_id, item = self._changeable(name)
         spec = self.editor.component_specs[item["component_id"]]
         ports = {p.name: p for p in spec.inputs}
         resolved = {}
@@ -2481,7 +2529,8 @@ class DashboardOps:
             port = ports.get(spec.resolve_name(key))
             if port is None:
                 raise OperationError(_no_input(name, spec, key))
-            if value is not None and (reason := check_literal(port, value)) is not None:
+            live = self.editor._live_parameter(instance_id, port)
+            if value is not None and (reason := check_literal(port, value, live)) is not None:
                 raise OperationError(f"Input '{key}' of '{name}': {reason}")
             resolved[port.name] = value
         return resolved

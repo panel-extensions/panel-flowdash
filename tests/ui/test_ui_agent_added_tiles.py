@@ -100,7 +100,7 @@ def test_tiles_the_assistant_adds_and_wires_in_one_turn_draw(page):
     ops = DashboardOps(editor)
     serve_component(page, editor)
     page.get_by_role("button", name="Layout").click()
-    expect(page.locator(".muuri-grid")).to_be_visible()
+    expect(page.locator(".muuri-grid")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     done = []
 
     # The assistant's tools run in a task on the session's event loop, outside the

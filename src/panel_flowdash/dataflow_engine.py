@@ -312,6 +312,20 @@ def build_node_state_class(spec: ComponentSpec) -> type[param.Parameterized]:
     return type(class_name, (param.Parameterized,), params)
 
 
+def _node_state_class(spec: ComponentSpec) -> type[param.Parameterized]:
+    """Return *spec*'s node state class, built once per spec and shared by every session's graph.
+
+    Specs are cached on the shared registry entries, so this saves making the
+    same class again for each session; nodes are instances, with their own values.
+    """
+    cls = spec.__dict__.get("_node_state_class")
+    if cls is None:
+        cls = build_node_state_class(spec)
+        # ComponentSpec is frozen; the class is a cache, not one of its fields.
+        object.__setattr__(spec, "_node_state_class", cls)
+    return cls
+
+
 class DataflowGraph:
     """Manages node state instances and wires edges with runtime validation."""
 
@@ -382,7 +396,7 @@ class DataflowGraph:
         self.propagate_failures = propagate_failures
 
         for comp_id, spec in specs.items():
-            self._state_classes[comp_id] = build_node_state_class(spec)
+            self._state_classes[comp_id] = _node_state_class(spec)
 
     def register_specs(self, specs: dict[str, ComponentSpec]):
         """Add component specs to the graph, keeping existing nodes intact.
@@ -395,7 +409,7 @@ class DataflowGraph:
             if comp_id in self._state_classes:
                 continue
             self._specs[comp_id] = spec
-            self._state_classes[comp_id] = build_node_state_class(spec)
+            self._state_classes[comp_id] = _node_state_class(spec)
 
     def add_node(self, instance_id: str, component_id: str) -> param.Parameterized:
         """Create a new node state instance."""
@@ -1305,8 +1319,10 @@ class DataflowGraph:
     def set_literal(self, instance_id: str, port: str, value: Any):
         """Give the input *port* of a node a literal value, used while no edge feeds it.
 
-        The value is checked against the input first; a wired input keeps the
-        value of its edge and takes the literal once the edge is removed.
+        The value is checked against the input first, except for the options
+        of a Selector, which a component may set once it runs, e.g. from its
+        data; a wired input keeps the value of its edge and takes the literal
+        once the edge is removed.
 
         Raises
         ------
@@ -1316,7 +1332,7 @@ class DataflowGraph:
         input_port = self._input_port(instance_id, port)
         if input_port is None or instance_id not in self._nodes:
             raise ValueError(f"'{instance_id}' has no input '{port}'.")
-        if (reason := check_literal(input_port, value)) is not None:
+        if (reason := check_literal(input_port, value, options=False)) is not None:
             raise ValueError(reason)
         value = port_literal(input_port, copy.deepcopy(value))
         self._literals.setdefault(instance_id, {})[port] = value

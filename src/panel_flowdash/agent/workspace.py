@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from panel_agents import RunState
+import param
+from panel_agents import RunState, events as ev
 
 from panel_flowdash.history import artifact_id_for
 
@@ -43,14 +44,32 @@ class WorkspaceState(RunState):
             ],
         )
         source.artifacts.param.watch(self._sync_artifacts, "artifacts")
+        # A chat watching this state, e.g. to hold its queued follow-ups after a denial, hears of the decisions.
+        source.subscribe(self._forward_decision)
+
+    def _forward_decision(self, event):
+        if (
+            isinstance(event, ev.ApprovalResolved | ev.QuestionAnswered)
+            and event.run_id in self.runs
+        ):
+            for callback in list(self._subscribers):
+                callback(event)
+
+    def _new_conversation(self):
+        # What waited for the conversation shown before, such as queued follow-ups, is dropped.
+        with param.edit_constant(self):
+            self.generation += 1
 
     def select(self, asset_id):
+        if asset_id != self._asset:
+            self._new_conversation()
         self._asset = asset_id
         self._sync()
         self._sync_artifacts()
 
     def reset(self):
         # New conversation clears this thread, not other assets or the undo stack.
+        self._new_conversation()
         self._hidden.update(self.runs)
         self._sync()
 

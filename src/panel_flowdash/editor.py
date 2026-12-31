@@ -110,7 +110,7 @@ from panel_flowdash.groups import (
     unique_group_id,
 )
 from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES, EditHistory, label_for
-from panel_flowdash.input_literals import check_literal, stored_literal
+from panel_flowdash.input_literals import check_literal, live_parameter, stored_literal
 from panel_flowdash.namespaces import CORE, ComponentView, as_view, split_id
 from panel_flowdash.node_actions import (
     PROVENANCE_HOOK,
@@ -340,9 +340,26 @@ def component_registry(components, builtins: bool) -> ComponentView:
     else:
         view = as_view(normalize_components(components))
     if builtins and CORE not in view.sources:
-        builtin = normalize_components(BUILTIN_COMPONENTS).values()
-        view = view.extended(builtin, CORE, "the built-in components")
+        view = view.extended(_builtin_entries(), CORE, "the built-in components")
     return view
+
+
+_BUILTIN_ENTRIES: dict[tuple, tuple[RegistryEntry, ...]] = {}
+
+
+def _builtin_entries() -> tuple[RegistryEntry, ...]:
+    """Return the built-in components' registry entries, made once per process.
+
+    Shared like a project's entries, so each built-in's spec (see
+    `build_component_spec`) is introspected once, not in every session.
+    """
+    key = tuple(BUILTIN_COMPONENTS.items())
+    entries = _BUILTIN_ENTRIES.get(key)
+    if entries is None:
+        entries = tuple(normalize_components(BUILTIN_COMPONENTS).values())
+        _BUILTIN_ENTRIES.clear()
+        _BUILTIN_ENTRIES[key] = entries
+    return entries
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -787,6 +804,39 @@ _PLACING: contextvars.ContextVar[PlacementReason | None] = contextvars.ContextVa
 )
 # The latest editor of each served session; weak on both sides so a session can end.
 _SESSION_EDITORS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _held(
+    editor: FlowDash | None, node_id: str, instance: param.Parameterized, name: str, value: t.Any
+) -> bool:
+    """Whether the literal *value* of the Selector input *name* waits for the component to offer it.
+
+    A component may set a Selector's options once it runs, e.g. from the data
+    on another input, so a literal saved with the dashboard can arrive before
+    its option does. It is delivered when the options change to include it,
+    see `FlowDash._instantiate_viewer_for_node`. A value arriving through an
+    edge is delivered at once, and an error if the component refuses it.
+    """
+    parameter = instance.param[name]
+    if editor is None or value is None or not isinstance(parameter, param.Selector):
+        return False
+    if not _has_literal(editor, node_id, name):
+        return False
+    if isinstance(parameter, param.ListSelector) and not isinstance(value, list):
+        return False
+    try:
+        parameter._validate(value)
+    except ValueError:
+        return True
+    return False
+
+
+def _has_literal(editor: FlowDash | None, node_id: str, name: str) -> bool:
+    """Whether the input *name* of a node takes the literal value set on it, not an edge's."""
+    if editor is None:
+        return False
+    graph = editor._dataflow_graph
+    return name in graph.literals(node_id) and not graph.is_wired(node_id, name)
 
 
 def _apply_each(instance: param.Parameterized, values: dict[str, t.Any]):
@@ -4637,6 +4687,8 @@ class FlowDash(Viewer):
 
             delivered: dict[str, t.Any] = {}
             for name, value in values.items():
+                if _held(editor(), node_id, instance, name, value):
+                    continue
                 try:
                     delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
                 except Exception as exc:
@@ -4663,6 +4715,30 @@ class FlowDash(Viewer):
         if input_names:
             watcher = node_state.param.watch(_propagate_inputs, input_names)
             wiring.append(partial(node_state.param.unwatch, watcher))
+
+        def _options_changed(*events):
+            # Delivers a literal held back until the component offers it, see `_held`.
+            owner = editor()
+            names = [
+                event.name
+                for event in events
+                if _has_literal(owner, node_id, event.name)
+                and getattr(instance, event.name) != getattr(node_state, event.name)
+                and not _held(
+                    owner, node_id, instance, event.name, getattr(node_state, event.name)
+                )
+            ]
+            if names:
+                _apply_current(names)
+            inspector = getattr(owner, "_inspector", None)
+            if inspector is not None and inspector._shown == ("node", node_id):
+                # The open Inspector offers the new options.
+                inspector._refresh_inputs()
+
+        selectors = [n for n in input_names if isinstance(instance.param[n], param.Selector)]
+        if selectors:
+            watcher = instance.param.watch(_options_changed, selectors, what="objects")
+            wiring.append(partial(instance.param.unwatch, watcher))
 
         failures = self._output_failures[node_id] = _FailureLog(
             partial(_output_failure_changed, editor, node_id)
@@ -4929,22 +5005,10 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             stylesheets=[stylesheet("side-panel")],
         )
-        # Ask docked left of the dashboard or the report in view mode, resized by its right edge.
-        self._ask_handle = DockHandle(
-            orientation="vertical",
-            edge="end",
-            min_size=ASK_MIN_WIDTH,
-            max_ratio=ASK_MAX_RATIO,
-            label="Resize Ask in Explore",
-            region="Ask",
-            margin=0,
-            sizing_mode="stretch_height",
-        )
-        self._ask_handle.param.watch(self._on_ask_resized, "size")
-        self._ask_body = pn.Column(sizing_mode="stretch_both", margin=0, min_width=0)
+        # Ask docked left of the dashboard or the report in view mode, resized by
+        # its right edge. Its feed and handle join it the first time Ask docks.
+        self._ask_body: pn.ui.Column | None = None
         self._ask_dock = pn.Row(
-            self._ask_body,
-            self._ask_handle,
             width=ASK_WIDTH,
             margin=0,
             sizing_mode="stretch_height",
@@ -4984,44 +5048,20 @@ class FlowDash(Viewer):
             self._split_view.storage,
             self._card_bridge,
             # In every view, so an export the assistant makes downloads wherever the user is.
-            pn.Column(
-                self._report_export.dialog,
-                self._report_export.downloader,
-                margin=0,
-                width=0,
-                height=0,
-                sizing_mode="fixed",
-            ),
+            self._report_export.host,
             sizing_mode="stretch_both",
         )
 
     def _build_phone_sheets(self):
-        """Make the bottom sheets and buttons standing in for the side panels on a phone."""
-        self._palette_sheet, self._palette_sheet_body = bottom_sheet(
-            "Add component", "fd-palette-sheet", "85dvh"
-        )
-        self._layout_sheet, self._layout_sheet_body = bottom_sheet(
-            "Arrange tiles", "fd-layout-sheet", "70dvh"
-        )
-        self._inspector_sheet = inspector_sheet()
-        # Close and Escape fold the inspector; the selection stays.
-        self._inspector_sheet.on_dismiss = lambda: setattr(self._inspector, "collapsed", True)
-        self._add_button = sheet_button("add", "Add component", "fd-add-component")
-        self._add_button.on_click(lambda _event: setattr(self._palette_sheet, "open", True))
-        self._layout_button = sheet_button("tune", "Arrange tiles", "fd-arrange-tiles")
-        self._layout_button.on_click(lambda _event: self._open_layout_sheet())
-        # Like the dialogs, the sheets take no room in the layout. The inspector's
-        # sheet, which is always rendered, joins them only on a phone.
-        self._sheet_host = pn.Column(
-            self._add_button,
-            self._layout_button,
-            self._palette_sheet,
-            self._layout_sheet,
-            margin=0,
-            width=0,
-            height=0,
-            sizing_mode="fixed",
-        )
+        """Make the host the phone's bottom sheets join, and watch for a phone.
+
+        The sheets and the buttons opening them are made the first time the
+        editor is on a phone, so a desktop session never builds them.
+        """
+        self._palette_sheet = self._layout_sheet = self._inspector_sheet = None
+        self._add_button = self._layout_button = None
+        # Like the dialogs, the sheets take no room in the layout.
+        self._sheet_host = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
         self._dashboard_bar.param.watch(self._on_breakpoint_changed, "breakpoint")
         self._flow.param.watch(self._on_phone_selection, "selection")
         # A tap on the selected node or connection opens a dismissed sheet again.
@@ -5029,6 +5069,33 @@ class FlowDash(Viewer):
         self._flow.on("edge_clicked", self._on_phone_tap)
         self._inspector.param.watch(lambda _event: self._sync_inspector_sheet(), "collapsed")
         self._inspector.param.watch(self._on_editing_spec, "editing_spec")
+
+    def _ensure_phone_sheets(self):
+        """Make the bottom sheets and buttons standing in for the side panels on a phone."""
+        if self._inspector_sheet is not None:
+            return
+        self._palette_sheet, self._palette_sheet_body = bottom_sheet(
+            "Add component", "fd-palette-sheet", "85dvh"
+        )
+        self._layout_sheet, self._layout_sheet_body = bottom_sheet(
+            "Arrange tiles", "fd-layout-sheet", "70dvh"
+        )
+        self._inspector_sheet = inspector_sheet()
+        if self._inspector.editing_spec:
+            self._inspector_sheet.sheet_height = INSPECTOR_SHEET_TALL_HEIGHT
+        # Close and Escape fold the inspector; the selection stays.
+        self._inspector_sheet.on_dismiss = lambda: setattr(self._inspector, "collapsed", True)
+        self._add_button = sheet_button("add", "Add component", "fd-add-component")
+        self._add_button.on_click(lambda _event: setattr(self._palette_sheet, "open", True))
+        self._layout_button = sheet_button("tune", "Arrange tiles", "fd-arrange-tiles")
+        self._layout_button.on_click(lambda _event: self._open_layout_sheet())
+        # The inspector's sheet, which is always rendered, joins them only on a phone.
+        self._sheet_host[:] = [
+            self._add_button,
+            self._layout_button,
+            self._palette_sheet,
+            self._layout_sheet,
+        ]
 
     def _open_layout_sheet(self):
         self._layout_panel.refresh()
@@ -5043,6 +5110,7 @@ class FlowDash(Viewer):
         if phone == self._phone:
             return
         self._phone = phone
+        self._ensure_phone_sheets()
         self._palette_sheet.open = self._layout_sheet.open = False
         # Sized for where they go before they move, so the columns they leave
         # and join keep their own sizing.
@@ -5077,6 +5145,8 @@ class FlowDash(Viewer):
         """Show the side panels beside the workspace, or on a phone the buttons opening their sheets."""
         phone = self._phone
         self._side_panel.visible = showing_canvas and not phone
+        if self._add_button is None:
+            return
         # Shown on phones only, by their stylesheet.
         self._add_button.visible = showing_canvas and self.editable and not self.preview
         self._layout_button.visible = layout
@@ -5108,12 +5178,16 @@ class FlowDash(Viewer):
         self._flow.viewport = {"x": x, "y": y, "zoom": zoom}
 
     def _on_editing_spec(self, event):
+        if self._inspector_sheet is None:
+            return
         height = INSPECTOR_SHEET_TALL_HEIGHT if event.new else INSPECTOR_SHEET_HEIGHT
         self._inspector_sheet.sheet_height = height
         self._sync_inspector_sheet()
 
     def _sync_inspector_sheet(self):
         """Open the inspector's sheet on a phone while something is selected and it is not dismissed."""
+        if self._inspector_sheet is None:
+            return
         inspector = self._inspector
         is_open = self._inspector_sheet.opened = (
             self._phone
@@ -5553,12 +5627,14 @@ class FlowDash(Viewer):
         docked = self.ask_docked
         if docked:
             feed = self.explore_feed.__panel__()
-            if list(self._ask_body) != [feed]:
-                self._ask_body[:] = [feed]
-        elif self._ask_body.objects:
+            body = self._ensure_ask_body()
+            if list(body) != [feed]:
+                body[:] = [feed]
+        elif self._ask_body is not None and self._ask_body.objects:
             self._ask_body[:] = []
         if self._ask_row[1] is not output and self._loading_shown is None:
             self._ask_row[1] = output
+            self._bump_canvas_mounts()
         self._ask_dock.visible = docked
         # Only a change of where they are shows or hides them. The feed is hidden
         # before it leaves the dock and docked before it is shown, so its cards are
@@ -5574,6 +5650,24 @@ class FlowDash(Viewer):
             if view is not None and placed[name] and not self._placed.get(name):
                 view.shown = True
         self._placed = placed
+
+    def _ensure_ask_body(self) -> pn.ui.Column:
+        """Fill the Ask dock with the column holding the feed and the handle resizing it."""
+        if self._ask_body is None:
+            handle = DockHandle(
+                orientation="vertical",
+                edge="end",
+                min_size=ASK_MIN_WIDTH,
+                max_ratio=ASK_MAX_RATIO,
+                label="Resize Ask in Explore",
+                region="Ask",
+                margin=0,
+                sizing_mode="stretch_height",
+            )
+            handle.param.watch(self._on_ask_resized, "size")
+            self._ask_body = pn.ui.Column(sizing_mode="stretch_both", margin=0, min_width=0)
+            self._ask_dock[:] = [self._ask_body, handle]
+        return self._ask_body
 
     def _on_ask_resized(self, event):
         if event.new is None:
@@ -6355,6 +6449,7 @@ class FlowDash(Viewer):
             self._workspace_area[:] = []
         if split != was_split and self.surface != "workspace":
             self._place_output()
+        self._bump_canvas_mounts()
         if showing_canvas:
             self._fit_placed_nodes()
         self._sync_tile_selection()
@@ -6364,6 +6459,17 @@ class FlowDash(Viewer):
         if self._report_view is not None:
             self._report_view.sync_selection_active()
         self._inspector.refresh_summary()
+
+    def _bump_canvas_mounts(self):
+        """Tell the card bridge the canvas was put on the page, to style its cards once rendered."""
+        bridge = getattr(self, "_card_bridge", None)
+        if (
+            bridge is not None
+            and self._canvas_host is not None
+            and self._loading_shown is None
+            and self._ask_row[1] is self._editor_row
+        ):
+            bridge.canvas_mounts += 1
 
     @property
     def _show_split_bar(self) -> bool:
@@ -11678,6 +11784,10 @@ class FlowDash(Viewer):
         if (inspector := getattr(self, "_inspector", None)) is not None:
             inspector._refresh_inputs()
 
+    def _live_parameter(self, instance_id: str, port: InputPort) -> param.Parameter | None:
+        """Return the Parameter *port* feeds on the node's component, see `live_parameter`."""
+        return live_parameter(port, self._component_instances.get(instance_id))
+
     def input_values(self, instance_id: str) -> dict[str, t.Any]:
         """Return the literal values set on the unconnected inputs of a placed node, by port.
 
@@ -11742,7 +11852,8 @@ class FlowDash(Viewer):
             port = ports.get(spec.resolve_name(key))
             if port is None:
                 raise ValueError(f"'{spec.title}' has no input '{key}'.")
-            if value is not None and (reason := check_literal(port, value)) is not None:
+            live = self._live_parameter(instance_id, port)
+            if value is not None and (reason := check_literal(port, value, live)) is not None:
                 raise ValueError(reason)
             resolved[port.name] = value
         inputs = dict(item.get("inputs") or {})

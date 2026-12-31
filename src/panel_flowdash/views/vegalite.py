@@ -9,6 +9,7 @@ import typing as t
 from collections.abc import Mapping
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
 from bokeh.events import DocumentReady
@@ -26,6 +27,8 @@ from panel_flowdash.queryable import (
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
+from panel_flowdash.ui.text import markdown_pane
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import is_finite_number
 from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
@@ -336,6 +339,10 @@ def check_vegalite(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.An
     if _has_key(spec, URL_KEYS):
         raise ValueError(
             "Charts may not load or link to URLs; remove `url`, `href`, and `baseURL` from the spec."
+        )
+    if any(isinstance(view.get("selection"), dict) for view in _all_views(spec)):
+        raise ValueError(
+            "`selection` is Vega-Lite v4 syntax; define selections with `params` and `select` instead."
         )
     if not any(
         key in spec for key in ("mark", "layer", "concat", "hconcat", "vconcat", "facet", "repeat")
@@ -1216,12 +1223,52 @@ def _restore_brush(spec, previous):
     return restored
 
 
+_COMPACT_INTS = tuple(np.iinfo(d) for d in (np.int8, np.uint8, np.int16, np.uint16, np.int32))
+
+
+def _compact_column(values: t.Any) -> t.Any:
+    """Return ``values`` in the smallest dtype that holds every value exactly.
+
+    Integer columns shrink to the narrowest integer type covering their range, and float64
+    columns of whole numbers up to 2**24 (integers with missing values) to float32. Every
+    other column is returned unchanged, so the browser reads the same numbers.
+    """
+    if not isinstance(values, np.ndarray) or values.ndim != 1 or not len(values):
+        return values
+    if values.dtype.kind in "iu":
+        lo, hi = values.min(), values.max()
+        for info in _COMPACT_INTS:
+            if info.bits >= values.dtype.itemsize * 8:
+                break
+            if info.min <= lo and hi <= info.max:
+                return values.astype(info.dtype)
+        return values
+    if values.dtype == np.float64:
+        finite = values[np.isfinite(values)]
+        if (np.abs(finite) <= 2**24).all() and (finite == np.trunc(finite)).all():
+            return values.astype(np.float32)
+    return values
+
+
+def _compact(data: dict[str, t.Any]) -> dict[str, t.Any]:
+    return {k: _compact_column(v) for k, v in data.items()}
+
+
 class _LinkedVega(pn.pane.Vega):
     brushes = None
     shapes = ()
     filters = None
 
     def _get_sources(self, json, sources=None):
+        sources = {} if sources is None else dict(sources)
+        data = json.get("data")
+        if isinstance(data, dict) and isinstance(data.get("values"), list) and data["values"]:
+            # Panel's own handling of inline values, with compact columns.
+            cds_data = _compact(ds_as_cds(data.pop("values")))
+            if "data" in sources:
+                sources["data"].data = cds_data
+            else:
+                sources["data"] = ColumnDataSource(data=cds_data)
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
@@ -1253,6 +1300,8 @@ class _LinkedVega(pn.pane.Vega):
             if self.filters == data:
                 return
             self.filters = data
+        else:
+            data = _compact(data)
         for model, _ in self._models.values():
             model.data_sources[name].data = data
 
@@ -1304,8 +1353,11 @@ class VegaLite(ChartView):
     def __init__(self, **params: t.Any) -> None:
         self._link = None
         self._pane: _LinkedVega | None = None
+        self._emptied = False
         self._bins: Bins | None = None
-        self._export_spec: dict[str, t.Any] | None = None
+        # Whether a selection has reached the chart, which then keeps its highlight layers.
+        self._selected = False
+        self._layered = False
         super().__init__(**params)
 
     check_spec = staticmethod(check_vegalite)
@@ -1331,8 +1383,20 @@ class VegaLite(ChartView):
         return self._build_pane(self._last_spec, self._last_frame, filtered_q)
 
     def _highlight(self, predicates, filters):
+        if self._emptied:
+            # Peer filters emptied the chart; rebuild it now they may have changed.
+            self._emptied = False
+            self._highlight_errors = {}
+            self._refresh(from_selections=True)
+            return self._highlight_errors
         if self._pane is None or self._last_frame is None:
             return {}
+        if not self._layered and self._bins is None and (predicates or filters):
+            # Rebuild with the highlight layers the first time a selection arrives.
+            self._selected = True
+            self._highlight_errors = {}
+            self._refresh(from_selections=True)
+            return self._highlight_errors
         if self._pane.filters is not None:
             ready, remote, errors = prepare_highlights(self, predicates)
             peers, remote_filters, missed = prepare_highlights(self, filters)
@@ -1399,6 +1463,11 @@ class VegaLite(ChartView):
             self._truncated = truncated
             self._sync_container()
         self._last_frame = frame.head(self.row_limit)
+        if len(frame) == 0:
+            self._rendered = self._no_rows()
+            self._emptied = True
+            self._sync_container()
+            return
         if self._bins is None:
             encoded, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
             records = encoded["data"]["values"]
@@ -1425,6 +1494,17 @@ class VegaLite(ChartView):
         keep = [c for c in schema if c in fields]
         return keep or None
 
+    def _selectable(self, spec: dict[str, t.Any]) -> bool:
+        """Return whether a selection can reach the chart, from its own params or a peer."""
+        if self._selected or self._linked_selections or _select_params(spec):
+            return True
+        state = getattr(self.editor, "_global_filters", None)
+        return state is None or state.selection_may_reach(self.node_id())
+
+    def __flowdash_selects__(self) -> bool:
+        """Only a spec with selection params can publish a selection."""
+        return not self.spec or bool(_select_params(self.spec))
+
     def _render_spec(
         self,
         spec: dict[str, t.Any],
@@ -1445,9 +1525,12 @@ class VegaLite(ChartView):
                 self.highlight_fallback = (
                     "This aggregation cannot be pushed down and exceeds the row limit."
                 )
+            self._layered = self._selectable(spec)
             if not self.highlight_fallback:
-                self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
-            if not (self._truncated and self.highlight_fallback):
+                # Without a selection, only find out whether the chart could highlight one.
+                target = full_spec if self._layered else copy.deepcopy(full_spec)
+                self.highlight_fallback = _highlight_spec(target, drawn_frame.columns)
+            if self._layered and not (self._truncated and self.highlight_fallback):
                 _filter_spec(full_spec)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
@@ -1463,14 +1546,30 @@ class VegaLite(ChartView):
         encoded = _apply_dark_text_default(encoded, pane_theme)
         return encoded, pane_theme
 
+    def _no_rows(self) -> pn.viewable.Viewable:
+        # Vega has no extent to scale without rows: it draws axes at +-Number.MAX_VALUE
+        # and logs SVG and infinite-extent errors. Show a placeholder instead and drop
+        # the brush, which the user can no longer see or clear.
+        self._pane = None
+        if self._link is not None:
+            self._link.unlink()
+            self._link.clear()
+        return pn.ui.Column(
+            markdown_pane("No rows to chart", margin=m(0, 1)),
+            sizing_mode="stretch_both",
+            styles={"align-items": "center", "justify-content": "center"},
+        )
+
     def _build_pane(
         self,
         spec: dict[str, t.Any],
         frame: nw.DataFrame[t.Any],
         queryable: Queryable,
-    ) -> pn.pane.Vega:
+    ) -> pn.pane.Vega | pn.viewable.Viewable:
+        self._emptied = False
+        if len(frame) == 0:
+            return self._no_rows()
         encoded, pane_theme = self._render_spec(spec, frame, for_export=False)
-        self._export_spec = encoded
         restored = _restore_brush(encoded, self._pane)
         pane = _LinkedVega(
             encoded,
@@ -1489,7 +1588,7 @@ class VegaLite(ChartView):
         if self._truncated and self.highlight_fallback:
             # The source can filter on columns that the marks don't use.
             self._projected_out.clear()
-        elif self._bins is None:
+        elif self._bins is None and self._layered:
             pane.filters, _ = _selection_tuple([], False)
             if not self.highlight_fallback:
                 pane.brushes, _ = _selection_tuple([], False)
@@ -1540,7 +1639,7 @@ class VegaLite(ChartView):
             return self._empty if self._connected else self._waiting
         spec = self._last_spec or self.spec
         frame = self._last_frame
-        if "chart" not in preview_kinds() or frame is None:
+        if "chart" not in preview_kinds() or frame is None or len(frame) == 0:
             return _chart_summary(spec, frame, self._truncated)
         return {
             PREVIEW_KIND_KEY: "chart",

@@ -678,52 +678,64 @@ def test_a_confirmed_move_out_of_a_stale_dashboard_is_an_operation_error(editor,
     assert store.all_assets("report") == []
 
 
-class _State:
-    def __init__(self):
-        self.decisions = []
-
-    def resolve_approval(self, tool_call_id, approved, args=None, reason=None, user=None):
-        self.decisions.append((approved, reason))
-        self.request.param.update(status="approved" if approved else "denied", reason=reason)
-
-
 def _proposal(editor, tool, **args):
-    from panel_agents.state import ApprovalRequest
+    from panel_agents import RunState, events as ev
 
     from panel_flowdash.ui.move_dialog import move_approvals
 
-    state = _State()
-    state.request = ApprovalRequest(tool_call_id="c1", tool_name=tool, args=args)
-    return move_approvals(editor)(state.request, state), state
+    state = RunState(flush_interval=0)
+    state.apply_many(
+        [
+            ev.RunStarted(run_id="r1"),
+            ev.ApprovalRequested(tool_call_id="c1", tool_name=tool, args=args, run_id="r1"),
+        ]
+    )
+    return move_approvals(editor)(state.approvals["c1"], state), state
 
 
 def test_the_proposal_card_previews_and_confirms(editor, store):
+    from panel_agents import ApprovalCard
+
     target = store.create_asset("alice", "Fraud overview")
     card, state = _proposal(editor, "copy_nodes", nodes=["double"], target="Fraud overview")
 
+    # The chat's dock shows and decides it like any approval card.
+    assert isinstance(card, ApprovalCard) and card.preview is not None
     assert card.preview.object.startswith("**Copy to *Fraud overview*?**")
     assert "1 node is copied to *Fraud overview*" in card.preview.object
-    card.decide(True)
+    assert (card.resolved_labels["approve"], card.resolved_labels["deny"]) == ("Confirm", "Cancel")
+    assert card.approve()
 
-    assert state.decisions == [(True, None)]
-    assert not card.actions.visible
-    assert card.outcome.object == "Confirmed."
+    request = state.approvals["c1"]
+    assert request.status == "approved"
+    assert card.resolved_labels["approved"] == "Confirmed"
     assert store.get_asset(target.asset_id).nodes() == []
 
 
 def test_change_opens_the_dialog_prefilled_and_cancels_the_call(editor, store):
     card, state = _proposal(editor, "move_nodes", nodes=["double"], new="report", title="Doubles")
+    (change,) = card.extra_actions
+    assert change.label == "Change" and not change.approve
+    assert not editor._move_dialog.dialog.open
 
-    card.decide(False, change=True)
+    assert card.act(change, "Somewhere else")
 
-    assert state.decisions[0][0] is False
-    assert "Move to… dialog" in state.decisions[0][1]
-    assert card.outcome.object == "Changed in the Move to… dialog."
+    assert (state.approvals["c1"].status, state.approvals["c1"].reason) == (
+        "denied",
+        "Somewhere else",
+    )
     dialog = editor._move_dialog
     assert dialog.dialog.open
     assert dialog.target.value == "New report"
     assert dialog.title.value == "Doubles"
     assert store.all_assets("report") == []
+
+
+def test_a_proposal_that_cannot_be_planned_offers_no_change(editor):
+    card, state = _proposal(editor, "move_nodes", nodes=["missing"], target="Nowhere")
+    assert card.extra_actions == []
+    assert card.deny()
+    assert state.approvals["c1"].status == "denied"
 
 
 def test_other_approvals_keep_their_own_card(editor):
