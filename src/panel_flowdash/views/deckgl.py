@@ -25,7 +25,7 @@ import param
 from bokeh.events import DocumentReady
 
 from panel_flowdash.projection import Projection
-from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
+from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar, vectorisable
 from panel_flowdash.selection import EMPTY, SELECTION_TYPE, Selection
 from panel_flowdash.ui.compiled import (
     AssetSheet,
@@ -813,6 +813,36 @@ def deckgl_default(schema: Mapping[str, t.Any] | None) -> dict[str, t.Any] | Non
     }
 
 
+def _valid_positions(
+    frame: nw.DataFrame[t.Any], lon_col: str, lat_col: str
+) -> tuple[t.Any, t.Any]:
+    """Return the finite in-range longitudes and latitudes of the rows where both are."""
+    lon, lat = frame[lon_col], frame[lat_col]
+    if vectorisable(lon.dtype) and vectorisable(lat.dtype):
+        try:
+            rows = frame.select(lon=nw.col(lon_col), lat=nw.col(lat_col)).drop_nulls()
+            # NumPy converts integers beyond float precision, which Arrow's safe cast refuses.
+            x = np.asarray(rows["lon"].to_numpy(), dtype=float)
+            y = np.asarray(rows["lat"].to_numpy(), dtype=float)
+            with np.errstate(invalid="ignore"):
+                keep = (np.abs(x) <= 180) & (np.abs(y) <= 90)
+            return x[keep], y[keep]
+        except Exception:
+            pass
+    # Other dtypes, e.g. decimals or objects, keep only plain finite numbers.
+    valid_lon: list[float] = []
+    valid_lat: list[float] = []
+    for x, y in zip(
+        [_unwrap_scalar(v) for v in lon.to_list()],
+        [_unwrap_scalar(v) for v in lat.to_list()],
+        strict=True,
+    ):
+        if is_finite_number(x) and is_finite_number(y) and -180 <= x <= 180 and -90 <= y <= 90:
+            valid_lon.append(float(x))
+            valid_lat.append(float(y))
+    return valid_lon, valid_lat
+
+
 def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] | None:
     """Fit ``initialViewState`` to the 1%-99% bounding box of the first layer's lon/lat columns."""
     columns = position_columns(spec)
@@ -825,17 +855,10 @@ def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] 
         return None
     lon_col, lat_col = columns
     try:
-        lons = [_unwrap_scalar(v) for v in nw_frame[lon_col].to_list()]
-        lats = [_unwrap_scalar(v) for v in nw_frame[lat_col].to_list()]
-        valid_lon: list[float] = []
-        valid_lat: list[float] = []
-        for x, y in zip(lons, lats, strict=True):
-            if is_finite_number(x) and is_finite_number(y) and -180 <= x <= 180 and -90 <= y <= 90:
-                valid_lon.append(float(x))
-                valid_lat.append(float(y))
+        valid_lon, valid_lat = _valid_positions(nw_frame, lon_col, lat_col)
     except Exception:
         return None
-    if not valid_lon:
+    if not len(valid_lon):
         return None
     west, east = np.quantile(valid_lon, [0.01, 0.99])
     south, north = np.quantile(valid_lat, [0.01, 0.99])
@@ -983,6 +1006,13 @@ class DeckGL(ChartView):
         if not self.selection.empty:
             self._update_highlights()
         return self._points.layout
+
+    def __flowdash_selects__(self) -> bool:
+        """Only a DatashaderLayer map publishes selections; an invalid spec may."""
+        layers = self.spec.get("layers") if isinstance(self.spec, Mapping) else None
+        if not isinstance(layers, list) or not layers or not isinstance(layers[0], Mapping):
+            return True
+        return layer_type(layers[0]) in (None, "DatashaderLayer")
 
     def _sync_container(self):
         # A disconnected input skips _resolve_view. Release the column cache too.

@@ -1370,7 +1370,9 @@ class VegaLite(ChartView):
         self._pane: _LinkedVega | None = None
         self._emptied = False
         self._bins: Bins | None = None
-        self._export_spec: dict[str, t.Any] | None = None
+        # Whether a selection has reached the chart, which then keeps its highlight layers.
+        self._selected = False
+        self._layered = False
         super().__init__(**params)
 
     check_spec = staticmethod(check_vegalite)
@@ -1404,6 +1406,12 @@ class VegaLite(ChartView):
             return self._highlight_errors
         if self._pane is None or self._last_frame is None:
             return {}
+        if not self._layered and self._bins is None and (predicates or filters):
+            # Rebuild with the highlight layers the first time a selection arrives.
+            self._selected = True
+            self._highlight_errors = {}
+            self._refresh(from_selections=True)
+            return self._highlight_errors
         if self._pane.filters is not None:
             ready, remote, errors = prepare_highlights(self, predicates)
             peers, remote_filters, missed = prepare_highlights(self, filters)
@@ -1501,6 +1509,17 @@ class VegaLite(ChartView):
         keep = [c for c in schema if c in fields]
         return keep or None
 
+    def _selectable(self, spec: dict[str, t.Any]) -> bool:
+        """Return whether a selection can reach the chart, from its own params or a peer."""
+        if self._selected or self._linked_selections or _select_params(spec):
+            return True
+        state = getattr(self.editor, "_global_filters", None)
+        return state is None or state.selection_may_reach(self.node_id())
+
+    def __flowdash_selects__(self) -> bool:
+        """Only a spec with selection params can publish a selection."""
+        return not self.spec or bool(_select_params(self.spec))
+
     def _render_spec(
         self,
         spec: dict[str, t.Any],
@@ -1521,9 +1540,12 @@ class VegaLite(ChartView):
                 self.highlight_fallback = (
                     "This aggregation cannot be pushed down and exceeds the row limit."
                 )
+            self._layered = self._selectable(spec)
             if not self.highlight_fallback:
-                self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
-            if not (self._truncated and self.highlight_fallback):
+                # Without a selection, only find out whether the chart could highlight one.
+                target = full_spec if self._layered else copy.deepcopy(full_spec)
+                self.highlight_fallback = _highlight_spec(target, drawn_frame.columns)
+            if self._layered and not (self._truncated and self.highlight_fallback):
                 _filter_spec(full_spec)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
@@ -1544,7 +1566,6 @@ class VegaLite(ChartView):
         # and logs SVG and infinite-extent errors. Show a placeholder instead and drop
         # the brush, which the user can no longer see or clear.
         self._pane = None
-        self._export_spec = None
         if self._link is not None:
             self._link.unlink()
             self._link.clear()
@@ -1564,13 +1585,12 @@ class VegaLite(ChartView):
         if len(frame) == 0:
             return self._no_rows()
         encoded, pane_theme = self._render_spec(spec, frame, for_export=False)
-        self._export_spec = encoded
         restored = _restore_brush(encoded, self._pane)
         filters = brushes = None
         if self._truncated and self.highlight_fallback:
             # The source can filter on columns that the marks don't use.
             self._projected_out.clear()
-        elif self._bins is None:
+        elif self._bins is None and self._layered:
             filters, _ = _selection_tuple([], False)
             if not self.highlight_fallback:
                 brushes, _ = _selection_tuple([], False)
