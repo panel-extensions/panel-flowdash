@@ -454,11 +454,11 @@ class TestEntraGroupOverage:
             ident_ok = resolve_identity(cfg)
         assert ident_ok.groups == frozenset({"analysts", "fallback-group"})
 
-    def test_overage_single_flight_coalesces_concurrent_lookups(self):
+    def test_overage_single_flight_coalesces_concurrent_lookups(self, monkeypatch):
         cfg = AuthConfig(
             group_map={"guid-1": "analysts"},
             unmapped_groups="drop",
-            entra_graph=self._graph_cfg(),
+            entra_graph=self._graph_cfg(timeout=_HANG_GUARD),
         )
         claims = {
             "oid": "user-1",
@@ -475,7 +475,7 @@ class TestEntraGroupOverage:
                 return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
             graph_calls[0] += 1
             entered_graph.set()
-            assert release_graph.wait(timeout=5.0)
+            assert release_graph.wait(timeout=_HANG_GUARD)
             return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
 
         results: list[frozenset[str]] = []
@@ -487,17 +487,17 @@ class TestEntraGroupOverage:
             except BaseException as exc:
                 errors.append(exc)
 
+        probe = _FollowerProbe(monkeypatch)
         with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen):
             t1 = threading.Thread(target=worker)
             t2 = threading.Thread(target=worker)
             t1.start()
-            assert entered_graph.wait(timeout=5.0)
+            assert entered_graph.wait(timeout=_HANG_GUARD)
             t2.start()
-            # Give the second thread a moment to join the in-flight waiter.
-            threading.Event().wait(0.05)
+            probe.wait_for(1)
             release_graph.set()
-            t1.join(timeout=5.0)
-            t2.join(timeout=5.0)
+            t1.join(timeout=_HANG_GUARD)
+            t2.join(timeout=_HANG_GUARD)
 
         assert errors == []
         assert graph_calls[0] == 1
@@ -994,19 +994,13 @@ class TestRealServerTrustedHeaderGroups:
             await self._open_ws(
                 port, "app", "forged-session-1", {"X-Forwarded-Groups": "saml-finance"}, {}
             )
-            for _ in range(50):
-                if len(seen) >= 1:
-                    break
-                await asyncio.sleep(0.05)
+            await async_wait_until(lambda: len(seen) >= 1, timeout=_HANG_GUARD * 1000)
             assert seen == [frozenset()]
 
             await self._open_ws(
                 port, "app", "trusted-session-2", {}, {"X-Forwarded-Groups": "saml-finance"}
             )
-            for _ in range(50):
-                if len(seen) >= 2:
-                    break
-                await asyncio.sleep(0.05)
+            await async_wait_until(lambda: len(seen) >= 2, timeout=_HANG_GUARD * 1000)
             assert seen == [frozenset(), frozenset({"finance"})]
         finally:
             server.stop()
@@ -1054,6 +1048,42 @@ class TestRealServerTrustedHeaderGroups:
                 server.stop()
 
 
+# How long a test waits on another thread before it fails as hung. It only stops a broken
+# test from hanging the run; tests order their steps with events, never with this bound.
+_HANG_GUARD = 60.0
+
+
+async def _wait_for_thread_event(event: threading.Event) -> None:
+    assert await asyncio.to_thread(event.wait, _HANG_GUARD)
+
+
+class _FollowerProbe:
+    """Counts callers that joined an in-flight Graph lookup as followers."""
+
+    def __init__(self, monkeypatch):
+        self._cond = threading.Condition()
+        self.followers = 0
+        claim = auth_module._claim_entra_lookup
+
+        def counting_claim(*args, **kwargs):
+            result = claim(*args, **kwargs)
+            _cached, inflight, is_leader, _waiter, _now = result
+            if inflight is not None and not is_leader:
+                with self._cond:
+                    self.followers += 1
+                    self._cond.notify_all()
+            return result
+
+        monkeypatch.setattr(auth_module, "_claim_entra_lookup", counting_claim)
+
+    def wait_for(self, count: int) -> None:
+        with self._cond:
+            assert self._cond.wait_for(lambda: self.followers >= count, timeout=_HANG_GUARD)
+
+    async def async_wait_for(self, count: int) -> None:
+        await asyncio.to_thread(self.wait_for, count)
+
+
 class _SlowGraph:
     """A Microsoft Graph opener whose group lookups block until released."""
 
@@ -1067,7 +1097,7 @@ class _SlowGraph:
             return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
         self.calls += 1
         self.entered.set()
-        assert self.release.wait(timeout=5.0)
+        assert self.release.wait(timeout=_HANG_GUARD)
         return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
 
 
@@ -1082,7 +1112,8 @@ class TestEntraGraphOffIOLoop:
             "tenant_id": self.TENANT_GUID,
             "client_id": "client-123",
             "client_secret": "graph-secret",
-            "timeout": 4.0,
+            # A lookup a test holds open must not reach its deadline on a slow runner.
+            "timeout": _HANG_GUARD,
             "cache_ttl": 3600.0,
         }
         defaults.update(overrides)
@@ -1197,10 +1228,10 @@ class TestEntraGraphOffIOLoop:
                 )
 
                 # Wait until Alice's Graph lookup is actively in flight on the thread pool.
-                await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
+                await _wait_for_thread_event(graph.entered)
                 assert not slow_req.done()
 
-                # While Alice's lookup is blocked on Graph, Bob's request must complete promptly.
+                # While Alice's lookup is blocked on Graph, Bob's request must complete.
                 bob_resp = await asyncio.wait_for(
                     client.fetch(
                         HTTPRequest(
@@ -1209,14 +1240,14 @@ class TestEntraGraphOffIOLoop:
                         ),
                         raise_error=False,
                     ),
-                    timeout=2.0,
+                    timeout=_HANG_GUARD,
                 )
                 assert bob_resp.code == 200
                 assert not slow_req.done()
 
                 # Release Graph; Alice's request should now succeed without a second Graph call.
                 graph.release.set()
-                alice_resp = await asyncio.wait_for(slow_req, timeout=5.0)
+                alice_resp = await asyncio.wait_for(slow_req, timeout=_HANG_GUARD)
                 assert alice_resp.code == 200
                 assert graph.calls == 1
                 assert seen_groups == [frozenset({"analysts"})]
@@ -1283,7 +1314,7 @@ class TestEntraGraphOffIOLoop:
                         raise_error=False,
                     )
                 )
-                await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
+                await _wait_for_thread_event(graph.entered)
 
                 bob_resp = await asyncio.wait_for(
                     client.fetch(
@@ -1293,12 +1324,13 @@ class TestEntraGraphOffIOLoop:
                         ),
                         raise_error=False,
                     ),
-                    timeout=2.0,
+                    timeout=_HANG_GUARD,
                 )
                 assert bob_resp.code == 200
+                assert not slow_req.done()
 
                 graph.release.set()
-                alice_resp = await asyncio.wait_for(slow_req, timeout=5.0)
+                alice_resp = await asyncio.wait_for(slow_req, timeout=_HANG_GUARD)
                 assert alice_resp.code == 200
                 # Prefetch in prepare() was reused by authorize_callback and session init.
                 assert graph.calls == 1
@@ -1363,7 +1395,7 @@ class TestEntraGraphOffIOLoop:
                     websocket_connect(ws_req, subprotocols=["bokeh", token])
                 )
 
-                await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
+                await _wait_for_thread_event(graph.entered)
 
                 client = AsyncHTTPClient()
                 bob_resp = await asyncio.wait_for(
@@ -1374,12 +1406,13 @@ class TestEntraGraphOffIOLoop:
                         ),
                         raise_error=False,
                     ),
-                    timeout=2.0,
+                    timeout=_HANG_GUARD,
                 )
                 assert bob_resp.code == 200
+                assert not ws_task.done()
 
                 graph.release.set()
-                conn = await asyncio.wait_for(ws_task, timeout=5.0)
+                conn = await asyncio.wait_for(ws_task, timeout=_HANG_GUARD)
                 await conn.read_message()
                 conn.close()
                 assert graph.calls == 1
@@ -1459,7 +1492,9 @@ class TestEntraGraphOffIOLoop:
             finally:
                 server.stop()
 
-    async def test_async_single_flight_coalesces_concurrent_coroutines_and_threads(self):
+    async def test_async_single_flight_coalesces_concurrent_coroutines_and_threads(
+        self, monkeypatch
+    ):
         graph_cfg = self._graph_cfg()
         claims = {
             "oid": "user-1",
@@ -1474,21 +1509,20 @@ class TestEntraGraphOffIOLoop:
         def sync_follower():
             sync_results.append(auth_module._fetch_entra_groups(claims, graph_cfg))
 
+        probe = _FollowerProbe(monkeypatch)
         with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph):
             tasks = [
                 asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg)) for _ in range(5)
             ]
-            await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
-
-            # Let followers register on the in-flight entry, and add a sync thread follower too.
-            await asyncio.sleep(0.05)
+            await _wait_for_thread_event(graph.entered)
+            await probe.async_wait_for(4)
             sync_thread = threading.Thread(target=sync_follower)
             sync_thread.start()
-            await asyncio.sleep(0.05)
+            await probe.async_wait_for(5)
 
             graph.release.set()
-            async_results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=5.0)
-            sync_thread.join(timeout=5.0)
+            async_results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=_HANG_GUARD)
+            sync_thread.join(timeout=_HANG_GUARD)
 
         assert graph.calls == 1
         assert async_results == [frozenset({"guid-1"})] * 5
@@ -1498,6 +1532,7 @@ class TestEntraGraphOffIOLoop:
         self, monkeypatch, caplog
     ):
         # 1. Sync leader + async follower coalesce into a single Graph call.
+        probe = _FollowerProbe(monkeypatch)
         graph_cfg = self._graph_cfg()
         claims = {
             "oid": "user-sync-lead",
@@ -1515,17 +1550,20 @@ class TestEntraGraphOffIOLoop:
         with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=graph):
             t = threading.Thread(target=sync_leader)
             t.start()
-            await async_wait_until(graph.entered.is_set, timeout=2000, interval=10)
+            await _wait_for_thread_event(graph.entered)
 
             async_task = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
-            await asyncio.sleep(0.02)
+            await probe.async_wait_for(1)
             graph.release.set()
-            assert await asyncio.wait_for(async_task, timeout=5.0) == frozenset({"guid-1"})
-            t.join(timeout=5.0)
+            assert await asyncio.wait_for(async_task, timeout=_HANG_GUARD) == frozenset({"guid-1"})
+            t.join(timeout=_HANG_GUARD)
         assert sync_out == [frozenset({"guid-1"})]
         assert graph.calls == 1
 
         # 2. An async follower that outwaits a stalled leader times out safely and falls back.
+        # The timeout is not part of the lookup key, so the follower joins the leader with a
+        # short wait while the leader, on the long default deadline, stays blocked on Graph
+        # until the follower has returned.
         monkeypatch.setattr(auth_module, "_GRAPH_INFLIGHT_WAIT_GRACE", 0.05)
         short_cfg = self._graph_cfg(timeout=0.05)
         stalled_claims = {
@@ -1541,23 +1579,26 @@ class TestEntraGraphOffIOLoop:
             if "login.microsoftonline.com" in req.full_url:
                 return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
             entered_stall.set()
-            release_stall.wait(timeout=5.0)
+            assert release_stall.wait(timeout=_HANG_GUARD)
             return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
 
         with (
             caplog.at_level(logging.WARNING, logger="panel_flowdash"),
             patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=stalled_graph),
         ):
-            leader = asyncio.create_task(_fetch_entra_groups_async(stalled_claims, short_cfg))
-            await async_wait_until(entered_stall.is_set, timeout=2000, interval=10)
+            leader = asyncio.create_task(_fetch_entra_groups_async(stalled_claims, graph_cfg))
+            await _wait_for_thread_event(entered_stall)
             follower_res = await _fetch_entra_groups_async(stalled_claims, short_cfg)
+            assert not leader.done()
             release_stall.set()
-            await asyncio.wait_for(leader, timeout=5.0)
+            leader_res = await asyncio.wait_for(leader, timeout=_HANG_GUARD)
 
+        assert probe.followers == 2
         assert follower_res == frozenset()
+        assert leader_res == frozenset({"guid-1"})
         assert "Timed out waiting for in-flight Microsoft Graph group lookup" in caplog.text
 
-    async def test_async_leader_cancellation_does_not_strand_followers(self):
+    async def test_async_leader_cancellation_does_not_strand_followers(self, monkeypatch):
         graph_cfg = self._graph_cfg()
         claims = {
             "oid": "user-1",
@@ -1572,22 +1613,23 @@ class TestEntraGraphOffIOLoop:
             if "login.microsoftonline.com" in req.full_url:
                 return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
             entered_graph.set()
-            assert release_graph.wait(timeout=5.0)
+            assert release_graph.wait(timeout=_HANG_GUARD)
             return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
 
+        probe = _FollowerProbe(monkeypatch)
         with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph):
             leader = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
-            await async_wait_until(entered_graph.is_set, timeout=2000, interval=10)
+            await _wait_for_thread_event(entered_graph)
 
             follower = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
-            await asyncio.sleep(0.02)
+            await probe.async_wait_for(1)
 
             leader.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await leader
 
             release_graph.set()
-            assert await asyncio.wait_for(follower, timeout=5.0) == frozenset({"guid-1"})
+            assert await asyncio.wait_for(follower, timeout=_HANG_GUARD) == frozenset({"guid-1"})
             assert not auth_module._GRAPH_INFLIGHT
 
     async def test_async_failure_cache_oid_only_tid_check_and_timeout(self, monkeypatch, caplog):
