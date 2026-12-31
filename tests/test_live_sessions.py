@@ -113,6 +113,39 @@ def test_the_guard_wraps_the_handler_panel_installs_when_it_renders(sign_in, ser
     assert session.change("allowed")
 
 
+def test_each_access_check_opens_the_directory_once(sign_in, served, tmp_path, monkeypatch):
+    served.directory(create=True).add_member(KIM)
+    sign_in(KIM)
+    session = _open(tmp_path)
+    opened = []
+    directory_for = users.directory_for
+    monkeypatch.setattr(
+        users, "directory_for", lambda *a, **k: opened.append(1) or directory_for(*a, **k)
+    )
+
+    assert session.change("first")
+    assert session.change("second")
+    assert len(opened) == 2
+
+
+def test_a_directory_made_during_a_check_is_what_the_rest_of_it_reads(served):
+    made = served.directory(create=True)
+    calls = []
+
+    def directory(create=False):
+        calls.append(create)
+        return made if create else None
+
+    served._directory = directory
+    with served.one_check():
+        assert served.directory() is None
+        assert served.directory(create=True) is made
+        assert served.directory() is made
+        assert served.directory(create=True) is made
+    assert calls == [False, True]
+    assert served.directory() is None
+
+
 def test_a_revoked_member_applies_nothing_their_browser_sends(sign_in, served, tmp_path):
     directory = served.directory(create=True)
     directory.add_member(KIM)

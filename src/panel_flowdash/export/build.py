@@ -879,7 +879,7 @@ class _Builder:
         editor = self.editor
         for index, item in enumerate(editor._tile_items):
             if item["instance_id"] == instance_id:
-                return editor._tile_objects[index] if index < len(editor._tile_objects) else None
+                return editor._tile_object(index)
         return None
 
     def build(self) -> ExportDocument:

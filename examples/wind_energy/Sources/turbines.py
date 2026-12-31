@@ -44,10 +44,7 @@ class app(pn.viewable.Viewer):
     @param.output(param.DataFrame)
     @param.depends("complete_only", "_loaded_at")
     def turbines(self):
-        df = load_turbines()
-        if self.complete_only:
-            df = df.dropna(subset=["p_year", "t_cap", "t_manu"])
-        return df
+        return load_turbines(self.complete_only)
 
     def _summary(self, complete_only, loaded_at):
         df = self.turbines()

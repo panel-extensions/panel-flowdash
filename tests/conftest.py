@@ -466,6 +466,16 @@ def module_cleanup():
 
 
 @pytest.fixture(autouse=True)
+def gc_unfrozen():
+    """Undo the `gc.freeze()` of a `flowdash serve` invoked in the test process."""
+    import gc
+
+    yield
+    if gc.get_freeze_count():
+        gc.unfreeze()
+
+
+@pytest.fixture(autouse=True)
 def deprecations_warn_again():
     """Let each test see the deprecation warnings that warn only once per process."""
     from panel_flowdash import _deprecated

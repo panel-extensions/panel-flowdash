@@ -419,6 +419,20 @@ class TestControlsBar:
         stages = _open_pipeline(editor)
         assert [s.label for s in stages] == ["Filter", "Chart"]
 
+    async def test_health_chip_builds_the_pipeline_only_when_opened(self, editor):
+        side = editor.add_component(SIDE)
+        chart = editor.add_component(CHART)
+        editor.connect(side, "ticker", chart, "ticker")
+        editor.editable = False
+        popover = editor._dashboard_bar.health_popover
+        assert popover.chip.visible
+        assert not popover.popup.objects
+        popover.chip.clicks += 1
+        assert popover.popup.open
+        assert [s.label for s in popover.pipeline.stages] == ["Filter", "Chart"]
+        _fail(editor, chart, side)
+        assert all(s.status == "failed" for s in popover.pipeline.stages)
+
     async def test_pipeline_follows_failures(self, editor):
         side = editor.add_component(SIDE)
         chart = editor.add_component(CHART)

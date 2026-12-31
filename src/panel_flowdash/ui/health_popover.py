@@ -73,7 +73,7 @@ class HealthPopover(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self.pipeline = PipelineStrip()
+        self._pipeline: PipelineStrip | None = None
         self.banner = IssueBanner(health=self.health, on_show=self._show_issues)
         self.chip = pn.ui.Button(
             label="",
@@ -127,6 +127,19 @@ class HealthPopover(Viewer):
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles", "origins"])
         self.popup.param.watch(self._on_open, "open")
 
+    @property
+    def pipeline(self) -> PipelineStrip:
+        if self._pipeline is None:
+            self._pipeline = PipelineStrip()
+            self._pipeline.update(self._stages())
+        return self._pipeline
+
+    def _stages(self):
+        return pipeline_stages(
+            self.editor._dataflow_graph.edges, self._titles(), self.health.status
+        )
+
+    @pn.io.hold()
     def _toggle(self, _event=None):
         self.popup.open = not self.popup.open
 
@@ -175,9 +188,7 @@ class HealthPopover(Viewer):
 
     def _sync_pipeline(self):
         """Fill the pipeline strip, which only the open popover shows."""
-        health = self.health
-        stages = pipeline_stages(self.editor._dataflow_graph.edges, self._titles(), health.status)
-        self.pipeline.update(stages)
+        self.pipeline.update(self._stages())
 
     def __panel__(self):
         """Render the chip with its popover."""

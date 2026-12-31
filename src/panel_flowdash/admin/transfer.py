@@ -16,13 +16,11 @@ import re
 import typing as t
 
 import panel as pn
-from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import is_admin
-from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, heading, toolbar
+from panel_flowdash.admin.kit import AdminSection, caption, heading, toolbar, virtual_section
 from panel_flowdash.permissions import effective_auth_config
-from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.project import Project, ProjectError
 from panel_flowdash.project_archive import (
     CHANGED,
     CONFLICT,
@@ -40,9 +38,6 @@ from panel_flowdash.project_archive import (
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
-
-if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
 
 logger = logging.getLogger(__name__)
 
@@ -79,20 +74,14 @@ def _filename(title: str) -> str:
     return f"{stem}-project.zip"
 
 
-class ProjectTransfer(Viewer):
+class ProjectTransfer(AdminSection):
     """The section: export the project, or read an archive, show its dry run and import it."""
 
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(**params)
-        self.project = project
-        self.editable = editable
-        self._app: FlowDashApp | None = current_app()
+        super().__init__(project, editable, **params)
         self._archive = None
         self.plan: ImportPlan | None = None
         self._source_selects: dict[str, pn.ui.Select] = {}
-        self._alert = pn.ui.Alert(
-            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
-        )
         self._chats = pn.ui.Checkbox(label="Include chats", value=False, margin=0)
         self._history = pn.ui.Checkbox(label="Include edit history", value=False, margin=0)
         self._export_button = pn.ui.Button(
@@ -213,27 +202,21 @@ class ProjectTransfer(Viewer):
     def _registry(self):
         return getattr(self._app, "source_registry", None)
 
-    def _person(self) -> str | None:
-        identity = getattr(self._app, "_identity", None)
-        return getattr(identity, "user", None)
-
     def _audit(self):
         return self._app._audit_trail() if self._app is not None else None
 
-    def _allowed(self) -> bool:
-        if self.editable and (self._app is None or self._app._still_admin()):
+    def allowed(self, *, write: bool = True) -> bool:
+        """Whether the session may act as an admin now; says why not when it may not."""
+        if super().allowed(write=write):
             return True
-        self._show_error("Only admins can export or import the project.")
+        self.show_problems("Only admins can export or import the project.")
         return False
-
-    def _show_error(self, message: str):
-        self._alert.param.update(object=escape_markdown(message), visible=True)
 
     def _log(self, action: str, assets: t.Sequence[t.Mapping[str, str]] = (), **details):
         if self._app is None:
             return
         try:
-            self._app._usage_ledger().record(self._person(), action, assets, **details)
+            self._app._usage_ledger().record(self.user, action, assets, **details)
         except Exception:
             logger.exception("Could not write the project %s to the admin log", action)
 
@@ -250,19 +233,19 @@ class ProjectTransfer(Viewer):
             kinds=kinds,
             history=self._history.value,
             source_registry=self._registry(),
-            exported_by=self._person(),
+            exported_by=self.user,
             audit=self._audit(),
         )
 
     def export(self) -> bool:
         """Download the project's archive."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         try:
             data = self.archive()
         except Exception as exc:
             logger.exception("Could not export the project")
-            self._show_error(f"Could not export the project: {error_text(exc)}")
+            self.show_problems(f"Could not export the project: {error_text(exc)}")
             return False
         self._alert.visible = False
         self._log("exported the project", chats=self._chats.value, history=self._history.value)
@@ -284,7 +267,7 @@ class ProjectTransfer(Viewer):
 
     def load(self, data: bytes) -> bool:
         """Read the archive in *data* and show its dry run."""
-        if not self._allowed():
+        if not self.allowed():
             return False
         try:
             if len(data) > MAX_ARCHIVE_BYTES:
@@ -293,7 +276,7 @@ class ProjectTransfer(Viewer):
         except ArchiveError as exc:
             self._archive = None
             self.plan = None
-            self._show_error(str(exc))
+            self.show_problems(str(exc))
             self._sync()
             return False
         self._alert.visible = False
@@ -377,12 +360,12 @@ class ProjectTransfer(Viewer):
                 policy=self.policy,
                 source_map=self.source_map(),
                 source_registry=self._registry(),
-                owner=self._person(),
+                owner=self.user,
                 include_access=self.include_access,
             )
         except (ArchiveError, ProjectError) as exc:
             self.plan = None
-            self._show_error(error_text(exc))
+            self.show_problems(error_text(exc))
         self._sync()
 
     def _sync(self):
@@ -449,7 +432,7 @@ class ProjectTransfer(Viewer):
         shown, because the project changed meanwhile, the new one is shown
         and nothing is imported.
         """
-        if self.plan is None or not self._allowed():
+        if self.plan is None or not self.allowed():
             return False
         shown = [(r.key, r.action) for r in self.plan.rows]
         self.replan()
@@ -457,19 +440,19 @@ class ProjectTransfer(Viewer):
         if plan is None:
             return False
         if [(r.key, r.action) for r in plan.rows] != shown:
-            self._show_error("The project changed since the dry run, check it again.")
+            self.show_problems("The project changed since the dry run, check it again.")
             return False
         try:
             result = apply_import(
                 plan,
                 self.project,
                 self._store(),
-                imported_by=self._person(),
+                imported_by=self.user,
                 audit=self._audit(),
                 keeps_admin=self._keeps_admin,
             )
         except ArchiveError as exc:
-            self._show_error(str(exc))
+            self.show_problems(str(exc))
             return False
         assets = [
             {"id": r.target or r.key.split(":", 1)[1], "title": r.name}
@@ -478,7 +461,7 @@ class ProjectTransfer(Viewer):
         ]
         self._log("imported the project", assets, policy=plan.policy, failed=len(result.failed))
         if result.failed:
-            self._show_error(
+            self.show_problems(
                 "Some items could not be imported: "
                 + "; ".join(f"{row.name}: {reason}" for row, reason in result.failed)
             )
@@ -498,20 +481,14 @@ class ProjectTransfer(Viewer):
         return self._layout
 
 
-def _no_section(section):
-    raise ProjectError([Problem("`transfer` is not a project file section.")])
-
-
-# Listed in the admin view, but not a section of the project file: it is not registered.
-TRANSFER = ProjectSection(
+TRANSFER = virtual_section(
     "transfer",
-    _no_section,
+    ProjectTransfer,
     title="Export and import",
     icon="import_export",
     description=(
         "Move this project to another environment, e.g. from dev to prod: export it as one "
         "archive, and import an archive with a dry run first."
     ),
-    settings_view=ProjectTransfer,
     group="Content",
 )

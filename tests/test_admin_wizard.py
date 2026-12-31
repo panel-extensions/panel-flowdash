@@ -18,11 +18,12 @@ from panel_flowdash.admin.wizard import (
     DataStep,
     SetupWizard,
     project_is_new,
+    wizard_steps,
 )
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.auth import AuthConfig
-from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
+from panel_flowdash.project import PROJECT_FILE, Project, ProjectSection, load_project
 from panel_flowdash.secret_store import (
     KEY_ENV,
     SecretError,
@@ -465,6 +466,23 @@ class TestPluginSteps:
         assert wizard._step_lines[wizard.titles.index("Limits")] == ["Rows: 500"]
         assert wizard.finish()
         assert load_project(tmp_path / PROJECT_FILE).get("limits") == {"rows": 500}
+
+    def test_a_step_shows_only_in_the_apps_it_applies_to(self, tmp_path, sections):
+        project_module.register_section(
+            ProjectSection(
+                "limits",
+                lambda section: dict(section.value),
+                title="Limits",
+                wizard_view=_LimitsStep,
+                applies=lambda app: app.title == "Lumen",
+            )
+        )
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        lumen, plain = _app(tmp_path / "a", title="Lumen"), _app(tmp_path / "b")
+        assert "Limits" in _wizard(lumen).titles
+        assert "Limits" not in _wizard(plain).titles
+        assert "Limits" not in [step.title for step in wizard_steps(Project(), None)]
 
     def test_a_data_step_takes_the_place_of_the_data_folder(self, tmp_path, sections):
         def sources(project):
