@@ -2583,8 +2583,12 @@ class FlowDashApp(Viewer):
         """
         if self._access_ended:
             return False
-        identity = self._identity
         gate = self._session_gate()
+        with gate.one_check() if gate is not None else nullcontext():
+            return self._check_still_let_in(gate)
+
+    def _check_still_let_in(self, gate: user_directory.AccessGate | None) -> bool:
+        identity = self._identity
         if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
             decision = gate.check(identity.user_info, identity.oauth_user)
             if not decision.allowed:

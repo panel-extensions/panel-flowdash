@@ -20,8 +20,10 @@ factory of its admin settings tab.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import copy
+import hashlib
 import importlib.metadata
 import io
 import logging
@@ -710,6 +712,15 @@ def _build(
     return budget.construct(constructor, node)
 
 
+# The project files parsed last, by source and a hash of the text: every access check
+# reads the file again, mostly to find it unchanged, so only its parse is saved.
+_PARSED: collections.OrderedDict[
+    tuple[str | None, bytes], tuple[dict[str, Any], dict[tuple, tuple[int, int]]]
+] = collections.OrderedDict()
+_PARSED_SIZE = 16
+_PARSED_LOCK = threading.Lock()
+
+
 def parse_project_data(
     text: str, source: str | None = None
 ) -> tuple[dict[str, Any], dict[tuple, tuple[int, int]]]:
@@ -719,7 +730,29 @@ def parse_project_data(
     each value's path (see `Project.positions`) to its 1-based line and
     column. ``source`` names the file in problems. Raises ``ProjectError``
     for invalid YAML, a file that is not a mapping or a key given twice.
+
+    The same text was likely parsed before, so the last few parses are kept:
+    the data returned is always a copy the caller may change, and the
+    positions, which no one changes, are shared.
     """
+    key = (source, hashlib.blake2b(text.encode("utf-8", "surrogatepass")).digest())
+    with _PARSED_LOCK:
+        parsed = _PARSED.get(key)
+        if parsed is not None:
+            _PARSED.move_to_end(key)
+    if parsed is None:
+        parsed = _parse_text(text, source)
+        with _PARSED_LOCK:
+            _PARSED[key] = parsed
+            while len(_PARSED) > _PARSED_SIZE:
+                _PARSED.popitem(last=False)
+    data, positions = parsed
+    return copy.deepcopy(data), positions
+
+
+def _parse_text(
+    text: str, source: str | None
+) -> tuple[dict[str, Any], dict[tuple, tuple[int, int]]]:
     yaml = YAML(typ="safe", pure=True)
     positions: dict[tuple, tuple[int, int]] = {}
     problems: list[Problem] = []
