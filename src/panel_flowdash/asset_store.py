@@ -1667,6 +1667,12 @@ def _rename_dashboard_tables(conn: sqlite3.Connection) -> None:
         renames = (("dashboards", "assets"), ("dashboard_history", "asset_history"))
         for old, new in renames:
             if old in found and new in found:
+                # Starting rc2 again after an upgrade creates an empty old table
+                # beside the migrated one; it holds nothing, so it can go.
+                if conn.execute(f"SELECT 1 FROM {old} LIMIT 1").fetchone() is None:
+                    conn.execute(f"DROP TABLE {old}")
+                    found.discard(old)
+                    continue
                 raise AssetStoreError(
                     f"This database has both a {old!r} and an {new!r} table, so its "
                     f"{old!r} table cannot be renamed to {new!r}. Move one of them "

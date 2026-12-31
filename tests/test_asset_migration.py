@@ -3,7 +3,8 @@
 The fixtures in ``data/asset_migration`` are genuine: ``v3*`` were written by
 panel-flowdash 0.1.0rc2 (stored model version 3), ``v4*`` by the development
 model version 4 just before the rename, with history, a chat, a report,
-parameters, groups, filters and permissions.
+parameters, groups, filters and permissions. ``rc2.db`` is a project database
+rc2 wrote through its own UI.
 """
 
 import json
@@ -146,6 +147,24 @@ class TestSqlite:
         tables = _tables(path)
         assert "dashboard_id" in tables["dashboards"]
         assert "dashboard_history" in tables
+
+    def test_starting_rc2_again_after_an_upgrade_does_not_block_the_next_one(self, old_copy):
+        path = old_copy("rc2.db")
+        with closing(sqlite3.connect(path)) as conn:
+            rc2_schema = [
+                r[0] for r in conn.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")
+            ]
+            before = conn.execute("SELECT dashboard_id, title FROM dashboards").fetchall()
+        AssetStore(path).close()
+        # A rollback: rc2 opens the upgraded database and creates its schema again.
+        with closing(sqlite3.connect(path)) as conn, conn:
+            for sql in rc2_schema:
+                conn.execute(sql)
+        assert "dashboards" in _tables(path)
+        store = AssetStore(path)
+        assert "dashboards" not in _tables(path)
+        assets = store.all_assets()
+        assert sorted((m.asset_id, m.title) for m in assets) == sorted(before)
 
     def test_serve_keeps_a_projects_old_database(self, tmp_path):
         shutil.copy(DATA / "v4.db", tmp_path / LEGACY_DB_NAME)
