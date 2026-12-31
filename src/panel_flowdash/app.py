@@ -264,8 +264,18 @@ def _merged(base: dict | None, update: dict | None) -> dict:
     return merged
 
 
-# The project file each served directory writes when it has none yet, shared by its sessions.
-_SETTINGS_PROJECTS: dict[str, Project] = {}
+# The project file each served directory writes when it has none yet, shared by its sessions,
+# by its path and the ``mcp_secret_env_vars`` allowlist its section loaders get in the context.
+_SETTINGS_PROJECTS: dict[tuple[str, tuple[str, ...] | None], Project] = {}
+
+
+# What `FlowDashApp._person_record` is until the usage ledger is read.
+_UNREAD = object()
+
+
+def _known_settings_project(path: str) -> Project | None:
+    """Return a settings `Project` some app of this process holds for the file at *path*."""
+    return next((p for (key, _), p in list(_SETTINGS_PROJECTS.items()) if key == path), None)
 
 
 def _working_settings_dir() -> pathlib.Path:
@@ -1318,10 +1328,15 @@ class FlowDashApp(Viewer):
         self._editor._on_open_asset = self._open_related_asset
         self._share_button.param.watch(self._sync_share_entry, "visible")
         self._editor.show_in_editor = self._show_in_editor
-        self._snackbar = Snackbar(bottom=24)
-        self._editor._on_explore_feed = self._configure_explore_feed
-        if self._editor._explore_feed is not None:
-            self._configure_explore_feed(self._editor._explore_feed)
+        page_actions = {
+            "rename": self._rename_open_chat,
+            "delete": self._delete_open_chat,
+            "back": lambda: self._request_navigation(f"/{CHATS_ROUTE}"),
+            "new_chat": self._ask_in_new_chat,
+            "data_chips": self._offered_chips,
+            "set_scope": self._set_open_chat_scope,
+        }
+        self._editor.with_explore_feed(lambda feed: setattr(feed, "page_actions", page_actions))
         self._editor.param.watch(self._on_fullscreen, "fullscreen")
         self._preset_tasks: set[asyncio.Task] = set()
         self._preset_loading: set[str] = set()
@@ -1408,6 +1423,10 @@ class FlowDashApp(Viewer):
             )
             self._token_exchange.param.watch(self._on_admin_token, "token")
             self._page_dialogs.append(self._token_exchange)
+        from panel_agents.components import Snackbar
+
+        self._snackbar = Snackbar(bottom=24)
+        self._editor.with_explore_feed(lambda feed: feed.use_snackbar(self._snackbar))
         self._page_dialogs.append(self._snackbar)
         self._editor.param.watch(
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts", "_pending_edits"]
@@ -1639,7 +1658,8 @@ class FlowDashApp(Viewer):
         directory either, it is the working directory, as for ``lumen serve
         --flowdash``; the admin view shows the full path. Every app without a
         project directory in one process shares that file, and its context is
-        built from the first such app to read it. Pass an in-memory `Project`
+        built from the first such app to read it with the same
+        ``mcp_secret_env_vars``. Pass an in-memory `Project`
         as `project` to keep settings out of any file.
         """
         if isinstance(self.project, Project):
@@ -1647,22 +1667,21 @@ class FlowDashApp(Viewer):
                 self.project.context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
             return self.project
         path = self._settings_file_path()
-        key = str(path)
+        allowed = None if self.mcp_secret_env_vars is None else self._allowed_secret_env_vars()
+        key = (str(path), allowed)
         project = _SETTINGS_PROJECTS.get(key)
         if project is None:
             context = self._project_context(self._registry, path.parent)
-            if self.mcp_secret_env_vars is not None:
-                context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
+            if allowed is not None:
+                context["mcp_secret_env_vars"] = allowed
             project = _unloaded_project(path, context) if path.is_file() else None
-            project = project or Project(key, context=context)
+            project = project or Project(key[0], context=context)
             project = _SETTINGS_PROJECTS.setdefault(key, project)
             if self.project_dir is None:
                 logger.info(
                     "No project directory given: admin settings are read from and saved to %s.",
                     path,
                 )
-        elif self.mcp_secret_env_vars is not None:
-            project.context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
         return project
 
     def _settings_file_path(self) -> pathlib.Path:
@@ -2106,11 +2125,15 @@ class FlowDashApp(Viewer):
             return None
 
     def _first_visit(self) -> bool:
-        """Whether this session's user has not opened the app before."""
+        """Whether this session's user has not opened the app before.
+
+        Their record is kept for `_rail_choice`, so opening a session reads the ledger once.
+        """
         try:
-            return self._identity.user not in self._usage_ledger().people()
+            self._person_record = self._usage_ledger().people().get(self._identity.user)
         except OSError:
             return False
+        return self._person_record is None
 
     def _project_is_new(self) -> bool:
         try:
@@ -2564,8 +2587,12 @@ class FlowDashApp(Viewer):
         """
         if self._access_ended:
             return False
-        identity = self._identity
         gate = self._session_gate()
+        with gate.one_check() if gate is not None else nullcontext():
+            return self._check_still_let_in(gate)
+
+    def _check_still_let_in(self, gate: user_directory.AccessGate | None) -> bool:
+        identity = self._identity
         if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
             decision = gate.check(identity.user_info, identity.oauth_user)
             if not decision.allowed:
@@ -4980,19 +5007,9 @@ class FlowDashApp(Viewer):
             self._home_page.refresh()
         return self._home_page
 
-    def _configure_explore_feed(self, feed):
-        feed.use_snackbar(self._snackbar)
-        feed.page_actions = {
-            "rename": self._rename_open_chat,
-            "delete": self._delete_open_chat,
-            "back": lambda: self._request_navigation(f"/{CHATS_ROUTE}"),
-            "new_chat": self._ask_in_new_chat,
-            "data_chips": self._offered_chips,
-            "set_scope": self._set_open_chat_scope,
-        }
-
     def _can_ask(self) -> bool:
         """Whether the session has a model to ask questions with on Home and in chats."""
+        # Only `ExploreFeed.attach` gives the feed a runner, so no feed means none.
         feed = self._editor._explore_feed
         return feed is not None and feed.runner is not None
 
@@ -5006,10 +5023,15 @@ class FlowDashApp(Viewer):
 
     def _rail_choice(self) -> bool:
         """Return whether the session's person last left the navigation rail shown, by default yes."""
-        try:
-            shown = self._usage_ledger().preference(self._identity.user, RAIL_PREFERENCE)
-        except OSError:
-            shown = None
+        person = getattr(self, "_person_record", _UNREAD)
+        if person is _UNREAD:
+            try:
+                shown = self._usage_ledger().preference(self._identity.user, RAIL_PREFERENCE)
+            except OSError:
+                shown = None
+        else:
+            preferences = person.get("preferences") if isinstance(person, dict) else None
+            shown = preferences.get(RAIL_PREFERENCE) if isinstance(preferences, dict) else None
         return shown if isinstance(shown, bool) else True
 
     def _remember_rail_choice(self, event):
@@ -7048,7 +7070,7 @@ class FlowDashApp(Viewer):
             # gate refuses rather than taking it for a project with no settings.
             if path is None:
                 return fixed
-            known = _SETTINGS_PROJECTS.get(str(path))
+            known = _known_settings_project(str(path))
             if known is not None:
                 return known
             try:
