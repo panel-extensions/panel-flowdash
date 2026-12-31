@@ -108,11 +108,6 @@ EXTENSION_PREFIX = "x-"
 MAX_OPTIONS = 1000
 
 
-@cached_output
-def _distinct(frame: pd.DataFrame, column: str, limit: int) -> list[t.Any]:
-    return NarwhalsQueryable(frame).distinct_values(column, limit=limit)
-
-
 class FilterError(ValueError):
     """A filter's data is malformed. ``key`` names the offending field, e.g. ``filters[1].value``."""
 
@@ -546,6 +541,11 @@ def plain_value(value: t.Any) -> t.Any:
     if isinstance(value, (dt.datetime, dt.date)):
         return value.isoformat()
     return value.item() if hasattr(value, "item") else value
+
+
+@cached_output
+def _distinct(frame: pd.DataFrame, column: str, limit: int) -> list[t.Any]:
+    return NarwhalsQueryable(frame).distinct_values(column, limit=limit)
 
 
 def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:

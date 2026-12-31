@@ -7,8 +7,7 @@ import numpy as np
 import pandas as pd
 import panel as pn
 
-from panel_flowdash import register
-from panel_flowdash._output_cache import cached_output
+from panel_flowdash import cached_output, register
 
 DATA = Path(__file__).parents[1] / "_data"
 

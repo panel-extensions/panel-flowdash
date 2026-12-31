@@ -4,8 +4,7 @@ import pandas as pd
 import panel as pn
 import param
 
-from panel_flowdash import register
-from panel_flowdash._output_cache import cached_output
+from panel_flowdash import cached_output, register
 
 _PROJECT_KEYS = ["p_name", "t_state"]
 

@@ -11,6 +11,7 @@ import param
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash._output_cache import is_cached_frame
 from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 from tests._helpers.tiles import tile_view as tile
@@ -116,6 +117,25 @@ def test_overview_summarizes_projects_once_per_selection(editor, project):
         editor.graph.get_state("years").years = (2005, 2015)
         assert summarize.call_count == 2
         assert editor.graph.get_state("projects").projects["year"].min() >= 2005
+
+
+def test_wind_filter_skips_snapshots_for_no_op_and_slider_changes(project):
+    source = importlib.import_module(f"{project.__name__}.Sources.turbines")
+    filters = importlib.import_module(f"{project.__name__}.Transforms.filter_turbines")
+    rows = source.app().turbines()
+    view = filters.app(turbines=rows)
+    for state in (None, "", "All"):
+        view.state = state
+        assert view.filtered() is rows
+    view.years = (2005, 2015)
+    selected = view.filtered()
+    pd.testing.assert_frame_equal(selected, rows[rows.p_year.between(2005, 2015)])
+    assert not is_cached_frame(selected)
+    view.state = "TX"
+    count = (selected.t_state == "TX").sum()
+    assert view._summary(rows, view.state, view.years) == (
+        f"**{count:,}** of {len(rows):,} turbines (TX, 2005 to 2015)"
+    )
 
 
 def test_project_summary_reuses_only_unchanged_public_inputs(project):

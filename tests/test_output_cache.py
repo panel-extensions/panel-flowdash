@@ -1,16 +1,21 @@
 """Reuse only public, unchanged node outputs, never a session's copy."""
 
 import gc
+import pickle
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 import pytest
 
-from panel_flowdash import _output_cache, share_data
-from panel_flowdash._output_cache import cached_output
+from panel_flowdash import _output_cache, cached_output, share_data
 from panel_flowdash.global_filters import column_options
 from panel_flowdash.queryable import NarwhalsQueryable
-from panel_flowdash.util import ResultCache
+
+
+@pytest.fixture(autouse=True)
+def isolated_cache(monkeypatch):
+    monkeypatch.setattr(_output_cache, "_cache", OrderedDict())
 
 
 @cached_output
@@ -47,6 +52,57 @@ def test_unsupported_settings_bypass_reuse(setting):
 
     assert read(b"a", setting) == read(b"a", setting) == b"a"
     assert calls == [setting, setting]
+
+
+@pytest.mark.parametrize("args, kwargs", [((), {}), ((b"a",), {"x": 1})])
+def test_implicit_or_keyword_settings_bypass_reuse(args, kwargs):
+    calls = []
+
+    @cached_output
+    def read(data=b"a", x=1):
+        calls.append((data, x))
+        return data
+
+    assert read(*args, **kwargs) == read(*args, **kwargs) == b"a"
+    assert len(calls) == 2
+
+
+def test_signed_zero_settings_are_distinct():
+    @cached_output
+    def read(data, setting):
+        return setting.hex()
+
+    assert read(b"a", -0.0) != read(b"a", 0.0)
+
+
+@pytest.mark.parametrize("as_frame", [False, True])
+def test_unpicklable_output_is_returned_uncached(as_frame):
+    def local():
+        return "local"
+
+    result = pd.DataFrame({"fn": [local]}) if as_frame else local
+
+    @cached_output
+    def read(data):
+        return result
+
+    assert read(b"a") is result
+    assert not _output_cache._cache
+
+
+def test_nested_mutable_results_are_private_on_misses_and_hits():
+    calls = []
+
+    @cached_output
+    def read(data):
+        calls.append(data)
+        return {"cities": [["London"]]}
+
+    for _ in range(3):
+        result = read(b"a")
+        assert result == {"cities": [["London"]]}
+        result["cities"][0].clear()
+    assert calls == [b"a"]
 
 
 @pytest.mark.parametrize("declared", [False, True])
@@ -93,6 +149,33 @@ def test_session_metadata_bypasses_cache():
     assert attrs(public_rows(b"London")) == []
 
 
+def test_active_ancestors_outlive_changing_filters(monkeypatch):
+    monkeypatch.setattr(_output_cache, "_MAX_ENTRIES", 5)
+    reads = []
+
+    @cached_output
+    def read(data):
+        reads.append(data)
+        return pd.DataFrame({"value": range(20)})
+
+    @cached_output
+    def select(frame, start):
+        return frame.iloc[start:]
+
+    @cached_output
+    def count(frame):
+        return len(frame)
+
+    root = read(b"source")
+    for start in range(16):
+        assert count(select(root, start)) == 20 - start
+    assert read(b"source").equals(root)
+    assert reads == [b"source"]
+    for _, source, _ in _output_cache._cache:
+        if isinstance(source, _output_cache._Snapshot):
+            assert _output_cache._cache[source.key] is source
+
+
 def test_filter_options_reuse_only_unchanged_columns(monkeypatch):
     calls = []
     distinct = NarwhalsQueryable.distinct_values
@@ -112,8 +195,13 @@ def test_filter_options_reuse_only_unchanged_columns(monkeypatch):
     assert column_options([public_rows(cities)], "city") == ["Berlin", "Reno"]
 
 
-def test_cache_releases_old_outputs_and_bypasses_large_results(monkeypatch):
-    monkeypatch.setattr(_output_cache, "_cache", ResultCache(2))
+@pytest.mark.parametrize("limit", ["entries", "bytes"])
+def test_cache_releases_old_outputs_and_bypasses_large_results(monkeypatch, limit):
+    if limit == "entries":
+        monkeypatch.setattr(_output_cache, "_MAX_ENTRIES", 2)
+    else:
+        size = len(pickle.dumps(b"a", protocol=5))
+        monkeypatch.setattr(_output_cache, "_MAX_CACHE_BYTES", 2 * size)
     calls = []
 
     @cached_output
@@ -130,7 +218,7 @@ def test_cache_releases_old_outputs_and_bypasses_large_results(monkeypatch):
 
 
 def test_expired_input_cannot_hit_a_derived_entry(monkeypatch):
-    monkeypatch.setattr(_output_cache, "_cache", ResultCache(2))
+    monkeypatch.setattr(_output_cache, "_MAX_ENTRIES", 2)
     calls = []
 
     @cached_output
@@ -141,9 +229,23 @@ def test_expired_input_cannot_hit_a_derived_entry(monkeypatch):
     original = public_rows(b"London")
     assert cities(original) == ["London"]
     public_rows(b"Berlin")
+    public_rows(b"Reno")
     gc.collect()
+    assert all(isinstance(source, bytes) for _, source, _ in _output_cache._cache)
     assert cities(original) == ["London"]
     assert calls == ["London", "London"]
+
+
+def test_parent_evicted_during_computation_does_not_leave_an_orphan(monkeypatch):
+    monkeypatch.setattr(_output_cache, "_MAX_ENTRIES", 1)
+
+    @cached_output
+    def cities(rows):
+        public_rows(b"Berlin")
+        return rows.city.tolist()
+
+    assert cities(public_rows(b"London")) == ["London"]
+    assert all(isinstance(source, bytes) for _, source, _ in _output_cache._cache)
 
 
 def test_concurrent_sessions_get_independent_frames():

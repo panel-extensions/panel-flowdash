@@ -4,21 +4,23 @@ import hashlib
 import pickle
 import threading
 import weakref
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import wraps
 
 import pandas as pd
 
-from panel_flowdash.util import ResultCache
-
-# At most 256 MiB of snapshots. Keys retain neither the inputs nor the component.
 _MAX_BYTES = 16 * 1024 * 1024
-_cache = ResultCache(16)
+_MAX_CACHE_BYTES = 256 * 1024 * 1024
+_MAX_ENTRIES = 256
+_PICKLE_ERRORS = (pickle.PickleError, TypeError, AttributeError, RecursionError, ValueError)
+_cache = OrderedDict()
 _lock = threading.Lock()
 
 
 @dataclass(frozen=True, eq=False)
 class _Snapshot:
+    key: tuple
     payload: bytes
 
 
@@ -35,7 +37,7 @@ def is_cached_frame(frame):
 
 
 def _frame_snapshot(frame):
-    """Return the immutable source only while the session's copy still matches it."""
+    """Compare pandas' serialized state (including attrs), not arbitrary Python attributes."""
     if not is_cached_frame(frame):
         return None
     ref = vars(frame).get("_flowdash_snapshot")
@@ -43,28 +45,56 @@ def _frame_snapshot(frame):
         return None
     try:
         unchanged = pickle.dumps(frame, protocol=5) == parent.payload
-    except (pickle.PickleError, TypeError, AttributeError, RecursionError):
+    except _PICKLE_ERRORS:
         # Session edits can include unpicklable values, e.g. a callback in attrs.
         unchanged = False
     return parent if unchanged else None
+
+
+def _touch(snapshot):
+    # Keep every ancestor newer than its children so eviction always removes a leaf.
+    while isinstance(snapshot, _Snapshot):
+        _cache.move_to_end(snapshot.key)
+        _, snapshot, _ = snapshot.key
+
+
+def _remember(key, payload):
+    _, source, _ = key
+    with _lock:
+        # The parent could have been evicted while we computed the child.
+        if isinstance(source, _Snapshot) and _cache.get(source.key) is not source:
+            return None
+        snapshot = _cache.setdefault(key, _Snapshot(key, payload))
+        _touch(snapshot)
+        size = sum(len(item.payload) for item in _cache.values())
+        while size > _MAX_CACHE_BYTES or len(_cache) > _MAX_ENTRIES:
+            _, oldest = _cache.popitem(last=False)
+            size -= len(oldest.payload)
+        return snapshot
 
 
 def _reuse(component, source, settings, compute):
     key = (component, source, settings)
     with _lock:
         snapshot = _cache.get(key)
-    if snapshot is None:
-        result = compute()
-        payload = pickle.dumps(result, protocol=5)
-        if type(result) is pd.DataFrame and len(payload) <= _MAX_BYTES:
-            # Compare like with like: pandas may change block layout on the first round trip.
-            payload = pickle.dumps(pickle.loads(payload), protocol=5)
-        if len(payload) > _MAX_BYTES:
-            return result
-        snapshot = _Snapshot(payload)
-        with _lock:
-            _cache.put(key, snapshot)
-    result = pickle.loads(snapshot.payload)
+        if snapshot is not None:
+            _touch(snapshot)
+    if snapshot is not None:
+        result = pickle.loads(snapshot.payload)
+    else:
+        original = compute()
+        try:
+            payload = pickle.dumps(original, protocol=5)
+            if len(payload) > _MAX_BYTES:
+                return original
+            result = pickle.loads(payload)
+            if type(result) is pd.DataFrame:
+                # Pandas may change block layout on the first round trip.
+                payload = pickle.dumps(result, protocol=5)
+        except _PICKLE_ERRORS:
+            return original
+        if len(payload) > _MAX_BYTES or (snapshot := _remember(key, payload)) is None:
+            return original
     if type(result) is pd.DataFrame:
         # Not a column or DataFrame.attrs: the marker must not propagate to derived frames.
         vars(result)["_flowdash_snapshot"] = weakref.ref(snapshot)
@@ -72,11 +102,18 @@ def _reuse(component, source, settings, compute):
 
 
 def cached_output(compute):
-    """Opt a pure function of public file bytes or another cached frame into reuse.
+    """Reuse a pure function's output across sessions in the same process.
 
-    Pass every setting positionally. Never decorate a component method, a permission
-    check or a computation that reads session, time, random or other external state.
-    Only unpickle snapshots made here from the trusted producer's result.
+    Decorate a trusted function of public file bytes or an unchanged pandas
+    DataFrame returned by another decorated function. Pass every setting
+    positionally as a str, int, float, bool, None or tuple of these. Other
+    inputs, keyword arguments and unpicklable results bypass the cache.
+
+    Each call gets its own copy of the pickled result. Use DataFrame.attrs
+    for metadata, since pandas does not serialize custom Python attributes.
+    Only decorate computations whose inputs completely determine the result
+    for every user. Keep permission checks, session state, time and random
+    values outside the decorated function.
     """
     component = object()
 
@@ -96,7 +133,7 @@ def cached_output(compute):
         # Never publish data another callback could have edited after the comparison.
         return _reuse(
             component,
-            weakref.ref(parent),
+            parent,
             config,
             lambda: compute(pickle.loads(parent.payload), *settings),
         )

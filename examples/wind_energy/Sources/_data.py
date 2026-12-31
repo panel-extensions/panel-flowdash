@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import panel as pn
 
-from panel_flowdash._output_cache import cached_output
+from panel_flowdash import cached_output
 
 DATA_DIR = Path(__file__).parents[1] / "_data"
 TURBINES_FILE = DATA_DIR / "turbines.csv.gz"
