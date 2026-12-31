@@ -717,6 +717,8 @@ _CARD_BORDER = 2
 _COLLAPSED_GROUP_WIDTH = 260
 
 _MISSING = object()
+# Lets `_release_held_grid` release whichever load holds the tile grid.
+_ANY_HOLD = object()
 
 
 def export_model(
@@ -10630,9 +10632,12 @@ class FlowDash(Viewer):
         # Built once, from the tiles shown while loading, so none leaves the grid in between.
         # When inputs are held for `settle_held_inputs`, keep the placeholders on screen
         # until the leaf components finish populating their views off the event loop.
-        defer_grid = bool(
-            self._loading_tiles and self._hold_loaded_inputs and not self._held_grid_for_inputs
-        )
+        if self._hold_loaded_inputs:
+            # Whatever an earlier held load still holds is superseded by this one, even
+            # while that load's `settle_held_inputs` waits for its last component.
+            self._release_held_grid(rebuild=False)
+            self._deferred_inputs = None
+        defer_grid = bool(self._loading_tiles and self._hold_loaded_inputs)
         if defer_grid:
             self._grid_holds += 1
             self._held_grid_for_inputs = True
@@ -10696,9 +10701,14 @@ class FlowDash(Viewer):
         finally:
             self._hold_loaded_inputs = False
 
-    def _release_held_grid(self, *, rebuild: bool):
-        """Release the tile-grid hold kept across `settle_held_inputs`, rebuilding once if requested."""
+    def _release_held_grid(self, *, rebuild: bool, owner: t.Any = _ANY_HOLD):
+        """Release the tile-grid hold kept across `settle_held_inputs`, rebuilding once if requested.
+
+        With *owner*, only while the hold is still the one for those loading tiles.
+        """
         if not self._held_grid_for_inputs:
+            return
+        if owner is not _ANY_HOLD and self._held_loading_tiles is not owner:
             return
         held, self._held_loading_tiles = self._held_loading_tiles, None
         self._held_grid_for_inputs = False
@@ -10731,9 +10741,15 @@ class FlowDash(Viewer):
         to the browser while a slow component runs. The outputs each produces
         reach the components downstream of it, which run after it.
         """
+        # A newer load replaces both while this one waits, and owns them from then on.
+        deferred = self._deferred_inputs
+        owner = self._held_loading_tiles
         cancelled = False
         try:
-            while (held := self._next_held_inputs()) is not None:
+            while (
+                self._deferred_inputs is deferred
+                and (held := self._next_held_inputs()) is not None
+            ):
                 node_id, inputs = held
                 if node_id not in self._component_instances:
                     continue
@@ -10744,20 +10760,17 @@ class FlowDash(Viewer):
                     # The thread cannot be stopped, so the component finishes before the rest is dropped.
                     cancelled = True
                     await run
-                    self._deferred_inputs = None
-                    self._release_held_grid(rebuild=False)
-                    self.sync_loading_bar()
                     raise
         finally:
             try:
-                if self._deferred_inputs is not None:
+                if deferred is not None and self._deferred_inputs is deferred:
                     try:
-                        self._apply_deferred_inputs()
+                        if not cancelled:
+                            self._apply_deferred_inputs()
                     finally:
                         self._deferred_inputs = None
             finally:
-                if not cancelled:
-                    self._release_held_grid(rebuild=True)
+                self._release_held_grid(rebuild=not cancelled, owner=owner)
                 self.sync_loading_bar()
 
     def drop_held_inputs(self):

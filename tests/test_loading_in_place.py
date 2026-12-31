@@ -691,6 +691,42 @@ async def test_cancelling_held_inputs_mid_settle_drops_the_loading_tiles(gauge_e
         _assert_grid_rebuilds_without_loading_tiles(editor, shown)
 
 
+async def test_a_load_superseding_one_mid_settle_keeps_its_own_held_tiles(gauge_editor):
+    editor, doc = gauge_editor, _SessionDoc()
+    first, second = _gauge_model(), _gauge_model()
+    second.asset_id, second.title = "h", "Second"
+    started, release = threading.Event(), threading.Event()
+    with set_curdoc(doc):
+        assert editor.show_loading_view(first)
+        with editor.holding_inputs():
+            editor.load_model(first)
+        GAUGE_STATE.update(started=started, release=release)
+        settling_first = asyncio.ensure_future(editor.settle_held_inputs())
+        assert await asyncio.to_thread(started.wait, 30)
+        # Navigating away cancels the first load while its component is still running.
+        settling_first.cancel()
+        await asyncio.sleep(0)
+        assert editor.show_loading_view(second)
+        shown = dict(editor._loading_tiles)
+        with editor.holding_inputs():
+            editor.load_model(second)
+        gauge = editor._component_instances["gauge"]
+        started.clear()
+        settling_second = asyncio.ensure_future(editor.settle_held_inputs())
+        assert await asyncio.to_thread(started.wait, 30)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await settling_first
+        await settling_second
+        GAUGE_STATE.update(started=None, release=None)
+        assert gauge.received == [("kW", True)]
+        assert not editor._loading_tiles
+        assert editor._grid_holds == 0 and not editor._held_grid_for_inputs
+        assert editor._deferred_inputs is None
+        assert editor._inspect_tiles["gauge"] is shown["gauge"]
+        assert list(editor._tile_grid.objects) == [shown["gauge"]]
+
+
 def _destroy(doc):
     def session(event):
         pass
