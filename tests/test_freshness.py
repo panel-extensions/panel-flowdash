@@ -619,7 +619,8 @@ class TestRefreshing:
                 return await orig_refresh(name, period)
 
             scheduler._refresh = counting
-            freshness._RUNNING.add("warehouse")
+            log = freshness.log_for(registry)
+            log._start("warehouse")
             try:
                 task = asyncio.create_task(scheduler._run("warehouse", dt.timedelta(hours=1)))
                 await asyncio.sleep(0.05)
@@ -627,7 +628,7 @@ class TestRefreshing:
                 with pytest.raises(asyncio.CancelledError):
                     await task
             finally:
-                freshness._RUNNING.discard("warehouse")
+                log._finish("warehouse")
             return calls
 
         assert asyncio.run(run()) == 1
@@ -643,9 +644,107 @@ class TestRefreshing:
 
         monkeypatch.setattr(asyncio, "sleep", fake_sleep)
         scheduler = freshness.RefreshScheduler(registry)
-        freshness._RUNNING.add("warehouse")
+        log = freshness.log_for(registry)
+        log._start("warehouse")
         try:
             assert asyncio.run(scheduler._refresh("warehouse", dt.timedelta(days=1)))
         finally:
-            freshness._RUNNING.discard("warehouse")
+            log._finish("warehouse")
         assert slept == [60.0]
+
+
+def _sales(registry):
+    registry.connect(SourceRequest("warehouse", "sales", {"host": "db", "password": PASSWORD}))
+
+
+@pytest.mark.usefixtures("secret_env")
+class TestPerApp:
+    """Two apps in one process, each reading a source called ``sales``, keep their own times."""
+
+    def _apps(self, tmp_path):
+        apps = []
+        for name in ("a", "b"):
+            directory = tmp_path / name
+            directory.mkdir()
+            registry = RefreshingRegistry()
+            registry.freshness_log = freshness.FreshnessLog()
+            _sales(registry)
+            app = _app(directory, registry, "freshness:\n  sales:\n    stale_after: 6h\n")
+            view = SourcesAdmin(app._settings_project(), app=app)
+            asyncio.run(view.reload())
+            apps.append((registry, view))
+        return apps
+
+    def test_refreshing_one_apps_source_leaves_the_others_stale(self, tmp_path):
+        (a, view_a), (b, view_b) = self._apps(tmp_path)
+        with freshness.use_log(b.freshness_log):
+            record_refresh("sales", at=dt.datetime.now(dt.UTC) - dt.timedelta(days=2))
+        assert asyncio.run(view_a.refresh_now("sales"))
+        assert a.refreshed and not b.refreshed
+        view_b.refresh()
+        assert _row(view_a, "sales")["refreshed"]["text"] == "just now"
+        cell = _row(view_b, "sales")["refreshed"]
+        assert cell["text"] == "2 days ago"
+        assert cell["badges"] == [{"label": "Stale", "tone": "warning"}]
+        policy = FreshnessPolicy(stale_after=dt.timedelta(hours=6))
+        assert not freshness.check("sales", policy=policy, log=a.freshness_log).stale
+        assert freshness.check("sales", policy=policy, log=b.freshness_log).stale
+        assert freshness.last_refreshed("sales") is None
+
+    def test_a_refresh_the_data_layer_records_goes_to_its_apps_log(self, tmp_path):
+        (a, _), (b, _) = self._apps(tmp_path)
+        data_time = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+
+        def refresh(name, person=None):
+            # Runs in a worker thread, as a synchronous registry's refresh does.
+            record_refresh(name, "orders", at=data_time)
+
+        a.refresh = refresh
+        asyncio.run(freshness.refresh_source(a, "sales"))
+        assert a.freshness_log.refreshed_tables("sales") == {"orders": data_time}
+        assert b.freshness_log.refreshed_tables("sales") == {}
+        assert freshness.default_log().refreshed_tables("sales") == {}
+
+    def test_the_admin_redraws_only_for_its_own_apps_refreshes(self, tmp_path):
+        (a, _), (b, _) = self._apps(tmp_path)
+        seen = []
+        remove = a.freshness_log.add_listener(lambda source, table: seen.append(source))
+        try:
+            b.freshness_log.record("sales")
+            assert seen == []
+            a.freshness_log.record("sales")
+            assert seen == ["sales"]
+        finally:
+            remove()
+
+    def test_a_session_reads_its_apps_log(self, tmp_path):
+        from bokeh.document import Document
+        from panel.io.state import set_curdoc
+
+        registry = RefreshingRegistry()
+        registry.freshness_log = log = freshness.FreshnessLog()
+        doc = Document()
+        with set_curdoc(doc):
+            _app(tmp_path, registry)
+            record_refresh("sales")
+            assert freshness.current_log() is log
+        assert log.last_refreshed("sales") is not None
+        assert freshness.last_refreshed("sales") is None
+
+    def test_a_schedule_reads_and_writes_its_apps_log(self, tmp_path):
+        registry = RefreshingRegistry()
+        registry.freshness_log = log = freshness.FreshnessLog()
+        log.record("sales", at=dt.datetime.now(dt.UTC) - dt.timedelta(hours=2))
+
+        async def run():
+            scheduler = freshness.RefreshScheduler(registry)
+            return await scheduler._refresh("sales", dt.timedelta(hours=1))
+
+        assert asyncio.run(run())
+        assert registry.refreshed == [("sales", None)]
+        assert dt.datetime.now(dt.UTC) - log.last_refreshed("sales") < dt.timedelta(hours=1)
+        assert freshness.last_refreshed("sales") is None
+
+    def test_a_registry_without_a_log_shares_the_default(self):
+        assert freshness.log_for(RefreshingRegistry()) is freshness.default_log()
+        assert freshness.log_for(None) is freshness.default_log()

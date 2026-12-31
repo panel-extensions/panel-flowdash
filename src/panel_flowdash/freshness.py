@@ -3,9 +3,10 @@
 The host's data layer reports each refresh with `record_refresh`, e.g.
 ``record_refresh("warehouse")`` after reloading a whole source or
 ``record_refresh("warehouse", "orders")`` after one table. FlowDash keeps
-the times in the process and shows them in Admin > Sources. The times are
-not stored: after a restart the data layer should report them again, e.g.
-from the modified time of the files it loads.
+the times in the process, in the `FreshnessLog` of the app's source
+registry, and shows them in Admin > Sources. The times are not stored:
+after a restart the data layer should report them again, e.g. from the
+modified time of the files it loads.
 
 The project file's ``freshness:`` section sets, per source, when its data
 counts as stale and how often FlowDash refreshes it::
@@ -36,6 +37,8 @@ or a job outside the app refresh it and report the time with
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import datetime as dt
 import logging
 import re
@@ -68,16 +71,21 @@ __all__ = [
     "SECTION",
     "STALE_KIND",
     "Freshness",
+    "FreshnessLog",
     "FreshnessPolicy",
     "RefreshScheduler",
     "add_listener",
     "age_text",
+    "bind_document",
     "call_reads_hook",
     "check",
     "clear_refreshes",
+    "current_log",
+    "default_log",
     "duration_text",
     "is_stale",
     "last_refreshed",
+    "log_for",
     "parse_duration",
     "policies",
     "read_policies",
@@ -86,17 +94,158 @@ __all__ = [
     "refreshed_tables",
     "scheduler",
     "stale_provenance",
+    "use_log",
 ]
 
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 _DURATION = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhdw])\s*$")
 
 _LOCK = threading.Lock()
-# (source, table) -> when it was last refreshed; table None for the whole source.
-_REFRESHED: dict[tuple[str, str | None], dt.datetime] = {}
-_LISTENERS: list[Callable[[str, str | None], t.Any]] = []
-# The sources being refreshed now.
-_RUNNING: set[str] = set()
+
+
+class FreshnessLog:
+    """When each source's data of one app was refreshed, and which sources are being refreshed now.
+
+    Each app's source registry holds one (`log_for`); apps whose registry
+    sets none share the process's default log, so a data layer that reports
+    refreshes outside any session reaches them. Two apps in one process
+    that each read a source called ``sales`` give their registries a log of
+    their own, so refreshing one app's ``sales`` leaves the other's stale.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # (source, table) -> when it was last refreshed; table None for the whole source.
+        self._refreshed: dict[tuple[str, str | None], dt.datetime] = {}
+        self._listeners: list[Callable[[str, str | None], t.Any]] = []
+        self._running: set[str] = set()
+
+    def record(
+        self, source: str, table: str | None = None, at: dt.datetime | str | None = None
+    ) -> dt.datetime:
+        """Record that *table* of *source*, or the whole source, was refreshed *at*; see `record_refresh`."""
+        when = _utc(at)
+        key = (source, table)
+        with self._lock:
+            previous = self._refreshed.get(key)
+            if previous is not None and previous >= when:
+                return previous
+            self._refreshed[key] = when
+            listeners = list(self._listeners)
+        for listener in listeners:
+            try:
+                listener(source, table)
+            except Exception:
+                logger.exception("A freshness listener failed")
+        return when
+
+    def last_refreshed(self, source: str, table: str | None = None) -> dt.datetime | None:
+        """Return when *table* of *source* was last refreshed; see `last_refreshed`."""
+        with self._lock:
+            times = [self._refreshed.get((source, None))]
+            if table is not None:
+                times.append(self._refreshed.get((source, table)))
+        known = [t for t in times if t is not None]
+        return max(known) if known else None
+
+    def refreshed_tables(self, source: str) -> dict[str, dt.datetime]:
+        """Return the tables of *source* refreshed on their own, with when each was last refreshed."""
+        with self._lock:
+            return {
+                table: when
+                for (s, table), when in self._refreshed.items()
+                if s == source and table
+            }
+
+    def clear(self, source: str | None = None) -> None:
+        """Forget the recorded refreshes of *source*, or of every source."""
+        with self._lock:
+            for key in [k for k in self._refreshed if source is None or k[0] == source]:
+                del self._refreshed[key]
+
+    def add_listener(self, listener: Callable[[str, str | None], t.Any]) -> Callable[[], None]:
+        """Call *listener(source, table)* after each refresh recorded here; returns a function that removes it."""
+        with self._lock:
+            self._listeners.append(listener)
+
+        def remove():
+            with self._lock:
+                if listener in self._listeners:
+                    self._listeners.remove(listener)
+
+        return remove
+
+    def running(self, source: str) -> bool:
+        """Whether a refresh of *source* is running now."""
+        with self._lock:
+            return source in self._running
+
+    def _start(self, source: str) -> bool:
+        with self._lock:
+            if source in self._running:
+                return False
+            self._running.add(source)
+            return True
+
+    def _finish(self, source: str) -> None:
+        with self._lock:
+            self._running.discard(source)
+
+    def _snapshot(self, source: str) -> dict[tuple[str, str | None], dt.datetime]:
+        with self._lock:
+            return {key: when for key, when in self._refreshed.items() if key[0] == source}
+
+
+_DEFAULT_LOG = FreshnessLog()
+_CURRENT_LOG: contextvars.ContextVar[FreshnessLog | None] = contextvars.ContextVar(
+    "flowdash_freshness_log", default=None
+)
+_DOCUMENT_LOGS: weakref.WeakKeyDictionary[t.Any, FreshnessLog] = weakref.WeakKeyDictionary()
+
+
+def default_log() -> FreshnessLog:
+    """Return the process's default log, which apps whose registry sets none share."""
+    return _DEFAULT_LOG
+
+
+def log_for(registry: SourceRegistry | None) -> FreshnessLog:
+    """Return the log *registry* holds (its ``freshness_log``), or the default log."""
+    log = getattr(registry, "freshness_log", None)
+    return log if isinstance(log, FreshnessLog) else _DEFAULT_LOG
+
+
+def current_log() -> FreshnessLog:
+    """Return the log of the app running now: the one `use_log` set, else the session's, else the default."""
+    log = _CURRENT_LOG.get()
+    if log is not None:
+        return log
+    try:
+        import panel as pn
+
+        doc = pn.state.curdoc
+    except Exception:
+        doc = None
+    if doc is not None:
+        log = _DOCUMENT_LOGS.get(doc)
+        if log is not None:
+            return log
+    return _DEFAULT_LOG
+
+
+@contextlib.contextmanager
+def use_log(log: FreshnessLog) -> t.Iterator[FreshnessLog]:
+    """Make *log* the current log inside the block, and in tasks and threads started from it."""
+    token = _CURRENT_LOG.set(log)
+    try:
+        yield log
+    finally:
+        _CURRENT_LOG.reset(token)
+
+
+def bind_document(doc: t.Any, log: FreshnessLog) -> None:
+    """Make *log* the current log of the session of *doc*, for code that runs in it."""
+    if doc is not None:
+        _DOCUMENT_LOGS[doc] = log
 
 
 def _utc(when: dt.datetime | str | None) -> dt.datetime:
@@ -115,61 +264,34 @@ def record_refresh(
     Call it from the data layer, from any thread. A naive *at* is taken as
     the server's local time, as ``datetime.fromtimestamp`` gives it. An
     older time than the one already recorded is ignored. Returns the time
-    recorded.
+    recorded. The time goes to the `current_log`: the app's own during its
+    sessions, refreshes and schedules, else the default log.
     """
-    when = _utc(at)
-    key = (source, table)
-    with _LOCK:
-        previous = _REFRESHED.get(key)
-        if previous is not None and previous >= when:
-            return previous
-        _REFRESHED[key] = when
-        listeners = list(_LISTENERS)
-    for listener in listeners:
-        try:
-            listener(source, table)
-        except Exception:
-            logger.exception("A freshness listener failed")
-    return when
+    return current_log().record(source, table, at)
 
 
 def last_refreshed(source: str, table: str | None = None) -> dt.datetime | None:
     """Return when *table* of *source* was last refreshed: the later of its own refresh and its source's.
 
-    Without *table*, when the whole source was. None when nothing was recorded.
+    Without *table*, when the whole source was. None when nothing was
+    recorded. Reads the `current_log`.
     """
-    with _LOCK:
-        times = [_REFRESHED.get((source, None))]
-        if table is not None:
-            times.append(_REFRESHED.get((source, table)))
-    known = [t for t in times if t is not None]
-    return max(known) if known else None
+    return current_log().last_refreshed(source, table)
 
 
 def refreshed_tables(source: str) -> dict[str, dt.datetime]:
     """Return the tables of *source* refreshed on their own, with when each was last refreshed."""
-    with _LOCK:
-        return {table: when for (s, table), when in _REFRESHED.items() if s == source and table}
+    return current_log().refreshed_tables(source)
 
 
 def clear_refreshes(source: str | None = None) -> None:
     """Forget the recorded refreshes of *source*, or of every source, e.g. when it is disconnected."""
-    with _LOCK:
-        for key in [k for k in _REFRESHED if source is None or k[0] == source]:
-            del _REFRESHED[key]
+    current_log().clear(source)
 
 
 def add_listener(listener: Callable[[str, str | None], t.Any]) -> Callable[[], None]:
-    """Call *listener(source, table)* after each `record_refresh`; returns a function that removes it."""
-    with _LOCK:
-        _LISTENERS.append(listener)
-
-    def remove():
-        with _LOCK:
-            if listener in _LISTENERS:
-                _LISTENERS.remove(listener)
-
-    return remove
+    """Call *listener(source, table)* after each `record_refresh` to the `current_log`; returns a remover."""
+    return current_log().add_listener(listener)
 
 
 def parse_duration(value: t.Any) -> dt.timedelta:
@@ -366,13 +488,15 @@ def check(
     table: str | None = None,
     policy: FreshnessPolicy | None = None,
     now: dt.datetime | None = None,
+    log: FreshnessLog | None = None,
 ) -> Freshness:
     """Return how fresh *table* of *source* is; stale only when *policy* sets ``stale_after``.
 
     A source with a ``stale_after`` but no recorded refresh is not stale:
-    the data layer may not report refreshes at all.
+    the data layer may not report refreshes at all. Reads *log*, else the
+    `current_log`.
     """
-    refreshed = last_refreshed(source, table)
+    refreshed = (log or current_log()).last_refreshed(source, table)
     limit = policy.stale_after if policy else None
     stale = bool(limit and refreshed and _utc(now) - refreshed > limit)
     return Freshness(source, table, refreshed, limit, stale)
@@ -415,32 +539,32 @@ def stale_provenance(
     return Provenance("Stale data", detail, kind=STALE_KIND, icon="update", level="warning")
 
 
-async def refresh_source(registry: SourceRegistry, name: str, person: str | None = None) -> None:
+async def refresh_source(
+    registry: SourceRegistry,
+    name: str,
+    person: str | None = None,
+    log: FreshnessLog | None = None,
+) -> None:
     """Refresh source *name* through *registry* and record the time, unless a refresh of it is running.
 
     The registry's ``refresh`` may record the time itself, with
     `record_refresh`, e.g. when the data's own time is known; otherwise the
-    time the refresh finished is recorded. Raises what ``refresh`` raises.
+    time the refresh finished is recorded. Both go to *log*, by default the
+    registry's (`log_for`). Raises what ``refresh`` raises.
     """
     from panel_flowdash.sources import SourceError, call
 
-    with _LOCK:
-        if name in _RUNNING:
-            raise SourceError(f"{name} is already being refreshed.")
-        _RUNNING.add(name)
+    log = log or log_for(registry)
+    if not log._start(name):
+        raise SourceError(f"{name} is already being refreshed.")
     try:
-        before = _snapshot(name)
-        await call(registry.refresh, name, person)
-        if _snapshot(name) == before:
-            record_refresh(name)
+        before = log._snapshot(name)
+        with use_log(log):
+            await call(registry.refresh, name, person)
+        if log._snapshot(name) == before:
+            log.record(name)
     finally:
-        with _LOCK:
-            _RUNNING.discard(name)
-
-
-def _snapshot(source: str) -> dict[tuple[str, str | None], dt.datetime]:
-    with _LOCK:
-        return {key: when for key, when in _REFRESHED.items() if key[0] == source}
+        log._finish(name)
 
 
 class RefreshScheduler:
@@ -455,6 +579,7 @@ class RefreshScheduler:
 
     def __init__(self, registry: SourceRegistry | None = None):
         self._registry = weakref.ref(registry, self._gone) if registry is not None else None
+        self._log = log_for(registry)
         self._tasks: dict[str, tuple[dt.timedelta, asyncio.Task]] = {}
         self._warned = False
 
@@ -511,12 +636,14 @@ class RefreshScheduler:
 
     async def _run(self, name: str, period: dt.timedelta) -> None:
         while True:
-            last = last_refreshed(name)
+            last = self._log.last_refreshed(name)
             wait = period.total_seconds()
             if last is not None:
                 wait = max(0.0, (last + period - dt.datetime.now(dt.UTC)).total_seconds())
             await asyncio.sleep(wait)
-            if (last := last_refreshed(name)) and dt.datetime.now(dt.UTC) - last < period:
+            if (last := self._log.last_refreshed(name)) and dt.datetime.now(
+                dt.UTC
+            ) - last < period:
                 continue
             if not await self._refresh(name, period):
                 return
@@ -530,13 +657,11 @@ class RefreshScheduler:
         registry = self.registry
         if registry is None:
             return False
-        with _LOCK:
-            running = name in _RUNNING
-        if running:
+        if self._log.running(name):
             delay = min(period.total_seconds(), 60.0)
         else:
             try:
-                await refresh_source(registry, name)
+                await refresh_source(registry, name, log=self._log)
                 logger.info("Refreshed the source %r on its schedule.", name)
             except asyncio.CancelledError:
                 raise

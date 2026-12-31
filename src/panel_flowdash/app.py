@@ -109,12 +109,15 @@ from panel_flowdash.permissions import (
 from panel_flowdash.project import (
     PROJECT_FILE,
     Project,
+    ProjectEnviron,
     ProjectError,
+    bind_environ,
     current_section,
     file_present,
     file_seen,
     load_project,
     resolve_project,
+    restrict_env,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.routing import (
@@ -265,6 +268,24 @@ def _merged(base: dict | None, update: dict | None) -> dict:
 
 # The project file each served directory writes when it has none yet, shared by its sessions.
 _SETTINGS_PROJECTS: dict[str, Project] = {}
+
+
+def _restrict_env(
+    allowlist: t.Sequence[str] | None, directories: t.Iterable[t.Any]
+) -> ProjectEnviron | None:
+    """Restrict the project files in *directories* to the variables of *allowlist* and the AI keys.
+
+    None, the default outside workspace mode, leaves them unrestricted.
+    """
+    if allowlist is None:
+        return None
+    from panel_flowdash.ai import PROVIDERS
+
+    allowed = {*allowlist, *(p.env for p in PROVIDERS.values() if p.env)}
+    environ = ProjectEnviron(allowed)
+    for directory in {pathlib.Path(d).resolve() for d in directories if d is not None}:
+        environ = restrict_env(directory, allowed)
+    return environ
 
 
 def _working_settings_dir() -> pathlib.Path:
@@ -705,6 +726,20 @@ class FlowDashApp(Viewer):
         `panel_flowdash.freshness`. The schedules start with the first
         session. With several processes or hosts serving one project, turn
         it off on all but one, so each source is refreshed once per period.""",
+    )
+
+    env_allowlist = param.List(
+        default=None,
+        item_type=str,
+        allow_None=True,
+        doc="""
+        Workspace mode, for one process serving several apps: the
+        environment variables the project file may read as ``${NAME}``,
+        besides the AI providers' keys the deployment shares (e.g.
+        ``OPENAI_API_KEY``). A reference to any other variable is an error
+        naming it, and ``FLOWDASH_DATABASE_URL`` is not read, so each app
+        keeps the database it is given. None, the default, lets the project
+        file read every variable, as when one project has the process.""",
     )
 
     lineage_reads = param.Callable(
@@ -1216,6 +1251,10 @@ class FlowDashApp(Viewer):
         if self.notifications:
             pn.config.notifications = True
         registry = self._registry
+        # Code running in this session reads this app's refresh times and environment.
+        doc = pn.state.curdoc
+        freshness.bind_document(doc, freshness.log_for(self.source_registry))
+        bind_environ(doc, self._environ)
         self._schedule_refreshes()
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
@@ -1580,6 +1619,16 @@ class FlowDashApp(Viewer):
         registry = self._with_libraries(registry, self.component_libraries)
         if self.project is not None:
             self.project = self._load_project(self.project, registry, self.project_dir)
+        self._environ = None
+        if self.env_allowlist is not None:
+            self._environ = _restrict_env(
+                self.env_allowlist,
+                (
+                    self.project_dir,
+                    getattr(self.project, "directory", None),
+                    self._settings_file_path().parent,
+                ),
+            )
         self._registry = registry
         self._apply_project_settings()
         self._configure_stores()
@@ -6917,6 +6966,10 @@ class FlowDashApp(Viewer):
         if project is not None:
             project = cls._load_project(project, registry, project_dir)
             params["project"] = project
+        _restrict_env(
+            params.get("env_allowlist"),
+            (project_dir, getattr(project, "directory", None)),
+        )
 
         if params.get("store") is None and project is not None and "stores" in project:
             config = database_config(params.get("database_url"), project, project_dir=project_dir)
