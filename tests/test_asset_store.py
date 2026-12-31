@@ -1073,8 +1073,8 @@ class TestSQLiteRowCache:
         finally:
             store.close()
 
-    def test_row_cache_is_bounded_and_evicts_lru(self, tmp_path):
-        store = AssetStore(tmp_path / "evict.db")
+    def test_row_cache_is_bounded_and_evicts_lru(self, database_store):
+        store = database_store
         store._models.size = 3
         try:
             for idx in range(5):
@@ -1140,8 +1140,8 @@ class TestSQLiteRowCache:
             reader.close()
             writer.close()
 
-    def test_returned_models_are_isolated_from_cache_and_other_callers(self, tmp_path):
-        store = AssetStore(tmp_path / "isolation.db")
+    def test_returned_models_are_isolated_from_cache_and_other_callers(self, database_store):
+        store = database_store
         try:
             original = _rich_model()
             store.save_asset(original)
@@ -1415,6 +1415,21 @@ class TestMemoryAssetStoreLocking:
         assert writer_done.is_set()
 
 
+def _database_store(request, tmp_path, path="shared.db"):
+    if request.param == "sqlite":
+        return AssetStore(tmp_path / path)
+    from panel_flowdash.sql_store import SQLAssetStore
+
+    return SQLAssetStore(request.getfixturevalue("sql_database"))
+
+
+@pytest.fixture(params=["sqlite", "sql"])
+def database_store(request, tmp_path):
+    store = _database_store(request, tmp_path)
+    yield store
+    store.close()
+
+
 @pytest.fixture(params=["sqlite", "sql"])
 def two_database_stores(request, tmp_path):
     """Two instances of a database store over one database, as two processes have."""
@@ -1434,27 +1449,35 @@ def test_a_listing_decodes_only_the_assets_that_changed(two_database_stores, mon
     reader, writer = two_database_stores
     for idx in range(4):
         writer.save_asset(AssetModel(asset_id=f"d{idx}", user_id="alice", title=f"D{idx}"))
-    decoded = []
+    decoded, fetched = [], []
     put = asset_store._ModelCache.put
     monkeypatch.setattr(
         asset_store._ModelCache,
         "put",
         lambda self, row, model: decoded.append(model.asset_id) or put(self, row, model),
     )
+    decode = reader._decode
+    monkeypatch.setattr(
+        reader,
+        "_decode",
+        lambda row: fetched.append(asset_store._ModelCache._id(row)) or decode(row),
+    )
     alice = _identity("alice")
     assert len(reader.list_accessible(alice)) == 4
-    assert sorted(decoded) == ["d0", "d1", "d2", "d3"]
+    assert sorted(decoded) == sorted(fetched) == ["d0", "d1", "d2", "d3"]
 
     decoded.clear()
+    fetched.clear()
     assert len(reader.list_accessible(alice)) == 4
-    assert decoded == []
+    assert decoded == fetched == []
 
     changed = writer.load_asset("alice", "d2")
     changed.settings = {"description": "Changed"}
     writer.save_asset(changed)
     decoded.clear()
+    fetched.clear()
     listed = {m.asset_id: m for m in reader.list_accessible(alice)}
-    assert decoded == ["d2"]
+    assert decoded == fetched == ["d2"]
     assert listed["d2"].settings == {"description": "Changed"}
 
 
@@ -1477,3 +1500,57 @@ def test_a_listing_sees_another_instances_metadata_changes(two_database_stores):
 
     writer.delete_asset("carol", "d1")
     assert reader.list_accessible(carol) == []
+
+
+def test_a_reimported_asset_with_the_same_stamp_is_not_served_from_cache(sql_database):
+    from panel_flowdash.sql_store import SQLAssetStore
+
+    store = SQLAssetStore(sql_database)
+    when = datetime(2026, 1, 1, tzinfo=UTC)
+    first = AssetModel(asset_id="a1", user_id="alice", title="Sales", revision=1)
+    first.created_at = first.updated_at = when
+    store.import_asset(first)
+    assert store.load_asset("alice", "a1").settings == {}
+
+    assert store.delete_asset("alice", "a1")
+    second = AssetModel(
+        asset_id="a1", user_id="alice", title="Sales", revision=1, settings={"theme": "dark"}
+    )
+    second.created_at = second.updated_at = when
+    store.import_asset(second)
+    assert store.load_asset("alice", "a1").settings == {"theme": "dark"}
+
+
+def test_model_cache_listing_fetches_in_batches_and_skips_vanished_rows(monkeypatch):
+    monkeypatch.setattr(asset_store, "_FETCH_BATCH", 2)
+    cache = asset_store._ModelCache()
+
+    def row(asset_id, revision=1):
+        return dict.fromkeys(asset_store.STAMP_COLUMNS, None) | {
+            "asset_id": asset_id,
+            "revision": revision,
+        }
+
+    stamps = [row(f"d{idx}") for idx in range(5)]
+    batches = []
+
+    def fetch(asset_ids):
+        batches.append(asset_ids)
+        # d1 was deleted between the stamp and the full select.
+        current = {r["asset_id"]: r for r in stamps if r["asset_id"] != "d1"}
+        return [current[asset_id] for asset_id in asset_ids if asset_id in current]
+
+    def decode(full):
+        if full["asset_id"] == "d3":
+            return None
+        return cache.put(full, AssetModel(asset_id=full["asset_id"], user_id="alice", title="T"))
+
+    listed = cache.listing(stamps, fetch, decode)
+    assert [m.asset_id for m in listed] == ["d0", "d2", "d4"]
+    assert batches == [["d0", "d1"], ["d2", "d3"], ["d4"]]
+
+    batches.clear()
+    stamps[2] = row("d2", revision=2)
+    listed = cache.listing(stamps, fetch, decode)
+    assert [m.asset_id for m in listed] == ["d0", "d2", "d4"]
+    assert batches == [["d1", "d2"], ["d3"]]

@@ -672,6 +672,7 @@ class SQLAssetStore(BaseAssetStore):
             return revision
 
         dashboard.revision = self.db.run(save, retry_unique=True)
+        self._models.discard(dashboard.asset_id)
 
     def _restore_metadata(self, model: AssetModel) -> None:
         values = {
@@ -680,33 +681,30 @@ class SQLAssetStore(BaseAssetStore):
             "revision": model.revision,
         }
         if fields := {key: value for key, value in values.items() if value is not None}:
-            self._update(fields, self._assets.c.asset_id == model.asset_id)
-            self._models.discard(model.asset_id)
+            self._update(model.asset_id, fields)
 
-    def _update(self, values: dict[str, t.Any], *where: t.Any) -> bool:
+    def _update(self, asset_id: str, values: dict[str, t.Any], *where: t.Any) -> bool:
         def update(conn: Connection) -> bool:
-            return (
-                conn.execute(sa.update(self._assets).where(*where).values(**values)).rowcount > 0
-            )
+            query = sa.update(self._assets).where(self._assets.c.asset_id == asset_id, *where)
+            return conn.execute(query.values(**values)).rowcount > 0
 
-        return self.db.run(update)
+        updated = self.db.run(update)
+        self._models.discard(asset_id)
+        return updated
 
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
         c = self._assets.c
         return self._update(
-            {"title": new_title, "updated_at": _now()},
-            c.asset_id == asset_id,
-            c.user_id == user_id,
+            asset_id, {"title": new_title, "updated_at": _now()}, c.user_id == user_id
         )
 
     def set_permission(self, asset_id: str, permission: Permission) -> bool:
         return self._update(
-            {"permission_json": json.dumps(permission.to_dict()), "updated_at": _now()},
-            self._assets.c.asset_id == asset_id,
+            asset_id, {"permission_json": json.dumps(permission.to_dict()), "updated_at": _now()}
         )
 
     def set_owner(self, asset_id: str, owner: str) -> bool:
-        return self._update({"user_id": owner}, self._assets.c.asset_id == asset_id)
+        return self._update(asset_id, {"user_id": owner})
 
     def _read_comments(self, conn, asset_id):
         table = self._comments
@@ -763,7 +761,10 @@ class SQLAssetStore(BaseAssetStore):
                 self._write_comments(conn, asset_id, {})
             return deleted > 0
 
-        return self.db.run(delete)
+        deleted = self.db.run(delete)
+        if deleted:
+            self._models.discard(asset_id)
+        return deleted
 
     def _read_history(self, conn: Connection, asset_id: str) -> list[dict[str, t.Any]]:
         h = self._history.c
@@ -875,7 +876,9 @@ class SQLAssetStore(BaseAssetStore):
             self._write_comments(conn, model.asset_id, comments or {})
             return True
 
-        return self.db.run(add, retry_unique=True)
+        added = self.db.run(add, retry_unique=True)
+        self._models.discard(model.asset_id)
+        return added
 
 
 class SQLUsageLedger(UsageLedger):

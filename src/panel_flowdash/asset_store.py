@@ -1706,10 +1706,10 @@ def _close_all(connections: list[_OpenConnection], lock: threading.Lock) -> None
 
 _EMPTY_PERMISSION = Permission()
 
-#: How many decoded models a store's `_ModelCache` keeps.
-_MODEL_CACHE_MAX = 512
-
 #: The columns of an asset row that tell whether its decoded model is still current.
+#: `AssetStore` stamps `updated_at` to the second, so deleting an asset and
+#: recreating it under the same id within that second in another process can
+#: look unchanged; ids from `create_asset` are random, so only fixed ids can.
 STAMP_COLUMNS = (
     "asset_id",
     "user_id",
@@ -1719,6 +1719,9 @@ STAMP_COLUMNS = (
     "permission_json",
     "updated_at",
 )
+
+
+_FETCH_BATCH = 500
 
 
 class _ModelCache:
@@ -1731,7 +1734,7 @@ class _ModelCache:
     stamp changed, which another process's writes are seen through too.
     """
 
-    def __init__(self, size: int = _MODEL_CACHE_MAX):
+    def __init__(self, size: int = 512):
         self.size = size
         self._models: collections.OrderedDict[str, tuple[tuple, AssetModel]] = (
             collections.OrderedDict()
@@ -1750,18 +1753,20 @@ class _ModelCache:
 
     def get(self, row: Any) -> AssetModel | None:
         """Return a copy of the model cached for *row*, if its stamp still matches."""
+        asset_id = self._id(row)
         with self._lock:
-            cached = self._models.get(self._id(row))
+            cached = self._models.get(asset_id)
             if cached is None or cached[0] != self.stamp(row):
                 return None
-            self._models.move_to_end(self._id(row))
+            self._models.move_to_end(asset_id)
         return _clone_asset_model(cached[1])
 
     def put(self, row: Any, model: AssetModel) -> AssetModel:
         """Cache *model*, decoded from *row*, and return a copy of it."""
+        asset_id = self._id(row)
         with self._lock:
-            self._models[self._id(row)] = (self.stamp(row), model)
-            self._models.move_to_end(self._id(row))
+            self._models[asset_id] = (self.stamp(row), model)
+            self._models.move_to_end(asset_id)
             while len(self._models) > self.size:
                 self._models.popitem(last=False)
         return _clone_asset_model(model)
@@ -1785,19 +1790,20 @@ class _ModelCache:
         The rows whose stamp changed are fetched with ``fetch(asset_ids)``
         and decoded (and cached) with ``decode(row)``.
         """
+        ids = [self._id(row) for row in stamps]
         found: dict[str, AssetModel] = {}
         missing = []
-        for row in stamps:
-            model = self.get(row)
-            if model is None:
-                missing.append(self._id(row))
+        for asset_id, row in zip(ids, stamps, strict=True):
+            if (model := self.get(row)) is None:
+                missing.append(asset_id)
             else:
-                found[self._id(row)] = model
-        for start in range(0, len(missing), 500):
-            for row in fetch(missing[start : start + 500]):
+                found[asset_id] = model
+        # Below SQLite's bound parameter limit (999 before 3.32).
+        for start in range(0, len(missing), _FETCH_BATCH):
+            for row in fetch(missing[start : start + _FETCH_BATCH]):
                 if (model := decode(row)) is not None:
                     found[self._id(row)] = model
-        return [found[self._id(row)] for row in stamps if self._id(row) in found]
+        return [found[asset_id] for asset_id in ids if asset_id in found]
 
 
 def _clone_json(value: Any) -> Any:
