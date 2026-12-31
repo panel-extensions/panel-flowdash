@@ -388,7 +388,7 @@ class GlobalFilters(param.Parameterized):
     def _port_values(self, instance_id: str) -> list[tuple[t.Any, t.Any]]:
         """Return each input port of a node with the value arriving at it."""
         editor = self.editor
-        state = editor._dataflow_graph.get_state(instance_id)
+        state = editor._dataflow_graph.get_state(instance_id, outputs=False)
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         if state is None or spec is None:
@@ -441,7 +441,7 @@ class GlobalFilters(param.Parameterized):
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         graph = editor._dataflow_graph
-        state = graph.get_state(instance_id)
+        state = graph.get_state(instance_id, outputs=False)
         if spec is None or state is None:
             return False
         found = False
@@ -715,7 +715,7 @@ class GlobalFilters(param.Parameterized):
                 instance_id, force=instance_id in self._applied or instance_id in self._linked
             )
             return
-        state = self.editor._dataflow_graph.get_state(instance_id)
+        state = self.editor._dataflow_graph.get_state(instance_id, outputs=False)
         if state is None:
             return
         if not any(is_queryable(getattr(state, n, None)) for n in names):

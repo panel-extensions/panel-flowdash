@@ -1122,6 +1122,8 @@ class DashboardBar(Viewer):
     def sync(self):
         """Reflect the editor's mode, dashboard and save state in the bar."""
         editor = self.editor
+        if editor._loading_toolbar:
+            return
         editing = editor.editable
         # While an asset loads in view mode, the one it shows loading.
         dashboard = editor.shown_asset
@@ -1256,6 +1258,8 @@ class DashboardBar(Viewer):
             self.on_open_asset(self._primary_sibling_id)
 
     def _sync_lead(self):
+        if self.editor._loading_toolbar:
+            return
         row = not self.in_header
         editing = self.editor.editable
         full = self.layout == "full"
@@ -1325,6 +1329,8 @@ class DashboardBar(Viewer):
         )
 
     def _sync_view_meta(self, *_events):
+        if self.editor._loading_toolbar:
+            return
         if self.editor.editable:
             if _events and _events[0].name == "refresh_period":
                 self._update_view_meta()
@@ -1335,6 +1341,8 @@ class DashboardBar(Viewer):
         self._sync_overflow()
 
     def _on_refresh_enabled(self, _event):
+        if self.editor._loading_toolbar:
+            return
         if self.editor.editable:
             self._update_view_meta()
         else:
@@ -1343,6 +1351,8 @@ class DashboardBar(Viewer):
     def stamp_refresh(self):
         """Record that the dashboard was refreshed now."""
         self._refreshed_at = time.strftime("%H:%M")
+        if self.editor._loading_toolbar:
+            return
         with pn.io.hold():
             self._update_view_meta()
             if not self.editor.editable:

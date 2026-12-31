@@ -72,7 +72,7 @@ class HealthPopover(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self.pipeline = PipelineStrip()
+        self._pipeline: PipelineStrip | None = None
         self.banner = IssueBanner(health=self.health, on_show=self._show_issues)
         self.chip = pn.ui.Button(
             label="",
@@ -124,6 +124,19 @@ class HealthPopover(Viewer):
         )
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles", "origins"])
 
+    @property
+    def pipeline(self) -> PipelineStrip:
+        if self._pipeline is None:
+            self._pipeline = PipelineStrip()
+            self._pipeline.update(self._stages())
+        return self._pipeline
+
+    def _stages(self):
+        return pipeline_stages(
+            self.editor._dataflow_graph.edges, self._titles(), self.health.status
+        )
+
+    @pn.io.hold()
     def _toggle(self, _event=None):
         if not self.popup.objects:
             self.popup.objects = [self.pipeline, self._ok_note, self.banner._banner]
@@ -147,13 +160,12 @@ class HealthPopover(Viewer):
 
     def sync(self, *_events):
         """Re-read the health and the dataflow graph."""
-        editor = self.editor
         health = self.health
         status = FAILED if health.failed else WAITING if health.waiting else OK
-        stages = pipeline_stages(editor._dataflow_graph.edges, self._titles(), health.status)
         label = chip_label(health)
         with pn.io.hold():
-            self.pipeline.update(stages)
+            if self._pipeline is not None:
+                self._pipeline.update(self._stages())
             self._ok_note.visible = status == OK
             self.chip.param.update(
                 label=label,
