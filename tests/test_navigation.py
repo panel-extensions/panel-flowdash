@@ -733,6 +733,11 @@ async def right_nav_app(tmp_path):
 
 
 class TestNavSide:
+    async def test_the_rail_never_makes_the_drawer(self, app):
+        assert app.nav_variant == "rail"
+        app._close_nav_drawer()
+        assert app._nav_drawer_view is None
+
     async def test_right_anchors_drawer_right(self, right_nav_app):
         assert right_nav_app._nav_drawer.anchor == "right"
 
