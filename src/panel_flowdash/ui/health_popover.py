@@ -91,10 +91,8 @@ class HealthPopover(Viewer):
             margin=0,
             sx={"color": "text.secondary"},
         )
+        # Filled the first time it opens, so a closed popover renders no content.
         self.popup = pn.ui.Popup(
-            self.pipeline,
-            self._ok_note,
-            self.banner._banner,
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
             modal=False,
@@ -127,6 +125,8 @@ class HealthPopover(Viewer):
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles", "origins"])
 
     def _toggle(self, _event=None):
+        if not self.popup.objects:
+            self.popup.objects = [self.pipeline, self._ok_note, self.banner._banner]
         self.popup.open = not self.popup.open
 
     def _show_issues(self, affected: list[str]):
