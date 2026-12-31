@@ -287,6 +287,45 @@ async def test_superseded_load_leaves_the_next_dashboards_inputs_and_views_alone
     editor.dispose()
 
 
+@pytest.mark.parametrize("propagate_failures", [False, True])
+async def test_leaving_a_loading_dashboard_drops_cancelled_inputs_after_a_grid_rebuild(
+    propagate_failures,
+):
+    app = FlowDashApp(
+        registry=normalize_components({"t/unit": Unit, "t/chart": Reading}),
+        store=MemoryAssetStore(),
+        notifications=False,
+        propagate_failures=propagate_failures,
+    )
+    editor = app._editor
+    model = _model(edges=[AssetEdge("unit", "picked", iid, "unit") for iid in ("first", "hidden")])
+    loop = asyncio.get_running_loop()
+    started, release = asyncio.Event(), threading.Event()
+
+    def block_first(event):
+        loop.call_soon_threadsafe(started.set)
+        release.wait()
+
+    with set_curdoc(_SessionDoc()):
+        assert app._show_loading_view(model)
+        with editor.holding_inputs():
+            editor.load_model(model)
+        editor._component_instances["first"].param.watch(block_first, "unit")
+        pending = editor._component_instances["hidden"]
+        loading = asyncio.create_task(app._run_navigation_task(editor.settle_held_inputs()))
+        try:
+            await started.wait()
+            app._begin_navigation()
+            assert app._show_loading_view(replace(model, asset_id="other"))
+            app._leave_dashboard()
+        finally:
+            release.set()
+        await loading
+        assert pending.unit is None
+        assert not editor.loading_view
+    editor.dispose()
+
+
 def test_the_grid_keeps_the_tiles_loading_until_the_dashboard_has_loaded():
     editor, doc = _editor(), _SessionDoc()
     with set_curdoc(doc):

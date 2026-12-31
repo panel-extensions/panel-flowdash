@@ -10644,8 +10644,12 @@ class FlowDash(Viewer):
                             self._show_ready_view(iid, generation)
             await self._settle_inputs(deferred)
         except asyncio.CancelledError:
-            if self._deferred_inputs is deferred and self._coming_generation == generation:
-                self.drop_held_inputs()
+            if self._deferred_inputs is deferred:
+                # Rebuilding the grid replaces its views without replacing the held inputs.
+                self._deferred_inputs = None
+                if self._coming_generation == generation:
+                    self._coming_views.clear()
+                self.sync_loading_bar()
             raise
         finally:
             if self._deferred_inputs is deferred:
