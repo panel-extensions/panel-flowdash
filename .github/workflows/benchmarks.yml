@@ -57,7 +57,9 @@ env:
 jobs:
   routes:
     name: Paired routes
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -67,7 +69,7 @@ jobs:
       - name: Checkout head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Cache the shared environment and Chromium
@@ -83,10 +85,20 @@ jobs:
         with:
           environments: test-ui
 
+      - name: Resolve the merge's first parent or the previous main tip
+        id: base
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BEFORE=$(git rev-parse HEAD^1)
+          fi
+          echo "sha=$BEFORE" >> "$GITHUB_OUTPUT"
+
       - name: Checkout base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ref: ${{ steps.base.outputs.sha }}
           path: .base
           persist-credentials: false
 
@@ -117,7 +129,11 @@ jobs:
             args+=(--acknowledge)
           fi
           pixi run -e test-ui python benchmarks/route_gate.py .base . "${args[@]}" \
-            --output routes.json --markdown "$GITHUB_STEP_SUMMARY"
+            --output routes.json --markdown routes.md
+
+      - name: Summarize the comparison
+        if: always() && hashFiles('routes.md') != ''
+        run: cat routes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the individual pairs
         if: always() && hashFiles('routes.json') != ''

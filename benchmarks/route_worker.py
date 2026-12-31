@@ -12,14 +12,13 @@ from time import perf_counter
 from urllib.parse import urlsplit
 
 import panel as pn
-from bench_counters import message_bytes
+from bench_helpers import dispose_doc, message_bytes, session_doc
 from bokeh.core.json_encoder import serialize_json
 from bokeh.document import Document
 from bokeh.document.events import DocumentPatchedEvent
 from bokeh.io.doc import patch_curdoc
 from bokeh.protocol import Protocol
 from panel.io.document import MockSessionContext
-from run_benchmarks import dispose_doc, session_doc
 
 import panel_flowdash
 from panel_flowdash.app import FlowDashApp
@@ -86,7 +85,7 @@ def sample(factory, path):
             doc.models.flush_synced()
             doc.on_change(events.append)
             connected = perf_counter()
-            for callback, _ in pn.state._onload.pop(doc):
+            for callback, _ in pn.state._onload.pop(doc, ()):
                 result = callback()
                 if asyncio.iscoroutine(result):
                     asyncio.run(result)
@@ -123,7 +122,10 @@ def sample(factory, path):
 
 def run(pipe, project, directory):
     """Answer sample requests until the driver sends None to start the real server."""
-    if Path(panel_flowdash.__file__).resolve().parent != Path.cwd() / "src/panel_flowdash":
+    if (
+        Path(panel_flowdash.__file__).resolve().parent
+        != (Path.cwd() / "src/panel_flowdash").resolve()
+    ):
         raise RuntimeError(f"Wrong checkout: {panel_flowdash.__file__} for {Path.cwd()}")
     factory, paths = setup(project, directory)
     pipe.send(paths)

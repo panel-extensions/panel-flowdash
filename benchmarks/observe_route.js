@@ -1,6 +1,9 @@
 // Installed before Panel attaches any shadow roots. Keep both timestamps on
 // Chromium's navigation clock, independent of Playwright's polling interval.
 (() => {
+  window.changed = 0
+  window.routeSettled = () => window.Bokeh?.documents?.[0]?.is_idle && window.firstSeen
+    && document.fonts.status === 'loaded' && performance.now() - window.changed > 250
   const roots = [document]
   const changes = new MutationObserver(() => { window.changed = performance.now() })
   const options = {childList: true, characterData: true, subtree: true}

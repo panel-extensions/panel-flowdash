@@ -38,14 +38,17 @@ def worker(tree, project):
     ctx = multiprocessing.get_context("spawn")
     parent, child = ctx.Pipe()
     with parent, child, TemporaryDirectory() as tmp:
-        proc = ctx.Process(target=_start, args=(tree, child, project, Path(tmp)))
+        proc = ctx.Process(target=_start, args=(tree.resolve(), child, project, Path(tmp)))
         proc.start()
         child.close()
         try:
             yield parent
         finally:
             proc.terminate()
-            proc.join()
+            proc.join(timeout=10)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=5)
 
 
 def browser_sample(browser, cache, url, name):
@@ -68,8 +71,7 @@ def browser_sample(browser, cache, url, name):
             charts.nth(2).wait_for()
         if name.startswith("Fleet") or name == "Climate":
             page.locator(".bk-panel-models-deckgl-DeckGLPlot canvas").first.wait_for()
-        page.wait_for_function("""window.firstSeen && performance.now() - window.changed > 250
-            && document.fonts.status === 'loaded' && window.Bokeh?.documents[0]?.is_idle""")
+        page.wait_for_function("window.routeSettled()")
         return page.evaluate("""() => ({'first ms': window.firstSeen,
             'settled ms': Math.max(window.changed, window.firstSeen)})""")
 
@@ -111,8 +113,8 @@ def _project_samples(pipes, browser, cache):
 
 def compare(trees):
     """Run one project at a time so only two FlowDash processes share the runner."""
+    from bench_helpers import cache_external_resources
     from playwright.sync_api import sync_playwright
-    from run_benchmarks import cache_external_resources
 
     cache = cache_external_resources()
     results = {}
@@ -130,7 +132,11 @@ def compare(trees):
 def _regressed(metric, base, head):
     if metric.endswith(" ms"):
         return head - base > max(5, base * 0.15)
-    return head - base > max(2 if metric == "models" else 1024, base * 0.02)
+    if metric == "models":
+        return head - base > max(2, base * 0.02)
+    if metric.endswith(" bytes"):
+        return head - base > max(1024, base * 0.02)
+    raise ValueError(f"Unknown metric: {metric!r}")
 
 
 def summary(results, acknowledged=False):

@@ -50,7 +50,7 @@ import time
 import tracemalloc
 import typing as t
 from collections.abc import Callable
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 try:
@@ -75,9 +75,9 @@ import pandas as pd
 import panel as pn
 import param
 from bench_counters import CounterProbe
+from bench_helpers import cache_external_resources, dispose_doc, session_doc
 from bokeh.core.json_encoder import serialize_json
 from bokeh.document import Document
-from panel.io.document import _cleanup_doc
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
@@ -312,19 +312,6 @@ class RunPeakTracker:
 # ---------------------------------------------------------------------------
 
 
-@contextmanager
-def session_doc(doc: Document, pathname: str | None = None, search: str = ""):
-    """Make *doc* the current document and, given a *pathname*, route its own location there.
-
-    Under ``set_curdoc`` Panel gives each Document its own ``pn.state.location``,
-    so the route has to be set there, before the app reads it.
-    """
-    with set_curdoc(doc):
-        if pathname is not None:
-            pn.state.location.param.update(pathname=pathname, search=search)
-        yield doc
-
-
 def _client_receives(_event: t.Any) -> None:
     """Stand in for the browser of a session the document was sent to."""
 
@@ -387,15 +374,6 @@ def count_models(doc: Document) -> dict[str, int]:
         elif name.rstrip("0123456789") == "Tile":
             counts["n_grid_tiles"] += 1
     return counts
-
-
-def dispose_doc(doc: Document | None) -> None:
-    """Destroy *doc* the way Panel does at session end, removing its views from ``pn.state``."""
-    if doc is None:
-        return
-    pn.state._onload.pop(doc, None)
-    pn.state._extensions_.pop(doc, None)
-    _cleanup_doc(doc)
 
 
 # ---------------------------------------------------------------------------
@@ -2493,25 +2471,6 @@ def _start_browser_load(ctx: dict[str, t.Any]) -> None:
     ctx["browser"] = ctx["playwright"].chromium.launch()
     ctx["context"] = ctx["browser"].new_context(viewport={"width": 1440, "height": 1050})
     ctx["context"].route("https://**", cache_external_resources())
-
-
-def cache_external_resources() -> Callable:  # cleanup: ignore[file-order] Group by scenario.
-    """Share warm-up fetches of fonts, styles and tiles across fresh browser contexts."""
-    cdn: dict[str, dict[str, t.Any]] = {}
-
-    def from_cache(route: t.Any) -> None:
-        url = route.request.url
-        if url not in cdn:
-            response = route.fetch()
-            headers = {
-                name: value
-                for name, value in response.headers.items()
-                if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")
-            }
-            cdn[url] = {"status": response.status, "headers": headers, "body": response.body()}
-        route.fulfill(**cdn[url])
-
-    return from_cache
 
 
 def _teardown_browser_load(ctx: dict[str, t.Any]) -> None:

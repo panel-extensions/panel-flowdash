@@ -62,7 +62,7 @@ If the platform doesn't give the RSS or the peak, the run stops with a `MemoryRe
 
 ## Paired routes
 
-The **Paired routes** job in `.github/workflows/benchmarks.yml` compares the PR base and head on the same runner. On a push to main it compares the previous and new tips and reports regressions without failing. Both checkouts use the head's cached `test-ui` environment and benchmark code, but each builds its own components and serves its own examples from fresh stores.
+The **Paired routes** job in `.github/workflows/benchmarks.yml` compares GitHub's PR merge commit with its first parent on the same runner. This keeps changes already on main out of the comparison even if the PR branch is behind. On pushes to main the job compares the previous and new tips and reports regressions without failing. Both checkouts use the cached `test-ui` environment and benchmark code from the newer commit, but each builds its own components and serves its own examples from fresh stores.
 
 To compare your current files with `origin/main`, run from the repository root:
 

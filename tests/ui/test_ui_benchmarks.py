@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from benchmarks import route_gate
+from benchmarks import bench_helpers, route_gate
 
 pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.ui
@@ -29,9 +29,21 @@ def bench():
         sys.path[:] = saved_path
 
 
+def test_static_route_waits_for_bokeh_documents(page):
+    page.set_content("<div>Ready</div>")
+    script = _BENCH_PATH.with_name("observe_route.js").read_text()
+    page.evaluate(script.replace("FIRST_SELECTOR", "'div'"))
+    page.wait_for_function("window.firstSeen")
+    assert page.evaluate("window.changed") == 0
+    page.evaluate("window.Bokeh = {}")
+    assert not page.evaluate("window.routeSettled()")
+    page.evaluate("window.Bokeh.documents = [{is_idle: true}]")
+    page.wait_for_function("window.routeSettled()")
+
+
 @pytest.mark.parametrize("project", ["wind_energy", "climate"])
-def test_routes_send_content_and_settle_in_chromium(bench, browser, project):
-    cache = bench.cache_external_resources()
+def test_routes_send_content_and_settle_in_chromium(browser, project):
+    cache = bench_helpers.cache_external_resources()
     with route_gate.worker(_BENCH_PATH.parents[1], project) as pipe:
         paths = pipe.recv()
         for name in paths:
