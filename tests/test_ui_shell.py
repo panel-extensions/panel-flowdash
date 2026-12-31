@@ -169,6 +169,15 @@ class TestDashboardBarSections:
         assert popover.banner.active
         assert updates
 
+    async def test_health_chip_text_follows_the_health_in_edit_mode(self, editor):
+        from panel_flowdash.ui.health_popover import chip_label
+
+        # The full-screen toolbar mirrors the chip's text.
+        popover = editor._dashboard_bar.health_popover
+        popover.chip.label = "stale"
+        popover.health.param.trigger("tiles")
+        assert popover.chip.label == chip_label(popover.health)
+
     async def test_entering_edit_mode_closes_the_info_popup(self, editor):
         editor.settings.description = "Output of the plant"
         editor.editable = False

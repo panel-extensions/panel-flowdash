@@ -148,30 +148,30 @@ class HealthPopover(Viewer):
     def sync(self, *_events):
         """Re-read the health and the dataflow graph.
 
-        Edit mode hides the chip, so it is left as it is until view mode,
-        which syncs it again.
+        Edit mode hides the popover, so its pipeline strip is left as it is
+        until view mode, which syncs it again. The chip's text still follows
+        the health, as the full-screen toolbar mirrors it.
         """
         editor = self.editor
         editing = bool(editor.editable)
         self.banner.active = not editing
-        if editing:
-            if self.popup.open:
-                self.popup.open = False
-            return
         health = self.health
         status = FAILED if health.failed else WAITING if health.waiting else OK
-        stages = pipeline_stages(editor._dataflow_graph.edges, self._titles(), health.status)
         label = chip_label(health)
         with pn.io.hold():
-            self.pipeline.update(stages)
-            self._ok_note.visible = status == OK
+            if not editing:
+                stages = pipeline_stages(
+                    editor._dataflow_graph.edges, self._titles(), health.status
+                )
+                self.pipeline.update(stages)
+                self._ok_note.visible = status == OK
             self.chip.param.update(
                 label=label,
                 visible=bool(label),
                 sx=_chip_sx(status),
                 description=f"{health.summary()}. Show the pipeline and any issues.",
             )
-            if not label:
+            if editing or not label:
                 self.popup.open = False
 
     def __panel__(self):
