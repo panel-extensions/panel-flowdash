@@ -309,8 +309,102 @@ class TestAgentModels:
         assert [c.id for c in choices] == ["openai:gpt-5", "anthropic:claude"]
         assert default == "openai:gpt-5"
 
+    def test_no_models_given_in_code_start_no_agent(self, models, tmp_path):
+        app = _app(_project_dir(tmp_path, "a"), agent_models=[], store=MemoryAssetStore())
+        assert app._build_agent_session() is None
+
     def test_a_workspace_reads_the_models_only_from_its_allowlist(self, models, tmp_path):
         app = _configured(_project_dir(tmp_path, "a"), env_allowlist=[])
         assert app._code_models() == ([], None)
         app = _configured(_project_dir(tmp_path, "b"), env_allowlist=[MODEL_ENV])
         assert [c.id for c in app._code_models()[0]] == ["openai:gpt-5"]
+
+
+class TestOutsideSessions:
+    """Requests a workspace answers outside any session read only its allowlist."""
+
+    @pytest.fixture
+    def installed(self, env):
+        gates = {}
+        env.setattr(
+            app_module.user_directory,
+            "install_gate",
+            lambda gate, mount="", *, pages=None: gates.update(gate=gate, pages=pages),
+        )
+        return gates
+
+    def test_the_page_rules_read_only_its_workspaces_variables(self, env, installed, tmp_path):
+        import inspect
+
+        seen = []
+
+        def make(*args, **kwargs):
+            def authorize(user_info, path):
+                seen.append(environ_for())
+                return True
+
+            return authorize
+
+        env.setattr(app_module, "make_authorize_callback", make)
+        directory = _project_dir(tmp_path, "a")
+        FlowDashApp.build_routes(project_dir=directory, registry={}, env_allowlist=[], mount="/a")
+        pages = installed["pages"]
+        # Panel passes the path only to a callback that takes it.
+        assert list(inspect.signature(pages).parameters) == ["user_info", "path"]
+        assert pages({"user": "u"}, "/a/x") is True
+        assert isinstance(seen[0], ProjectEnviron)
+        assert environ_for() is os.environ
+
+    def test_an_in_memory_project_reads_only_its_workspaces_variables(
+        self, env, installed, tmp_path
+    ):
+        project = Project(
+            data={"users": {"url": f"sqlite:///{tmp_path}/${{PANEL_OAUTH_SECRET}}.db"}}
+        )
+        FlowDashApp.build_routes(registry={}, project=project, env_allowlist=[], mount="/mem")
+        with pytest.raises(Exception, match="PANEL_OAUTH_SECRET") as info:
+            installed["gate"].directory(create=True)
+        assert SECRET not in str(info.value)
+        assert not (tmp_path / f"{SECRET}.db").exists()
+
+    def test_the_entra_prefetch_keeps_the_apps_variables(self, env):
+        import asyncio
+
+        tenant = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        config = auth.EntraGraphConfig(
+            tenant_id=tenant, client_id="c", client_secret="${PANEL_OAUTH_SECRET}"
+        )
+        claims = {"oid": "ws5-environ-user", "tid": tenant, "uti": "ws5", "hasgroups": True}
+        seen = []
+
+        def token(*args, **kwargs):
+            seen.append(environ_for())
+            raise RuntimeError("no Graph here")
+
+        env.setattr(auth, "_graph_access_token", token)
+        environ = ProjectEnviron([])
+
+        async def fetch():
+            with use_environ(environ):
+                return await auth._fetch_entra_groups_async(claims, config)
+
+        assert asyncio.run(fetch()) == frozenset()
+        assert seen == [environ]
+
+    def test_the_oauth_routes_read_only_its_workspaces_variables(self, env, tmp_path):
+        from panel_flowdash import oauth_routes
+
+        directory = _project_dir(tmp_path, "a")
+        FlowDashApp.build_routes(project_dir=directory, registry={}, env_allowlist=[], mount="/a")
+        ctx = FlowDashApp.oauth_patterns(directory, mount="/a")[0][2]["oauth_ctx"]
+        seen = []
+        env.setattr(
+            oauth_routes, "_request_identity", lambda handler, ctx: seen.append(environ_for())
+        )
+        oauth_routes._resolve_request_identity(None, ctx)
+        assert isinstance(seen[0], ProjectEnviron)
+        assert environ_for() is os.environ
+
+        unrestricted = FlowDashApp.oauth_patterns(_project_dir(tmp_path, "b"))[0][2]["oauth_ctx"]
+        oauth_routes._resolve_request_identity(None, unrestricted)
+        assert seen[1] is os.environ

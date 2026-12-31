@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
+import functools
 import inspect
 import logging
 import os
@@ -3767,8 +3768,14 @@ class FlowDashApp(Viewer):
             and not (
                 self.agent_model
                 or self.agent_models
-                or self._model_environ().get("FLOWDASH_AGENT_MODEL")
-                or self._model_environ().get("FLOWDASH_AGENT_MODELS")
+                # Models given in code, even none, replace the environment's.
+                or (
+                    "agent_models" not in self._explicit
+                    and (
+                        self._model_environ().get("FLOWDASH_AGENT_MODEL")
+                        or self._model_environ().get("FLOWDASH_AGENT_MODELS")
+                    )
+                )
                 or ai.get("models")
             )
         ):
@@ -7021,15 +7028,18 @@ class FlowDashApp(Viewer):
         url_prefix = str(params.pop("url_prefix", None) or "").rstrip("/")
         mount = user_directory.check_mount(params.pop("mount", None) or "")
 
-        gate, branding, contact, auth_config = cls._access_gate(
-            params, project_dir, url_prefix + mount
+        gate, branding, contact, auth_config, scoped = cls._access_gate(
+            params, project_dir, url_prefix + mount, environ=environ
         )
-        pages = make_authorize_callback(
-            registry,
-            auth_config,
-            denied_route=ACCESS_DENIED_ROUTE,
-            url_prefix=gate.url_prefix,
-            trusted_proxies=params.get("trusted_proxies") or (),
+        # Resolving the identity may read the project file's ${NAME}s (an Entra client secret).
+        pages = scoped(
+            make_authorize_callback(
+                registry,
+                auth_config,
+                denied_route=ACCESS_DENIED_ROUTE,
+                url_prefix=gate.url_prefix,
+                trusted_proxies=params.get("trusted_proxies") or (),
+            )
         )
         if params.get("store") is not None:
             cls._migrate_aliases(
@@ -7085,13 +7095,19 @@ class FlowDashApp(Viewer):
         params: dict[str, t.Any],
         project_dir: str | pathlib.Path | None,
         url_prefix: str = "",
+        environ: ProjectEnviron | None = None,
     ) -> tuple[
         user_directory.AccessGate,
         t.Callable[[], Branding],
         t.Callable[[], str | None],
         t.Callable[[], AuthConfig],
+        t.Callable[[t.Callable], t.Callable],
     ]:
         """Return the sign-in gate of the app *params* describe, its branding, contact and permissions.
+
+        The last item wraps a callable so it reads the app's environment:
+        *environ* in workspace mode, else what the project directory is
+        restricted to (see `_restrict_env`).
 
         The gate reads the project file, the user directory and the admins
         on every request, so changes made in Admin apply to the next one.
@@ -7236,11 +7252,14 @@ class FlowDashApp(Viewer):
         def scoped(fn):
             # The gate runs outside any session: in workspace mode its project file's
             # ${NAME} references (e.g. an Entra client secret) read only its allowlist.
+            @functools.wraps(
+                fn
+            )  # Panel passes the path only to a callback whose signature takes it.
             def call(*args, **kwargs):
-                environ = environ_for(file_dir)
-                if not isinstance(environ, ProjectEnviron):
+                current = environ if environ is not None else environ_for(file_dir)
+                if not isinstance(current, ProjectEnviron):
                     return fn(*args, **kwargs)
-                with use_environ(environ):
+                with use_environ(current):
                     return fn(*args, **kwargs)
 
             return call
@@ -7262,7 +7281,7 @@ class FlowDashApp(Viewer):
                 f"|{database_url or ''}|{url_prefix}|{_group_policy(code_auth, in_code, proxies)!r}"
             ),
         )
-        return gate, branding, contact, scoped(auth_config)
+        return gate, branding, contact, scoped(auth_config), scoped
 
     @classmethod
     def oauth_patterns(
