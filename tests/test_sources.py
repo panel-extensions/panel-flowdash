@@ -66,7 +66,7 @@ def _fill(view, **values):
         if name == "name":
             view._name.value = value
         else:
-            view._widgets[name].value = value
+            view._source_form.widgets[name].value = value
 
 
 def _entries(app, kind="source"):
@@ -257,9 +257,7 @@ class TestAdminSection:
             "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
         )
         assert view._kind.options == {"Warehouse": "warehouse"}
-        assert [w for w in view._form] == [
-            view._widgets[n] for n in ("host", "port", "auth", "password")
-        ]
+        assert view._source_form.shown == ["host", "port", "auth", "password"]
 
         _fill(view, name="sales", host="db.example.com", password=PASSWORD)
         assert view._save_button.disabled
@@ -282,7 +280,7 @@ class TestAdminSection:
         source = asyncio.run(view.save())
         assert source.name == "sales" and source.added_by == ME
         assert not view._dialog.open
-        assert view._widgets["password"].value == ""
+        assert view._source_form.widgets["password"].value == ""
         assert is_secret(registry.stored["sales"]["values"]["password"])
         assert [(e["action"], e["source"], e["status"]) for e in _entries(app)] == [
             ("tested", "sales", "ok"),
@@ -297,7 +295,7 @@ class TestAdminSection:
         view.open_dialog()
         _fill(view, name="sales", host="db", password=PASSWORD)
         asyncio.run(view.test())
-        view._widgets["host"].value = "db2"
+        view._source_form.widgets["host"].value = "db2"
         assert view._save_button.disabled
         assert "test the connection again" in view._result.object
 
@@ -315,9 +313,9 @@ class TestAdminSection:
         app = _app(tmp_path, FakeRegistry())
         view = SourcesAdmin(app._settings_project(), app=app)
         view.open_dialog()
-        view._widgets["auth"].value = "token"
-        assert view._widgets["token"] in list(view._form)
-        assert view._widgets["password"] not in list(view._form)
+        view._source_form.widgets["auth"].value = "token"
+        assert "token" in view._source_form.shown
+        assert "password" not in view._source_form.shown
 
     def test_a_name_in_use_is_refused(self, tmp_path):
         registry = FakeRegistry()
@@ -341,9 +339,9 @@ class TestAdminSection:
         view = SourcesAdmin(app._settings_project(), app=app)
         view.open_dialog("sales")
         assert view._kind.disabled and view._dialog.title == "Edit sales"
-        assert view._widgets["host"].value == "db"
-        assert view._widgets["password"].value == ""
-        assert view._widgets["password"].helper_text == KEEP_SECRET
+        assert view._source_form.widgets["host"].value == "db"
+        assert view._source_form.widgets["password"].value == ""
+        assert view._source_form.widgets["password"].helper_text == KEEP_SECRET
 
         assert asyncio.run(view.test()).ok
         assert "password" not in registry.requests[-1].values
@@ -353,7 +351,7 @@ class TestAdminSection:
 
         # The stored password only goes to the server it was entered for.
         view.open_dialog("sales")
-        view._widgets["host"].value = "db2"
+        view._source_form.widgets["host"].value = "db2"
         result = asyncio.run(view.test())
         assert not result.ok and "enter Password again" in result.message
         _fill(view, password=PASSWORD)
@@ -437,7 +435,7 @@ class TestAdminSection:
         view.open_dialog()
         listed = registry.listed
         _fill(view, name="sales", host="db", password=PASSWORD)
-        view._widgets["host"].value = "db.example.com"
+        view._source_form.widgets["host"].value = "db.example.com"
         assert registry.listed == listed
         assert asyncio.run(view.test()).ok
         assert PASSWORD not in repr(view._passed)

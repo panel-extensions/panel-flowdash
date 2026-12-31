@@ -23,6 +23,8 @@ import typing as t
 import weakref
 
 import panel as pn
+import param
+from panel.viewable import Viewer
 
 from panel_flowdash import freshness
 from panel_flowdash.admin.kit import (
@@ -151,6 +153,131 @@ def _message(exc: BaseException) -> str:
     return redact_secrets(error_text(exc))
 
 
+class SourceForm(Viewer):
+    """The form of one kind of source, built from its JSON schema.
+
+    It shows a field for each property of *kind*'s schema (a `SourceKind`, or
+    the schema itself) that its ``x-when`` condition asks for, filled in from
+    *values*. Secret fields are password inputs that keep what is typed out
+    of Panel's debug log; with *editing*, an empty one keeps the secret
+    stored before. `validated` checks the values as the registry will, with
+    ``${VARIABLE}`` references limited to *allowed_env*. ``changed`` is
+    triggered on every edit.
+    """
+
+    changed = param.Event(doc="Triggered when a value is typed or picked.")
+
+    def __init__(
+        self,
+        kind: SourceKind | t.Mapping[str, t.Any],
+        values: t.Mapping[str, t.Any] | None = None,
+        *,
+        editing: bool = False,
+        allowed_env: t.Sequence[str] = (),
+        **params,
+    ):
+        super().__init__(**params)
+        self.schema = kind.schema if isinstance(kind, SourceKind) else kind
+        self.editing = editing
+        self.allowed_env = tuple(allowed_env)
+        self.fields = form_fields(self.schema)
+        self.widgets = {f.name: self._widget(f, (values or {}).get(f.name)) for f in self.fields}
+        self._layout = pn.Column(
+            margin=0,
+            sizing_mode="stretch_width",
+            styles={"gap": "16px"},
+            css_classes=["flowdash-source-form"],
+        )
+        self._shown: list[str] = []
+        self._sync()
+
+    def _widget(self, f: FormField, value: t.Any) -> t.Any:
+        params = {
+            "label": f.title + ("" if f.required else " (optional)"),
+            "sizing_mode": "stretch_width",
+            "margin": 0,
+            "css_classes": [f"flowdash-sources-field-{f.name}"],
+        }
+        if f.description:
+            params["helper_text"] = f.description
+        if f.options is not None:
+            options = dict(f.options)
+            widget = pn.ui.Select(
+                options=options, value=value if value in options.values() else f.default, **params
+            )
+        elif f.type == "boolean":
+            params.pop("helper_text", None)
+            widget = pn.ui.Checkbox(
+                label=f.title, value=bool(value), margin=0, css_classes=params["css_classes"]
+            )
+        elif f.secret:
+            if self.editing and not value:
+                params["helper_text"] = KEEP_SECRET
+            if f.multiline:
+                widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
+            else:
+                widget = pn.ui.PasswordInput(value=str(value or ""), **params)
+            # Panel's debug log records each value a widget receives; never a secret's.
+            redact_log(widget)
+        elif f.multiline:
+            widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
+        else:
+            default = "" if f.default is None else str(f.default)
+            widget = pn.ui.TextInput(value=str(value) if value is not None else default, **params)
+        names = ["value", "value_input"] if hasattr(widget, "value_input") else ["value"]
+        widget.param.watch(lambda *_events: self._on_change(), names)
+        return widget
+
+    @staticmethod
+    def _value(widget) -> t.Any:
+        if isinstance(widget, (pn.ui.Checkbox, pn.ui.Select)):
+            return widget.value
+        value = getattr(widget, "value_input", None)
+        return value if value is not None else widget.value
+
+    def _visible(self) -> list[str]:
+        values = self.values()
+        return [f.name for f in self.fields if f.shown(values, self.fields)]
+
+    def _sync(self) -> None:
+        self._shown = self._visible()
+        self._layout[:] = [self.widgets[name] for name in self._shown]
+
+    def _on_change(self) -> None:
+        if self._visible() != self._shown:
+            self._sync()
+        self.param.trigger("changed")
+
+    @property
+    def shown(self) -> list[str]:
+        """The names of the fields shown, as their ``x-when`` conditions ask for them."""
+        return list(self._shown)
+
+    def values(self) -> dict[str, t.Any]:
+        """Return the values typed or picked, secrets included, including typing not yet committed."""
+        return {name: self._value(widget) for name, widget in self.widgets.items()}
+
+    def validated(self) -> tuple[dict[str, t.Any], list[str]]:
+        """Return the values as the registry takes them, and the problems that stop them.
+
+        The values are checked against the schema; with *editing*, an empty
+        secret keeps the stored one. A ``${VARIABLE}`` reference that
+        *allowed_env* does not allow is a problem.
+        """
+        values, problems = validate_values(self.schema, self.values(), keep_secrets=self.editing)
+        return values, problems + reference_problems(self.schema, values, self.allowed_env)
+
+    def clear_secrets(self) -> None:
+        """Empty the secret fields, including what the browser last reported typing."""
+        for f in self.fields:
+            if f.secret:
+                clear_text(self.widgets[f.name])
+
+    def __panel__(self):
+        """Render the fields shown."""
+        return self._layout
+
+
 class SourcesAdmin(AdminSection):
     """The admin view's Sources section, backed by the app's `SourceRegistry`."""
 
@@ -170,10 +297,8 @@ class SourcesAdmin(AdminSection):
         self._read = False
         self._sources: list[ConnectedSource] = []
         self._usage: dict[str, list] = {}
-        self._widgets: dict[str, t.Any] = {}
-        self._fields: list[FormField] = []
+        self._source_form: SourceForm | None = None
         self._removing: str | None = None
-        self._shown: list[str] = []
         self._refreshing: set[str] = set()
 
         self._alert.margin = (0, 0, 8, 0)
@@ -548,84 +673,37 @@ class SourcesAdmin(AdminSection):
             self._clear_secrets()
 
     def _clear_secrets(self) -> None:
-        for f in self._fields:
-            if f.secret and f.name in self._widgets:
-                clear_text(self._widgets[f.name])
-
-    def _widget(self, f: FormField, value: t.Any) -> t.Any:
-        params = {
-            "label": f.title + ("" if f.required else " (optional)"),
-            "sizing_mode": "stretch_width",
-            "margin": 0,
-            "css_classes": [f"flowdash-sources-field-{f.name}"],
-        }
-        if f.description:
-            params["helper_text"] = f.description
-        if f.options is not None:
-            options = dict(f.options)
-            widget = pn.ui.Select(
-                options=options, value=value if value in options.values() else f.default, **params
-            )
-        elif f.type == "boolean":
-            params.pop("helper_text", None)
-            widget = pn.ui.Checkbox(
-                label=f.title, value=bool(value), margin=0, css_classes=params["css_classes"]
-            )
-        elif f.secret:
-            if self._editing is not None and not value:
-                params["helper_text"] = KEEP_SECRET
-            if f.multiline:
-                widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
-            else:
-                widget = pn.ui.PasswordInput(value=str(value or ""), **params)
-            # Panel's debug log records each value a widget receives; never a secret's.
-            redact_log(widget)
-        elif f.multiline:
-            widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
-        else:
-            default = "" if f.default is None else str(f.default)
-            widget = pn.ui.TextInput(value=str(value) if value is not None else default, **params)
-        names = ["value", "value_input"] if hasattr(widget, "value_input") else ["value"]
-        widget.param.watch(lambda *_events: self._on_change(), names)
-        return widget
+        if self._source_form is not None:
+            self._source_form.clear_secrets()
 
     def _show_kind(self, values: t.Mapping[str, t.Any] | None = None) -> None:
         kind = self._current_kind()
-        self._fields = form_fields(kind.schema) if kind else []
-        self._widgets = {f.name: self._widget(f, (values or {}).get(f.name)) for f in self._fields}
+        if kind is None:
+            self._source_form = None
+            self._form[:] = []
+        else:
+            self._source_form = SourceForm(
+                kind,
+                values,
+                editing=self._editing is not None,
+                allowed_env=getattr(self._registry, "allowed_env", ()),
+            )
+            self._source_form.param.watch(lambda _event: self._sync_dialog(), "changed")
+            self._form[:] = [self._source_form]
         self._kind_description.param.update(
             object=escape_markdown(kind.description if kind else ""),
             visible=bool(kind and kind.description),
         )
         self._passed = None
         self._result.visible = False
-        self._sync_form()
-
-    def _sync_form(self) -> None:
-        values = self.values()
-        self._shown = [f.name for f in self._fields if f.shown(values, self._fields)]
-        self._form[:] = [self._widgets[name] for name in self._shown]
         self._sync_dialog()
-
-    def _on_change(self) -> None:
-        if [f.name for f in self._fields if f.shown(self.values(), self._fields)] != self._shown:
-            self._sync_form()
-        else:
-            self._sync_dialog()
 
     def _current_kind(self) -> SourceKind | None:
         return next((k for k in self._kinds if k.name == self._kind.value), None)
 
-    @staticmethod
-    def _text(widget) -> t.Any:
-        if isinstance(widget, (pn.ui.Checkbox, pn.ui.Select)):
-            return widget.value
-        value = getattr(widget, "value_input", None)
-        return value if value is not None else widget.value
-
     def values(self) -> dict[str, t.Any]:
         """Return the values typed into the dialog's form, secrets included."""
-        return {name: self._text(widget) for name, widget in self._widgets.items()}
+        return self._source_form.values() if self._source_form is not None else {}
 
     def _typed_name(self) -> str:
         return (
@@ -638,12 +716,7 @@ class SourcesAdmin(AdminSection):
         kind = self._current_kind()
         if kind is None:
             return None, ["Choose the kind of source."]
-        values, problems = validate_values(
-            kind.schema, self.values(), keep_secrets=self._editing is not None
-        )
-        problems += reference_problems(
-            kind.schema, values, getattr(self._registry, "allowed_env", ())
-        )
+        values, problems = self._source_form.validated()
         name = self._typed_name()
         if not name:
             problems.insert(0, "Name is required.")
