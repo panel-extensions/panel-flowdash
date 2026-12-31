@@ -1223,21 +1223,35 @@ def _restore_brush(spec, previous):
     return restored
 
 
-def _chart_data(records):
-    # Panel infers platform integers from records. Bokeh sends these as four
-    # bytes even for columns like month or year. Keep the export records intact.
-    data = ds_as_cds(records)
-    for name, column in data.items():
-        if column.dtype.kind not in "iu" or not column.size:
-            continue
-        low, high = int(column.min()), int(column.max())
-        types = (np.uint8, np.uint16, np.uint32) if low >= 0 else (np.int8, np.int16, np.int32)
-        for dtype in types:
-            bounds = np.iinfo(dtype)
-            if bounds.min <= low and high <= bounds.max:
-                data[name] = column.astype(dtype, copy=False)
+_COMPACT_INTS = tuple(np.iinfo(d) for d in (np.int8, np.uint8, np.int16, np.uint16, np.int32))
+
+
+def _compact_column(values: t.Any) -> t.Any:
+    """Return ``values`` in the smallest dtype that holds every value exactly.
+
+    Integer columns shrink to the narrowest integer type covering their range, and float64
+    columns of whole numbers up to 2**24 (integers with missing values) to float32. Every
+    other column is returned unchanged, so the browser reads the same numbers.
+    """
+    if not isinstance(values, np.ndarray) or values.ndim != 1 or not len(values):
+        return values
+    if values.dtype.kind in "iu":
+        lo, hi = values.min(), values.max()
+        for info in _COMPACT_INTS:
+            if info.bits >= values.dtype.itemsize * 8:
                 break
-    return data
+            if info.min <= lo and hi <= info.max:
+                return values.astype(info.dtype)
+        return values
+    if values.dtype == np.float64:
+        finite = values[np.isfinite(values)]
+        if (np.abs(finite) <= 2**24).all() and (finite == np.trunc(finite)).all():
+            return values.astype(np.float32)
+    return values
+
+
+def _compact(data: dict[str, t.Any]) -> dict[str, t.Any]:
+    return {k: _compact_column(v) for k, v in data.items()}
 
 
 class _LinkedVega(pn.pane.Vega):
@@ -1246,14 +1260,15 @@ class _LinkedVega(pn.pane.Vega):
     filters = None
 
     def _get_sources(self, json, sources=None):
-        sources = dict(sources or {})
+        sources = {} if sources is None else dict(sources)
         data = json.get("data")
-        if isinstance(data, dict) and isinstance(data.get("values"), list):
-            columns = _chart_data(data.pop("values"))
+        if isinstance(data, dict) and isinstance(data.get("values"), list) and data["values"]:
+            # Panel's own handling of inline values, with compact columns.
+            cds_data = _compact(ds_as_cds(data.pop("values")))
             if "data" in sources:
-                sources["data"].data = columns
+                sources["data"].data = cds_data
             else:
-                sources["data"] = ColumnDataSource(data=columns)
+                sources["data"] = ColumnDataSource(data=cds_data)
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
@@ -1285,6 +1300,8 @@ class _LinkedVega(pn.pane.Vega):
             if self.filters == data:
                 return
             self.filters = data
+        else:
+            data = _compact(data)
         for model, _ in self._models.values():
             model.data_sources[name].data = data
 
@@ -1449,7 +1466,7 @@ class VegaLite(ChartView):
         else:
             records = frame_to_records(self._last_frame)
         self._pane.object["data"]["values"] = records
-        self._pane.update_dataset("data", _chart_data(records) or {k: [] for k in frame.columns})
+        self._pane.update_dataset("data", ds_as_cds(records) or {k: [] for k in frame.columns})
 
     def _needed_columns(
         self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]

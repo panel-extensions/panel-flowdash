@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 import duckdb
 import narwhals as nw
+import numpy as np
 import pandas as pd
 import panel as pn
 import polars as pl
@@ -1431,3 +1432,38 @@ def test_a_chart_rebuilt_after_peer_filters_still_reports_skipped_predicates():
     view.__flowdash_apply_selections__([Selection((Predicate("k", "eq", "zzz"),), "peer")])
     view.__flowdash_apply_selections__([])
     assert not view._highlight_errors
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype"),
+    [
+        ([1, 6, 12], "int8"),
+        ([0, 200], "uint8"),
+        ([1961, 2025], "int16"),
+        ([-1, 40_000], "int32"),
+        ([0, 2**40], "int64"),
+        ([1.0, float("nan"), -3.0, float("inf")], "float32"),
+        ([0.237, 1.5], "float64"),
+        ([2.0**25, 1.0], "float64"),
+        ([True, False], "bool"),
+        (["a", "b"], "<U1"),
+    ],
+)
+def test_vega_columns_are_sent_in_the_smallest_exact_dtype(values, dtype):
+    from panel_flowdash.views.vegalite import _compact_column
+
+    original = np.asarray(values)
+    compact = _compact_column(original)
+    assert compact.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(compact.astype(original.dtype), original)
+
+
+def test_vega_data_sources_hold_compact_columns_after_updates():
+    pdf = pd.DataFrame({"g": list("aabbc"), "v": range(5), "keep": [False] * 4 + [True]})
+    spec = {**_bar_sum_spec(), "transform": [{"filter": "datum.v > 0"}]}
+    view = VegaLite(data=pdf, spec=spec, filter_selections=True, row_limit=2)
+    model = view._pane.get_root()
+    assert model.data_sources["data"].data["v"].dtype == np.int8
+    view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),), source="map")])
+    assert model.data_sources["data"].data["v"].dtype == np.int8
+    assert list(model.data_sources["data"].data["v"]) == [4]
