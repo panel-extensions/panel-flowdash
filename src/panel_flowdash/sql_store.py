@@ -25,7 +25,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-import math
 import os
 import random
 import threading
@@ -892,6 +891,7 @@ class SQLUsageLedger(UsageLedger):
         cost: float | None,
         when: dt.datetime | None = None,
         user: str | None = None,
+        requests: int = 1,
     ) -> None:
         spend = self._t["spend"]
         c = spend.c
@@ -905,14 +905,18 @@ class SQLUsageLedger(UsageLedger):
                 updated = conn.execute(
                     sa.update(spend)
                     .where(*key)
-                    .values(usd=c.usd + amount, requests=c.requests + 1)
+                    .values(usd=c.usd + amount, requests=c.requests + requests)
                 ).rowcount
                 if not updated:
                     # A concurrent first request of the month inserts too; the
                     # loser's transaction is run again and then updates.
                     conn.execute(
                         sa.insert(spend).values(
-                            month=month, model_id=model_id, person=person, usd=amount, requests=1
+                            month=month,
+                            model_id=model_id,
+                            person=person,
+                            usd=amount,
+                            requests=requests,
                         )
                     )
 
@@ -969,21 +973,22 @@ class SQLUsageLedger(UsageLedger):
             if row.person
         }
 
-    # The limits read the spend through these two. While the database can't
+    # The limits read the spend through a snapshot. While the database can't
     # be read the spend is unknown, so a model with a limit counts as over it
     # (and gives way to its fallback) rather than spending without one.
 
-    def spent(self, model_id: str) -> float:
-        rows = self._rows(model_id, None)
-        return math.inf if rows is None else self._total(rows)[0]
-
-    def person_spent(self, model_id: str, user: str | None) -> float:
-        if not user:
-            return 0.0
-        rows = self._rows(model_id, None)
+    def _month_spend(self, user: str | None) -> tuple[dict[str, float], dict[str, float]]:
+        c = self._t["spend"].c
+        query = sa.select(c.model_id, c.person, c.usd).where(
+            c.month == month_key(), c.person.in_(("", user) if user else ("",))
+        )
+        rows = self._read(lambda conn: conn.execute(query).all(), None)
         if rows is None:
-            return math.inf
-        return next((round(float(r.usd), 6) for r in rows if r.person == user), 0.0)
+            raise OSError("The usage ledger cannot be read.")
+        totals, people = {}, {}
+        for row in rows:
+            (people if row.person else totals)[row.model_id] = round(float(row.usd), 6)
+        return totals, people
 
     def _change_person(self, user: str, change: Callable[[dict[str, t.Any]], None]):
         people = self._t["people"]

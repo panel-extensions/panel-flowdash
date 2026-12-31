@@ -27,7 +27,7 @@ from panel_flowdash.ai import (
     UsageLedger,
     model_choice,
     model_fingerprint,
-    select_model,
+    plan_model,
 )
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
 from panel_flowdash.history import components_of
@@ -819,17 +819,7 @@ class AgentSession:
             return None, {}, f"The model {picked} is no longer offered to you: pick another one."
         if picked is None or not self.entries:
             return picked, {}, None
-        ledger = self.ledger
-        if ledger is None:
-            chosen, note = select_model(self.entries, picked, lambda _model: 0.0)
-        else:
-            user = self.app._user_id
-            chosen, note = select_model(
-                self.entries,
-                picked,
-                ledger.spent,
-                lambda model_id: ledger.person_spent(model_id, user),
-            )
+        chosen, note = plan_model(self.entries, picked, self.ledger, self.app._user_id)
         if chosen is None:
             return None, {}, note
         kwargs: dict[str, t.Any] = {}
@@ -887,14 +877,25 @@ class AgentSession:
             return _Budget(entry, self.ledger, self.app._user_id)
         return None
 
-    def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
-        """Count the cost of run *run_id* against *model_id*'s monthly spend and the person's."""
+    async def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
+        """Count run *run_id*'s provider requests and cost against *model_id*'s monthly spend and the person's.
+
+        One write for the whole run, counting each request the provider was
+        sent, failed attempts included, as a capped run counts them one
+        response at a time.
+        """
         if model_id is None or self.ledger is None:
             return
         run = runner.state.runs.get(run_id)
-        if run is None:
+        if run is None or not (run.requests or run.cost_usd):
             return
-        self.ledger.add(model_id, run.cost_usd, user=self.app._user_id)
+        await asyncio.to_thread(
+            self.ledger.add,
+            model_id,
+            run.cost_usd,
+            user=self.app._user_id,
+            requests=run.requests,
+        )
 
     @pn.io.hold()
     def _on_explore(self, *events):
@@ -1483,11 +1484,8 @@ class _Budget(AbstractCapability):
     user: str
 
     async def before_model_request(self, ctx, request_context):
-        chosen, note = select_model(
-            {self.entry.id: self.entry},
-            self.entry.id,
-            self.ledger.spent,
-            lambda model: self.ledger.person_spent(model, self.user),
+        chosen, note = await asyncio.to_thread(
+            plan_model, {self.entry.id: self.entry}, self.entry.id, self.ledger, self.user
         )
         if chosen is None:
             raise OperationError(note)
@@ -1496,8 +1494,16 @@ class _Budget(AbstractCapability):
     async def after_model_request(self, ctx, *, request_context, response):
         from panel_flowdash.model_node import response_costs
 
-        for cost in response_costs(response):
-            self.ledger.add(self.entry.id, cost, user=self.user)
+        costs = list(response_costs(response))
+        known = [cost for cost in costs if cost is not None]
+        # Written before the next step's check reads the spend.
+        await asyncio.to_thread(
+            self.ledger.add,
+            self.entry.id,
+            sum(known) if known else None,
+            user=self.user,
+            requests=len(costs),
+        )
         return response
 
 
@@ -1713,8 +1719,8 @@ class _SessionRunner(AgentRunner):
             finally:
                 self.deps.end_request()
                 self._session.publish_agent_layout(run_id)
-                self._session.record_spend(model_to_record, self, run_id)
                 self.select_workspace(self._session._workspace)
+                await self._session.record_spend(model_to_record, self, run_id)
 
         try:
             refusal = await self.deps.wait_to_edit(run_id) or self.deps.check_pin(run_id)
@@ -1775,7 +1781,7 @@ class _SessionRunner(AgentRunner):
             self.deps.ops.report_insert = None
             self.deps.end_request()
             self._session.publish_agent_layout(run_id)
-            self._session.record_spend(model_to_record, self, run_id)
+            await self._session.record_spend(model_to_record, self, run_id)
 
 
 class _ExploreRunner(_SessionRunner):

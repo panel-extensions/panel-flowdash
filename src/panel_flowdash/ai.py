@@ -750,6 +750,51 @@ ADMIN_LOG_SIZE = 500
 OPENS_FLUSH_SECONDS = 60.0
 
 
+class SpendSnapshot:
+    """One budget decision's view of this month's spend: each model's total and one person's.
+
+    *read* is called with the person on first use and returns the totals
+    and the person's spend by model. While it fails, or an amount is not a
+    valid cost, the spend is infinite, so a capped model falls back or
+    refuses rather than spending without a limit.
+    """
+
+    def __init__(
+        self,
+        read: Callable[[str | None], tuple[Mapping[str, t.Any], Mapping[str, t.Any]]],
+        user: str | None,
+    ):
+        self._load = read
+        self.user = user
+        self._spend: tuple[Mapping[str, t.Any], Mapping[str, t.Any]] | None = None
+        self._failed = False
+
+    def _amounts(self, which: int, model_id: str) -> float:
+        if self._spend is None and not self._failed:
+            try:
+                self._spend = self._load(self.user)
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                logger.warning("Could not read the spend of %s: %s", model_id, exc)
+                self._failed = True
+        if self._spend is None:
+            return math.inf
+        try:
+            amount = float(self._spend[which].get(model_id, 0.0))
+            check_cost(amount)
+        except (ValueError, TypeError) as exc:
+            logger.warning("Could not read the spend of %s: %s", model_id, exc)
+            return math.inf
+        return amount
+
+    def spent(self, model_id: str) -> float:
+        """Return this month's spend on *model_id* in US dollars, infinity if it cannot be read."""
+        return self._amounts(0, model_id)
+
+    def person_spent(self, model_id: str) -> float:
+        """Return the person's spend on *model_id*, infinity on read failure, 0 without a person."""
+        return self._amounts(1, model_id) if self.user else 0.0
+
+
 class UsageLedger:
     """What models cost, who opened the app and its dashboards, and what admins did, by the project.
 
@@ -835,12 +880,13 @@ class UsageLedger:
         cost: float | None,
         when: dt.datetime | None = None,
         user: str | None = None,
+        requests: int = 1,
     ) -> None:
-        """Count a request by *user* to *model_id* that cost *cost* US dollars (None: unknown)."""
+        """Count *requests* by *user* to *model_id* that cost *cost* US dollars together (None: unknown)."""
         check_cost(cost)
         try:
             with self._lock():
-                self._add(model_id, cost, when, user)
+                self._add(model_id, cost, when, user, requests)
         except OSError as exc:
             logger.warning("Could not record the spend of %s: %s", model_id, exc)
 
@@ -848,20 +894,28 @@ class UsageLedger:
         """Count a request before dispatch, atomically refusing it at the monthly limit."""
         when = dt.datetime.now(dt.UTC)
         with self._lock():
-            month = self._read().get("spend", {}).get(month_key(when), {})
+            data = self._read()
+            month = data.get("spend", {}).get(month_key(when), {})
             if month.get(model_id, {}).get("requests", 0) >= limit:
                 return False
-            self._add(model_id, None, when, None)
+            self._add(model_id, None, when, None, data=data)
             return True
 
     def _add(
-        self, model_id: str, cost: float | None, when: dt.datetime | None, user: str | None
+        self,
+        model_id: str,
+        cost: float | None,
+        when: dt.datetime | None,
+        user: str | None,
+        requests: int = 1,
+        data: dict[str, t.Any] | None = None,
     ) -> None:
-        data = self._read()
+        if data is None:
+            data = self._read()
         month = data.setdefault("spend", {}).setdefault(month_key(when), {})
         spent = month.setdefault(model_id, {"usd": 0.0, "requests": 0})
         spent["usd"] = round(spent["usd"] + (cost or 0.0), 6)
-        spent["requests"] += 1
+        spent["requests"] += requests
         if user:
             people = spent.setdefault("people", {})
             people[user] = round(float(people.get(user, 0.0)) + (cost or 0.0), 6)
@@ -874,7 +928,7 @@ class UsageLedger:
 
     def spent(self, model_id: str) -> float:
         """Return this month's spend in US dollars, or infinity if it cannot be read."""
-        return self._spend(model_id, None)
+        return self.snapshot(None).spent(model_id)
 
     def people_spent(self, model_id: str, when: dt.datetime | None = None) -> dict[str, float]:
         """Return the US dollars each person spent on *model_id* this month, by user name."""
@@ -884,20 +938,25 @@ class UsageLedger:
 
     def person_spent(self, model_id: str, user: str | None) -> float:
         """Return *user*'s monthly spend in USD, infinity on read failure, or 0 without a user."""
-        return self._spend(model_id, user) if user else 0.0
+        return self.snapshot(user).person_spent(model_id)
 
-    def _spend(self, model_id, user):
-        try:
-            data = self._locked_read(strict=True)
-            spent = data.get("spend", {}).get(month_key(), {}).get(model_id, {})
-            amount = float(
-                spent.get("people", {}).get(user, 0.0) if user else spent.get("usd", 0.0)
-            )
-            check_cost(amount)
-            return amount
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            logger.warning("Could not read the spend of %s: %s", model_id, exc)
-            return math.inf
+    def snapshot(self, user: str | None) -> SpendSnapshot:
+        """Return this month's spend as one strict read sees it, for one budget decision.
+
+        The ledger is read the first time the snapshot is asked, so a
+        decision on models without limits reads nothing. A snapshot is never
+        kept past the decision: the next one reads the spend again.
+        """
+        return SpendSnapshot(self._month_spend, user)
+
+    def _month_spend(self, user: str | None) -> tuple[dict[str, t.Any], dict[str, t.Any]]:
+        month = self._locked_read(strict=True).get("spend", {}).get(month_key(), {})
+        totals, people = {}, {}
+        for model_id, spent in month.items():
+            totals[model_id] = spent.get("usd", 0.0)
+            if user:
+                people[model_id] = spent.get("people", {}).get(user, 0.0)
+        return totals, people
 
     def see(
         self,
@@ -1163,6 +1222,19 @@ def _dollars(amount: float) -> str:
     return f"${amount:,.2f}"
 
 
+def plan_model(
+    entries: Mapping[str, ModelEntry],
+    model_id: str,
+    ledger: UsageLedger | None,
+    user: str | None,
+) -> tuple[str | None, str | None]:
+    """`select_model` on one snapshot of *ledger*'s spend, read once for the whole decision."""
+    if ledger is None:
+        return select_model(entries, model_id, lambda _m: 0.0)
+    spend = ledger.snapshot(user)
+    return select_model(entries, model_id, spend.spent, spend.person_spent)
+
+
 def select_model(
     entries: Mapping[str, ModelEntry],
     model_id: str,
@@ -1200,7 +1272,7 @@ def select_model(
         if entry is None:
             # A fallback that is no longer a model.
             break
-        if over(entry) is None:
+        if (reason if current == model_id else over(entry)) is None:
             if current == model_id:
                 return current, None
             return current, f"{first.name} reached {reason}, so this request uses {entry.name}."
