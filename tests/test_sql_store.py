@@ -283,7 +283,7 @@ def test_existing_invites_index_is_dropped(monkeypatch, dialect):
     inspector.get_indexes.return_value = [{"name": "flowdash_invites_pending"}]
     monkeypatch.setattr(sa, "inspect", lambda connection: inspector)
     monkeypatch.setattr(db, "begin", lambda write: nullcontext(conn))
-    monkeypatch.setattr(db, "run", lambda check: None)
+    monkeypatch.setattr(db, "run", lambda check, **kw: None)
     try:
         db.create()
     finally:
@@ -327,9 +327,42 @@ def test_only_a_unique_key_violation_runs_a_transaction_again():
     def error(message):
         return sa.exc.IntegrityError("INSERT", {}, sqlite3.IntegrityError(message))
 
-    assert sql_store._retryable(error("UNIQUE constraint failed: t.id"))
-    assert not sql_store._retryable(error("NOT NULL constraint failed: t.title"))
-    assert not sql_store._retryable(error("FOREIGN KEY constraint failed"))
+    assert sql_store._retryable(error("UNIQUE constraint failed: t.id"), unique=True)
+    assert not sql_store._retryable(error("UNIQUE constraint failed: t.id"))
+    assert not sql_store._retryable(error("NOT NULL constraint failed: t.title"), unique=True)
+    assert not sql_store._retryable(error("FOREIGN KEY constraint failed"), unique=True)
+
+
+def _duplicate_insert(tmp_path, monkeypatch, request):
+    db = Database(f"sqlite:///{tmp_path / 'flowdash.db'}")
+    request.addfinalizer(db.dispose)
+    backoffs = []
+    monkeypatch.setattr(Database, "_backoff", staticmethod(backoffs.append))
+    people = db.tables["people"]
+    db.run(lambda conn: conn.execute(sa.insert(people).values(user="ada", data_json="{}")))
+    calls = []
+
+    def work(conn):
+        calls.append(None)
+        if len(calls) == 1:
+            conn.execute(sa.insert(people).values(user="ada", data_json="{}"))
+        return len(calls)
+
+    return db, work, calls, backoffs
+
+
+def test_a_duplicate_key_fails_at_once_unless_the_work_reads_before_it_inserts(
+    tmp_path, monkeypatch, request
+):
+    db, work, calls, backoffs = _duplicate_insert(tmp_path, monkeypatch, request)
+    with pytest.raises(sa.exc.IntegrityError):
+        db.run(work)
+    assert (len(calls), backoffs) == (1, [])
+
+    calls.clear()
+    # A read-or-insert that lost the race finds the row when it runs again.
+    assert db.run(work, retry_unique=True) == 2
+    assert backoffs == [0]
 
 
 def test_a_database_that_cannot_be_opened_is_reported(tmp_path):

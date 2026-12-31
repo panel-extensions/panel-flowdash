@@ -64,8 +64,9 @@ SCHEMA_VERSION = 1
 #: The prefix of the tables' names unless one is given.
 DEFAULT_PREFIX = "flowdash_"
 
-# How often a transaction that lost a race (a concurrent insert of the same
-# key, a deadlock or a serialization failure) is run again.
+# How often a transaction that lost a race (a deadlock, a serialization failure
+# or, for `Database.run(retry_unique=True)`, a concurrent insert of the same
+# key) is run again.
 _ATTEMPTS = 20
 
 #: Seconds to wait for a PostgreSQL or MySQL server to accept a connection,
@@ -267,11 +268,15 @@ def _unique_violation(exc: IntegrityError) -> bool:
     return "UNIQUE constraint failed" in str(orig)
 
 
-def _retryable(exc: BaseException) -> bool:
-    """Whether *exc* means the transaction lost a race and running it again may succeed."""
+def _retryable(exc: BaseException, unique: bool = False) -> bool:
+    """Whether *exc* means the transaction lost a race and running it again may succeed.
+
+    A unique violation only counts with *unique*: it is a concurrent insert
+    of the same key only where the work reads before it inserts.
+    """
     if isinstance(exc, IntegrityError):
-        # A concurrent insert of the same key; other violations would fail again.
-        return _unique_violation(exc)
+        # Other violations would fail again.
+        return unique and _unique_violation(exc)
     if not isinstance(exc, DBAPIError):
         return False
     orig = exc.orig
@@ -408,7 +413,7 @@ class Database:
                     f"newer than this release reads ({SCHEMA_VERSION}). Upgrade panel-flowdash."
                 )
 
-        self.run(check)
+        self.run(check, retry_unique=True)
 
     def dispose(self) -> None:
         """Close the pooled connections; the next use opens new ones."""
@@ -428,14 +433,26 @@ class Database:
             with conn.begin():
                 yield conn
 
-    def run(self, work: Callable[[Connection], t.Any], write: bool = True) -> t.Any:
-        """Return what *work* returns, run in one transaction, again if it lost a race."""
+    def run(
+        self,
+        work: Callable[[Connection], t.Any],
+        write: bool = True,
+        *,
+        retry_unique: bool = False,
+    ) -> t.Any:
+        """Return what *work* returns, run in one transaction, again if it lost a race.
+
+        Pass *retry_unique* when *work* inserts a row only after reading that
+        it is missing: a concurrent transaction may insert the same key in
+        between, and running *work* again then finds it. Without it a unique
+        violation is a conflict that would happen again, and raises at once.
+        """
         for attempt in range(_ATTEMPTS):
             try:
                 with self.begin(write=write) as conn:
                     return work(conn)
             except DBAPIError as exc:
-                if attempt == _ATTEMPTS - 1 or not _retryable(exc):
+                if attempt == _ATTEMPTS - 1 or not _retryable(exc, retry_unique):
                     raise
             self._backoff(attempt)
         raise AssertionError("unreachable")
@@ -643,7 +660,7 @@ class SQLAssetStore(BaseAssetStore):
                 )
             return revision
 
-        dashboard.revision = self.db.run(save)
+        dashboard.revision = self.db.run(save, retry_unique=True)
 
     def _restore_metadata(self, model: AssetModel) -> None:
         values = {
@@ -846,7 +863,7 @@ class SQLAssetStore(BaseAssetStore):
             self._write_comments(conn, model.asset_id, comments or {})
             return True
 
-        return self.db.run(add)
+        return self.db.run(add, retry_unique=True)
 
 
 class SQLUsageLedger(UsageLedger):
@@ -871,9 +888,10 @@ class SQLUsageLedger(UsageLedger):
         work: Callable[[Connection], t.Any],
         default: t.Any = None,
         level: int = logging.WARNING,
+        retry_unique: bool = False,
     ):
         try:
-            return self.db.run(work)
+            return self.db.run(work, retry_unique=retry_unique)
         except SQLAlchemyError as exc:
             logger.log(level, "Could not %s: %s", what, exc)
             return default
@@ -920,6 +938,7 @@ class SQLUsageLedger(UsageLedger):
             f"record the spend of {model_id} (${amount}{f' by {user}' if user else ''})",
             add,
             level=logging.ERROR,
+            retry_unique=True,
         )
 
     def reserve_request(self, model_id: str, limit: int) -> bool:
@@ -942,7 +961,7 @@ class SQLUsageLedger(UsageLedger):
                 )
             return True
 
-        return self._safely("count a search", reserve, False)
+        return self._safely("count a search", reserve, False, retry_unique=True)
 
     def _rows(self, model_id: str, when: dt.datetime | None) -> list[t.Any] | None:
         """Return the month's spend rows of *model_id*, or None if the database can't be read."""
@@ -1023,7 +1042,7 @@ class SQLUsageLedger(UsageLedger):
         def change(person: dict[str, t.Any]) -> None:
             person.update(last_seen=stamp, groups=groups, provider_groups=provider)
 
-        self._safely("record a visit", self._change_person(user, change))
+        self._safely("record a visit", self._change_person(user, change), retry_unique=True)
 
     def set_preference(self, user: str, key: str, value: t.Any) -> None:
         def change(person: dict[str, t.Any]) -> None:
@@ -1032,7 +1051,9 @@ class SQLUsageLedger(UsageLedger):
                 preferences = person["preferences"] = {}
             preferences[key] = value
 
-        self._safely(f"remember a choice of {user}", self._change_person(user, change))
+        self._safely(
+            f"remember a choice of {user}", self._change_person(user, change), retry_unique=True
+        )
 
     def people(self) -> dict[str, dict[str, t.Any]]:
         people = self._t["people"]
@@ -1066,7 +1087,7 @@ class SQLUsageLedger(UsageLedger):
                         sa.update(opened).where(c.asset_id == asset_id).values(last_opened=stamp)
                     )
 
-        self._safely("record which dashboards were opened", flush)
+        self._safely("record which dashboards were opened", flush, retry_unique=True)
 
     def dashboards(self) -> dict[str, dict[str, t.Any]]:
         opened = self._t["opened"]
@@ -1333,7 +1354,7 @@ class SQLOAuthStore:
                 conn.execute(sa.update(table).where(*key).values(**values))
             return data
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
     def put(
         self,
@@ -1381,7 +1402,7 @@ class SQLOAuthStore:
             conn.execute(sa.update(table).where(*key).values(**values))
             return True
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
     def release_lease(self, server: str, user: str, owner: str) -> None:
         """Give up *owner*'s lease on *server* and *user*."""
