@@ -461,6 +461,21 @@ class TestAliases:
         ]
         assert saved.items[2].config == {"title": "Prices"}
 
+    async def test_restoring_a_version_with_old_port_names_wires_like_loading(self):
+        editor = _editor()
+        editor.load_model(_old_model())
+        old = _old_model()
+        old.items[0].x = 300
+        editor._restore_version(dashboard_to_yaml(old))
+
+        assert editor._unresolved_edges == []
+        saved = editor.to_model()
+        assert saved.items[0].x == 300
+        assert [(e.source_port, e.target, e.target_port) for e in saved.edges] == [
+            ("symbol", "c1", "symbol"),
+            ("symbol", "r1", "symbol"),
+        ]
+
     async def test_alias_never_shadows_a_registered_id(self):
         @register(page=False, component=True, aliases=["New/chart"])
         def other(config):

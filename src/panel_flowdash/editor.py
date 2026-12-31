@@ -3020,6 +3020,11 @@ class FlowDash(Viewer):
         self._unresolved_edges = [
             u for u in self._unresolved_edges if node_id not in (u.edge.source, u.edge.target)
         ]
+        self._origins.pop(node_id, None)
+        if self._tile_signatures is not None:
+            self._tile_signatures.pop(node_id, None)
+        if (inspector := getattr(self, "_inspector", None)) is not None:
+            inspector.forget(node_id)
         self._sync_toolbar_state()
 
     def _forget_layout(self, node_id: str):
@@ -10742,19 +10747,7 @@ class FlowDash(Viewer):
                 if placeholder is None:
                     spec = self._component_specs[component_id]
                     try:
-                        self._place(
-                            component_id,
-                            item.instance_id,
-                            {spec.resolve_name(key): value for key, value in item.config.items()},
-                            {"x": item.x, "y": item.y},
-                            preview_output=item.preview_output,
-                            collapsed=item.collapsed,
-                            description=item.description,
-                            output_schema=item.output_schema,
-                            uid=item.uid,
-                            copied_from=item.copied_from,
-                        )
-                        self._set_inputs(item.instance_id, item.inputs)
+                        self._place_item(item, component_id)
                         self._sync_card_connections(item.instance_id)
                         continue
                     except Exception:
@@ -10768,34 +10761,11 @@ class FlowDash(Viewer):
                         )
                 self._place_placeholder(item, placeholder)
             placeholders = self._placeholders()
-            edges = model.all_edges()
-            if any(edge.target_port == "filter_selection" for edge in edges):
-                targets = {item["instance_id"]: self._tile_spec(item) for item in self._tile_items}
-                edges = [
-                    edge
-                    for edge in edges
-                    if not legacy_selection_edge(
-                        targets.get(edge.target), edge.source_port, edge.target_port
-                    )
-                ]
-                model.replace_nodes(nodes, edges)
-            for edge in edges:
+            for edge in self._saved_edges(model):
                 if edge.source in placeholders or edge.target in placeholders:
                     result = "One of its components could not be restored."
                 else:
-                    # The edge is checked against its source's outputs as they are now.
-                    self._dataflow_graph.flush_pending_lists(edge.source)
-                    self._apply_deferred_inputs(before=edge.source)
-                    target_port = self._resolve_port_name(edge.target, edge.target_port)
-                    result = self.connect(
-                        edge.source,
-                        self._resolve_port_name(edge.source, edge.source_port),
-                        edge.target,
-                        target_port,
-                        self._form_transform(
-                            edge.source, edge.source_port, edge.target, target_port, edge.transform
-                        ),
-                    )
+                    result = self._connect_saved(edge)
                 if result is not True:
                     logger.warning(
                         "Keeping unresolved saved edge %s.%s -> %s.%s: %s",
@@ -10815,6 +10785,70 @@ class FlowDash(Viewer):
         self._global_filters.selections = model.selections
         self._global_filters.load(model.filters)
 
+        self._stage_layout(model)
+        self.dirty = False
+        self._stamp_refresh()
+        self._layout_panel.band = None
+        self._apply_mode_state()
+        self._sync_toolbar_state()
+        self._notify_unresolved()
+        self._notify_turned_off()
+
+    def _place_item(self, item: AssetItem, component_id: str):
+        """Place a saved item as *component_id*, its current id, with its saved inputs."""
+        spec = self._component_specs[component_id]
+        self._place(
+            component_id,
+            item.instance_id,
+            {spec.resolve_name(key): value for key, value in item.config.items()},
+            {"x": item.x, "y": item.y},
+            preview_output=item.preview_output,
+            collapsed=item.collapsed,
+            description=item.description,
+            output_schema=item.output_schema,
+            uid=item.uid,
+            copied_from=item.copied_from,
+        )
+        self._set_inputs(item.instance_id, item.inputs)
+
+    def _saved_edges(self, model: AssetModel) -> list[AssetEdge]:
+        """Return *model*'s edges without the view links the default selection group now supplies.
+
+        Called once its nodes are placed, and drops those edges from *model* too.
+        """
+        edges = model.all_edges()
+        if not any(edge.target_port == "filter_selection" for edge in edges):
+            return edges
+        targets = {item["instance_id"]: self._tile_spec(item) for item in self._tile_items}
+        kept = [
+            edge
+            for edge in edges
+            if not legacy_selection_edge(
+                targets.get(edge.target), edge.source_port, edge.target_port
+            )
+        ]
+        if len(kept) != len(edges):
+            model.replace_nodes(model.nodes(), kept)
+        return kept
+
+    def _connect_saved(self, edge: AssetEdge) -> bool | str:
+        """Connect a saved edge, which may name a former port or output form, and return the result."""
+        # The edge is checked against its source's outputs as they are now.
+        self._dataflow_graph.flush_pending_lists(edge.source)
+        self._apply_deferred_inputs(before=edge.source)
+        target_port = self._resolve_port_name(edge.target, edge.target_port)
+        return self.connect(
+            edge.source,
+            self._resolve_port_name(edge.source, edge.source_port),
+            edge.target,
+            target_port,
+            self._form_transform(
+                edge.source, edge.source_port, edge.target, target_port, edge.transform
+            ),
+        )
+
+    def _stage_layout(self, model: AssetModel):
+        """Hold *model*'s tile layouts for the grid to apply when it is next populated."""
         legacy_ids = self._legacy_layout_ids(model)
         self._grid_populated = False
         self._pending_tile_layout = _key_saved_layout(model.tile_layout, legacy_ids)
@@ -10826,13 +10860,6 @@ class FlowDash(Viewer):
             },
             "reference_width": model.reference_width,
         }
-        self.dirty = False
-        self._stamp_refresh()
-        self._layout_panel.band = None
-        self._apply_mode_state()
-        self._sync_toolbar_state()
-        self._notify_unresolved()
-        self._notify_turned_off()
 
     def _instance_for_conversion(self, instance_id: str) -> t.Any:
         return self._component_instances.get(instance_id)
@@ -11578,9 +11605,6 @@ class FlowDash(Viewer):
         self._turn_log.reset(model.turns, keep_open=True)
         self._parameters = copy.deepcopy(model.parameters)
         known = {turn.id for turn in model.turns}
-        self._origins = {
-            item.instance_id: item.origin for item in model.nodes() if item.origin in known
-        }
         # Nodes move back to the top level, at the positions the model gives,
         # and the model's groups are drawn around them at the end.
         self._erase_canvas_groups()
@@ -11600,23 +11624,12 @@ class FlowDash(Viewer):
                         self.disconnect(*key)
             for iid in [*removed, *replaced]:
                 self._unplace(iid)
+            # After unplacing, which forgets the origins of the nodes it removes.
+            self._origins = {
+                item.instance_id: item.origin for item in model.nodes() if item.origin in known
+            }
             for iid in [*replaced, *added]:
-                item = after[iid]
-                component_id = resolved(item)
-                spec = self._component_specs[component_id]
-                self._place(
-                    component_id,
-                    iid,
-                    {spec.resolve_name(k): v for k, v in item.config.items()},
-                    {"x": item.x, "y": item.y},
-                    preview_output=item.preview_output,
-                    collapsed=item.collapsed,
-                    description=item.description,
-                    output_schema=item.output_schema,
-                    uid=item.uid,
-                    copied_from=item.copied_from,
-                )
-                self._set_inputs(iid, item.inputs)
+                self._place_item(after[iid], resolved(after[iid]))
             for iid in kept:
                 tile = next(i for i in self._tile_items if i["instance_id"] == iid)
                 tile["description"] = after[iid].description
@@ -11636,11 +11649,12 @@ class FlowDash(Viewer):
                     if (card := self._find_node_card(iid)) is not None:
                         card.preview_output = after[iid].preview_output
             fresh = set(replaced) | set(added)
-            for key, edge in new_edges.items():
+            for edge in self._saved_edges(model):
+                key = edge_key(edge)
                 old = old_edges.get(key)
                 endpoints_new = edge.source in fresh or edge.target in fresh
                 if old is None or endpoints_new:
-                    result = self.connect(*key, edge.transform)
+                    result = self._connect_saved(edge)
                 elif old.transform != edge.transform:
                     result = self.set_edge_transform(*key, edge.transform or [])
                 else:
@@ -11682,17 +11696,7 @@ class FlowDash(Viewer):
             or removed
             or replaced
         ):
-            legacy_ids = self._legacy_layout_ids(model)
-            self._grid_populated = False
-            self._pending_tile_layout = _key_saved_layout(model.tile_layout, legacy_ids)
-            self._pending_grid_config = {
-                "breakpoints": list(model.breakpoints or []),
-                "responsive_layouts": {
-                    band: _key_saved_layout(entries, legacy_ids)
-                    for band, entries in (model.responsive_layouts or {}).items()
-                },
-                "reference_width": model.reference_width,
-            }
+            self._stage_layout(model)
             self._apply_mode_state()
         self._draw_groups(model.groups)
         # Kept nodes moved without _move_nodes, and cards may have grown in the batch.

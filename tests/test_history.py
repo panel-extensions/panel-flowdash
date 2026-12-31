@@ -838,6 +838,30 @@ def test_undo_restores_turns_and_origins_and_opens_no_turn(editor):
     assert editor.node_origin("base") == turn
 
 
+def test_removed_nodes_leave_no_bookkeeping_behind(editor):
+    base = editor.add_component("T/number", instance_id="base")
+    for i in range(30):
+        node = editor.add_component("T/doubler", instance_id=f"n{i}")
+        editor.connect(base, "value", node, "value")
+        editor._inspector._choices[node] = {}
+        editor.param.trigger("edited")
+        editor.end_turn()
+        editor.remove_component(node)
+    assert set(editor._origins) == {base}
+    assert set(editor._tile_signatures) <= {base}
+    assert editor._inspector._choices == {}
+
+
+def test_undo_keeps_the_origin_of_a_node_it_brings_back(editor):
+    base = editor.add_component("T/number", instance_id="base")
+    turn = editor.node_origin(base)
+    editor.end_turn()
+    editor.remove_component(base)
+    assert editor.node_origin(base) is None
+    editor.undo()
+    assert editor.node_origin(base) == turn
+
+
 def test_the_next_edit_after_undo_does_not_repeat_the_undone_label(editor):
     _two_nodes(editor)
     editor.undo()
