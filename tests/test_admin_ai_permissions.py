@@ -1630,7 +1630,7 @@ class TestStoredSecretsWithSignIn:
 
     @pytest.fixture
     def signed_in(self, monkeypatch):
-        monkeypatch.setattr("panel_flowdash.admin.ai.has_sign_in", lambda identity: True)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
 
     def test_without_sign_in_the_keyring_or_key_file_may_store(self, monkeypatch):
         monkeypatch.delenv(KEY_ENV)
@@ -1725,13 +1725,13 @@ class TestStoredSecretsWithSignIn:
         assert resolve_secret(kept["api_key"]) == SECRET
 
 
-@pytest.mark.parametrize("module", ["ai", "mcp"])
-def test_last_used_older_than_a_day_shows_the_day_without_padding(module):
+def test_last_used_older_than_a_day_shows_the_day_without_padding():
     import datetime as dt
-    import importlib
 
-    ago = importlib.import_module(f"panel_flowdash.admin.{module}")._ago
-    assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC)) == "5 Jan"
+    from panel_flowdash.value_text import ago
+
+    now = dt.datetime(2026, 3, 1, tzinfo=dt.UTC)
+    assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC), now, days=0, year=False) == "5 Jan"
 
 
 def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):

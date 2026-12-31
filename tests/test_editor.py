@@ -1149,7 +1149,8 @@ class TestComponentDisposal:
         assert instance.disposals == 1
         assert list(editor.graph.node_ids) == []
 
-    async def test_session_end_does_not_push_values_downstream(self, caplog):
+    @pytest.mark.parametrize("action", ["session_end", "clear", "new_dashboard", "dispose"])
+    async def test_teardown_does_not_push_values_downstream(self, caplog, action):
         doc, session_context = _session_doc()
         with set_curdoc(doc):
             editor = FlowDash(
@@ -1162,9 +1163,15 @@ class TestComponentDisposal:
         received = receiver.received
         assert isinstance(receiver.blob, _Blob)
 
-        # The Document is gone by then, so a component re-rendering would fail.
-        for callback in doc.session_destroyed_callbacks:
-            callback(session_context)
+        if action == "session_end":
+            for callback in doc.session_destroyed_callbacks:
+                callback(session_context)
+        elif action == "clear":
+            editor.clear()
+        elif action == "new_dashboard":
+            editor.new_dashboard("Fresh")
+        else:
+            editor.dispose()
 
         assert receiver.received == received
         assert not [r for r in caplog.records if r.levelname == "ERROR"]

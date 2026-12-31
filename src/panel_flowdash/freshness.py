@@ -47,6 +47,7 @@ from dataclasses import dataclass
 
 from panel_flowdash.node_actions import Provenance
 from panel_flowdash.project import ProjectSection, SectionError, register_section
+from panel_flowdash.value_text import ago
 
 if t.TYPE_CHECKING:
     from panel_flowdash.project import Project, Section
@@ -71,7 +72,6 @@ __all__ = [
     "FreshnessPolicy",
     "RefreshScheduler",
     "add_listener",
-    "age_text",
     "call_reads_hook",
     "check",
     "clear_refreshes",
@@ -198,19 +198,6 @@ def duration_text(duration: dt.timedelta) -> str:
     return f"{int(seconds)}s"
 
 
-def age_text(when: dt.datetime, now: dt.datetime | None = None) -> str:
-    """Return how long ago *when* was, e.g. ``"just now"``, ``"5 min ago"`` or ``"3 days ago"``."""
-    seconds = (_utc(now) - _utc(when)).total_seconds()
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
-    days = int(seconds // 86400)
-    return f"{days} day{'s' if days != 1 else ''} ago"
-
-
 @dataclass(frozen=True)
 class FreshnessPolicy:
     """When a source's data counts as stale and how often it is refreshed; None is off."""
@@ -237,7 +224,7 @@ class Freshness:
     def text(self, now: dt.datetime | None = None) -> str:
         """Return a sentence saying when it was refreshed and when it counts as stale."""
         when = (
-            f"was last refreshed {age_text(self.refreshed_at, now)}"
+            f"was last refreshed {ago(_utc(self.refreshed_at), _utc(now), days=None, yesterday=False)}"
             if self.refreshed_at
             else "has no recorded refresh"
         )
