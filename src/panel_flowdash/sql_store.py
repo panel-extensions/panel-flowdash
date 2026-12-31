@@ -45,11 +45,13 @@ from panel_flowdash.asset_store import (
     BUSY_TIMEOUT,
     DASHBOARD_KIND,
     MALFORMED_ERRORS,
+    STAMP_COLUMNS,
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
     _decode_comments,
     _enable_wal,
+    _ModelCache,
     check_revision,
     decode_model,
 )
@@ -64,8 +66,9 @@ SCHEMA_VERSION = 1
 #: The prefix of the tables' names unless one is given.
 DEFAULT_PREFIX = "flowdash_"
 
-# How often a transaction that lost a race (a concurrent insert of the same
-# key, a deadlock or a serialization failure) is run again.
+# How often a transaction that lost a race (a deadlock, a serialization failure
+# or, for `Database.run(retry_unique=True)`, a concurrent insert of the same
+# key) is run again.
 _ATTEMPTS = 20
 
 #: Seconds to wait for a PostgreSQL or MySQL server to accept a connection,
@@ -267,11 +270,15 @@ def _unique_violation(exc: IntegrityError) -> bool:
     return "UNIQUE constraint failed" in str(orig)
 
 
-def _retryable(exc: BaseException) -> bool:
-    """Whether *exc* means the transaction lost a race and running it again may succeed."""
+def _retryable(exc: BaseException, unique: bool = False) -> bool:
+    """Whether *exc* means the transaction lost a race and running it again may succeed.
+
+    A unique violation only counts with *unique*: it is a concurrent insert
+    of the same key only where the work reads before it inserts.
+    """
     if isinstance(exc, IntegrityError):
-        # A concurrent insert of the same key; other violations would fail again.
-        return _unique_violation(exc)
+        # Other violations would fail again.
+        return unique and _unique_violation(exc)
     if not isinstance(exc, DBAPIError):
         return False
     orig = exc.orig
@@ -408,7 +415,7 @@ class Database:
                     f"newer than this release reads ({SCHEMA_VERSION}). Upgrade panel-flowdash."
                 )
 
-        self.run(check)
+        self.run(check, retry_unique=True)
 
     def dispose(self) -> None:
         """Close the pooled connections; the next use opens new ones."""
@@ -428,14 +435,26 @@ class Database:
             with conn.begin():
                 yield conn
 
-    def run(self, work: Callable[[Connection], t.Any], write: bool = True) -> t.Any:
-        """Return what *work* returns, run in one transaction, again if it lost a race."""
+    def run(
+        self,
+        work: Callable[[Connection], t.Any],
+        write: bool = True,
+        *,
+        retry_unique: bool = False,
+    ) -> t.Any:
+        """Return what *work* returns, run in one transaction, again if it lost a race.
+
+        Pass *retry_unique* when *work* inserts a row only after reading that
+        it is missing: a concurrent transaction may insert the same key in
+        between, and running *work* again then finds it. Without it a unique
+        violation is a conflict that would happen again, and raises at once.
+        """
         for attempt in range(_ATTEMPTS):
             try:
                 with self.begin(write=write) as conn:
                     return work(conn)
             except DBAPIError as exc:
-                if attempt == _ATTEMPTS - 1 or not _retryable(exc):
+                if attempt == _ATTEMPTS - 1 or not _retryable(exc, retry_unique):
                     raise
             self._backoff(attempt)
         raise AssertionError("unreachable")
@@ -486,6 +505,7 @@ class SQLAssetStore(BaseAssetStore):
         self._history = self.db.tables["history"]
         self._comments = self.db.tables["comments"]
         self._warned: set[tuple[t.Any, ...]] = set()
+        self._models = _ModelCache()
 
     def __repr__(self) -> str:  # noqa: D105
         return f"{type(self).__name__}({str(self.db)!r})"
@@ -493,15 +513,23 @@ class SQLAssetStore(BaseAssetStore):
     def close(self) -> None:
         """Close the database's pooled connections."""
         self.db.dispose()
+        self._models.clear()
 
     def _select(self, *where: t.Any) -> list[AssetModel]:
-        query = sa.select(self._assets).where(*where).order_by(self._assets.c.updated_at.desc())
+        c = self._assets.c
+        query = sa.select(*(c[name] for name in STAMP_COLUMNS)).where(*where)
         with self.db.begin() as conn:
-            rows = conn.execute(query).all()
-        return [model for model in map(self._decode, rows) if model is not None]
+            stamps = conn.execute(query.order_by(c.updated_at.desc())).all()
+
+            def fetch(asset_ids: list[str]) -> list[t.Any]:
+                return conn.execute(sa.select(self._assets).where(c.asset_id.in_(asset_ids))).all()
+
+            return self._models.listing(stamps, fetch, self._decode)
 
     def _decode(self, row: t.Any) -> AssetModel | None:
         """Decode one row, or log (once per revision) and return None if it is malformed."""
+        if (model := self._models.get(row, full=True)) is not None:
+            return model
         try:
             data = json.loads(row.model_json)
             data.update(
@@ -521,7 +549,7 @@ class SQLAssetStore(BaseAssetStore):
             return None
         model.created_at = _utc(row.created_at)
         model.updated_at = _utc(row.updated_at)
-        return model
+        return self._models.put(row, model)
 
     def _warn(self, row: t.Any, name: str, exc: BaseException) -> None:
         key = (row.asset_id, row.revision, name)
@@ -531,9 +559,14 @@ class SQLAssetStore(BaseAssetStore):
                 "Ignoring malformed %s of asset %r (%s)", name, row.asset_id, type(exc).__name__
             )
 
+    def _load(self, *where: t.Any) -> AssetModel | None:
+        """Return the model of the one row matching *where*, checked against all its values."""
+        with self.db.begin() as conn:
+            row = conn.execute(sa.select(self._assets).where(*where)).first()
+        return self._decode(row) if row is not None else None
+
     def _load_any(self, asset_id: str) -> AssetModel | None:
-        found = self._select(self._assets.c.asset_id == asset_id)
-        return found[0] if found else None
+        return self._load(self._assets.c.asset_id == asset_id)
 
     def _all_assets(self) -> list[AssetModel]:
         return self._select()
@@ -550,10 +583,7 @@ class SQLAssetStore(BaseAssetStore):
         return self._select(*where)
 
     def load_asset(self, user_id: str, asset_id: str) -> AssetModel | None:
-        found = self._select(
-            self._assets.c.asset_id == asset_id, self._assets.c.user_id == user_id
-        )
-        return found[0] if found else None
+        return self._load(self._assets.c.asset_id == asset_id, self._assets.c.user_id == user_id)
 
     def title_exists(
         self,
@@ -643,7 +673,8 @@ class SQLAssetStore(BaseAssetStore):
                 )
             return revision
 
-        dashboard.revision = self.db.run(save)
+        dashboard.revision = self.db.run(save, retry_unique=True)
+        self._models.discard(dashboard.asset_id)
 
     def _restore_metadata(self, model: AssetModel) -> None:
         values = {
@@ -652,32 +683,30 @@ class SQLAssetStore(BaseAssetStore):
             "revision": model.revision,
         }
         if fields := {key: value for key, value in values.items() if value is not None}:
-            self._update(fields, self._assets.c.asset_id == model.asset_id)
+            self._update(model.asset_id, fields)
 
-    def _update(self, values: dict[str, t.Any], *where: t.Any) -> bool:
+    def _update(self, asset_id: str, values: dict[str, t.Any], *where: t.Any) -> bool:
         def update(conn: Connection) -> bool:
-            return (
-                conn.execute(sa.update(self._assets).where(*where).values(**values)).rowcount > 0
-            )
+            query = sa.update(self._assets).where(self._assets.c.asset_id == asset_id, *where)
+            return conn.execute(query.values(**values)).rowcount > 0
 
-        return self.db.run(update)
+        updated = self.db.run(update)
+        self._models.discard(asset_id)
+        return updated
 
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
         c = self._assets.c
         return self._update(
-            {"title": new_title, "updated_at": _now()},
-            c.asset_id == asset_id,
-            c.user_id == user_id,
+            asset_id, {"title": new_title, "updated_at": _now()}, c.user_id == user_id
         )
 
     def set_permission(self, asset_id: str, permission: Permission) -> bool:
         return self._update(
-            {"permission_json": json.dumps(permission.to_dict()), "updated_at": _now()},
-            self._assets.c.asset_id == asset_id,
+            asset_id, {"permission_json": json.dumps(permission.to_dict()), "updated_at": _now()}
         )
 
     def set_owner(self, asset_id: str, owner: str) -> bool:
-        return self._update({"user_id": owner}, self._assets.c.asset_id == asset_id)
+        return self._update(asset_id, {"user_id": owner})
 
     def _read_comments(self, conn, asset_id):
         table = self._comments
@@ -734,7 +763,10 @@ class SQLAssetStore(BaseAssetStore):
                 self._write_comments(conn, asset_id, {})
             return deleted > 0
 
-        return self.db.run(delete)
+        deleted = self.db.run(delete)
+        if deleted:
+            self._models.discard(asset_id)
+        return deleted
 
     def _read_history(self, conn: Connection, asset_id: str) -> list[dict[str, t.Any]]:
         h = self._history.c
@@ -846,7 +878,9 @@ class SQLAssetStore(BaseAssetStore):
             self._write_comments(conn, model.asset_id, comments or {})
             return True
 
-        return self.db.run(add)
+        added = self.db.run(add, retry_unique=True)
+        self._models.discard(model.asset_id)
+        return added
 
 
 class SQLUsageLedger(UsageLedger):
@@ -871,9 +905,10 @@ class SQLUsageLedger(UsageLedger):
         work: Callable[[Connection], t.Any],
         default: t.Any = None,
         level: int = logging.WARNING,
+        retry_unique: bool = False,
     ):
         try:
-            return self.db.run(work)
+            return self.db.run(work, retry_unique=retry_unique)
         except SQLAlchemyError as exc:
             logger.log(level, "Could not %s: %s", what, exc)
             return default
@@ -920,6 +955,7 @@ class SQLUsageLedger(UsageLedger):
             f"record the spend of {model_id} (${amount}{f' by {user}' if user else ''})",
             add,
             level=logging.ERROR,
+            retry_unique=True,
         )
 
     def reserve_request(self, model_id: str, limit: int) -> bool:
@@ -942,7 +978,7 @@ class SQLUsageLedger(UsageLedger):
                 )
             return True
 
-        return self._safely("count a search", reserve, False)
+        return self._safely("count a search", reserve, False, retry_unique=True)
 
     def _rows(self, model_id: str, when: dt.datetime | None) -> list[t.Any] | None:
         """Return the month's spend rows of *model_id*, or None if the database can't be read."""
@@ -1023,7 +1059,7 @@ class SQLUsageLedger(UsageLedger):
         def change(person: dict[str, t.Any]) -> None:
             person.update(last_seen=stamp, groups=groups, provider_groups=provider)
 
-        self._safely("record a visit", self._change_person(user, change))
+        self._safely("record a visit", self._change_person(user, change), retry_unique=True)
 
     def set_preference(self, user: str, key: str, value: t.Any) -> None:
         def change(person: dict[str, t.Any]) -> None:
@@ -1032,7 +1068,9 @@ class SQLUsageLedger(UsageLedger):
                 preferences = person["preferences"] = {}
             preferences[key] = value
 
-        self._safely(f"remember a choice of {user}", self._change_person(user, change))
+        self._safely(
+            f"remember a choice of {user}", self._change_person(user, change), retry_unique=True
+        )
 
     def people(self) -> dict[str, dict[str, t.Any]]:
         people = self._t["people"]
@@ -1066,7 +1104,7 @@ class SQLUsageLedger(UsageLedger):
                         sa.update(opened).where(c.asset_id == asset_id).values(last_opened=stamp)
                     )
 
-        self._safely("record which dashboards were opened", flush)
+        self._safely("record which dashboards were opened", flush, retry_unique=True)
 
     def dashboards(self) -> dict[str, dict[str, t.Any]]:
         opened = self._t["opened"]
@@ -1333,7 +1371,7 @@ class SQLOAuthStore:
                 conn.execute(sa.update(table).where(*key).values(**values))
             return data
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
     def put(
         self,
@@ -1381,7 +1419,7 @@ class SQLOAuthStore:
             conn.execute(sa.update(table).where(*key).values(**values))
             return True
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
     def release_lease(self, server: str, user: str, owner: str) -> None:
         """Give up *owner*'s lease on *server* and *user*."""
