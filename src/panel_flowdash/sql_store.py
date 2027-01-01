@@ -48,6 +48,7 @@ from panel_flowdash.asset_store import (
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
+    NewerModelError,
     _decode_comments,
     _enable_wal,
     _ModelCache,
@@ -866,7 +867,6 @@ class SQLAssetStore(BaseAssetStore):
 
         `flowdash store migrate` copies another store's assets with it.
         """
-        check_model_version(model)
         data = model.to_dict()
         permission = data.pop("permission")
         when = model.updated_at or _now()
@@ -874,6 +874,7 @@ class SQLAssetStore(BaseAssetStore):
         def add(conn: Connection) -> bool:
             if self._lock_asset(conn, model.asset_id):
                 return False
+            check_model_version(model)
             conn.execute(
                 sa.insert(self._assets).values(
                     asset_id=model.asset_id,
@@ -1482,14 +1483,16 @@ def migrate(
     if source is not None:
         target = SQLAssetStore(db)
         for model in source.all_assets(None):
+            history = source.load_history(model.asset_id)
             try:
-                check_model_version(model)
-            except AssetStoreError as exc:
+                imported = target.import_asset(
+                    model, history, source.load_comments(model.asset_id)
+                )
+            except NewerModelError as exc:
                 counts["refused"] += 1
                 echo(f"Left out {model.asset_id}: {exc}")
                 continue
-            history = source.load_history(model.asset_id)
-            if target.import_asset(model, history, source.load_comments(model.asset_id)):
+            if imported:
                 counts["assets"] += 1
                 counts["history"] += len(history)
             else:

@@ -1638,8 +1638,10 @@ def test_a_current_model_does_not_replace_one_a_newer_release_stored(store):
     incoming = AssetModel(
         asset_id=stored.asset_id, user_id="ana", title="Replaced", revision=stored.revision
     )
-    with pytest.raises(asset_store.AssetStoreError, match="newer FlowDash"):
+    with pytest.raises(asset_store.AssetStoreError, match="newer FlowDash") as exc:
         store.save_asset(incoming)
+    assert stored.asset_id in str(exc.value)
+    assert "Replaced" not in str(exc.value)
     kept = store.load_asset("ana", stored.asset_id)
     assert (kept.title, kept.version) == ("Sales", asset_store.MODEL_VERSION + 2)
 

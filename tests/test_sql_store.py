@@ -53,6 +53,7 @@ from panel_flowdash.sql_store import (
     SQLAssetStore,
     SQLAuditTrail,
     SQLUsageLedger,
+    migrate,
 )
 from panel_flowdash.turns import AssetTurn
 from tests._helpers.processes import run_workers
@@ -825,6 +826,35 @@ def test_importing_a_newer_model_is_refused(sql_database):
         store.import_asset(model, [{"version": 1}])
     assert store._load_any("d1") is None
     assert store.load_history("d1") == []
+
+
+def test_migrate_skips_a_newer_asset_the_database_holds_and_refuses_an_absent_one(
+    sql_database, tmp_path, capsys
+):
+    from panel_flowdash.json_store import JSONFolderAssetStore
+
+    folder = JSONFolderAssetStore(tmp_path / "dashboards")
+    held = folder.create_asset("ada", "Held")
+    absent = folder.create_asset("ada", "Absent")
+    for asset in (held, absent):
+        path = tmp_path / "dashboards" / f"{asset.asset_id}.json"
+        fields = json.loads(path.read_text())
+        path.write_text(json.dumps({**fields, "version": MODEL_VERSION + 2}))
+    store = SQLAssetStore(sql_database)
+    existing = AssetModel(asset_id=held.asset_id, user_id="ada", title="Existing")
+    assert store.import_asset(existing, [{"version": 1}]) is True
+    newer = folder.load_asset("ada", held.asset_id)
+    assert store.import_asset(newer, []) is False
+    with pytest.raises(AssetStoreError, match="newer FlowDash"):
+        store.import_asset(folder.load_asset("ada", absent.asset_id), [])
+    assert store._load_any(absent.asset_id) is None
+
+    counts = migrate(folder, sql_database)
+    assert (counts["skipped"], counts["refused"], counts["assets"]) == (1, 1, 0)
+    kept = SQLAssetStore(sql_database)
+    assert kept._load_any(held.asset_id).title == "Existing"
+    assert kept.load_history(held.asset_id) == [{"version": 1}]
+    assert kept._load_any(absent.asset_id) is None
 
 
 def test_migrate_needs_a_database(tmp_path, capsys):

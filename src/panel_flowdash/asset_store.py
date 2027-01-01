@@ -146,6 +146,10 @@ class AssetStoreError(Exception):
     """
 
 
+class NewerModelError(AssetStoreError):
+    """A model was saved by a newer FlowDash than this release, so it is not rewritten."""
+
+
 class AssetConflictError(AssetStoreError):
     """A save was refused because the dashboard changed since it was loaded.
 
@@ -804,13 +808,18 @@ def check_model_version(model: AssetModel, stored_version: Any = None) -> None:
     whatever the newer release added. *stored_version* is the version of the asset
     already stored under the same id, if any.
     """
-    for version in (model.version, stored_version):
-        if _migrated(version) > MODEL_VERSION:
-            raise AssetStoreError(
-                f"{model.title or model.asset_id!r} was saved by a newer FlowDash (stored "
-                f"model version {version}, this release writes {MODEL_VERSION}). Upgrade "
-                "FlowDash to change it."
-            )
+    if _migrated(model.version) > MODEL_VERSION:
+        raise NewerModelError(
+            f"{model.title or model.asset_id!r} was saved by a newer FlowDash (stored "
+            f"model version {model.version}, this release writes {MODEL_VERSION}). Upgrade "
+            "FlowDash to change it."
+        )
+    if _migrated(stored_version) > MODEL_VERSION:
+        raise NewerModelError(
+            f"The stored asset {model.asset_id!r} was saved by a newer FlowDash (stored "
+            f"model version {stored_version}, this release writes {MODEL_VERSION}). Upgrade "
+            "FlowDash to change it."
+        )
 
 
 def _parse_sqlite_time(value: Any) -> datetime | None:
