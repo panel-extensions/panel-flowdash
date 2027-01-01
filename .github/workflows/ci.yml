@@ -118,18 +118,18 @@ jobs:
             full) ENVS='["test-312", "test-313", "test-314"]' ;;
             *) ENVS='["test-312", "test-314"]' ;;
           esac
-          # The jobs that ran longer than a UI shard (test-313 and test-314) run as two shards. macOS stays
-          # at one job per environment: the organization gets five concurrent macOS
-          # runners, which the two unit jobs and three UI shards already fill.
-          # Coverage is measured on one job, Linux test-314, which has every extra;
-          # the coverage job combines its shards' data into one report.
+          # test-313 and test-314 ran longer than a UI shard, so they run as two
+          # shards. macOS stays at one job per environment: the organization gets
+          # five concurrent macOS runners, which the two unit jobs and three UI
+          # shards already fill. Linux test-314, which has every extra, runs in
+          # pytest_coverage instead.
           MATRIX=$(jq -nc --argjson os "$OS" --argjson envs "$ENVS" '{
               "include": [
                   $os[] as $os | $envs[] as $env
                   | (if $os == "macos-latest" or $env == "test-312" then 1 else 2 end) as $shards
+                  | select($os != "ubuntu-latest" or $env != "test-314")
                   | range(1; $shards + 1)
-                  | {os: $os, environment: $env, shard: ., shards: $shards,
-                     coverage: ($os == "ubuntu-latest" and $env == "test-314")}
+                  | {os: $os, environment: $env, shard: ., shards: $shards}
               ]
           }')
           echo "MATRIX=$MATRIX" >> $GITHUB_ENV
@@ -185,18 +185,45 @@ jobs:
         env:
           ENV: ${{ matrix.environment }}
           SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
-          COVERAGE: ${{ matrix.coverage }}
+          FLOWDASH_ALL_SEEDS: ${{ github.event_name == 'schedule' && '1' || '0' }}
+          PYTEST_ADDOPTS: ${{ github.event_name == 'schedule' && '--benchmarks' || '' }}
+        run: pixi run -e "${ENV}" test -n logical --shard "${SHARD}" --durations-file tests/durations.json --color=yes
+
+  # Linux test-314 has every extra, so coverage is measured here, in its own job so
+  # the coverage job that combines the shards waits only for these two.
+  pytest_coverage:
+    name: pytest (ubuntu-latest, test-314, ${{ matrix.shard }}/2)
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    needs: [pre_commit, setup, pixi_lock]
+    if: contains(needs.setup.outputs.matrix, 'test-314')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up pixi
+        uses: ./.github/actions/setup-pixi
+        with:
+          environments: test-314
+      - name: Run pytest
+        env:
+          SHARD: ${{ matrix.shard }}/2
           FLOWDASH_ALL_SEEDS: ${{ github.event_name == 'schedule' && '1' || '0' }}
           PYTEST_ADDOPTS: ${{ github.event_name == 'schedule' && '--benchmarks' || '' }}
         run: |
-          ARGS=(-n logical --shard "${SHARD}" --durations-file tests/durations.json --write-durations unit_durations.json --color=yes)
-          if [[ "${COVERAGE}" == 'true' ]]; then ARGS+=(--cov=panel_flowdash --cov-report=); fi
-          pixi run -e "${ENV}" test "${ARGS[@]}"
+          pixi run -e test-314 test -n logical --shard "${SHARD}" --durations-file tests/durations.json \
+            --write-durations unit_durations.json --cov=panel_flowdash --cov-report= --color=yes
       - name: Upload coverage data
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always() && matrix.coverage
+        if: always()
         with:
-          name: coverage_${{ matrix.environment }}_${{ matrix.shard }}
+          name: coverage_${{ matrix.shard }}
           path: ./.coverage
           include-hidden-files: true
           if-no-files-found: ignore
@@ -207,15 +234,15 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: unit_durations_${{ runner.os }}_${{ matrix.environment }}_${{ matrix.shard }}
+          name: unit_durations_Linux_test-314_${{ matrix.shard }}
           path: ./unit_durations.json
           if-no-files-found: ignore
           overwrite: true
 
   coverage:
     name: coverage
-    needs: [pytest]
-    if: ${{ !cancelled() }}
+    needs: [pytest_coverage]
+    if: ${{ !cancelled() && needs.pytest_coverage.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
