@@ -221,26 +221,37 @@ def _write_snapshot(results: dict[str, tuple[list[str], list[str]]]) -> None:
     SNAPSHOT.write_text("\n".join(out))
 
 
+# Each scenario is prepared once per process: the snapshot and the tool-name
+# checks below read the same result.
+_PREPARED: dict[str, tuple[list[str], list[str]]] = {}
+
+
 async def _prepared(monkeypatch, scenario):
-    setup, make = SCENARIOS[scenario]
-    seen = {}
-    runner = setup(monkeypatch, make(seen))
-    await runner.run("Hi")
-    return sorted(seen["tools"]), _sections(seen["instructions"])
-
-
-async def test_prepared_tools_and_instructions_match_the_snapshot(monkeypatch):
-    results = {}
-    for scenario in SCENARIOS:
+    if scenario not in _PREPARED:
+        setup, make = SCENARIOS[scenario]
+        seen = {}
         with monkeypatch.context() as patched:
-            results[scenario] = await _prepared(patched, scenario)
+            runner = setup(patched, make(seen))
+            await runner.run("Hi")
+        _PREPARED[scenario] = sorted(seen["tools"]), _sections(seen["instructions"])
+    return _PREPARED[scenario]
+
+
+async def test_the_snapshot_has_every_scenario_in_order(monkeypatch):
     if UPDATE:
-        _write_snapshot(results)
-    texts, expected = _read_snapshot()
+        _write_snapshot(
+            {scenario: await _prepared(monkeypatch, scenario) for scenario in SCENARIOS}
+        )
+    _, expected = _read_snapshot()
     assert list(expected) == list(SCENARIOS)
-    for scenario, (tools, sections) in results.items():
-        assert tools == expected[scenario][0], scenario
-        assert sections == [texts[key] for key in expected[scenario][1]], scenario
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS)
+async def test_prepared_tools_and_instructions_match_the_snapshot(monkeypatch, scenario):
+    tools, sections = await _prepared(monkeypatch, scenario)
+    texts, expected = _read_snapshot()
+    assert tools == expected[scenario][0]
+    assert sections == [texts[key] for key in expected[scenario][1]]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
