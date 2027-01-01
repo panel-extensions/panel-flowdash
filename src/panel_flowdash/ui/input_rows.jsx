@@ -1,15 +1,6 @@
-import {Box, Button, Icon, IconButton, Link, TextField, Tooltip, Typography} from "@mui/material"
+import {Box, Button, IconButton, Link, TextField, Typography} from "@mui/material"
 
-// Spelled out, as the shadow root of a compiled component lacks the
-// stylesheet that defines the material-icons class.
-const ICON_FONT = {
-  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
-  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
-  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
-}
-
-// As panel-material-ui's description tooltips, so tabbing past a button does not open one.
-const DESCRIPTION_DELAY = 1000
+import {MIcon, Tip} from "./_mui.jsx"
 
 // The inputs are a group of controls on the inspector's surface: no box of
 // their own, a divider between rows.
@@ -29,17 +20,6 @@ const DENSE_SX = {
   "& .MuiInputBase-input": {py: "8px", fontSize: "0.875rem", lineHeight: "20px", height: "20px"},
 }
 
-function MIcon({sx, children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, ...sx}}>{children}</Icon>
-}
-
-function Tip({title, children}) {
-  return (
-    <Tooltip title={title} arrow enterDelay={DESCRIPTION_DELAY} enterNextDelay={DESCRIPTION_DELAY}>
-      {children}
-    </Tooltip>
-  )
-}
 
 function WiredRow({row, send}) {
   return (
@@ -92,7 +72,7 @@ function WiredRow({row, send}) {
               className="fd-literal-disconnect"
               size="small"
               variant="text"
-              startIcon={<MIcon sx={{fontSize: "1.25rem"}}>link_off</MIcon>}
+              startIcon={<MIcon>link_off</MIcon>}
               onClick={() => send("disconnect", row.name)}
               sx={{textTransform: "none", flexShrink: 0}}
             >
@@ -122,7 +102,7 @@ function FreeRow({row, editor, send}) {
                 onClick={() => send("clear", row.name)}
                 sx={{p: "4px", visibility: row.set ? "visible" : "hidden"}}
               >
-                <MIcon sx={{fontSize: "1.25rem"}}>backspace</MIcon>
+                <MIcon>backspace</MIcon>
               </IconButton>
             </Tip>
           </>

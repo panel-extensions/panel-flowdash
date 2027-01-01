@@ -1,3 +1,5 @@
+import {deepFindAll} from "./_dom.js"
+
 // Theme values copied from the page, which defines them on its own root.
 const THEME = [
   ["--fd-nav-primary", "--mui-palette-primary-main"],
@@ -13,15 +15,6 @@ const LEAVING = "\0"
 // The section a path belongs to: its first segment, as sections own `/<route>/...`.
 const sectionOf = (path) => (path ?? "").split("/").filter(Boolean)[0] ?? ""
 
-// The elements under *node* with *className*, looking into shadow roots.
-const findAll = (node, className, observer = null, found = []) => {
-  observer?.observe(node, {childList: true, subtree: true})
-  for (const el of node.querySelectorAll("*")) {
-    if (el.classList.contains(className)) { found.push(el) }
-    if (el.shadowRoot) { findAll(el.shadowRoot, className, observer, found) }
-  }
-  return found
-}
 
 const UNRENDERED = new Set(["STYLE", "LINK", "SCRIPT", "TEMPLATE"])
 
@@ -155,7 +148,7 @@ export function render({ model, el, data }) {
   let navSearched = false
   const search = (content) => {
     navSearched = true
-    return findAll(content, SECTION_NAV_CLASS)
+    return deepFindAll(content, `.${SECTION_NAV_CLASS}`)
   }
 
   // A section can replace its whole row before the server ends the loading
@@ -166,7 +159,7 @@ export function render({ model, el, data }) {
       // Once the nav reappears, keepSectionNav narrows the watch to its path.
       const content = root.querySelector(".main-content")
       if (!content) { return }
-      const navs = findAll(content, SECTION_NAV_CLASS, sectionChanges)
+      const navs = deepFindAll(content, `.${SECTION_NAV_CLASS}`, sectionChanges)
       if (!navs.length) { return }
       for (const nav of keptNav) { observer?.unobserve(nav) }
       keptNav = navs

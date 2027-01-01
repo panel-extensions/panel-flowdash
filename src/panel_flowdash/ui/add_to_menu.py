@@ -65,7 +65,7 @@ class AddToPicker(CompiledComponent):
         default=RECENT_SHOWN, doc="How many items of a group other than New show until a search."
     )
 
-    _bundle = DIST_PATH / "AddToPicker.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("add_to_picker.jsx")
 

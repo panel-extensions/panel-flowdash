@@ -211,7 +211,7 @@ STYLESHEETS = (
 )
 
 #: Each compiled component's class name and its source, relative to the package.
-#: Its bundle is ``dist/<name>.bundle.js``.
+
 COMPONENTS = {
     "AddToPicker": "ui/add_to_picker.jsx",
     "AssetBrowser": "ui/asset_browser.jsx",
@@ -222,16 +222,22 @@ COMPONENTS = {
     "DashboardCamera": "agent/camera.js",
 }
 
+MUI_BUNDLES = {
+    "AppComponents": ("AddToPicker", "AssetBrowser", "GalleryBrowser", "InputRows", "IssueList"),
+    "Tile": ("Tile",),
+}
+
 # The camera needs Panel's npm build. The other JSComponents have no
 # external dependencies and share an entry point per feature.
 SCRIPTS = json.loads((PACKAGE / "js.json").read_bytes())
-CALLBACKS = {"Selection": "views/selection.js", "LoadSelection": "views/load_selection.js"}
+CALLBACKS = {"Selection": "views/selection.js"}
 SCRIPT_INPUTS = {name: tuple(group.values()) for name, group in SCRIPTS.items()}
+for group in ("Code", "Editor", "Explore", "Report", "Shell"):
+    SCRIPT_INPUTS[group] += ("ui/_dom.js",)
 SCRIPT_INPUTS["Report"] += ("ui/report_blocks.js",)
 SCRIPT_INPUTS.update({name: (source,) for name, source in CALLBACKS.items()})
-BUNDLES = (*COMPONENTS, *SCRIPT_INPUTS)
-
 JS_COMPONENTS = {"DashboardCamera": "agent/camera.py"}
+BUNDLES = (*MUI_BUNDLES, *JS_COMPONENTS, *SCRIPT_INPUTS)
 
 
 def source_path(name: str) -> pathlib.Path:
@@ -293,6 +299,23 @@ def script_index(name: str) -> str:
     return generate_index(imports, list(entries), {})
 
 
+def mui_sources(name: str) -> dict[str, str]:
+    """Stage the same rendered modules and helpers that the fingerprint covers."""
+    from panel.io.compile import generate_index
+
+    entries = MUI_BUNDLES[name]
+    imports = "".join(f'import {key} from "./{key}"\n' for key in entries)
+    files = {"_mui.jsx": (PACKAGE / "ui/_mui.jsx").read_text(encoding="utf-8")}
+    if "AddToPicker" in entries:
+        files["_dom.js"] = (PACKAGE / "ui/_dom.js").read_text(encoding="utf-8")
+    for key in entries:
+        cls = stand_in(key)
+        files[f"{key}.jsx"] = jsx_source(cls)
+        files.update({f"{k}.js": code for k, code in shared_modules(cls).items()})
+    files["index.js"] = generate_index(imports, list(entries), cls._exports__)
+    return files
+
+
 def header(name: str) -> str:
     """Fingerprint all inputs, including the shared modules staged for this entry."""
     if name in SCRIPT_INPUTS:
@@ -302,17 +325,23 @@ def header(name: str) -> str:
             "options": ESBUILD_OPTIONS,
             "modules": {path: (PACKAGE / path).read_text(encoding="utf-8") for path in paths},
         }
-    else:
-        plain = name in JS_COMPONENTS
-        cls = load_class(name) if plain else stand_in(name)
+    elif name in MUI_BUNDLES:
+        source = ""
         settings = {
-            "options": PANEL_OPTIONS if plain else ESBUILD_OPTIONS,
+            "options": ESBUILD_OPTIONS,
+            "modules": mui_sources(name),
+            "externals": externals(),
+        }
+    else:
+        cls = load_class(name)
+        settings = {
+            "options": PANEL_OPTIONS,
             "exports": cls._exports__,
-            "externals": cls._esm_externals if plain else externals(),
+            "externals": cls._esm_externals,
             "importmap": cls._importmap,
             "shared": shared_modules(cls),
         }
-        source = source_path(name).read_text(encoding="utf-8") if plain else jsx_source(cls)
+        source = source_path(name).read_text(encoding="utf-8")
     settings["esbuild"] = ESBUILD_VERSION
     digest = hashlib.sha256(source.encode())
     digest.update(json.dumps(settings, sort_keys=True).encode())
@@ -425,8 +454,6 @@ def compile_js_component(name: str) -> pathlib.Path:
 
 def compile_component(name: str) -> pathlib.Path:
     """Compile *name* into ``dist`` and return the bundle's path."""
-    from panel.io.compile import generate_index
-
     if name in JS_COMPONENTS:
         return compile_js_component(name)
     if name in SCRIPT_INPUTS:
@@ -443,18 +470,14 @@ def compile_component(name: str) -> pathlib.Path:
         out.write_bytes(f"{header(name)}\n".encode() + bundle)
         return out
 
-    cls = stand_in(name)
     externals_args = [
-        f"--external:{e}*" if e.endswith("/") else f"--external:{e}" for e in cls._esm_externals
+        f"--external:{e}*" if e.endswith("/") else f"--external:{e}" for e in externals()
     ]
     command = esbuild()
     with tempfile.TemporaryDirectory() as tmp:
         build = pathlib.Path(tmp)
-        (build / f"{name}.jsx").write_text(jsx_source(cls), encoding="utf-8")
-        for key, code in shared_modules(cls).items():
-            (build / f"{key}.js").write_text(code, encoding="utf-8")
-        index = generate_index(f'import {name} from "./{name}"\n', [name], cls._exports__)
-        (build / "index.js").write_text(index, encoding="utf-8")
+        for filename, code in mui_sources(name).items():
+            (build / filename).write_text(code, encoding="utf-8")
         subprocess.run(
             [
                 *command,
@@ -488,6 +511,10 @@ def main(force: bool = False) -> list[pathlib.Path]:
         outs.append(out)
     index = PACKAGE / DIST / "manifest.json"
     contents = manifest()
+    # Wheels and offline exports include the whole directory, even after a bundle is retired.
+    generated = {*index.parent.glob("*.bundle.js"), *index.parent.glob("css/*.css")}
+    for obsolete in generated.difference(assets()):
+        obsolete.unlink()
     if not index.is_file() or index.read_text(encoding="utf-8") != contents:
         index.write_text(contents, encoding="utf-8", newline="\n")
     return outs

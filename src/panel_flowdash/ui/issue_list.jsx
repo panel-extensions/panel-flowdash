@@ -1,20 +1,11 @@
-import {Alert, Button, Icon, Typography} from "@mui/material"
+import {Alert, Button, Typography} from "@mui/material"
 
-// Spelled out, as the shadow root of a compiled component lacks the
-// stylesheet that defines the material-icons class.
-const ICON_FONT = {
-  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
-  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
-  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
-}
+import {MIcon} from "./_mui.jsx"
 
 const ICONS = {error: "error_outline", warning: "hourglass_empty", info: "info"}
 
 const CAPTION_SX = {color: "text.secondary", display: "block"}
 
-function MIcon({children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: "1.25rem"}}>{children}</Icon>
-}
 
 export function render({model}) {
   const [issues] = model.useState("issues")

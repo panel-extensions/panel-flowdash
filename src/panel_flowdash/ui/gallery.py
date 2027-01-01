@@ -312,7 +312,7 @@ class GalleryBrowser(CompiledComponent):
 
     selected = param.String(default=None, allow_None=True, doc="Component shown in the details.")
 
-    _bundle = DIST_PATH / "GalleryBrowser.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("gallery_browser.jsx")
 

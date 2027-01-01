@@ -88,8 +88,22 @@ def prefixed(path: str, doc: Document | None = None) -> str:
 
 
 @lru_cache(maxsize=1)
-def _manifest(path: pathlib.Path, modified: int) -> dict[str, str]:
+def _manifest(path: pathlib.Path, modified: int | None) -> dict[str, str]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _asset_digest(path: pathlib.Path, modified: int | None) -> str:
+    name = path.relative_to(DIST_PATH).as_posix()
+    index = DIST_PATH / "manifest.json"
+    digest = _manifest(index, modified).get(name) if index.is_file() else None
+    if not digest or not path.is_file():
+        raise FileNotFoundError(
+            f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."
+        )
+    return digest
+
+
+_cached_digest = cache(_asset_digest)
 
 
 def _server(doc: Document | None) -> bool:
@@ -122,14 +136,13 @@ def asset_url(path: pathlib.Path, doc: Document | None, *, inline_fallback: bool
     if cdn and not config.autoreload and not notebook and not offline:
         if not served or mode == "cdn":
             return f"{cdn}/{name}"
-    index = DIST_PATH / "manifest.json"
     if config.autoreload:
+        index = DIST_PATH / "manifest.json"
         watch(str(index))
-    digest = _manifest(index, index.stat().st_mtime_ns).get(name) if index.is_file() else None
-    if not digest or not path.is_file():
-        raise FileNotFoundError(
-            f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."
-        )
+        modified = index.stat().st_mtime_ns if index.is_file() else None
+        digest = _asset_digest(path, modified)
+    else:
+        digest = _cached_digest(path, None)
     url = prefixed(endpoint, doc) if served else notebook
     if not url:
         if path.suffix == ".js" and not inline_fallback and not isinstance(doc, _OfflineDocument):

@@ -1,3 +1,5 @@
+import {shadowRoots} from "./_dom.js"
+
 const CLICK_SLOP = 4
 const GRID_BACKGROUND = [
   ".muuri-grid:not(.muuri-no-handles) > .muuri-grid-item",
@@ -23,15 +25,6 @@ function startsDrag(path, handles) {
   return false
 }
 
-function shadowRoots(root = document, found = []) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.shadowRoot) {
-      found.push(el.shadowRoot)
-      shadowRoots(el.shadowRoot, found)
-    }
-  }
-  return found
-}
 
 // The ends of the selected range in the shadow roots holding them, where the
 // document's selection only gives their hosts. Older WebKit takes the roots
@@ -63,7 +56,7 @@ function install(handles) {
     style.webkitUserSelect = "none"
     const selection = document.getSelection()
     if (selection?.type === "Range") {
-      state.roots = shadowRoots()
+      state.roots = [...shadowRoots()]
       state.kept = rangeOf(selection, state.roots)
     }
   }

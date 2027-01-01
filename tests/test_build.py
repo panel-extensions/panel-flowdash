@@ -39,6 +39,7 @@ def package(tmp_path, monkeypatch):
     scripts = [source for group in compiler.SCRIPT_INPUTS.values() for source in group]
     for source in (
         *compiler.COMPONENTS.values(),
+        "ui/_mui.jsx",
         *compiler.JS_COMPONENTS.values(),
         *scripts,
     ):
@@ -62,7 +63,8 @@ def test_every_compiled_component_is_compiled():
             compiler.source_path(name)
             == pathlib.Path(sys.modules[cls.__module__].__file__).parent / cls._esm
         )
-        assert compiler.bundle_path(name) == pathlib.Path(cls._bundle)
+        (bundle,) = [key for key, entries in compiler.MUI_BUNDLES.items() if name in entries]
+        assert compiler.bundle_path(bundle) == pathlib.Path(cls._bundle)
 
 
 def test_the_camera_is_compiled_from_its_module():
@@ -107,7 +109,7 @@ def test_every_bundle_is_current():
 
 
 def test_a_missing_or_outdated_bundle_is_stale(package):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\nexport default {{}}\n")
     assert compiler.stale() == []
 
@@ -116,7 +118,7 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
     source = compiler.source_path("AssetBrowser")
     source.write_text(source.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
 
-    assert compiler.stale() == ["AssetBrowser", "Tile", "DashboardCamera"]
+    assert compiler.stale() == ["AppComponents", "Tile", "DashboardCamera"]
 
 
 def test_line_endings_do_not_make_a_bundle_stale(package):
@@ -128,16 +130,34 @@ def test_line_endings_do_not_make_a_bundle_stale(package):
 
 
 def test_new_externals_make_every_mui_bundle_stale(package, monkeypatch):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\n")
     externals = compiler.externals()
     monkeypatch.setattr(compiler, "externals", lambda: [*externals, "react-new"])
 
-    assert compiler.stale() == MUI_COMPONENTS
+    assert compiler.stale() == list(compiler.MUI_BUNDLES)
+
+
+def test_shared_inputs_invalidate_their_consumers(package):
+    with (package / "ui/_mui.jsx").open("a") as f:
+        f.write("\n// changed\n")
+    assert compiler.stale() == ["AppComponents", "Tile"]
+    with (package / "ui/_dom.js").open("a") as f:
+        f.write("\n// changed\n")
+    assert set(compiler.stale()) == {
+        "AppComponents",
+        "Tile",
+        "DashboardCamera",
+        "Code",
+        "Editor",
+        "Explore",
+        "Report",
+        "Shell",
+    }
 
 
 def test_an_importmap_change_makes_the_camera_bundle_stale(package):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\n")
     module = package / compiler.JS_COMPONENTS["DashboardCamera"]
     module.write_text(
@@ -201,6 +221,13 @@ def test_script_fingerprint_covers_all_imports(name, tmp_path):
     )
     inputs = set(json.loads(meta.read_bytes())["inputs"]) - {"<stdin>"}
     assert inputs == set(compiler.SCRIPT_INPUTS[name])
+
+
+def test_build_removes_retired_bundles(package):
+    obsolete = package / "dist/Retired.bundle.js"
+    obsolete.touch()
+    compiler.main()
+    assert not obsolete.exists()
 
 
 def test_script_bundle_uses_lf(package, monkeypatch):

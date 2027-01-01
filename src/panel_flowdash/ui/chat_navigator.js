@@ -1,3 +1,5 @@
+import {closestShadow, deepActive, deepFind, deepFindAll} from "./_dom.js"
+
 // Find in the conversation and the turn rail, both read from the feed's DOM.
 //
 // The feed shows the latest page of a long thread; the requests paged out above
@@ -16,40 +18,6 @@ const CURRENT = "fd-find-current"
 const USER_SCROLLS = ["wheel", "touchmove", "pointerdown", "keydown"]
 
 const KIND_LABELS = {chart: "Chart", table: "Table", text: "Answer"}
-
-function deepAll(root, selector, out = []) {
-  if (!root) return out
-  out.push(...root.querySelectorAll(selector))
-  for (const node of root.querySelectorAll("*")) {
-    if (node.shadowRoot) deepAll(node.shadowRoot, selector, out)
-  }
-  return out
-}
-
-function deepFirst(root, selector) {
-  if (!root) return null
-  const found = root.querySelector(selector)
-  if (found) return found
-  for (const node of root.querySelectorAll("*")) {
-    const inner = node.shadowRoot && deepFirst(node.shadowRoot, selector)
-    if (inner) return inner
-  }
-  return null
-}
-
-function hostAncestor(node, match) {
-  while (node) {
-    if (node.nodeType === 1 && match(node)) return node
-    node = node.parentNode || node.host
-  }
-  return null
-}
-
-function focused() {
-  let node = document.activeElement
-  while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement
-  return node
-}
 
 function editable(node) {
   const tag = node?.tagName
@@ -70,7 +38,7 @@ function fold(text) {
 }
 
 function input(child) {
-  return deepFirst(child.shadowRoot || child, "input")
+  return deepFind(child.shadowRoot || child, "input")
 }
 
 function scheme(log) {
@@ -105,7 +73,7 @@ function adopt(root, sheet) {
 }
 
 function textOf(host) {
-  const message = deepFirst(host.shadowRoot, ".message")
+  const message = deepFind(host.shadowRoot, ".message")
   return message ? textNodes(message, []).map(n => n.data).join("").trim() : ""
 }
 
@@ -129,15 +97,15 @@ function searchRoots(host) {
   const classes = host.classList
   if (classes.contains("fd-what-i-did-message") || classes.contains("fd-run-failed")) return []
   const roots = []
-  for (const card of deepAll(host.shadowRoot, ".pa-answer-card")) {
+  for (const card of deepFindAll(host.shadowRoot, ".pa-answer-card")) {
     const shadow = card.shadowRoot
     const title = shadow?.querySelector(".pa-answer-card-title")
     if (title) roots.push(title)
     const body = shadow?.querySelector(".pa-answer-card-body")
-    if (body) roots.push(...deepAll(body, "th, .tabulator-col-title"))
+    if (body) roots.push(...deepFindAll(body, "th, .tabulator-col-title"))
   }
   if (!classes.contains("run-artifacts-message")) {
-    roots.push(...deepAll(host.shadowRoot, ".message"))
+    roots.push(...deepFindAll(host.shadowRoot, ".message"))
   }
   return roots
 }
@@ -165,7 +133,7 @@ function thumbnail(cards) {
   for (const card of cards) {
     const body = card.shadowRoot?.querySelector(".pa-answer-card-body")
     if (!body) continue
-    const graphics = deepAll(body, "canvas, svg")
+    const graphics = deepFindAll(body, "canvas, svg")
       .filter(g => g.checkVisibility?.() !== false)
       .map(g => [g, g.getBoundingClientRect()])
       .filter(([, r]) => r.width > 80 && r.height > 40)
@@ -196,6 +164,7 @@ function thumbnail(cards) {
   }
   return null
 }
+
 
 export function render({model, el}) {
   const field = model.get_child("field")
@@ -252,8 +221,8 @@ export function render({model, el}) {
   let pending = null
   let asked = null
 
-  const explore = () => hostAncestor(host, n => n.classList?.contains("flowdash-explore"))
-  const feedLog = () => deepFirst(explore()?.shadowRoot, ".chat-feed-log")
+  const explore = () => closestShadow(host, n => n.classList?.contains("flowdash-explore"))
+  const feedLog = () => deepFind(explore()?.shadowRoot, ".chat-feed-log")
   const shown = () => el.getClientRects().length > 0 || host?.getClientRects().length > 0
   const phone = window.matchMedia(PHONE)
 
@@ -269,7 +238,7 @@ export function render({model, el}) {
       }
     }
     for (const turn of found) {
-      turn.cards = turn.hosts.flatMap(h => deepAll(h.shadowRoot, ".pa-answer-card"))
+      turn.cards = turn.hosts.flatMap(h => deepFindAll(h.shadowRoot, ".pa-answer-card"))
       turn.kind = kindOf(turn.cards)
     }
     return found
@@ -296,7 +265,7 @@ export function render({model, el}) {
     const hit = hits[current]
     if (hit) {
       CSS.highlights.set(CURRENT, new Highlight(hit.range))
-      const cardHost = hostAncestor(hit.range.startContainer, n => n.classList?.contains("pa-answer-card"))
+      const cardHost = closestShadow(hit.range.startContainer, n => n.classList?.contains("pa-answer-card"))
       const inner = cardHost?.shadowRoot?.querySelector(".pa-answer-card-inner")
       if (inner) {
         adopt(cardHost.shadowRoot, sheet)
@@ -319,7 +288,7 @@ export function render({model, el}) {
   }
   const scrollFeed = (entry, shift) => {
     const log = feedLog()
-    const wrapper = entry && hostAncestor(entry, n => n.hasAttribute?.("data-feed-child-id"))
+    const wrapper = entry && closestShadow(entry, n => n.hasAttribute?.("data-feed-child-id"))
     if (!log || !wrapper) return
     model.send_msg({jump: wrapper.getAttribute("data-feed-child-id")})
     const token = ++settling
@@ -336,7 +305,7 @@ export function render({model, el}) {
 
   const entryOf = node => {
     const root = feedLog()?.shadowRoot
-    return hostAncestor(node, n => n.getRootNode() === root && n.parentElement?.classList.contains("child-wrapper"))
+    return closestShadow(node, n => n.getRootNode() === root && n.parentElement?.classList.contains("child-wrapper"))
   }
 
   const reveal = () => {
@@ -363,12 +332,12 @@ export function render({model, el}) {
     const text = query()
     const more = open && text && model.older_query.trim() === text ? model.older_hits : 0
     // Hiding the focused Earlier button would drop focus to the page, and Escape with it.
-    if (!more && older.style.display !== "none" && hostAncestor(focused(), n => n === older)) {
+    if (!more && older.style.display !== "none" && closestShadow(deepActive(), n => n === older)) {
       input(field)?.focus({preventScroll: true})
     }
     older.style.display = more ? "" : "none"
     if (more) {
-      const label = deepFirst(older.shadowRoot || older, "button")
+      const label = deepFind(older.shadowRoot || older, "button")
       if (label) label.setAttribute("aria-label", `Show the latest of ${more} earlier ${more === 1 ? "request that matches" : "requests that match"}`)
     }
     if (!text) count.textContent = ""
@@ -474,7 +443,7 @@ export function render({model, el}) {
     toggle.style.display = open ? "none" : ""
     bar.style.display = open ? "" : "none"
     if (open) {
-      previous = focused()
+      previous = deepActive()
       requestAnimationFrame(() => {
         const box = input(field)
         box?.focus()
@@ -539,7 +508,7 @@ export function render({model, el}) {
 
   const inside = node => {
     const root = explore()
-    return !!root && !!hostAncestor(node, n => n === root)
+    return !!root && !!closestShadow(node, n => n === root)
   }
 
   const turnTops = log => {
@@ -576,7 +545,7 @@ export function render({model, el}) {
     turns = readTurns()
     const root = feedLog()?.shadowRoot
     const wrapper = ids.map(id => root?.querySelector(`[data-feed-child-id="${CSS.escape(String(id))}"]`)).find(Boolean)
-    const turn = wrapper && turns.find(t => t.hosts.some(h => hostAncestor(h, n => n === wrapper)))
+    const turn = wrapper && turns.find(t => t.hosts.some(h => closestShadow(h, n => n === wrapper)))
     held = turn ? turn.question : null
     drawRail()
   }
@@ -639,7 +608,7 @@ export function render({model, el}) {
   let gutterWidth = 0
   const gutter = (log, width) => {
     const nodes = log && width
-      ? [log, deepFirst(explore()?.shadowRoot, ".chat-interface-input-container")].filter(Boolean)
+      ? [log, deepFind(explore()?.shadowRoot, ".chat-interface-input-container")].filter(Boolean)
       : []
     if (width === gutterWidth && nodes.length === padded.size && nodes.every(n => padded.has(n))) return
     for (const [node, inline] of padded) node.style.paddingRight = inline
@@ -745,11 +714,11 @@ export function render({model, el}) {
 
   const onKey = event => {
     if (!shown() || event.defaultPrevented) return
-    const target = focused()
+    const target = deepActive()
     // Anywhere in the open find bar, the field or one of its buttons.
-    const mine = open && !!hostAncestor(target, n => n === bar)
+    const mine = open && !!closestShadow(target, n => n === bar)
     // A dialog, e.g. the inspector's sheet on a phone, keeps its keys even inside Explore.
-    const modal = !hostAncestor(target, n => n === el) && !!hostAncestor(target, n => (
+    const modal = !closestShadow(target, n => n === el) && !!closestShadow(target, n => (
       n.tagName === "DIALOG" ? n.matches(":modal") : n.getAttribute?.("role") === "dialog" || n.getAttribute?.("aria-modal") === "true"
     ))
     const here = !modal && (inside(target) || model.main_view)

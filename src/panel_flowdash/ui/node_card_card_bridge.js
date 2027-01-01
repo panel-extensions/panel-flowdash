@@ -1,13 +1,4 @@
-function findAll(root, selector, acc = []) {
-  if (!root) return acc;
-  if (root.shadowRoot) findAll(root.shadowRoot, selector, acc);
-  if (!root.querySelectorAll) return acc;
-  root.querySelectorAll(selector).forEach((el) => acc.push(el));
-  root.querySelectorAll("*").forEach((el) => {
-    if (el.shadowRoot) findAll(el.shadowRoot, selector, acc);
-  });
-  return acc;
-}
+import {deepFindAll} from "./_dom.js"
 
 // Looked up in Bokeh's view tree, which is far cheaper than walking every shadow root
 // on the page, and finds nothing until the canvas is rendered.
@@ -24,7 +15,7 @@ function findCanvasRoot(view, canvasClass) {
 // React Flow renders its nodes in the canvas's own shadow root, so only the document
 // fallback has to look inside every shadow root on the page.
 function query(root, selector) {
-  return root === document ? findAll(root, selector) : [...root.querySelectorAll(selector)];
+  return root === document ? deepFindAll(root, selector) : [...root.querySelectorAll(selector)];
 }
 
 function syncAll(root, allHandles) {

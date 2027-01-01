@@ -10,11 +10,16 @@ def selection_callback(doc, **args) -> CustomJS:
     """Share the selection module across plots, embedding it only for standalone documents."""
     path = DIST_PATH / "Selection.bundle.js"
     url = asset_url(path, doc, inline_fallback=True)
-    if not url.startswith("./static/extensions/"):
-        # Bokeh needs executable callback code even when the module lives on the server.
-        path = DIST_PATH / "LoadSelection.bundle.js"
+    if url.startswith("./static/extensions/"):
+        code = path.read_text(encoding="utf-8")
+    else:
+        # Bokeh runs CustomJS modules from blob URLs, not from the page's origin.
         args["url"] = url
-    return CustomJS(args=args, code=path.read_text(encoding="utf-8"), module=True)
+        code = """export default async function loadSelection({url, ...args}) {
+          const {default: highlight} = await import(new URL(url, document.baseURI))
+          highlight(args)
+        }"""
+    return CustomJS(args=args, code=code, module=True)
 
 
 def prepare_highlights(view, predicates):

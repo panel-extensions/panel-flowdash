@@ -58,7 +58,7 @@ def _free_port():
 def test_the_bundle_leaves_react_and_material_ui_out(cls):
     bundle = cls._bundle.read_text(encoding="utf-8")
 
-    assert len(bundle) < 30_000
+    assert len(bundle) < 60_000
     assert "useSyncExternalStore" not in bundle
     assert 'from"react"' in bundle.replace(" ", "")
     assert "createTheme" not in bundle
@@ -134,7 +134,7 @@ async def test_the_shared_bundle_is_anchored_at_the_server_root(
     assert imports["react"].startswith(expected)
     assert imports["panel-material-ui"].startswith(expected)
     base = expected.replace("panel-material-ui", "panel-flowdash")
-    assert picker.startswith(base + "AddToPicker.bundle.js?v=")
+    assert picker.startswith(base + "AppComponents.bundle.js?v=")
     assert camera.startswith(base + "DashboardCamera.bundle.js?v=")
     assert shell.startswith(base + "Shell.bundle.js?v=")
     assert sheet.startswith(base + "css/admin-kit.css?v=")
@@ -154,10 +154,10 @@ def test_a_document_whose_prefix_already_includes_the_proxy_root(monkeypatch, cd
     with set_resource_mode("server"):
         url = compiled.asset_url(AddToPicker._bundle, doc)
         assert url.startswith(
-            "/proxy/dash/static/extensions/panel-flowdash/AddToPicker.bundle.js?v="
+            "/proxy/dash/static/extensions/panel-flowdash/AppComponents.bundle.js?v="
         )
     with set_resource_mode("cdn"):
-        assert compiled.asset_url(AddToPicker._bundle, doc) == f"{cdn}/AddToPicker.bundle.js"
+        assert compiled.asset_url(AddToPicker._bundle, doc) == f"{cdn}/AppComponents.bundle.js"
 
 
 def test_outside_a_server_session_the_shared_bundle_url_is_left_alone(monkeypatch):
@@ -181,6 +181,36 @@ def test_a_missing_bundle_is_reported_once(tmp_path, monkeypatch, caplog):
         f"({tmp_path / 'First.bundle.js'}). Run `pixi run compile` or "
         "`python scripts/compile_components.py` in the checkout, or reinstall the package."
     ]
+
+
+def test_component_groups_share_one_url():
+    doc = _Doc()
+    assert compiled.asset_url(AddToPicker._bundle, doc) == compiled.asset_url(
+        GalleryBrowser._bundle, doc
+    )
+
+
+def test_warm_asset_lookup_needs_no_filesystem_access():
+    doc = _Doc()
+    path = AddToPicker._bundle
+    url = compiled.asset_url(path, doc)
+    with patch.object(type(path), "stat", side_effect=AssertionError("unexpected stat")):
+        assert compiled.asset_url(path, doc) == url
+
+
+def test_autoreload_rechecks_an_already_resolved_asset(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    path = tmp_path / "test.css"
+    path.touch()
+    index = tmp_path / "manifest.json"
+    index.write_text('{"test.css": "first"}')
+    assert compiled.asset_url(path, None).endswith("?v=first")
+    index.write_text('{"test.css": "second"}')
+    with pn.config.set(autoreload=True):
+        assert compiled.asset_url(path, None).endswith("?v=second")
+        path.unlink()
+        with pytest.raises(FileNotFoundError, match=r"test\.css"):
+            compiled.asset_url(path, None)
 
 
 def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
@@ -268,7 +298,7 @@ def test_the_bundles_are_compiled_into_the_extension_dist():
     assert extension_dirs["panel-flowdash"] == DIST_PATH
     assert DIST_PATH == compiler.PACKAGE / compiler.DIST
     for cls in COMPONENTS:
-        assert cls._bundle_path == DIST_PATH / f"{cls.__name__}.bundle.js"
+        assert cls._bundle_path == DIST_PATH / "AppComponents.bundle.js"
 
 
 @pytest.mark.parametrize("serve_kwargs", [{}, {"prefix": "dash"}], ids=["plain", "prefix"])
@@ -297,7 +327,9 @@ async def test_a_served_app_loads_the_bundle_from_the_extensions_endpoint(serve_
     try:
         page = await AsyncHTTPClient().fetch(f"http://127.0.0.1:{port}{prefix}/app")
         assert page.code == 200
-        for name, url in zip(["css/admin-kit.css", "AddToPicker.bundle.js"], assets, strict=True):
+        for name, url in zip(
+            ["css/admin-kit.css", "AppComponents.bundle.js"], assets, strict=True
+        ):
             body = (DIST_PATH / name).read_bytes()
             digest = hashlib.sha256(body).hexdigest()[:16]
             assert url == f"{prefix}/static/extensions/panel-flowdash/{name}?v={digest}"
@@ -332,7 +364,7 @@ def test_a_notebook_prefers_the_jupyter_endpoint(monkeypatch, cdn):
     base = "/panel-preview/static/extensions/panel-flowdash/"
     assert shell.esm.startswith(base + "Shell.bundle.js?v=")
     assert model.bundle == "url"
-    assert model.esm.startswith(base + "AddToPicker.bundle.js?v=")
+    assert model.esm.startswith(base + "AppComponents.bundle.js?v=")
     assert sheet.url.startswith(base + "css/admin-kit.css?v=")
 
 
@@ -363,12 +395,12 @@ def test_only_published_versions_register_with_panel(
         url = compiled.asset_url(AddToPicker._bundle, None)
     assert resources.EXTENSION_CDN.get(DIST_PATH) == expected
     if expected:
-        assert url == f"{expected}/AddToPicker.bundle.js"
+        assert url == f"{expected}/AppComponents.bundle.js"
         assert resources.resolve_resource_cdn(DIST_PATH / "css/admin-kit.css") == (
             f"{expected}/css/admin-kit.css"
         )
     else:
-        assert url.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
+        assert url.startswith("./static/extensions/panel-flowdash/AppComponents.bundle.js?v=")
 
 
 @pytest.mark.parametrize("mode", ["server", "cdn"])
@@ -379,7 +411,7 @@ def test_a_notebook_without_a_jupyter_endpoint_uses_the_registered_cdn(monkeypat
         sheet = _notebook_sheet()
         shell = _notebook_shortcuts()
     assert model.bundle == "url"
-    assert model.esm == f"{cdn}/AddToPicker.bundle.js"
+    assert model.esm == f"{cdn}/AppComponents.bundle.js"
     assert shell.esm == f"{cdn}/Shell.bundle.js"
     assert sheet.url == f"{cdn}/css/admin-kit.css"
 
@@ -401,7 +433,8 @@ def test_map_uses_the_cdn_unless_saved_inline(cdn):
         model = pane.get_root()
     (update,) = model.js_property_callbacks["change:tags"]
     assert update.args["url"] == f"{cdn}/Selection.bundle.js"
-    assert update.code == (DIST_PATH / "LoadSelection.bundle.js").read_text(encoding="utf-8")
+    assert update.module is True
+    assert "import(new URL(url, document.baseURI))" in update.code
 
     with set_resource_mode("inline"):
         model = pane.get_root()
@@ -416,7 +449,7 @@ def test_inline_mode_ignores_the_registered_cdn(cdn):
         model = AddToPicker().get_root(comm=Comm())
         sheet = _notebook_sheet()
     assert model.bundle == "url"
-    assert model.esm.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
+    assert model.esm.startswith("./static/extensions/panel-flowdash/AppComponents.bundle.js?v=")
     assert ".k .chip" in sheet
 
 
@@ -458,7 +491,7 @@ def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(tmp_path,
     assert compiled.MUI_CDN_DIST not in html
     assert 'href="https://cdn.holoviz.org/' not in html
     for name in (
-        "panel-flowdash/AddToPicker.bundle.js",
+        "panel-flowdash/AppComponents.bundle.js",
         "panel-flowdash/DashboardCamera.bundle.js",
         "panel-flowdash/Shell.bundle.js",
         "panel-material-ui/react-shim.js",

@@ -1,17 +1,9 @@
 import {useEffect, useState} from "react"
 import {
-  Badge, Box, Chip, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Tooltip, Typography,
+  Badge, Box, Chip, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Typography,
 } from "@mui/material"
 
-// Spelled out, as the shadow root of a compiled component lacks the
-// stylesheet that defines the material-icons class.
-const ICON_FONT = {
-  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
-  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
-  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
-}
-
-const ELLIPSIS = {overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}
+import {ELLIPSIS, MIcon, Tip} from "./_mui.jsx"
 
 const ACTION_SX = {color: "text.secondary", flex: "none"}
 
@@ -34,20 +26,6 @@ const NOTE_SX = {
   "& .MuiChip-icon": {fontSize: "1.25rem", color: "text.secondary", m: 0},
 }
 
-// As panel-material-ui's description tooltips, so tabbing past an action does not open one.
-const DESCRIPTION_DELAY = 1000
-
-function Tip({title, children}) {
-  return (
-    <Tooltip title={title} arrow enterDelay={DESCRIPTION_DELAY} enterNextDelay={DESCRIPTION_DELAY}>
-      {children}
-    </Tooltip>
-  )
-}
-
-function MIcon({sx, children, ...props}) {
-  return <Icon baseClassName="fd-icon" {...props} sx={{...ICON_FONT, ...sx}}>{children}</Icon>
-}
 
 // The tinted chip with a leading dot of panel_flowdash.ui.tile.status_chip_sx.
 function statusSx(color) {
@@ -125,7 +103,7 @@ function MoreMenu({items, label, onAction}) {
           sx={ACTION_SX}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
+          <MIcon>more_vert</MIcon>
         </IconButton>
       </Tip>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
@@ -134,7 +112,7 @@ function MoreMenu({items, label, onAction}) {
             key={index}
             onClick={() => { setAnchor(null); onAction(item.action) }}
           >
-            {item.icon && <ListItemIcon><MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon></ListItemIcon>}
+            {item.icon && <ListItemIcon><MIcon>{item.icon}</MIcon></ListItemIcon>}
             {!item.icon && items.some((other) => other.icon) ? <ListItemIcon/> : null}
             <ListItemText>{item.label}</ListItemText>
           </MenuItem>
@@ -252,7 +230,7 @@ export function render({model, view}) {
               sx={ACTION_SX}
               onClick={() => send({type: "inspect"})}
             >
-              <MIcon sx={{fontSize: "1.25rem"}}>data_object</MIcon>
+              <MIcon>data_object</MIcon>
             </IconButton>
           </Tip>
         )}
@@ -263,7 +241,7 @@ export function render({model, view}) {
             sx={ACTION_SX}
             onClick={() => send({type: "expand"})}
           >
-            <MIcon sx={{fontSize: "1.25rem"}}>open_in_full</MIcon>
+            <MIcon>open_in_full</MIcon>
           </IconButton>
         </Tip>
         {menu.length > 0 && (

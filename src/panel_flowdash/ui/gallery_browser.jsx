@@ -1,35 +1,18 @@
 import {useEffect, useMemo, useRef, useState} from "react"
 import {
-  Box, Button, Chip, Divider, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, MenuList,
+  Box, Button, Chip, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, MenuList,
   TextField, Typography,
 } from "@mui/material"
 
-// Spelled out, as the shadow root of a compiled component lacks the
-// stylesheet that defines the material-icons class.
-const ICON_FONT = {
-  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
-  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
-  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
-}
-
-function MIcon({sx, children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: "1.25rem", ...sx}}>{children}</Icon>
-}
-
-// A plain glyph, for the icons in cards where an Icon component each would cost.
-function Glyph({children}) {
-  return <span className="mi" aria-hidden="true">{children}</span>
-}
+import {cardSx, ELLIPSIS, Glyph, GRID, MIcon} from "./_mui.jsx"
 
 const ROUNDED = {textTransform: "none", borderRadius: "var(--fd-radius-full, 999px)"}
 
 function rootSx(theme) {
   const p = theme.palette
-  const ellipsis = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}
   return {
     display: "flex", width: "100%", height: "100%", minWidth: 0, minHeight: 0,
-    fontFamily: theme.typography.fontFamily, color: p.text.primary,
-    "& .mi": {...ICON_FONT, fontSize: "1.25rem", display: "inline-block"},
+    ...cardSx(theme, "& .flowdash-gallery-card"),
     "& .fd-gallery-main": {
       flex: "1 1 auto", minWidth: 0, minHeight: 0, overflowY: "auto", boxSizing: "border-box",
       padding: "24px 0 48px",
@@ -40,19 +23,8 @@ function rootSx(theme) {
       boxSizing: "border-box", width: "100%", margin: "0 auto", padding: "0 var(--fd-gutter, 24px)",
       maxWidth: "calc(var(--fd-width-wide, 1280px) + 2 * var(--fd-gutter, 24px))",
     },
-    "& .fd-gallery-grid": {
-      display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "16px",
-      alignItems: "start",
-    },
-    "& .flowdash-gallery-card": {
-      boxSizing: "border-box", border: `1px solid ${p.divider}`, borderRadius: `${theme.shape.borderRadius}px`,
-      background: `var(--fd-surface-card, ${p.background.paper})`, overflow: "hidden",
-      transition: "box-shadow 0.15s, border-color 0.15s",
-    },
-    "& .flowdash-gallery-card:hover": {boxShadow: "0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14)"},
+    "& .fd-gallery-grid": GRID,
     "& .flowdash-gallery-card.selected": {borderColor: p.primary.main, boxShadow: `0 0 0 1px ${p.primary.main}`},
-    "& .card": {cursor: "pointer", outline: "none", borderRadius: "inherit"},
-    "& .card:focus-visible": {boxShadow: `inset 0 0 0 2px ${p.primary.main}`},
     "& .preview": {
       height: 96, display: "grid", placeItems: "center", borderBottom: `1px solid ${p.divider}`,
       background: p.action.hover, color: p.text.secondary,
@@ -61,7 +33,7 @@ function rootSx(theme) {
     "& .body": {padding: "12px 16px", minWidth: 0},
     "& .head": {display: "flex", alignItems: "center", gap: "8px", minWidth: 0},
     "& .head .mi": {color: p.primary.main},
-    "& .title": {flex: 1, minWidth: 0, fontSize: "var(--fd-title-sm, 1rem)", fontWeight: 500, lineHeight: "22px", ...ellipsis},
+    "& .title": {flex: 1, minWidth: 0, fontSize: "var(--fd-title-sm, 1rem)", fontWeight: 500, lineHeight: "22px", ...ELLIPSIS},
     // The palette's namespace chip: an icon and the namespace's name.
     "& .namespace": {
       flex: "none", display: "inline-flex", alignItems: "center", gap: "2px", height: 20, padding: "0 8px",
@@ -69,7 +41,7 @@ function rootSx(theme) {
     },
     "& .namespace .mi": {fontSize: "0.875rem", color: "inherit"},
     "& .role": {flex: "none", fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary},
-    "& .description": {margin: "4px 0 8px", fontSize: "var(--fd-text-md, 0.8125rem)", lineHeight: "20px", color: p.text.secondary, ...ellipsis},
+    "& .description": {margin: "4px 0 8px", fontSize: "var(--fd-text-md, 0.8125rem)", lineHeight: "20px", color: p.text.secondary, ...ELLIPSIS},
     "& .badges": {display: "flex", flexWrap: "wrap", gap: "4px"},
     "& .badge": {
       display: "inline-flex", alignItems: "center", height: 20, padding: "0 8px", borderRadius: "4px",

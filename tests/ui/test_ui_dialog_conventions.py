@@ -123,7 +123,7 @@ def test_dialog_focus_only_polls_between_open_and_removal(page, has_field):
     """Only the latest opening can poll, and input or removal stops it."""
     work = page.evaluate(
         """async ([source, hasField]) => {
-            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const {default: {DialogFocus: {render}}} = await import('data:text/javascript,' + encodeURIComponent(source))
             const paper = document.createElement('div')
             paper.className = 'MuiDialog-paper'
             const el = document.createElement('div')
@@ -172,7 +172,7 @@ def test_dialog_focus_only_polls_between_open_and_removal(page, has_field):
             work.removed = pending()
             return work
         }""",
-        [DialogFocus._esm.read_text(encoding="utf-8"), has_field],
+        [DialogFocus._bundle.read_text(encoding="utf-8"), has_field],
     )
     assert work == {
         "closed": [0, 0],
@@ -194,7 +194,7 @@ def test_dialog_removal_during_focus_stops_polling(page, refocus):
     page.set_content('<div class="MuiDialog-paper"><input><div id="helper"></div></div>')
     timers = page.evaluate(
         """async ([source, refocus]) => {
-            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const {default: {DialogFocus: {render}}} = await import('data:text/javascript,' + encodeURIComponent(source))
             const events = {}
             const model = {opened: 1, on: (name, fn) => events[name] = fn}
             const field = document.querySelector('input')
@@ -214,7 +214,7 @@ def test_dialog_removal_during_focus_stops_polling(page, refocus):
             }
             return timers.length
         }""",
-        [DialogFocus._esm.read_text(encoding="utf-8"), refocus],
+        [DialogFocus._bundle.read_text(encoding="utf-8"), refocus],
     )
     expect(page.locator("input")).to_have_count(0)
     assert timers == 0

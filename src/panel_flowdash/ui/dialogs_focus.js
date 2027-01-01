@@ -1,53 +1,11 @@
+import {closestShadow, deepActive, walk, withinShadow} from "./_dom.js"
+
 const FIELD = [
   "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file])" +
     ":not([type=button]):not([type=range]):not([disabled]):not([readonly])",
   "textarea:not([disabled]):not([readonly]):not(.ace_text-input)",
 ].join(", ")
 
-// Walks up through shadow roots to the Material UI dialog paper holding this component.
-function paperOf(el) {
-  let node = el
-  while (node) {
-    if (node.classList && node.classList.contains("MuiDialog-paper")) {
-      return node
-    }
-    node = node.parentNode || node.host
-  }
-  return null
-}
-
-function firstField(root) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.matches(FIELD) && el.getClientRects().length) {
-      return el
-    }
-    if (el.shadowRoot) {
-      const found = firstField(el.shadowRoot)
-      if (found) {
-        return found
-      }
-    }
-  }
-  return null
-}
-
-function focused() {
-  let active = document.activeElement
-  while (active && active.shadowRoot && active.shadowRoot.activeElement) {
-    active = active.shadowRoot.activeElement
-  }
-  return active
-}
-
-function within(paper, node) {
-  while (node) {
-    if (node === paper) {
-      return true
-    }
-    node = node.parentNode || node.host
-  }
-  return false
-}
 
 const handled = new WeakMap()
 
@@ -68,8 +26,9 @@ function request(el, model) {
 }
 
 function focusFirst(el, pending, tries = 0) {
-  const paper = paperOf(el)
-  const field = paper && paper.getClientRects().length ? firstField(paper) : null
+  const paper = closestShadow(el, node => node.classList.contains("MuiDialog-paper"))
+  const field = paper && paper.getClientRects().length ?
+    walk(paper, node => node.matches(FIELD) && node.getClientRects().length) : null
   if (field == null) {
     // The dialog's content mounts a little after it opens.
     if (tries < 40) {
@@ -80,8 +39,8 @@ function focusFirst(el, pending, tries = 0) {
     return
   }
   // Material UI focuses the paper itself; anything else inside it was focused on purpose.
-  const active = focused()
-  if (active && active !== paper && within(paper, active)) {
+  const active = deepActive()
+  if (active && active !== paper && withinShadow(active, paper)) {
     pending.stop()
     return
   }
@@ -110,7 +69,7 @@ function keep(paper, field, pending, checks = 0) {
       pending.stop()
       return
     }
-    if (!within(paper, focused())) {
+    if (!withinShadow(deepActive(), paper)) {
       field.focus()
     }
     keep(paper, field, pending, checks + 1)
