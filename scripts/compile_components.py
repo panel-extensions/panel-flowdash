@@ -114,15 +114,33 @@ COMPONENTS = {
     "AddToPicker": "ui/add_to_picker.jsx",
     "AssetBrowser": "ui/asset_browser.jsx",
     "GalleryBrowser": "ui/gallery_browser.jsx",
+    "IconActions": "ui/icon_actions.jsx",
     "InputRows": "ui/input_rows.jsx",
     "IssueList": "ui/issue_list.jsx",
+    "MetaLine": "ui/meta_line.jsx",
+    "PanelHeader": "ui/panel_header.jsx",
     "Tile": "ui/tile.jsx",
     "DashboardCamera": "agent/camera.js",
 }
 
 MUI_BUNDLES = {
-    "AppComponents": ("AddToPicker", "AssetBrowser", "GalleryBrowser", "InputRows", "IssueList"),
+    "AppComponents": (
+        "AddToPicker",
+        "AssetBrowser",
+        "GalleryBrowser",
+        "IconActions",
+        "InputRows",
+        "IssueList",
+        "MetaLine",
+        "PanelHeader",
+    ),
     "Tile": ("Tile",),
+}
+
+#: The helper modules a compiled component imports as ``./<key>``, its ``_esm_shared``.
+SHARED = {
+    name: {"material_parts": "ui/material_parts.jsx"}
+    for name in ("IconActions", "MetaLine", "PanelHeader")
 }
 
 # The camera needs Panel's npm build. The other JSComponents have no
@@ -307,7 +325,9 @@ def stand_in(name: str):
     # Panel resolves ``_esm`` against the module's directory, so only that matters.
     module.__file__ = str(source.parent / "__init__.py")
     sys.modules[module.__name__] = module
-    return type(name, (MaterialUIComponent,), {"__module__": module.__name__, "_esm": source.name})
+    shared = {key: PACKAGE / path for key, path in SHARED.get(name, {}).items()}
+    attrs = {"__module__": module.__name__, "_esm": source.name, "_esm_shared": shared}
+    return type(name, (MaterialUIComponent,), attrs)
 
 
 def esbuild() -> list[str]:

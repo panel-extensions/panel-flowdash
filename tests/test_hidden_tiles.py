@@ -1,6 +1,7 @@
 """Tests that a hidden data tile's view is not rendered, so it runs no queries, until it is shown."""
 
 import gc
+import weakref
 
 import panel as pn
 import param
@@ -342,12 +343,23 @@ def _failure_watchers(editor):
     return len(failures.param.watchers.get("failed", {}).get("value", []))
 
 
+def _tiles():
+    return [o for o in gc.get_objects() if isinstance(o, Tile)]
+
+
+def _existed(tile, before):
+    ref = before.get(id(tile))
+    return ref is not None and ref() is tile
+
+
 def test_hiding_and_showing_a_tile_keeps_its_frame_and_watchers(editor):
     tile = editor._inspect_tiles["hidden"]
     wiring = len(editor._component_wiring["hidden"])
     failure_watchers = _failure_watchers(editor)
     gc.collect()
-    tiles = sum(isinstance(o, Tile) for o in gc.get_objects())
+    # Tiles other tests left behind may be freed meanwhile, so the test looks
+    # for tiles that did not exist before rather than comparing counts.
+    before = {id(other): weakref.ref(other) for other in _tiles()}
     for _ in range(5):
         tile_layout.update_tile(editor, "hidden", visible=True)
         assert editor._inspect_tiles["hidden"] is tile and tile.shown
@@ -357,7 +369,7 @@ def test_hiding_and_showing_a_tile_keeps_its_frame_and_watchers(editor):
     if editor.propagate_failures:
         assert _failure_watchers(editor) == failure_watchers
     gc.collect()
-    assert sum(isinstance(o, Tile) for o in gc.get_objects()) == tiles
+    assert [other for other in _tiles() if not _existed(other, before)] == []
 
 
 def test_a_tile_hidden_on_the_base_layout_only_renders_its_view(editor):

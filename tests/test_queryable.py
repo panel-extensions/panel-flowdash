@@ -6,6 +6,7 @@ import ast
 import datetime as dt
 import json
 from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,6 +16,7 @@ import numpy as np
 import pandas as pd
 import panel as pn
 import param
+import pyarrow as pa
 import pytest
 from panel.viewable import Viewer
 
@@ -474,6 +476,192 @@ def test_within_rejects_malformed_shapes_and_fields():
         Polygon([(0, 0), (1, 1), (2, float("nan"))])
     with pytest.raises(ValueError, match="negative"):
         Circle(0, 0, -1)
+
+
+@pytest.mark.parametrize(
+    "value", ["9007199254740993", "+9.007199254740993e15", Decimal("9007199254740993")]
+)
+@pytest.mark.parametrize("op", ["eq", "in"])
+def test_filter_exact_nullable_integer_id(value, op):
+    frame = pd.DataFrame({"id": pd.array([2**53, 2**53 + 1, None], dtype="Int64")})
+    filtered, skipped = as_queryable(frame).apply_filters([Predicate("id", op, (value,))])
+    assert not skipped
+    assert filtered.to_native().id.tolist() == [2**53 + 1]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "NaN",
+        "inf",
+        float("inf"),
+        float("nan"),
+        np.float32("inf"),
+        np.float32("nan"),
+        pa.scalar(float("nan")),
+        pa.scalar(float("inf")),
+        pa.scalar(float("-inf")),
+        Decimal("-Infinity"),
+        True,
+    ],
+)
+def test_invalid_numeric_filter_does_not_match_null_rows(value):
+    q = as_queryable(pd.DataFrame({"x": [1.0, None]}))
+    pred = Predicate("x", "eq", value)
+    with pytest.raises(ValueError, match="holds numbers"):
+        queryable_module.coerce_values(pred, "number")
+    filtered, skipped = q.apply_filters([pred])
+    assert [s.column for s in skipped] == ["x"]
+    assert filtered is q
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2025-01-01T00:00:00.000000001Z",
+        "2025-01-01T00:00:00,000000001Z",
+        np.datetime64("2025-01-01T00:00:00.000000001"),
+        pd.Timestamp("2024-12-31T19:00:00.000000001-05:00"),
+    ],
+)
+def test_filter_preserves_nanoseconds_through_predicate_round_trip(value):
+    times = pd.date_range("2025-01-01", periods=2, freq="ns", tz="UTC")
+    q = as_queryable(pd.DataFrame({"time": times}))
+    pred = Predicate.from_dict(Predicate("time", "eq", value).to_dict())
+    filtered, skipped = q.apply_filters([pred])
+    assert not skipped
+    assert filtered.to_native().time.tolist() == [times[1]]
+
+
+@pytest.fixture(params=["pandas", "polars", "duckdb", "pyarrow"])
+def native_frame(request):
+    if request.param == "polars":
+        return pytest.importorskip("polars").from_pandas
+    if request.param == "duckdb":
+        return pytest.importorskip("duckdb").from_df
+    if request.param == "pyarrow":
+        return pa.Table.from_pandas
+    return lambda frame: frame
+
+
+@pytest.mark.parametrize("value", ["1e100", "9999999999999999999999999999", "1.5", Decimal("1.5")])
+@pytest.mark.parametrize("op", ["eq", "gt", "in", "range"])
+def test_integer_filters_handle_extreme_and_fractional_values(native_frame, op, value):
+    q = as_queryable(native_frame(pd.DataFrame({"id": [1, 2, 3]})))
+    values = (value, 2) if op == "range" else (value,)
+    filtered, skipped = q.apply_filters([Predicate("id", op, values)])
+    if Decimal(value) > 2**63 - 1:
+        assert skipped == [UnappliedFilter("id", "number outside the column's finite range")]
+        assert filtered is q
+    else:
+        assert not skipped
+        expected = {"eq": [], "gt": [2, 3], "in": [], "range": [2]}
+        assert filtered.to_frame()["id"].to_list() == expected[op]
+
+
+@pytest.mark.parametrize("value", ["1e100", "1e-100", "1000", "1.201", "1.2000"])
+@pytest.mark.parametrize("backend", ["pyarrow", "polars"])
+def test_decimal_filter_respects_precision_and_scale(backend, value):
+    frame = pa.table({"price": pa.array([Decimal("1.20")], type=pa.decimal128(5, 2))})
+    if backend == "polars":
+        frame = pytest.importorskip("polars").from_arrow(frame)
+    q = as_queryable(frame)
+    filtered, skipped = q.apply_filters([Predicate("price", "eq", value)])
+    if value == "1.2000":
+        assert not skipped
+        assert filtered.to_frame()["price"].to_list() == [Decimal("1.20")]
+    else:
+        assert skipped == [UnappliedFilter("price", "number outside the column's finite range")]
+        assert filtered is q
+
+
+@pytest.mark.parametrize(
+    "predicate, expected",
+    [
+        (Predicate("n", "range", ("-1.5", "1.5"), closed="neither"), [-1, 0, 1]),
+        (Predicate("n", "le", "-0.1"), [-2, -1]),
+        (Predicate("n", "ge", "-0.1"), [0, 1, 2]),
+        (Predicate("n", "lt", "1.0000000000000001"), [-2, -1, 0, 1]),
+        (Predicate("n", "in", (1, "1.5", None)), [1, None]),
+        (Predicate("n", "not_in", ("1.5",)), [-2, -1, 0, 1, 2]),
+        (Predicate("n", "ne", "1.5"), [-2, -1, 0, 1, 2]),
+    ],
+)
+def test_fractional_integer_filters_preserve_bounds_and_nulls(predicate, expected):
+    q = as_queryable(pa.table({"n": [-2, -1, 0, 1, 2, None]}))
+    filtered, skipped = q.apply_filters([predicate])
+    assert not skipped
+    assert filtered.to_frame()["n"].to_list() == expected
+
+
+@pytest.mark.parametrize("dtype, value", [("int8", -129), ("uint8", -1), ("uint16", 65536)])
+def test_integer_filter_checks_column_width_and_sign(dtype, value):
+    q = as_queryable(pd.DataFrame({"id": np.array([1, 2], dtype=dtype)}))
+    filtered, skipped = q.apply_filters([Predicate("id", "eq", value)])
+    assert skipped == [UnappliedFilter("id", "number outside the column's finite range")]
+    assert filtered is q
+
+
+@pytest.mark.parametrize("op", ["eq", "in", "range", "not_in"])
+def test_filter_nanosecond_rows_on_native_backends(native_frame, op):
+    times = pd.date_range("2025-01-01", periods=3, freq="ns")
+    frame = native_frame(pd.DataFrame({"time": [*times, pd.NaT], "id": [1, 2, 3, 4]}))
+    values = (times[1],) * (2 if op == "range" else 1)
+    filtered, skipped = as_queryable(frame).apply_filters([Predicate("time", op, values)])
+    assert not skipped
+    assert filtered.to_frame()["id"].to_list() == ([1, 3] if op == "not_in" else [2])
+
+
+def test_coerce_values_preserves_decimals_and_timezone():
+    from panel_flowdash import coerce_values
+
+    assert coerce_values(Predicate("x", "range", ("-1.0000000000000001", None)), "number") == (
+        Decimal("-1.0000000000000001"),
+        None,
+    )
+    moment = "2025-01-01T00:00:00.000000001+02:00"
+    (stamp,) = coerce_values(Predicate("time", "eq", moment), "datetime")
+    assert stamp.isoformat() == moment
+
+
+@pytest.mark.parametrize(
+    ("pred", "expected"),
+    [
+        (Predicate("flag", "in", ("true",)), None),
+        (Predicate("label", "range", ("a", "b")), [1, 2]),
+        (Predicate("n", "gt", 2), [3, 4]),
+    ],
+)
+def test_queryable_filter_target_matches_view_and_backend(pred, expected):
+    from panel_flowdash import QueryableFilterTarget
+    from panel_flowdash.views.table import Table
+
+    data = pd.DataFrame(
+        {"flag": [True, False, True, False], "label": list("abcd"), "n": [1, 2, 3, 4]}
+    )
+    q = as_queryable(data)
+
+    class Target(QueryableFilterTarget):
+        def _input_queryable(self):
+            return q
+
+    target = Target()
+    view = Table(data=data)
+    assert target.__flowdash_columns__() == list(data.columns)
+    assert target.__flowdash_column_values__("n") == (1, 4)
+    assert target.__flowdash_column_values__("label") == list("abcd")
+    filters = {pred.column: pred}
+    filtered, errors = q.apply_filters([pred])
+    skipped = target.__flowdash_apply_filters__(filters)
+    assert skipped == view.__flowdash_apply_filters__(filters)
+    assert (skipped or {}) == {e.column: e.reason for e in errors}
+    assert bool(skipped) == (expected is None)
+    for frame in (filtered.to_frame(), target.filtered_queryable.to_frame(), view._last_frame):
+        assert frame["n"].to_list() == (expected or [1, 2, 3, 4])
+    target.__flowdash_apply_filters__({})
+    assert target.filtered_queryable is q
+    view.data = "invalid"
+    assert view.filtered_queryable is None
 
 
 class TestNarwhalsQueryableConformance:

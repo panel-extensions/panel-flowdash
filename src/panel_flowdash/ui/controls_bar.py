@@ -619,7 +619,7 @@ class ControlsBar(Viewer):
             self._holds -= 1
 
     def layout(self, grid) -> list:
-        """Return the workspace items placing the areas around *grid*."""
+        """Return the canvas items placing the areas around *grid*."""
         if not self._holds:
             self._placed_side = self._side
         if self._placed_side:

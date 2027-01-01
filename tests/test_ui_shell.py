@@ -371,7 +371,7 @@ class TestDashboardBarSections:
         assert bar.overflow.items[1]["label"] == "Ask"
         assert bar.overflow.items[1]["icon"] == "forum"
         bar._on_overflow(bar.overflow.items[1])
-        assert editor.ask and editor.editable and editor.surface == "workspace"
+        assert editor.ask and editor.editable and editor.surface == "canvas"
         assert bar.overflow.items[1]["label"] == "Close Ask"
         bar._on_overflow(bar.overflow.items[1])
         assert not editor.ask
@@ -386,7 +386,7 @@ class TestDashboardBarSections:
         editor.assistant = True
         editor.surface = "explore"
         bar._on_overflow({"action": "assistant:open"})
-        assert editor.ask and editor.surface == "workspace"
+        assert editor.ask and editor.surface == "canvas"
         # The drawer closes on the Explore view, so the menu offers to open it there.
         editor.surface = "explore"
         assert editor.ask and "Ask" in _labels(editor)

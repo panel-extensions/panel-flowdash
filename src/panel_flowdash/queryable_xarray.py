@@ -242,6 +242,8 @@ def _to_np_datetime(value: t.Any) -> t.Any:
     converted = _to_datetime(value, None)
     if converted is None:
         return None
+    if hasattr(converted, "to_datetime64"):
+        return converted.to_datetime64()
     return np.datetime64(converted)
 
 

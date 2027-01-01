@@ -157,8 +157,12 @@ def _open(page, report=False, apps=None):
     store, asset_id = _store(report)
 
     def factory():
+        # Creating the charts takes past the default deadline; these check the held load.
         app = FlowDashApp(
-            registry=normalize_components(COMPONENTS), store=store, notifications=False
+            registry=normalize_components(COMPONENTS),
+            store=store,
+            notifications=False,
+            load_hold_deadline=None,
         )
         if apps is not None:
             apps.append(app)
@@ -416,3 +420,72 @@ def test_edit_stays_disabled_during_first_render_then_opens_edit_mode(page, repo
         if release is not None:
             release.cancel()
         cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
+
+
+#: Holds back `HeldChart`'s component until the test has seen the other charts.
+HOLD = threading.Event()
+
+
+@register(page=False, component=True, title="Quick chart")
+class QuickChart(Viewer):
+    unit = param.String(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Typography(pn.bind(lambda unit: f"quick chart in {unit}", self.param.unit))
+
+
+@register(page=False, component=True, title="Held chart")
+class HeldChart(Viewer):
+    """A chart whose query takes until the test releases `HOLD`."""
+
+    unit = param.String(default=None, allow_None=True)
+
+    @param.depends("unit", watch=True)
+    def _query(self):
+        HOLD.wait(RENDER_TIMEOUT)
+
+    def __panel__(self):
+        return pn.ui.Typography(pn.bind(lambda unit: f"held chart in {unit}", self.param.unit))
+
+
+def test_past_its_load_hold_deadline_a_dashboard_shows_its_ready_charts_first(page):
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Held plant")
+    model.items = [
+        AssetItem(instance_id="picker", component_id="Test/picker", x=0, y=0),
+        AssetItem(instance_id="first", component_id="Test/quick", x=300, y=0),
+        AssetItem(instance_id="second", component_id="Test/quick", x=300, y=200),
+        AssetItem(instance_id="held", component_id="Test/held", x=300, y=400),
+    ]
+    model.edges = [
+        AssetEdge("picker", "picked", iid, "unit") for iid in ("first", "second", "held")
+    ]
+    store.save_asset(model)
+    components = {"Test/picker": Picker, "Test/quick": QuickChart, "Test/held": HeldChart}
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(components),
+            store=store,
+            notifications=False,
+            load_hold_deadline=0.2,
+        )
+
+    HOLD.clear()
+    try:
+        serve_component(
+            page,
+            {"/": factory, "/asset/[^/]+": factory},
+            suffix=f"/asset/{model.asset_id}",
+            wait=False,
+        )
+        expect(page.get_by_text("quick chart in kW")).to_have_count(
+            2, timeout=DASHBOARD_LOAD_TIMEOUT
+        )
+        expect(page.get_by_text("held chart in kW")).to_have_count(0)
+        expect(page.locator(f".flowdash-tile .{VIEW_LOADING_CLASS}")).to_have_count(1)
+    finally:
+        HOLD.set()
+    expect(page.get_by_text("held chart in kW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(f".flowdash-tile .{VIEW_LOADING_CLASS}")).to_have_count(0)
+    expect(page.get_by_text("quick chart in kW")).to_have_count(2)

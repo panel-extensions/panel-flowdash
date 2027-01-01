@@ -30,11 +30,14 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash._output_cache import is_cached_frame
 from panel_flowdash.config_choices import columns_of
 from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
+    QueryableFilterTarget,
+    _distinct,
     accepts_filters,
     check_filters,
     check_value,
@@ -88,6 +91,47 @@ _FILTER_WIDTH = 240
 _NUMBER_TYPES = ("number", "int")
 
 
+class _EditorQueryable(NarwhalsQueryable):
+    """Share scans of an immutable frame across its views, not across editors."""
+
+    def __init__(self, frame):
+        super().__init__(frame)
+        self._options = {}
+        self._spans = {}
+        self._filtered = {}
+
+    def distinct_values(self, col, limit=200):
+        key = col, limit
+        if key not in self._options:
+            native = self.to_native()
+            self._options[key] = (
+                _distinct(native, col, limit)
+                if is_cached_frame(native)
+                else super().distinct_values(col, limit)
+            )
+        return self._options[key].copy()
+
+    def column_span(self, col):
+        if col not in self._spans:
+            self._spans[col] = super().column_span(col)
+        return self._spans[col]
+
+    def apply_filters(self, predicates):
+        # Keep only the current slice, not a frame for every slider position.
+        predicates = tuple(predicates)
+        key = tuple((p, tuple(map(type, p.values))) for p in predicates)
+        try:
+            cached = self._filtered.get(key)
+        except TypeError:
+            return super().apply_filters(predicates)
+        if cached is None:
+            filtered, errors = super().apply_filters(predicates)
+            self._filtered = {key: (None if filtered is self else filtered, errors)}
+        else:
+            filtered, errors = cached
+        return self if filtered is None else filtered, errors.copy()
+
+
 class GlobalFilters(param.Parameterized):
     """The global filters of a :class:`~panel_flowdash.editor.FlowDash` editor and the views they reach."""
 
@@ -119,6 +163,7 @@ class GlobalFilters(param.Parameterized):
         # The predicates handed to each view, by instance id.
         self._applied: dict[str, dict[str, Predicate]] = {}
         self.queries = SelectionQueries()
+        self._queryables = weakref.WeakValueDictionary()
         self.selection_sources: set[str] = set()
         self._published: dict[str, Selection] = {}
         self._linked: dict[str, tuple[Selection, ...]] = {}
@@ -458,6 +503,21 @@ class GlobalFilters(param.Parameterized):
                 found = True
         return found
 
+    def queryable_for(self, value) -> Queryable | None:
+        """Return the editor's adapter while any view still holds this frame."""
+        native = value
+        if type(value) is NarwhalsQueryable or isinstance(value, (nw.DataFrame, nw.LazyFrame)):
+            native = value.to_native()
+        cached = self._queryables.get(id(native))
+        if cached is not None and cached.to_native() is native:
+            return cached
+        q = try_as_queryable(value)
+        if type(q) is not NarwhalsQueryable:
+            return q
+        shared = _EditorQueryable(q.frame)
+        self._queryables[id(native)] = shared
+        return shared
+
     def _unique_queryables(self) -> list[tuple[Queryable, int]]:
         # Views sharing an upstream frame otherwise re-scan the same rows once per view.
         by_id: dict[int, list[t.Any]] = {}
@@ -469,17 +529,25 @@ class GlobalFilters(param.Parameterized):
                     if entry[1] is not None:
                         entry[2] += 1
                     continue
-                q = try_as_queryable(v)
+                q = self.queryable_for(v)
                 by_id[vid] = [v, q, 1]
         return [(q, count) for _v, q, count in by_id.values() if q is not None]
 
-    def _declared_values(self, column: str) -> list:
-        """Return what the views filtering themselves report for *column*, see FilterTarget."""
+    def _declared_values(self, column: str, counted: set[Queryable]) -> list:
+        """Return what self-filtering views report beyond their ordinary inputs."""
         reported = []
         for iid in self.targets():
             instance = self.editor._component_instances.get(iid)
             values = getattr(instance, "__flowdash_column_values__", None)
             if not callable(values):
+                continue
+            adapter = getattr(instance, "_input_adapter", None)
+            if (
+                isinstance(adapter, _EditorQueryable)
+                and adapter in counted
+                and getattr(values, "__func__", None)
+                is QueryableFilterTarget.__flowdash_column_values__
+            ):
                 continue
             try:
                 result = values(column)
@@ -494,7 +562,8 @@ class GlobalFilters(param.Parameterized):
         """Return the values a select filter on *column* offers."""
         unique_qs = [q for q, _ in self._unique_queryables()]
         options = dict.fromkeys(column_options(unique_qs, column))
-        for values in self._declared_values(column):
+        counted = {q for q in unique_qs if isinstance(q, _EditorQueryable)}
+        for values in self._declared_values(column, counted):
             options.update(dict.fromkeys(values))
         try:
             options = sorted(options)
@@ -509,11 +578,14 @@ class GlobalFilters(param.Parameterized):
         where most hold numbers, are left out.
         """
         spans: list[tuple | None] = []
+        counted = set()
         for q, count in self._unique_queryables():
+            if isinstance(q, _EditorQueryable):
+                counted.add(q)
             s = queryable_span(q, column)
             if s is not None:
                 spans.extend([s] * count)
-        spans += [tuple(v) for v in self._declared_values(column) if len(v) == 2]
+        spans += [tuple(v) for v in self._declared_values(column, counted) if len(v) == 2]
         return comparable_span(spans)
 
     def available_columns(self) -> list[str]:
@@ -639,9 +711,15 @@ class GlobalFilters(param.Parameterized):
                 if cached_entry is not None and cached_entry[0] is value:
                     _, filtered_val, problems = cached_entry
                 else:
+                    q = self.queryable_for(value)
                     filtered_val, problems = filter_frame_checked(
-                        value, predicates, unwrap=False, selection_predicates=extra
+                        q if isinstance(q, _EditorQueryable) else value,
+                        predicates,
+                        unwrap=False,
+                        selection_predicates=extra,
                     )
+                    if filtered_val is q:
+                        filtered_val = value
                     if not _implements_queryable(value) and isinstance(
                         filtered_val, NarwhalsQueryable
                     ):
@@ -1018,6 +1096,15 @@ class GlobalFilters(param.Parameterized):
                 message = f"Not {verb} by {', '.join(labels)}"
                 hint = "; ".join(filter(None, (hint, message)))
         return chips, hint, detail
+
+    def refresh_filter_notes(self, instance_id: str, errors: Mapping[str, str]):
+        """Record an asynchronous filter result without asking the view to read again."""
+        skipped = skipped_filters(errors, self.predicates_for(instance_id))
+        if skipped:
+            self._reported[instance_id] = skipped
+        else:
+            self._reported.pop(instance_id, None)
+        self._sync_notes(instance_id)
 
     def refresh_selection_notes(self, instance_id: str, errors: Mapping[str, str]):
         """Update skipped selections when a chart changes mode with a brush active."""

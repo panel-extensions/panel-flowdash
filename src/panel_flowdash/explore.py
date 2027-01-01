@@ -17,7 +17,7 @@ Each node a turn created is an inline artifact of that run whose value refers
 to the node, never its data, so the card always shows the node's current
 output and never disagrees with its tile: a view's card shows the view its
 tile shows, which can only be on screen once, so the Explore view and the
-editor's workspace are never shown together. Nodes made before the first
+editor's canvas are never shown together. Nodes made before the first
 recorded turn are listed, collapsed, in a leading cell.
 
 The answers of the runs asked in this session are not on the dashboard: they
@@ -622,8 +622,8 @@ class ExploreFeed(Viewer):
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
         editor.param.watch(self._on_comments_offered, ["can_comment", "on_comments"])
-        # The editor rebuilds its workspace when its mode changes, dropping the slot below the tiles.
-        area = getattr(editor, "_workspace_area", None)
+        # The editor rebuilds its canvas when its mode changes, dropping the slot below the tiles.
+        area = getattr(editor, "_canvas_area", None)
         if area is not None:
             area.param.watch(lambda _event: self._place_slot(), "objects")
 
@@ -2094,8 +2094,8 @@ class ExploreFeed(Viewer):
         return f"Already {where}" if record.already else where[:1].upper() + where[1:]
 
     def _wants_slot(self) -> bool:
-        """Whether the slot belongs below the tiles: docked beside a dashboard's workspace."""
-        return self.docked and self.editor.surface == "workspace" and not self._in_chat()
+        """Whether the slot belongs below the tiles: docked beside a dashboard's canvas."""
+        return self.docked and self.editor.surface == "canvas" and not self._in_chat()
 
     def _slot_text(self, answer: tuple[str, str], title: str) -> str | None:
         """Return what the slot below the tiles says while Add to this dashboard is hovered, or None for no slot."""
@@ -2104,8 +2104,8 @@ class ExploreFeed(Viewer):
         return title
 
     def _place_slot(self):
-        """Keep the slot below the tiles while docked beside the workspace, empty until a card's main button is hovered."""
-        area = getattr(self.editor, "_workspace_area", None)
+        """Keep the slot below the tiles while docked beside the canvas, empty until a card's main button is hovered."""
+        area = getattr(self.editor, "_canvas_area", None)
         if area is None:
             return
         if not self._wants_slot():
@@ -2712,7 +2712,7 @@ class ExploreFeed(Viewer):
             with pn.io.hold():
                 if mode == "wiring":
                     editor.mode = "dashboard"
-                editor.surface = "workspace"
+                editor.surface = "canvas"
         try:
             if exploration is not None and node is not None:
                 if self._add is None:

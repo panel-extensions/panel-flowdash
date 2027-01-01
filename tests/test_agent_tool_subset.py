@@ -67,7 +67,7 @@ async def test_default_agent_offers_every_tool_and_the_full_instructions():
 
 
 async def test_a_dashboard_without_a_report_is_offered_no_report_tools_nor_their_rules():
-    seen = await _request(surface="workspace")
+    seen = await _request(surface="canvas")
     assert seen["tools"] == [
         func.__name__
         for func in TOOLS
@@ -76,7 +76,7 @@ async def test_a_dashboard_without_a_report_is_offered_no_report_tools_nor_their
     instructions = seen["instructions"].split("\n\nComponents you may place", 1)[0]
     report_rules = _REPORT + _REPORT_DATA + _ASK + _RUN_PENDING
     assert instructions + "\n" == INSTRUCTIONS.replace(report_rules, "").replace(_COMMANDS, "")
-    own = await _request(surface="workspace", default_instructions=False, catalogue="none")
+    own = await _request(surface="canvas", default_instructions=False, catalogue="none")
     assert own["instructions"] == (_TITLE + _FILTERS + SAFETY + _REVISION).strip()
 
 
