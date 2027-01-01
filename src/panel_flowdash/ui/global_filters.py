@@ -30,11 +30,14 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash._output_cache import is_cached_frame
 from panel_flowdash.config_choices import columns_of
 from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
+    QueryableFilterTarget,
+    _distinct,
     accepts_filters,
     check_filters,
     check_value,
@@ -75,7 +78,7 @@ from panel_flowdash.selection import Selection
 from panel_flowdash.selection_queries import SelectionQueries
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.column_types import column_label, column_type
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import sheet_params, stylesheet
 from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.multi_choice import OneLineMultiChoice
@@ -86,6 +89,47 @@ _FILTER_WIDTH = 240
 
 # The port types of a number worked out upstream, such as a KPI shows.
 _NUMBER_TYPES = ("number", "int")
+
+
+class _EditorQueryable(NarwhalsQueryable):
+    """Share scans of an immutable frame across its views, not across editors."""
+
+    def __init__(self, frame):
+        super().__init__(frame)
+        self._options = {}
+        self._spans = {}
+        self._filtered = {}
+
+    def distinct_values(self, col, limit=200):
+        key = col, limit
+        if key not in self._options:
+            native = self.to_native()
+            self._options[key] = (
+                _distinct(native, col, limit)
+                if is_cached_frame(native)
+                else super().distinct_values(col, limit)
+            )
+        return self._options[key].copy()
+
+    def column_span(self, col):
+        if col not in self._spans:
+            self._spans[col] = super().column_span(col)
+        return self._spans[col]
+
+    def apply_filters(self, predicates):
+        # Keep only the current slice, not a frame for every slider position.
+        predicates = tuple(predicates)
+        key = tuple((p, tuple(map(type, p.values))) for p in predicates)
+        try:
+            cached = self._filtered.get(key)
+        except TypeError:
+            return super().apply_filters(predicates)
+        if cached is None:
+            filtered, errors = super().apply_filters(predicates)
+            self._filtered = {key: (None if filtered is self else filtered, errors)}
+        else:
+            filtered, errors = cached
+        return self if filtered is None else filtered, errors.copy()
 
 
 class GlobalFilters(param.Parameterized):
@@ -119,6 +163,7 @@ class GlobalFilters(param.Parameterized):
         # The predicates handed to each view, by instance id.
         self._applied: dict[str, dict[str, Predicate]] = {}
         self.queries = SelectionQueries()
+        self._queryables = weakref.WeakValueDictionary()
         self.selection_sources: set[str] = set()
         self._published: dict[str, Selection] = {}
         self._linked: dict[str, tuple[Selection, ...]] = {}
@@ -139,6 +184,11 @@ class GlobalFilters(param.Parameterized):
         self._active: dict[str, Predicate] = {}
         self._targets: set[str] = set()
         self._chips: dict[str, list[tuple[str, str]]] = {}
+        # The views _sync_chips last looked at, those of them with columns,
+        # and those whose inputs changed since, so their columns are read again.
+        self._chip_views: frozenset[str] = frozenset()
+        self._data_views: set[str] = set()
+        self._chip_stale: set[str] = set()
         self._hold_depth = 0
         self._held_revision = False
         self._held_chips = False
@@ -388,7 +438,7 @@ class GlobalFilters(param.Parameterized):
     def _port_values(self, instance_id: str) -> list[tuple[t.Any, t.Any]]:
         """Return each input port of a node with the value arriving at it."""
         editor = self.editor
-        state = editor._dataflow_graph.get_state(instance_id)
+        state = editor._dataflow_graph.get_state(instance_id, outputs=False)
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         if state is None or spec is None:
@@ -441,7 +491,7 @@ class GlobalFilters(param.Parameterized):
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         graph = editor._dataflow_graph
-        state = graph.get_state(instance_id)
+        state = graph.get_state(instance_id, outputs=False)
         if spec is None or state is None:
             return False
         found = False
@@ -458,6 +508,21 @@ class GlobalFilters(param.Parameterized):
                 found = True
         return found
 
+    def queryable_for(self, value) -> Queryable | None:
+        """Return the editor's adapter while any view still holds this frame."""
+        native = value
+        if type(value) is NarwhalsQueryable or isinstance(value, (nw.DataFrame, nw.LazyFrame)):
+            native = value.to_native()
+        cached = self._queryables.get(id(native))
+        if cached is not None and cached.to_native() is native:
+            return cached
+        q = try_as_queryable(value)
+        if type(q) is not NarwhalsQueryable:
+            return q
+        shared = _EditorQueryable(q.frame)
+        self._queryables[id(native)] = shared
+        return shared
+
     def _unique_queryables(self) -> list[tuple[Queryable, int]]:
         # Views sharing an upstream frame otherwise re-scan the same rows once per view.
         by_id: dict[int, list[t.Any]] = {}
@@ -469,17 +534,25 @@ class GlobalFilters(param.Parameterized):
                     if entry[1] is not None:
                         entry[2] += 1
                     continue
-                q = try_as_queryable(v)
+                q = self.queryable_for(v)
                 by_id[vid] = [v, q, 1]
         return [(q, count) for _v, q, count in by_id.values() if q is not None]
 
-    def _declared_values(self, column: str) -> list:
-        """Return what the views filtering themselves report for *column*, see FilterTarget."""
+    def _declared_values(self, column: str, counted: set[Queryable]) -> list:
+        """Return what self-filtering views report beyond their ordinary inputs."""
         reported = []
         for iid in self.targets():
             instance = self.editor._component_instances.get(iid)
             values = getattr(instance, "__flowdash_column_values__", None)
             if not callable(values):
+                continue
+            adapter = getattr(instance, "_input_adapter", None)
+            if (
+                isinstance(adapter, _EditorQueryable)
+                and adapter in counted
+                and getattr(values, "__func__", None)
+                is QueryableFilterTarget.__flowdash_column_values__
+            ):
                 continue
             try:
                 result = values(column)
@@ -494,7 +567,8 @@ class GlobalFilters(param.Parameterized):
         """Return the values a select filter on *column* offers."""
         unique_qs = [q for q, _ in self._unique_queryables()]
         options = dict.fromkeys(column_options(unique_qs, column))
-        for values in self._declared_values(column):
+        counted = {q for q in unique_qs if isinstance(q, _EditorQueryable)}
+        for values in self._declared_values(column, counted):
             options.update(dict.fromkeys(values))
         try:
             options = sorted(options)
@@ -509,11 +583,14 @@ class GlobalFilters(param.Parameterized):
         where most hold numbers, are left out.
         """
         spans: list[tuple | None] = []
+        counted = set()
         for q, count in self._unique_queryables():
+            if isinstance(q, _EditorQueryable):
+                counted.add(q)
             s = queryable_span(q, column)
             if s is not None:
                 spans.extend([s] * count)
-        spans += [tuple(v) for v in self._declared_values(column) if len(v) == 2]
+        spans += [tuple(v) for v in self._declared_values(column, counted) if len(v) == 2]
         return comparable_span(spans)
 
     def available_columns(self) -> list[str]:
@@ -639,9 +716,15 @@ class GlobalFilters(param.Parameterized):
                 if cached_entry is not None and cached_entry[0] is value:
                     _, filtered_val, problems = cached_entry
                 else:
+                    q = self.queryable_for(value)
                     filtered_val, problems = filter_frame_checked(
-                        value, predicates, unwrap=False, selection_predicates=extra
+                        q if isinstance(q, _EditorQueryable) else value,
+                        predicates,
+                        unwrap=False,
+                        selection_predicates=extra,
                     )
+                    if filtered_val is q:
+                        filtered_val = value
                     if not _implements_queryable(value) and isinstance(
                         filtered_val, NarwhalsQueryable
                     ):
@@ -703,6 +786,7 @@ class GlobalFilters(param.Parameterized):
         A view applying filters itself is asked for its columns again, since
         any input, e.g. a query, can change them.
         """
+        self._chip_stale.add(instance_id)
         if not self.filters and instance_id not in self._linked:
             return
         instance = self.editor._component_instances.get(instance_id)
@@ -715,7 +799,7 @@ class GlobalFilters(param.Parameterized):
                 instance_id, force=instance_id in self._applied or instance_id in self._linked
             )
             return
-        state = self.editor._dataflow_graph.get_state(instance_id)
+        state = self.editor._dataflow_graph.get_state(instance_id, outputs=False)
         if state is None:
             return
         if not any(is_queryable(getattr(state, n, None)) for n in names):
@@ -788,8 +872,13 @@ class GlobalFilters(param.Parameterized):
                 self._replaying.discard(instance_id)
         return True
 
-    def apply(self):
-        """Hand every view the predicates that reach it now, and update the notes on its tile."""
+    def apply(self, only: t.Collection[str] | None = None):
+        """Hand every view the predicates that reach it now, and update the notes on its tile.
+
+        With *only*, just the views among those nodes, for an edit that cannot
+        change what reaches any other view, such as one changing the config
+        of *only*'s upstream nodes.
+        """
         editor = self.editor
         if editor is None:
             return
@@ -803,7 +892,8 @@ class GlobalFilters(param.Parameterized):
             self._targets = set(shown)
             targets = self._targets if self.filters else set()
             for iid, instance in list(editor._component_instances.items()):
-                self._update(iid, instance, self._reaching(iid, instance, targets))
+                if only is None or iid in only:
+                    self._update(iid, instance, self._reaching(iid, instance, targets))
             for kept in (self._applied, self._reported, self._declared):
                 for iid in [i for i in kept if i not in editor._component_instances]:
                     del kept[iid]
@@ -811,9 +901,11 @@ class GlobalFilters(param.Parameterized):
                 self._held_chips = True
                 self._held_notes.update(set(self._notes) | self._targets)
             else:
-                self._sync_chips(shown)
+                chips = self._chips
+                self._sync_chips(shown, only)
                 for iid in set(self._notes) | self._targets:
-                    self._sync_notes(iid)
+                    if only is None or iid in only or chips.get(iid) != self._chips.get(iid):
+                        self._sync_notes(iid)
         finally:
             if owns_cache:
                 self._batch_filter_cache = None
@@ -904,6 +996,9 @@ class GlobalFilters(param.Parameterized):
         self._reported.pop(instance_id, None)
         self._declared.pop(instance_id, None)
         self._chips.pop(instance_id, None)
+        self._data_views.discard(instance_id)
+        self._chip_stale.discard(instance_id)
+        self._chip_views = frozenset()
 
     # ------------------------------------------------------------------
     # Notes on tiles
@@ -940,18 +1035,32 @@ class GlobalFilters(param.Parameterized):
                 found.append(iid)
         return found
 
-    def _sync_chips(self, shown: list[str]):
+    def _sync_chips(self, shown: list[str], only: t.Collection[str] | None = None):
         """Work out the Filter nodes of each view, and those every view with data shares.
 
         A Filter node feeding every view would put the same chip on each
-        tile, so the filter bar shows it once instead.
+        tile, so the filter bar shows it once instead. With *only*, the
+        columns of the other views are taken to be as they were last time,
+        unless their inputs changed since.
         """
         editor = self.editor
         sources = self._sources()
         chips = {}
         for iid in shown:
             chips[iid] = [(n, editor._instance_title(n)) for n in self.local_filters(iid, sources)]
-        data_views = [iid for iid in shown if self.columns(iid) is not None]
+        views = frozenset(shown)
+        if only is None or views != self._chip_views:
+            only = views
+        else:
+            only = {*only, *self._chip_stale}
+        known = self._data_views
+        data_views = [
+            iid
+            for iid in shown
+            if (self.columns(iid) is not None if iid in only else iid in known)
+        ]
+        self._chip_views, self._data_views = views, set(data_views)
+        self._chip_stale.clear()
         shared: list[tuple[str, str]] = []
         if len(data_views) > 1:
             first = chips[data_views[0]]
@@ -1019,6 +1128,15 @@ class GlobalFilters(param.Parameterized):
                 hint = "; ".join(filter(None, (hint, message)))
         return chips, hint, detail
 
+    def refresh_filter_notes(self, instance_id: str, errors: Mapping[str, str]):
+        """Record an asynchronous filter result without asking the view to read again."""
+        skipped = skipped_filters(errors, self.predicates_for(instance_id))
+        if skipped:
+            self._reported[instance_id] = skipped
+        else:
+            self._reported.pop(instance_id, None)
+        self._sync_notes(instance_id)
+
     def refresh_selection_notes(self, instance_id: str, errors: Mapping[str, str]):
         """Update skipped selections when a chart changes mode with a brush active."""
         linked = self._linked.get(instance_id, ())
@@ -1074,8 +1192,7 @@ class FilterBar(Viewer):
         # Its widgets are laid out in the row of controls the bar is shown in.
         self._row = pn.FlexBox(
             margin=0,
-            css_classes=["fd-filter-bar"],
-            stylesheets=[stylesheet("controls-inline")],
+            **sheet_params("controls-inline", css_classes=["fd-filter-bar"]),
         )
         self.filters._bars.add(self)
         self.filters.param.watch(self._on_filters, ["filters", "revision", "shared"])
@@ -1148,8 +1265,7 @@ class FilterBar(Viewer):
                     description=f"Remove the {filter_label(entry)} filter",
                     size="small",
                     margin=0,
-                    css_classes=["fd-filter-remove"],
-                    stylesheets=[stylesheet("filter-remove")],
+                    **sheet_params("filter-remove", css_classes=["fd-filter-remove"]),
                 )
                 remove.on_click(lambda _event, c=column: self._remove(c))
                 wrapper = pn.Column(
@@ -1180,12 +1296,14 @@ class FilterBar(Viewer):
         available = state.available_columns() if self.editable else []
         self._add.items = [self._add_item(column, types.get(column)) for column in available]
         self._add.visible = bool(available)
-        if self._add.visible:
+        # Once rendered, Add filter stays mounted while hidden, e.g. in view mode,
+        # so switching modes does not build its menu again.
+        if self._add.visible or (self._add._models and any(obj is self._add for obj in self._row)):
             objects.append(self._add)
         objects += self._shared_chips(state.shared)
         if list(self._row) != objects:
             self._row[:] = objects
-        self.has_content = bool(objects)
+        self.has_content = any(obj is not self._add or obj.visible for obj in objects)
 
     def _add_item(self, column: str, dtype: t.Any) -> dict:
         """Return the Add filter menu's item for *column*, its type's icon before it."""

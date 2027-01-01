@@ -1,4 +1,5 @@
-import { find, orderedBlocks } from "./report_blocks.js"
+import {deepFind} from "./_dom.js"
+import {orderedBlocks} from "./report_blocks.js"
 
 export function render({ model }) {
   const blocks = () => orderedBlocks(model.list_class, model.block_class)
@@ -11,7 +12,7 @@ export function render({ model }) {
     const block = path.find(has(model.block_class))
     const index = block ? blocks().indexOf(block) : -1
     if (index < 0) { return null }
-    const sized = find(block.shadowRoot ?? block, `.${model.sized_class}`)
+    const sized = deepFind(block.shadowRoot ?? block, `.${model.sized_class}`)
     return { block, index, sized }
   }
   // The height last asked for by a key, as the block's re-render can show an older one.

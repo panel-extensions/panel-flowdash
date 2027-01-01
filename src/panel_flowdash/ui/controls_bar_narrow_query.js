@@ -1,13 +1,7 @@
+import {deepFindAll} from "./_dom.js"
+
 // A select's menu opens in a popover outside the sidebar.
 const POPUPS = ["MuiPopover-root", "MuiPopper-root", "MuiModal-root"]
-
-const find = (root, selector, found = []) => {
-  for (const node of root.querySelectorAll("*")) {
-    if (node.matches(selector)) { found.push(node) }
-    if (node.shadowRoot) { find(node.shadowRoot, selector, found) }
-  }
-  return found
-}
 
 export function render({ model, el }) {
   const query = window.matchMedia(`(max-width: ${model.breakpoint - 0.05}px)`)
@@ -19,7 +13,7 @@ export function render({ model, el }) {
     const row = el.getRootNode().host?.getRootNode() ?? document
     const selector = `button[aria-expanded="${model.open}"]`
     const button = [...row.querySelectorAll(`.${model.area}`)]
-      .flatMap((area) => find(area.shadowRoot ?? area, selector))
+      .flatMap((area) => deepFindAll(area.shadowRoot ?? area, selector))
       .find((node) => node.getClientRects().length > 0)
     if (button) { button.focus() } else if (tries > 0) {
       requestAnimationFrame(() => focusToggle(tries - 1))

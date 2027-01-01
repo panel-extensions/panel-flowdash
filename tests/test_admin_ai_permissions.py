@@ -17,6 +17,7 @@ from panel.io.state import set_curdoc
 from panel_flowdash import ai as ai_module, util as util_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.ai import provider_status
 from panel_flowdash.admin.form import using_app
 from panel_flowdash.ai import (
     KEY_CHECKS,
@@ -25,6 +26,7 @@ from panel_flowdash.ai import (
     _fetch_body,
     check_key,
     ledger_for,
+    plan_model,
     select_model,
 )
 from panel_flowdash.app import FlowDashApp
@@ -258,6 +260,21 @@ class TestKeysNeverReachTheBrowserOrTheFile:
         model = model_object(entry, ai)
         assert model is not None and model.model_name == "gpt-6"
         assert SECRET not in os.environ.values()
+
+    def test_ollama_status_shows_the_active_server(self, monkeypatch):
+        monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+        monkeypatch.setenv("OLLAMA_HOST", "gpu")
+        assert "<code>http://gpu:11434</code>" in provider_status({}, "ollama").detail
+        monkeypatch.setenv("OLLAMA_BASE_URL", "https://proxy.example/ollama/v1/")
+        assert "<code>https://proxy.example/ollama</code>" in provider_status({}, "ollama").detail
+        ai = {"providers": {"ollama": {"base_url": "https://project.example/v1"}}}
+        assert "<code>https://project.example</code>" in provider_status(ai, "ollama").detail
+
+    def test_ollama_status_hides_invalid_environment_credentials(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_BASE_URL", "https://user:password@gpu.example/v1")
+        status = provider_status({}, "ollama")
+        assert not status.usable
+        assert "password" not in status.detail
 
     async def test_key_check_uses_the_url_being_typed(self, sections, tmp_path, monkeypatch):
         async def check(name, key, url):
@@ -1451,6 +1468,159 @@ async def test_budget_stops_next_model_request(sections, tmp_path, monkeypatch):
     assert app._usage_ledger().spent("fn:main") == 1.5
 
 
+@pytest.mark.parametrize("limits", ["", ", monthly_limit: 100", ", person_limit: 100"])
+async def test_a_run_counts_each_provider_request_with_or_without_a_limit(
+    sections, tmp_path, limits
+):
+    pytest.importorskip("pydantic_ai")
+    from panel_agents import ModelChoice
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from panel_flowdash.agent.assistant import create_agent
+
+    calls = []
+
+    async def stream(messages, info):
+        calls.append(1)
+        if len(calls) < 3:
+            name = f"c{len(calls)}"
+            yield {0: DeltaToolCall(name="list_components", json_args="{}", tool_call_id=name)}
+        else:
+            yield "done"
+
+    model = FunctionModel(stream_function=stream)
+    app = _app(
+        tmp_path,
+        f"ai:\n  models: [{{id: 'fn:main'{limits}}}]\n",
+        agent=create_agent(model),
+        agent_models=[ModelChoice("fn:main", model=model)],
+    )
+    await app._agent_session.runner.run("List components", model=model)
+    assert len(calls) == 3
+    assert app._usage_ledger().month("fn:main")[1] == 3
+
+
+@pytest.mark.parametrize("limits", ["", ", monthly_limit: 100"])
+async def test_a_failed_attempt_counts_as_a_request_with_or_without_a_limit(
+    sections, tmp_path, limits
+):
+    pytest.importorskip("pydantic_ai")
+    from panel_agents import ModelChoice
+    from pydantic_ai.exceptions import ModelHTTPError
+    from pydantic_ai.models.fallback import FallbackModel
+    from pydantic_ai.models.function import FunctionModel
+
+    from panel_flowdash.agent.assistant import create_agent
+
+    async def fail(messages, info):
+        raise ModelHTTPError(503, "fn:down")
+        yield
+
+    async def answer(messages, info):
+        yield "done"
+
+    model = FallbackModel(
+        FunctionModel(stream_function=fail), FunctionModel(stream_function=answer)
+    )
+    app = _app(
+        tmp_path,
+        f"ai:\n  models: [{{id: 'fn:main'{limits}}}]\n",
+        agent=create_agent(model),
+        agent_models=[ModelChoice("fn:main", model=model)],
+    )
+    await app._agent_session.runner.run("Hello", model=model)
+    assert app._usage_ledger().month("fn:main")[1] == 2
+
+
+async def test_a_negative_attempt_cost_is_refused_before_it_is_counted(tmp_path):
+    pytest.importorskip("pydantic_ai")
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.session import _Budget
+
+    ledger = UsageLedger(tmp_path / "usage.json")
+    ledger.add("a", 0.5, user="ada")
+    budget = _Budget(ModelEntry("a", monthly_limit=10), ledger, "ada")
+    attempt = SimpleNamespace(usage=SimpleNamespace(cost=-0.25))
+    response = SimpleNamespace(usage=SimpleNamespace(cost=1.0), failed_attempts=[attempt])
+    with pytest.raises(ValueError, match="non-negative"):
+        await budget.after_model_request(None, request_context=None, response=response)
+    assert ledger.month("a") == (0.5, 1)
+
+
+async def test_a_negative_usage_cost_is_refused_when_a_run_is_counted(tmp_path):
+    pytest.importorskip("pydantic_ai")
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.session import AgentSession
+
+    ledger = UsageLedger(tmp_path / "usage.json")
+    session = SimpleNamespace(ledger=ledger, app=SimpleNamespace(_user_id="ada"))
+    usage = [SimpleNamespace(cost_usd=1.0), SimpleNamespace(cost_usd=-0.25)]
+    run = SimpleNamespace(usage=usage, requests=2, cost_usd=0.75)
+    runner = SimpleNamespace(state=SimpleNamespace(runs={"r": run}))
+    with pytest.raises(ValueError, match="non-negative"):
+        await AgentSession.record_spend(session, "a", runner, "r")
+    assert ledger.month("a") == (0.0, 0)
+
+
+def _counted_reads(monkeypatch):
+    reads = []
+    read = UsageLedger._read
+    monkeypatch.setattr(UsageLedger, "_read", lambda self: reads.append(1) or read(self))
+    return reads
+
+
+async def test_a_capped_request_reads_the_spend_once_per_decision(tmp_path, monkeypatch):
+    pytest.importorskip("pydantic_ai")
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.ops import OperationError
+    from panel_flowdash.agent.session import _Budget
+
+    ledger = UsageLedger(tmp_path / "usage.json")
+    ledger.add("a", 0.5, user="ada")
+    budget = _Budget(ModelEntry("a", monthly_limit=1, person_limit=1), ledger, "ada")
+    reads = _counted_reads(monkeypatch)
+    await budget.before_model_request(None, None)
+    assert len(reads) == 1
+    attempt = SimpleNamespace(usage=SimpleNamespace(cost=0.25))
+    response = SimpleNamespace(usage=SimpleNamespace(cost=0.25), failed_attempts=[attempt])
+    reads.clear()
+    await budget.after_model_request(None, request_context=None, response=response)
+    assert len(reads) == 1
+    assert ledger.month("a") == (1.0, 3)
+    with pytest.raises(OperationError, match="monthly limit"):
+        await budget.before_model_request(None, None)
+
+
+def test_a_fallback_chain_reads_the_spend_once(tmp_path, monkeypatch):
+    ledger = UsageLedger(tmp_path / "usage.json")
+    ledger.add("openai:luna", 60.0, user="ada")
+    entries = _entries(TestFallback.LUNA, TestFallback.MINI)
+    reads = _counted_reads(monkeypatch)
+    assert plan_model(entries, "openai:luna", ledger, "ada")[0] == "openai:mini"
+    assert len(reads) == 1
+
+
+def test_select_model_checks_each_model_once():
+    asked = []
+    spent = lambda model: asked.append(model) or 0.0
+    entries = _entries(TestFallback.LUNA, TestFallback.MINI)
+    assert select_model(entries, "openai:luna", spent) == ("openai:luna", None)
+    assert asked == ["openai:luna"]
+
+
+def test_a_reservation_reads_the_ledger_once(tmp_path, monkeypatch):
+    ledger = UsageLedger(tmp_path / "usage.json")
+    assert ledger.reserve_request("web", 1)
+    reads = _counted_reads(monkeypatch)
+    assert not ledger.reserve_request("web", 1)
+    assert ledger.reserve_request("web", 2)
+    assert len(reads) == 2
+    assert ledger.month("web") == (0.0, 2)
+
+
 def _add_spend(directory, times):
     ledger = UsageLedger(directory / ".flowdash" / "usage.json")
     for _ in range(times):
@@ -1476,7 +1646,7 @@ class TestStoredSecretsWithSignIn:
 
     @pytest.fixture
     def signed_in(self, monkeypatch):
-        monkeypatch.setattr("panel_flowdash.admin.ai.has_sign_in", lambda identity: True)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
 
     def test_without_sign_in_the_keyring_or_key_file_may_store(self, monkeypatch):
         monkeypatch.delenv(KEY_ENV)
@@ -1571,13 +1741,13 @@ class TestStoredSecretsWithSignIn:
         assert resolve_secret(kept["api_key"]) == SECRET
 
 
-@pytest.mark.parametrize("module", ["ai", "mcp"])
-def test_last_used_older_than_a_day_shows_the_day_without_padding(module):
+def test_last_used_older_than_a_day_shows_the_day_without_padding():
     import datetime as dt
-    import importlib
 
-    ago = importlib.import_module(f"panel_flowdash.admin.{module}")._ago
-    assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC)) == "5 Jan"
+    from panel_flowdash.value_text import ago
+
+    now = dt.datetime(2026, 3, 1, tzinfo=dt.UTC)
+    assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC), now, days=0, year=False) == "5 Jan"
 
 
 def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):

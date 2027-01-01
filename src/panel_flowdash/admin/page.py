@@ -27,7 +27,7 @@ from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Problem, Project, ProjectSection, sections
 from panel_flowdash.sidebar import SECTION_NAV_CLASS
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.text import alert_pane, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
@@ -68,15 +68,18 @@ _SAVED_ICON = (
 )
 
 
-def admin_sections() -> list[ProjectSection]:
+def admin_sections(app: FlowDashApp | None = None) -> list[ProjectSection]:
     """Return the sections with a settings view: the built-in ones first, then by group and title.
 
     Assets, Audit, Feedback, Schedules, Sources and Export and import, which
     work on the asset store, the audit log, the schedules, the app's source
     registry and the whole project rather than the project file, are listed
-    with them.
+    with them. A section that says which apps it applies to is listed only
+    for an *app* it applies to.
     """
-    registered = [s for s in sections().values() if s.settings_view is not None]
+    registered = [
+        s for s in sections().values() if s.settings_view is not None and s.applies_to(app)
+    ]
     registered.extend([ASSETS, AUDIT, FEEDBACK, SCHEDULES, SOURCES, TRANSFER])
     builtin = [s for name in BUILTIN_SECTIONS for s in registered if s.name == name]
     others = sorted(
@@ -120,7 +123,7 @@ class AdminPage(Viewer):
         hidden = app._hidden_admin_sections()
         if app.source_registry is None:
             hidden = {*hidden, SOURCES.name}
-        self._sections = {s.name: s for s in admin_sections() if s.name not in hidden}
+        self._sections = {s.name: s for s in admin_sections(app) if s.name not in hidden}
         self._views: dict[str, t.Any] = {}
         self._saved: set[str] = set()
 
@@ -216,8 +219,9 @@ class AdminPage(Viewer):
             min_width=0,
             margin=0,
             styles=self._content_styles("reading"),
-            stylesheets=[stylesheet("admin-content")],
-            css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
+            **sheet_params(
+                "admin-content", css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS]
+            ),
         )
         self._menus: dict[str, pn.ui.MenuList] = {}
         self._nav = self._build_nav()
@@ -326,8 +330,7 @@ class AdminPage(Viewer):
                 "border-right": "1px solid var(--mui-palette-divider)",
                 "min-height": "calc(100vh - 56px)",
             },
-            stylesheets=[stylesheet("hide-below-lg")],
-            css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
+            **sheet_params("hide-below-lg", css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS]),
         )
 
     def _on_menu(self, event):

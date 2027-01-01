@@ -92,10 +92,12 @@ def test_the_tokens_reach_components_inside_shadow_roots(page):
     toggle = _serve(page)
     assert _root(page, "--fd-space-5") == ["16px"]
     assert _radius(page, "--fd-radius-md") == "8px"
-    inside = toggle.evaluate(
+    space, text = toggle.evaluate(
         "el => ['--fd-space-5', '--fd-text-md'].map(n => getComputedStyle(el).getPropertyValue(n).trim())"
     )
-    assert inside == ["16px", "0.8125rem"]
+    assert space == "16px"
+    assert text.endswith("rem")
+    assert float(text.removesuffix("rem")) == 0.8125
 
 
 def test_radii_follow_the_corner_radius_setting(page):

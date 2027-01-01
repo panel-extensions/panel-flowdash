@@ -14,6 +14,7 @@ import pytest
 from panel.command.serve import Serve as PanelServe
 
 from panel_flowdash import project as project_module
+from panel_flowdash._deprecated import reset_warnings
 from panel_flowdash.admin import (
     ADMIN_ROUTE,
     AdminPage,
@@ -299,7 +300,7 @@ class TestRoundTrip:
         page = _admin(_app(tmp_path))
         general = page.view("general")
         general._widgets["history_limit"].value = 100
-        general._widgets["edit_workspace"].value = "split"
+        general._widgets["edit_canvas"].value = "split"
         assert general.dirty and page.dirty
         assert page.save("general")
         assert not page.dirty
@@ -310,7 +311,7 @@ class TestRoundTrip:
         assert page.save("theme")
 
         stored = load_project(tmp_path / PROJECT_FILE)
-        assert stored.get("general") == {"edit_workspace": "split", "history_limit": 100}
+        assert stored.get("general") == {"edit_canvas": "split", "history_limit": 100}
         assert stored.get("theme") == {"primary_color": "#006D77", "border_radius": 8}
 
         app = _app(tmp_path)
@@ -453,6 +454,32 @@ class TestValidation:
         with pytest.raises(project_module.ProjectError, match=r":2:3: Unknown setting 'tiles'"):
             load_project(path)
 
+    def test_the_old_edit_workspace_key_still_applies_and_is_saved_as_edit_canvas(
+        self, tmp_path, sections
+    ):
+        reset_warnings()
+        (tmp_path / PROJECT_FILE).write_text("general:\n  edit_workspace: split\n")
+        with pytest.warns(FutureWarning, match="general.edit_workspace"):
+            app = _app(tmp_path)
+        assert (app._editor.mode, app._editor.split) == ("dashboard", True)
+
+        page = _admin(app)
+        general = page.view("general")
+        assert general._widgets["edit_canvas"].value == "split"
+        general._widgets["history_limit"].value = 100
+        assert page.save("general")
+        stored = load_project(tmp_path / PROJECT_FILE)
+        assert stored.raw("general") == {"edit_canvas": "split", "history_limit": 100}
+        assert "edit_workspace" not in (tmp_path / PROJECT_FILE).read_text()
+
+    def test_edit_canvas_wins_over_the_old_edit_workspace_key(self, tmp_path, sections):
+        reset_warnings()
+        path = tmp_path / PROJECT_FILE
+        path.write_text("general:\n  edit_workspace: split\n  edit_canvas: layout\n")
+        with pytest.warns(FutureWarning, match="general.edit_workspace"):
+            stored = load_project(path)
+        assert stored.get("general") == {"edit_canvas": "layout"}
+
 
 class TestLocked:
     @pytest.mark.parametrize(
@@ -463,10 +490,10 @@ class TestLocked:
             ("wiring", True, "dataflow"),
         ],
     )
-    def test_locked_edit_workspace(self, tmp_path, sections, mode, split, expected):
+    def test_locked_edit_canvas(self, tmp_path, sections, mode, split, expected):
         app = _app(tmp_path, editor_options={"mode": mode, "split": split})
         general = _admin(app).view("general")
-        assert general._locked_values["edit_workspace"] == expected
+        assert general._locked_values["edit_canvas"] == expected
 
     def test_settings_given_in_code_are_read_only_with_their_source(self, tmp_path, sections):
         (tmp_path / PROJECT_FILE).write_text("general:\n  home_dashboard: other\n")
@@ -603,7 +630,7 @@ def test_server_base_url(address, port, ssl, url):
 
 def test_serve_prints_the_admin_link_with_the_bound_address(monkeypatch):
     shown = []
-    monkeypatch.setattr("panel_flowdash.command.serve.show_admin_link", shown.append)
+    monkeypatch.setattr("panel_flowdash.admin.access.show_admin_link", shown.append)
     serve = Serve(argparse.ArgumentParser())
     serve._admin_link_prefix = "/fd"
     serve._ssl = True
@@ -615,7 +642,7 @@ def test_serve_prints_the_admin_link_with_the_port_a_real_server_bound(monkeypat
     from bokeh.server.server import Server
 
     shown = []
-    monkeypatch.setattr("panel_flowdash.command.serve.show_admin_link", shown.append)
+    monkeypatch.setattr("panel_flowdash.admin.access.show_admin_link", shown.append)
     serve = Serve(argparse.ArgumentParser())
     serve._admin_link_prefix = "/fd"
     server = Server({}, port=0, address="127.0.0.1")

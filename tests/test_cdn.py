@@ -44,7 +44,7 @@ def test_reject_unpublishable_tags(tmp_path, version, tag):
 
 def test_reject_incomplete_dist(tmp_path):
     wheel = _wheel(tmp_path, "1.2.3")
-    (wheel / "panel_flowdash/dist/css/admin-kit.css").unlink()
+    (wheel / "panel_flowdash/dist/css/admin.css").unlink()
     with pytest.raises(ValueError, match=r"manifest\.json"):
         cdn.check(wheel, "v1.2.3")
 

@@ -1,0 +1,5 @@
+/* Ask's drawer is narrow: the open find field takes over its header until closed. */
+.child-wrapper:has(~ .child-wrapper > .fd-chat-find[data-open]),
+.child-wrapper:has(> .fd-chat-find[data-open]) ~ .child-wrapper { display: none !important; }
+.child-wrapper:has(> .fd-chat-find[data-open]) { flex: 1 1 auto; min-width: 0; }
+.fd-chat-find[data-open] { max-width: none; }

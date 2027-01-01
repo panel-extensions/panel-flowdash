@@ -1,9 +1,7 @@
 """FlowDash component assets in servers, notebooks and exports."""
 
 import hashlib
-import os
 import socket
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -60,7 +58,7 @@ def _free_port():
 def test_the_bundle_leaves_react_and_material_ui_out(cls):
     bundle = cls._bundle.read_text(encoding="utf-8")
 
-    assert len(bundle) < 30_000
+    assert len(bundle) < 75_000
     assert "useSyncExternalStore" not in bundle
     assert 'from"react"' in bundle.replace(" ", "")
     assert "createTheme" not in bundle
@@ -136,10 +134,10 @@ async def test_the_shared_bundle_is_anchored_at_the_server_root(
     assert imports["react"].startswith(expected)
     assert imports["panel-material-ui"].startswith(expected)
     base = expected.replace("panel-material-ui", "panel-flowdash")
-    assert picker.startswith(base + "AddToPicker.bundle.js?v=")
+    assert picker.startswith(base + "AppComponents.bundle.js?v=")
     assert camera.startswith(base + "DashboardCamera.bundle.js?v=")
     assert shell.startswith(base + "Shell.bundle.js?v=")
-    assert sheet.startswith(base + "css/admin-kit.css?v=")
+    assert sheet.startswith(base + "css/admin.css?v=")
 
 
 @pytest.fixture
@@ -156,10 +154,10 @@ def test_a_document_whose_prefix_already_includes_the_proxy_root(monkeypatch, cd
     with set_resource_mode("server"):
         url = compiled.asset_url(AddToPicker._bundle, doc)
         assert url.startswith(
-            "/proxy/dash/static/extensions/panel-flowdash/AddToPicker.bundle.js?v="
+            "/proxy/dash/static/extensions/panel-flowdash/AppComponents.bundle.js?v="
         )
     with set_resource_mode("cdn"):
-        assert compiled.asset_url(AddToPicker._bundle, doc) == f"{cdn}/AddToPicker.bundle.js"
+        assert compiled.asset_url(AddToPicker._bundle, doc) == f"{cdn}/AppComponents.bundle.js"
 
 
 def test_outside_a_server_session_the_shared_bundle_url_is_left_alone(monkeypatch):
@@ -183,6 +181,44 @@ def test_a_missing_bundle_is_reported_once(tmp_path, monkeypatch, caplog):
         f"({tmp_path / 'First.bundle.js'}). Run `pixi run compile` or "
         "`python scripts/compile_components.py` in the checkout, or reinstall the package."
     ]
+
+
+def test_component_groups_share_one_url():
+    doc = _Doc()
+    assert compiled.asset_url(AddToPicker._bundle, doc) == compiled.asset_url(
+        GalleryBrowser._bundle, doc
+    )
+
+
+def test_autoreload_rechecks_an_already_resolved_asset(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    path = tmp_path / "test.css"
+    path.touch()
+    index = tmp_path / "manifest.json"
+    index.write_text('{"test.css": "first"}')
+    assert compiled.asset_url(path, None).endswith("?v=first")
+    index.write_text('{"test.css": "second"}')
+    with pn.config.set(autoreload=True):
+        assert compiled.asset_url(path, None).endswith("?v=second")
+        path.unlink()
+        with pytest.raises(FileNotFoundError, match=r"test\.css"):
+            compiled.asset_url(path, None)
+
+
+def test_asset_digest_is_cached_except_under_autoreload(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    manifest = tmp_path / "manifest.json"
+    sheet = tmp_path / "test.css"
+    sheet.touch()
+    manifest.write_text('{"test.css": "first"}', encoding="utf-8")
+    with pn.config.set(autoreload=False):
+        url = compiled.asset_url(sheet, None)
+        assert url.endswith("test.css?v=first")
+        with patch.object(type(sheet), "stat", side_effect=AssertionError("unexpected stat")):
+            assert compiled.asset_url(sheet, None) == url
+    manifest.write_text('{"test.css": "second"}', encoding="utf-8")
+    with pn.config.set(autoreload=True):
+        assert compiled.asset_url(sheet, None).endswith("test.css?v=second")
 
 
 def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
@@ -227,8 +263,31 @@ def test_widget_stylesheet_uses_the_current_server_document(monkeypatch):
     monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
     with set_resource_mode("server"), set_curdoc(doc):
         url = compiled.stylesheet("menus")
-        assert url.startswith("/dash/static/extensions/panel-flowdash/css/menus.css?v=")
+        assert url.startswith("/dash/static/extensions/panel-flowdash/css/shell.css?v=")
         assert url == compiled.AssetSheet("menus").url(doc)
+
+
+def test_bundle_sharing_keeps_widget_scopes_separate():
+    with set_resource_mode("server"), set_curdoc(_Doc()):
+        phone = compiled.sheet_params("phone-only")
+        desktop = compiled.sheet_params("off-phone")
+        both = compiled.sheet_params("off-phone", "rail-align")
+    assert phone["stylesheets"] == desktop["stylesheets"] == both["stylesheets"]
+    assert len(both["stylesheets"]) == 1
+    assert set(phone["css_classes"]).isdisjoint(desktop["css_classes"])
+    assert len(both["css_classes"]) == 2
+
+
+def test_changing_a_sheet_in_the_same_bundle_switches_the_active_rules(cdn):
+    pane = compiled.AssetHTML("x", stylesheets=[compiled.AssetSheet("admin-kit")])
+    with set_resource_mode("cdn"):
+        model = pane.get_root()
+        before = model.stylesheets[-1].url
+        pane.stylesheets = [compiled.AssetSheet("admin-setting")]
+        pane.css_classes = ["custom"]
+    assert model.stylesheets[-1].url == before
+    assert "fd-css-admin-kit" not in model.css_classes
+    assert {"custom", "fd-css-admin-setting"} <= set(model.css_classes)
 
 
 def test_widget_stylesheet_inlines_css_without_a_server():
@@ -238,13 +297,38 @@ def test_widget_stylesheet_inlines_css_without_a_server():
         assert compiled.stylesheet("menus") == sheet.text()
 
 
-def test_asset_sheet_names_cannot_escape_the_css_directory():
+@pytest.mark.parametrize("name", ["../other", "nonexistent-sheet"])
+def test_asset_sheet_requires_a_registered_name(name):
     with pytest.raises(ValueError, match="stylesheet name"):
-        compiled.AssetSheet("../other")
+        compiled.AssetSheet(name)
+
+
+def test_add_sheet_resolves_asset_sheets_for_each_document(cdn):
+    kit = compiled.AssetSheet("admin-kit")
+    setting = compiled.AssetSheet("admin-setting")
+    pane = compiled.AssetHTML("x", stylesheets=[kit])
+    with set_resource_mode("cdn"):
+        compiled.add_sheet(pane, kit.name)
+        compiled.add_sheet(pane, setting.name)
+        model = pane.get_root()
+        urls = [s.url for s in model.stylesheets if isinstance(s, ImportedStyleSheet)]
+        assert urls.count(f"{cdn}/css/admin.css") == 1
+    assert pane.stylesheets == [kit, setting]
+    assert {"fd-css-admin-kit", "fd-css-admin-setting"} <= set(model.css_classes)
+    with set_resource_mode("inline"):
+        sheets = pane.get_root().stylesheets
+        assert sheets.count(kit.text()) == sheets.count(setting.text()) == 1
+
+
+def test_repeated_asset_sheets_add_a_single_host_class():
+    pane = compiled.AssetHTML(
+        "x", stylesheets=[KIT_CSS, KIT_CSS], css_classes=["fd-css-admin-kit"]
+    )
+    assert pane.get_root().css_classes.count("fd-css-admin-kit") == 1
 
 
 def test_shipped_styles_match_chart_and_layout_constants():
-    css = DIST_PATH / "css"
+    css = compiler.PACKAGE / "css"
     card = (css / "node-card.css").read_text(encoding="utf-8")
     chart = (css / "chart-preview.css").read_text(encoding="utf-8")
     assert f"--fd-viz-1: {CHART_COLOR};" in card
@@ -270,7 +354,7 @@ def test_the_bundles_are_compiled_into_the_extension_dist():
     assert extension_dirs["panel-flowdash"] == DIST_PATH
     assert DIST_PATH == compiler.PACKAGE / compiler.DIST
     for cls in COMPONENTS:
-        assert cls._bundle_path == DIST_PATH / f"{cls.__name__}.bundle.js"
+        assert cls._bundle_path == DIST_PATH / "AppComponents.bundle.js"
 
 
 @pytest.mark.parametrize("serve_kwargs", [{}, {"prefix": "dash"}], ids=["plain", "prefix"])
@@ -299,7 +383,7 @@ async def test_a_served_app_loads_the_bundle_from_the_extensions_endpoint(serve_
     try:
         page = await AsyncHTTPClient().fetch(f"http://127.0.0.1:{port}{prefix}/app")
         assert page.code == 200
-        for name, url in zip(["css/admin-kit.css", "AddToPicker.bundle.js"], assets, strict=True):
+        for name, url in zip(["css/admin.css", "AppComponents.bundle.js"], assets, strict=True):
             body = (DIST_PATH / name).read_bytes()
             digest = hashlib.sha256(body).hexdigest()[:16]
             assert url == f"{prefix}/static/extensions/panel-flowdash/{name}?v={digest}"
@@ -334,8 +418,8 @@ def test_a_notebook_prefers_the_jupyter_endpoint(monkeypatch, cdn):
     base = "/panel-preview/static/extensions/panel-flowdash/"
     assert shell.esm.startswith(base + "Shell.bundle.js?v=")
     assert model.bundle == "url"
-    assert model.esm.startswith(base + "AddToPicker.bundle.js?v=")
-    assert sheet.url.startswith(base + "css/admin-kit.css?v=")
+    assert model.esm.startswith(base + "AppComponents.bundle.js?v=")
+    assert sheet.url.startswith(base + "css/admin.css?v=")
 
 
 @pytest.mark.parametrize(
@@ -365,12 +449,12 @@ def test_only_published_versions_register_with_panel(
         url = compiled.asset_url(AddToPicker._bundle, None)
     assert resources.EXTENSION_CDN.get(DIST_PATH) == expected
     if expected:
-        assert url == f"{expected}/AddToPicker.bundle.js"
-        assert resources.resolve_resource_cdn(DIST_PATH / "css/admin-kit.css") == (
-            f"{expected}/css/admin-kit.css"
+        assert url == f"{expected}/AppComponents.bundle.js"
+        assert resources.resolve_resource_cdn(DIST_PATH / "css/admin.css") == (
+            f"{expected}/css/admin.css"
         )
     else:
-        assert url.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
+        assert url.startswith("./static/extensions/panel-flowdash/AppComponents.bundle.js?v=")
 
 
 @pytest.mark.parametrize("mode", ["server", "cdn"])
@@ -381,9 +465,9 @@ def test_a_notebook_without_a_jupyter_endpoint_uses_the_registered_cdn(monkeypat
         sheet = _notebook_sheet()
         shell = _notebook_shortcuts()
     assert model.bundle == "url"
-    assert model.esm == f"{cdn}/AddToPicker.bundle.js"
+    assert model.esm == f"{cdn}/AppComponents.bundle.js"
     assert shell.esm == f"{cdn}/Shell.bundle.js"
-    assert sheet.url == f"{cdn}/css/admin-kit.css"
+    assert sheet.url == f"{cdn}/css/admin.css"
 
 
 @pytest.mark.parametrize("notebook", ["cdn", "jupyter"])
@@ -403,7 +487,8 @@ def test_map_uses_the_cdn_unless_saved_inline(cdn):
         model = pane.get_root()
     (update,) = model.js_property_callbacks["change:tags"]
     assert update.args["url"] == f"{cdn}/Selection.bundle.js"
-    assert update.code == (DIST_PATH / "LoadSelection.bundle.js").read_text(encoding="utf-8")
+    assert update.module is True
+    assert "import(new URL(url, document.baseURI))" in update.code
 
     with set_resource_mode("inline"):
         model = pane.get_root()
@@ -418,7 +503,7 @@ def test_inline_mode_ignores_the_registered_cdn(cdn):
         model = AddToPicker().get_root(comm=Comm())
         sheet = _notebook_sheet()
     assert model.bundle == "url"
-    assert model.esm.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
+    assert model.esm.startswith("./static/extensions/panel-flowdash/AppComponents.bundle.js?v=")
     assert ".k .chip" in sheet
 
 
@@ -455,12 +540,12 @@ def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(tmp_path,
     assert not any(r.name == compiled.__name__ for r in caplog.records)
     html = path.read_text(encoding="utf-8")
     assert ".k .chip" in html
-    assert "admin-kit.css" not in html
+    assert "admin.css" not in html
     assert cdn not in html
     assert compiled.MUI_CDN_DIST not in html
     assert 'href="https://cdn.holoviz.org/' not in html
     for name in (
-        "panel-flowdash/AddToPicker.bundle.js",
+        "panel-flowdash/AppComponents.bundle.js",
         "panel-flowdash/DashboardCamera.bundle.js",
         "panel-flowdash/Shell.bundle.js",
         "panel-material-ui/react-shim.js",
@@ -475,34 +560,3 @@ def test_autoreload_keeps_using_compiled_urls(component):
         model = component().get_root()
     assert model.bundle == "url"
     assert model.esm.startswith(f"./static/extensions/panel-flowdash/{component._bundle.name}?v=")
-
-
-def test_asset_url_caches_manifest_and_file_stats_when_autoreload_is_off(tmp_path, monkeypatch):
-    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
-    monkeypatch.delitem(resources.EXTENSION_CDN, tmp_path, raising=False)
-    monkeypatch.setattr(compiled, "_DIGESTS", {})
-    manifest = tmp_path / "manifest.json"
-    sheet = tmp_path / "css" / "sample.css"
-    sheet.parent.mkdir()
-    sheet.write_text(".x {}", encoding="utf-8")
-    manifest.write_text('{"css/sample.css": "abc123"}', encoding="utf-8")
-
-    with pn.config.set(autoreload=False, inline=False), set_resource_mode("server"):
-        first = compiled.asset_url(sheet, None)
-        assert first == "./static/extensions/panel-flowdash/css/sample.css?v=abc123"
-        with (
-            patch.object(compiled, "_manifest", side_effect=AssertionError("re-read manifest")),
-            patch.object(Path, "is_file", side_effect=AssertionError("stat'ed a file")),
-        ):
-            assert compiled.asset_url(sheet, None) == first
-        assert compiled.AssetSheet("sample").url(None) is None
-
-    modified = manifest.stat().st_mtime_ns
-    manifest.write_text('{"css/sample.css": "def456"}', encoding="utf-8")
-    # Same-size rewrites can land in the same mtime tick; move it on explicitly.
-    os.utime(manifest, ns=(modified + 1_000_000_000, modified + 1_000_000_000))
-    with pn.config.set(autoreload=True, inline=False), set_resource_mode("server"):
-        assert (
-            compiled.asset_url(sheet, None)
-            == "./static/extensions/panel-flowdash/css/sample.css?v=def456"
-        )

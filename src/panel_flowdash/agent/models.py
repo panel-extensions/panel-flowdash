@@ -5,7 +5,6 @@ Needs nothing beyond panel-flowdash, so ``flowdash serve`` can read them without
 
 from __future__ import annotations
 
-import os
 import typing as t
 
 from panel_agents import ModelChoice
@@ -20,9 +19,20 @@ MODELS_ENV = "FLOWDASH_AGENT_MODELS"
 DEFAULT_TAG = "project default"
 
 
-def default_model() -> str | None:
-    """Return the model the default agent uses, from ``FLOWDASH_AGENT_MODEL``, or None."""
-    return os.environ.get(MODEL_ENV) or None
+def default_model(environ: t.Mapping[str, str] | None = None) -> str | None:
+    """Return the model the default agent uses, from ``FLOWDASH_AGENT_MODEL``, or None.
+
+    Read from *environ*, by default the current app's environment
+    (`panel_flowdash.project.environ_for`): in workspace mode only when its
+    allowlist names the variable.
+    """
+    return _environ(environ).get(MODEL_ENV) or None
+
+
+def _environ(environ: t.Mapping[str, str] | None) -> t.Mapping[str, str]:
+    from panel_flowdash.project import environ_for
+
+    return environ_for() if environ is None else environ
 
 
 def parse_models(
@@ -92,23 +102,29 @@ def validate_models(models: t.Sequence[t.Any], source: str = "agent_models") -> 
 
 
 def configured_models(
-    models: t.Sequence[t.Any] | None, model: str | None
+    models: t.Sequence[t.Any] | None,
+    model: str | None,
+    environ: t.Mapping[str, str] | None = None,
 ) -> tuple[list[ModelChoice], str | None]:
     """Return the models a person may pick from, each id once, and the default one's id.
 
-    *models* default to ``FLOWDASH_AGENT_MODELS`` and *model* to
-    ``FLOWDASH_AGENT_MODEL``, else the first of *models*. A default that is
-    not among *models* is offered first. Raises a ValueError for an entry
-    that is not a model.
+    Without *models* (None), they come from ``FLOWDASH_AGENT_MODELS`` and
+    *model* defaults to ``FLOWDASH_AGENT_MODEL``, both read from *environ*
+    (see `default_model`); models given, even none, are used as they are,
+    with the first as the default. A default that is not among *models* is
+    offered first. Raises a ValueError for an entry that is not a model.
     """
-    if models:
+    env = _environ(environ)
+    if models is not None:
         listed = validate_models(models)
     else:
-        listed = validate_models(parse_models(os.environ.get(MODELS_ENV)), MODELS_ENV)
+        listed = validate_models(parse_models(env.get(MODELS_ENV)), MODELS_ENV)
     choices: dict[str, ModelChoice] = {}
     for choice in listed:
         choices.setdefault(choice.id, choice)
-    model = model or default_model() or next(iter(choices), None)
+    if not model and models is None:
+        model = default_model(env)
+    model = model or next(iter(choices), None)
     if model is not None and model not in choices:
         choices = {model: ModelChoice(model), **choices}
     return list(choices.values()), model

@@ -474,7 +474,7 @@ class TestApp:
         editor = app._editor
         bar = editor._dashboard_bar
         assert editor.surface == "report"
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         assert editor.surface == "report"
         actions = {i["action"] for i in bar._overflow_items() if i}
         assert {"create_dashboard", "download"} <= actions
@@ -484,7 +484,7 @@ class TestApp:
         assert editor.surface == "report"
         assert "split" not in bar.mode_tabs.options.values()
         bar._choose_tab("wiring")
-        assert (editor.surface, editor.mode) == ("workspace", "wiring")
+        assert (editor.surface, editor.mode) == ("canvas", "wiring")
         bar._choose_tab("dashboard")
         assert editor.surface == "report"
 
@@ -506,8 +506,8 @@ class TestApp:
         dash = app.store.create_asset(app._user_id, "Fleet")
         app._load_dashboard_sync(report.asset_id)
         app._load_dashboard_sync(dash.asset_id)
-        app._editor.surface = "workspace"
-        assert app._editor.surface == "workspace"
+        app._editor.surface = "canvas"
+        assert app._editor.surface == "canvas"
 
     async def test_the_breadcrumb_and_rail_put_a_report_under_reports(self, app):
         report = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)
@@ -737,7 +737,7 @@ class TestApp:
         assert promoted.report["blocks"] == fleet.report["blocks"]
         assert app.store._load_any(fleet.asset_id).report is None
         assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{promoted.asset_id}"
-        assert pn.state.location.search == "?edit=true"
+        assert pn.state.location.search == ""
         # Undo restores the embedded report on the dashboard and removes the promoted report.
         _undo_copy(app)
         assert app.store._load_any(promoted.asset_id) is None

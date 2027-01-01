@@ -472,10 +472,10 @@ class TestLayout:
 
     def test_editor_keeps_the_dialog_across_mode_and_surface_changes(self, doc):
         editor = FlowDash({}, notifications=False)
-        for surface in ("workspace", "explore", "report"):
+        for surface in ("canvas", "explore", "report"):
             editor.surface = surface
             assert editor._dialogs.objects.count(page_dialog()) == 1
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         editor.mode = "dashboard"
         assert editor._dialogs.objects.count(page_dialog()) == 1
         editor.editable = False
@@ -491,7 +491,7 @@ class TestLayout:
     def test_editable_editor_mounts_its_edit_panels(self):
         editor = FlowDash({}, notifications=False)
         assert any(o is pn.panel(editor._status_bar) for o in editor._view)
-        assert pn.panel(editor._inspector) in editor._workspace_row
+        assert pn.panel(editor._inspector) in editor._canvas_row
         assert editor._side_panel in editor._editor_row
 
     def test_editor_outside_a_session_has_no_page_dialog(self):

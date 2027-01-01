@@ -192,6 +192,7 @@ class TestEditor:
     def test_inspector_follows_the_setting_and_frames_set_elsewhere(self):
         editor = _shown(_editor(), _model())
         select_on_canvas(editor._flow, node_id="r")
+        editor._inspector.open_tab("r", "Tile")
         frame = editor._inspector.tile_options.frame_select
         assert frame.value == FRAME_DEFAULT
 
@@ -203,6 +204,7 @@ class TestEditor:
         assert next(iter(frame.options)) == "Default (unframed)"
         update_tile(editor, "p", framed=None)
         select_on_canvas(editor._flow, node_id="p")
+        editor._inspector.open_tab("p", "Tile")
         frame = editor._inspector.tile_options.frame_select
         editor.settings.tile_cards = True
         assert next(iter(frame.options)) == "Default (framed)"
@@ -214,6 +216,7 @@ class TestEditor:
         editor = _shown(_editor(), _model())
         editor.mode = "dashboard"
         select_on_canvas(editor._flow, node_id="r")
+        editor._inspector.open_tab("r", "Tile")
         frame = editor._inspector.tile_options.frame_select
         assert frame.value == FRAME_DEFAULT
         frame.value = True

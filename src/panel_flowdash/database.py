@@ -35,6 +35,7 @@ from panel_flowdash.project import (
     Project,
     SectionError,
     current_section,
+    environ_for,
     expand_env,
     register_section,
     resolve_project,
@@ -173,10 +174,12 @@ def database_config(
     variable that is not set. With *fresh*, *project*'s section is read
     from its file as it is now, raising when it can't be read. Relative SQLite
     paths are relative to the project file or *project_dir*, except for the
-    operator's ``FLOWDASH_DATABASE_URL``.
+    operator's ``FLOWDASH_DATABASE_URL``. A project in workspace mode
+    (`~panel_flowdash.project.restrict_env`) never reads
+    ``FLOWDASH_DATABASE_URL`` unless its allowlist names it.
     """
-    env = os.environ if environ is None else environ
     project, directory = resolve_project(project, project_dir)
+    env = environ_for(directory) if environ is None else environ
     section: dict[str, t.Any] = {}
     if project is not None:
         value = (

@@ -20,8 +20,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.registry import register
 from panel_flowdash.text_fill import UNAVAILABLE, Filled, Missing, names_pattern, prepare
-from panel_flowdash.ui.compiled import stylesheet
-from panel_flowdash.ui.node_card import summarize_value
+from panel_flowdash.ui.compiled import sheet_params, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_renderer, text_typography
 from panel_flowdash.ui.text_editor import TextEditor
 from panel_flowdash.util import is_failure
@@ -138,6 +137,9 @@ def _format(value: t.Any, spec: str, depth: int) -> str:
     if isinstance(value, (str, bytes, bytearray)):
         return str(value[: _MAX_FILL + 1])
     if getattr(value, "shape", None) is not None:
+        # ui.node_card imports this module through the widgets and the model node.
+        from panel_flowdash.ui.node_card import summarize_value
+
         return summarize_value(value)
     if isinstance(value, Mapping):
         return _items(value, depth, mapping=True)
@@ -451,8 +453,7 @@ class _TextTile(Viewer):
             min_rows=3,
             max_rows=None,
             label=f"Edit this {type(self).__name__.lower()}",
-            stylesheets=[stylesheet("markdown"), stylesheet("in-place")],
-            css_classes=["fd-text-tile-editor"],
+            **sheet_params("markdown", "in-place", css_classes=["fd-text-tile-editor"]),
         )
         self._editor.param.watch(self._edited, "value")
         self._editor.param.watch(self._sync_scroll, "active")

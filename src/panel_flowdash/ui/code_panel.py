@@ -70,6 +70,7 @@ from panel_flowdash.ui.compiled import (
     AssetHTML,
     AssetSheet,
     CompiledJSComponent,
+    sheet_params,
     stylesheet,
 )
 from panel_flowdash.ui.config_draft import ConfigDraft
@@ -303,8 +304,7 @@ class CodePanel(Viewer):
             size="small",
             align="center",
             # The sx styles the switch itself, so its label is styled here.
-            stylesheets=[stylesheet("code-switch")],
-            css_classes=["fd-code-run-on-change"],
+            **sheet_params("code-switch", css_classes=["fd-code-run-on-change"]),
         )
         self.run_switch.link(self, value="run_on_change", bidirectional=True)
         self.run_button = pn.ui.Button(
@@ -349,8 +349,7 @@ class CodePanel(Viewer):
             sizing_mode="stretch_both",
             min_height=80,
             margin=0,
-            css_classes=[_EDITOR_CLASS],
-            stylesheets=[stylesheet("ace-theme"), stylesheet("ace-diagnostics")],
+            **sheet_params("ace-theme", "ace-diagnostics", css_classes=[_EDITOR_CLASS]),
         )
         self.code.param.watch(self._typed, "value_input")
         self.tools = AceTools(
@@ -510,8 +509,7 @@ class CodePanel(Viewer):
             height=32,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("code-strip")],
-            css_classes=["fd-cp-footer", "fd-code-footer-bar"],
+            **sheet_params("code-strip", css_classes=["fd-cp-footer", "fd-code-footer-bar"]),
         )
         self._code_header = AssetHTML(
             "",
@@ -602,8 +600,7 @@ class CodePanel(Viewer):
             height=36,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("code-strip")],
-            css_classes=["fd-cp-subheader"],
+            **sheet_params("code-strip", css_classes=["fd-cp-subheader"]),
         )
         self._result_body = pn.Column(
             margin=0,
@@ -639,8 +636,7 @@ class CodePanel(Viewer):
             margin=0,
             visible=False,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("code-strip"), stylesheet("code-stale")],
-            css_classes=["fd-code-stale-badge"],
+            **sheet_params("code-strip", "code-stale", css_classes=["fd-code-stale-badge"]),
         )
         self._result_footer = AssetHTML(
             "",
@@ -654,8 +650,7 @@ class CodePanel(Viewer):
             height=32,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("code-strip")],
-            css_classes=["fd-cp-footer"],
+            **sheet_params("code-strip", css_classes=["fd-cp-footer"]),
         )
         self._consumers = AssetHTML(
             "",
@@ -1956,8 +1951,7 @@ def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
         index=_shows_index(frame),
         sizing_mode="stretch_both",
         margin=0,
-        stylesheets=[stylesheet("code-table")],
-        css_classes=["fd-code-table"],
+        **sheet_params("code-table", css_classes=["fd-code-table"]),
     )
     number = _one_number(frame)
     if number is None:

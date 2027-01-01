@@ -149,8 +149,7 @@ def style_question_message(
         if cls not in classes:
             classes.append(cls)
     sheets = list(message.stylesheets)
-    for name in ("chat-turn", "follow-up"):
-        sheet = stylesheet(name)
+    for sheet in (stylesheet("chat-turn"), stylesheet("follow-up")):
         if sheet not in sheets:
             sheets.append(sheet)
     message.param.update(css_classes=classes, stylesheets=sheets, margin=m(2, 0))

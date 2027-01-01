@@ -47,6 +47,30 @@ def _error(app):
     return app._dialog_name_input.error_state, app._dialog_name_input.helper_text
 
 
+async def test_browse_builds_only_the_dialog_that_opens(app):
+    await app._load_page_layout()
+    assert not hasattr(app, "_template_picker")
+    assert not app._action_dialogs.objects
+
+    app._open_create_dialog()
+    picker = app._template_picker
+    app._dialog.open = False
+    app._open_rename_dialog(_dashboard(app).asset_id, "Sales")
+    assert app._template_picker is picker
+    assert app._action_dialogs.objects == [app._dialog]
+
+
+async def test_failed_settings_rename_does_not_build_the_launcher_dialog(app, monkeypatch):
+    dash = _dashboard(app)
+    monkeypatch.setattr(app.store, "rename_asset", lambda *args: False)
+
+    error = app._rename_from_settings(dash.asset_id, "Costs")
+
+    assert error == "The dashboard could not be renamed."
+    assert not app._action_dialogs.objects
+    assert not hasattr(app, "_template_picker")
+
+
 class TestRenameDialog:
     async def test_unchanged_name_is_not_a_duplicate(self, app):
         dash = _dashboard(app)

@@ -9,8 +9,6 @@ fields their ``Problem.keys`` name.
 
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import html
 import re
 import typing as t
@@ -21,7 +19,8 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import EDGE_INSET, _text, clear_text, toolbar
+from panel_flowdash._deprecated import warn_deprecated
+from panel_flowdash.admin.kit import EDGE_INSET, _text, clear_text, current_app, toolbar, using_app
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -30,40 +29,26 @@ from panel_flowdash.project import (
     SectionError,
     current_section,
 )
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
 
-if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
-
 NOT_ADMIN = "You are no longer an admin of this project, so this was not saved."
 
-__all__ = ["Group", "Setting", "SettingsForm", "current_app", "settings_loader", "settings_schema"]
+__all__ = [
+    "Group",
+    "Setting",
+    "SettingsForm",
+    "current_app",
+    "settings_loader",
+    "settings_schema",
+    "using_app",
+]
 
 KINDS = ("switch", "choice", "select", "number", "text", "color", "slider", "numbers", "names")
 
 _HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
-
-_APP: contextvars.ContextVar[FlowDashApp | None] = contextvars.ContextVar(
-    "panel_flowdash_admin_app", default=None
-)
-
-
-def current_app() -> FlowDashApp | None:
-    """Return the app whose admin view is building a section's settings view, if any."""
-    return _APP.get()
-
-
-@contextlib.contextmanager
-def using_app(app: FlowDashApp | None):
-    """Make *app* the `current_app` while a settings view is built."""
-    token = _APP.set(app)
-    try:
-        yield
-    finally:
-        _APP.reset(token)
 
 
 @dataclass(frozen=True)
@@ -206,22 +191,34 @@ def _setting_schema(setting: Setting) -> dict[str, t.Any]:
     return schema
 
 
-def settings_schema(groups: Sequence[Group]) -> dict[str, t.Any]:
-    """Return the JSON Schema of a section made of the *groups*' settings, for ``ProjectSection.schema``."""
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {key: _setting_schema(s) for key, s in _leaves(groups).items()},
-    }
+def settings_schema(
+    groups: Sequence[Group], renamed: Mapping[str, str] | None = None
+) -> dict[str, t.Any]:
+    """Return the JSON Schema of a section made of the *groups*' settings, for ``ProjectSection.schema``.
+
+    *renamed* maps old keys still read to their new key; they are marked deprecated.
+    """
+    properties = {key: _setting_schema(s) for key, s in _leaves(groups).items()}
+    for old, new in (renamed or {}).items():
+        old_schema = {k: v for k, v in properties[new].items() if k != "default"}
+        properties[old] = {
+            **old_schema,
+            "description": f"Deprecated; use `{new}` instead.",
+            "deprecated": True,
+        }
+    return {"type": "object", "additionalProperties": False, "properties": properties}
 
 
-def settings_loader(groups: Sequence[Group]) -> Callable:
+def settings_loader(groups: Sequence[Group], renamed: Mapping[str, str] | None = None) -> Callable:
     """Return a section loader that checks a mapping of the *groups*' settings.
 
     The loaded value is a dict of the keys the file sets. Every problem is
-    reported at its key, an unknown key where it is written.
+    reported at its key, an unknown key where it is written. *renamed* maps
+    old keys still read to their new key, which the loaded value uses; a
+    file setting both keeps the new key's value.
     """
     known = _leaves(groups)
+    renamed = dict(renamed or {})
 
     def load(section):
         value = section.value
@@ -232,8 +229,18 @@ def settings_loader(groups: Sequence[Group]) -> Callable:
                 f"`{section.name}` is a mapping of settings, e.g. `{next(iter(known))}: ...`."
             )
         problems = []
+        loaded = {}
         for key, item in value.items():
-            setting = known.get(key)
+            name = renamed.get(key, key)
+            if name != key:
+                warn_deprecated(
+                    f"The project file setting {section.name}.{key}",
+                    f"{section.name}.{name}",
+                    category=FutureWarning,
+                )
+                if name in value:
+                    continue
+            setting = known.get(name)
             if setting is None:
                 names = ", ".join(f"`{name}`" for name in known)
                 problems.append(
@@ -245,9 +252,10 @@ def settings_loader(groups: Sequence[Group]) -> Callable:
                 message = setting.validate(item, section)
             if message:
                 problems.append(section.problem((key,), message))
+            loaded[name] = item
         if problems:
             raise ProjectError(problems)
-        return dict(value)
+        return loaded
 
     return load
 
@@ -627,8 +635,11 @@ class SettingsForm(Viewer):
                 sizing_mode="stretch_width",
                 min_width=0,
                 styles=_ROW_STYLES,
-                stylesheets=[stylesheet("admin-center"), stylesheet("admin-wrap")],
-                css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
+                **sheet_params(
+                    "admin-center",
+                    "admin-wrap",
+                    css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
+                ),
             )
         self._render_text(setting)
         self._sync_disabled(setting)

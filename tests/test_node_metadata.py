@@ -1053,7 +1053,8 @@ class TestOutputSchema:
         editor = _editor()
         editor.new_dashboard("InspectorGuard")
         editor.add_component("T/number", instance_id="n1", description="Initial")
-        field = editor._inspector._description_field("n1")
+        editor._flow.selection = {"nodes": ["n1"], "edges": []}
+        field = editor._inspector._header.field
         assert field.disabled is False
         assert field.visible is True
 

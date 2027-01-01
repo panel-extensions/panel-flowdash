@@ -294,14 +294,14 @@ def test_lazy_dialogs_and_edit_chrome_build_on_first_use(page, tmp_path):
     assert editor._palette_panel_obj is None
     assert editor._inspector_obj is None
     assert editor._status_bar_obj is None
-    assert not editor._dashboard_bar.health_popover._body_built
+    assert editor._dashboard_bar.health_popover._pipeline is None
 
     # Opening the health popover populates its body lazily.
     page.locator(".fd-health-chip").get_by_role("button").click()
     health_dialog = page.get_by_role("dialog", name="Dashboard health")
     expect(health_dialog).to_be_visible()
     expect(health_dialog.get_by_text("Every tile shows current data.")).to_be_visible()
-    assert editor._dashboard_bar.health_popover._body_built
+    assert editor._dashboard_bar.health_popover._pipeline is not None
     page.keyboard.press("Escape")
     expect(health_dialog).to_be_hidden()
 

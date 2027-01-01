@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import pathlib
-import re
 import shutil
 import typing as t
 from dataclasses import dataclass
@@ -30,8 +29,8 @@ from panel.io.resources import (
 from panel.io.save import save
 from panel.io.state import state
 from panel.models.esm import ReactComponent
-from panel.pane import HTML
 from panel.reactive import Reactive
+from panel.ui import HTML
 from panel.ui.base import MaterialUIComponent
 from panel.viewable import Viewable
 from pyviz_comms import Comm
@@ -55,6 +54,18 @@ _SCRIPTS = {
     for bundle, entries in json.loads((_PACKAGE_PATH / "js.json").read_bytes()).items()
     for name, source in entries.items()
 }
+
+_CSS = json.loads((_PACKAGE_PATH / "css.json").read_bytes())
+_CSS_BUNDLES = {name: bundle for bundle, names in _CSS["bundles"].items() for name in names}
+_SCOPED_SHEETS = {
+    name for names in _CSS["bundles"].values() if len(names) > 1 for name in names
+}.difference(_CSS["unscoped"])
+
+
+def _sheet_classes(names: t.Iterable[str], classes: t.Iterable[str]) -> list[str]:
+    scopes = (f"fd-css-{name}" for name in names if name in _SCOPED_SHEETS)
+    return list(dict.fromkeys([*classes, *scopes]))
+
 
 try:
     __version__ = importlib.metadata.version("panel-flowdash")
@@ -88,34 +99,24 @@ def prefixed(path: str, doc: Document | None = None) -> str:
 
 
 @lru_cache(maxsize=1)
-def _manifest(path: pathlib.Path, modified: int, size: int) -> dict[str, str]:
+def _manifest(path: pathlib.Path, modified: int | None) -> dict[str, str]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-# Without autoreload the bundles do not change while the server runs, so each
-# digest is read (two stats and a manifest lookup) once per process.
-_DIGESTS: dict[tuple[pathlib.Path, str], str] = {}
-
-
-def _asset_digest(dist: pathlib.Path, name: str, *, autoreload: bool) -> str:
-    key = (dist, name)
-    if not autoreload and (digest := _DIGESTS.get(key)):
-        return digest
-    index = dist / "manifest.json"
-    if autoreload:
-        watch(str(index))
+def _asset_digest(path: pathlib.Path, name: str) -> str:
+    index = DIST_PATH / "manifest.json"
+    digest = None
     if index.is_file():
-        stat = index.stat()
-        digest = _manifest(index, stat.st_mtime_ns, stat.st_size).get(name)
-    else:
-        digest = None
-    if not digest or not (dist / name).is_file():
+        modified = index.stat().st_mtime_ns if config.autoreload else None
+        digest = _manifest(index, modified).get(name)
+    if not digest or not path.is_file():
         raise FileNotFoundError(
             f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."
         )
-    if not autoreload:
-        _DIGESTS[key] = digest
     return digest
+
+
+_cached_digest = cache(_asset_digest)
 
 
 def _server(doc: Document | None) -> bool:
@@ -148,7 +149,11 @@ def asset_url(path: pathlib.Path, doc: Document | None, *, inline_fallback: bool
     if cdn and not config.autoreload and not notebook and not offline:
         if not served or mode == "cdn":
             return f"{cdn}/{name}"
-    digest = _asset_digest(DIST_PATH, name, autoreload=config.autoreload)
+    if config.autoreload:
+        watch(str(DIST_PATH / "manifest.json"))
+        digest = _asset_digest(path, name)
+    else:
+        digest = _cached_digest(path, name)
     url = prefixed(endpoint, doc) if served else notebook
     if not url:
         if path.suffix == ".js" and not inline_fallback and not isinstance(doc, _OfflineDocument):
@@ -191,13 +196,13 @@ class AssetSheet:
     name: str
 
     def __post_init__(self) -> None:
-        """Accept only file stems within dist/css, never paths or URLs."""
-        if not re.fullmatch(r"[a-z0-9-]+", self.name):
-            raise ValueError(f"Invalid FlowDash stylesheet name: {self.name!r}")
+        """Require a manifest entry even when inlining the source CSS."""
+        if self.name not in _CSS_BUNDLES:
+            raise ValueError(f"Unknown FlowDash stylesheet name: {self.name!r}")
 
     def url(self, doc: Document | None) -> str | None:
         """Return None when a standalone document needs inline CSS."""
-        url = asset_url(DIST_PATH / "css" / f"{self.name}.css", doc)
+        url = asset_url(DIST_PATH / "css" / f"{_CSS_BUNDLES[self.name]}.css", doc)
         return None if url.startswith("./static/extensions/") else url
 
     def text(self) -> str:
@@ -216,6 +221,33 @@ def stylesheet(name: str) -> str:
     return sheet.url(state.curdoc) or sheet.text()
 
 
+def sheet_params(*names: str, css_classes=(), stylesheets=()) -> dict[str, list[str]]:
+    """Opt an ordinary widget into just its rules in a shared shadow-root sheet."""
+    sheets = [stylesheet(name) for name in names]
+    return {
+        "css_classes": _sheet_classes(names, css_classes),
+        "stylesheets": list(dict.fromkeys([*sheets, *stylesheets])),
+    }
+
+
+def add_sheet(widget: Viewable, name: str) -> None:
+    """Append a sheet to an existing widget even if it already loads the bundle."""
+    if isinstance(widget, AssetStylesheets):
+        asset = AssetSheet(name)
+        if asset not in widget._asset_stylesheets and asset not in widget.stylesheets:
+            widget.stylesheets = [*widget.stylesheets, asset]
+        return
+    sheet = stylesheet(name)
+    updates = {}
+    if sheet not in widget.stylesheets:
+        updates["stylesheets"] = [*widget.stylesheets, sheet]
+    classes = _sheet_classes([name], widget.css_classes)
+    if classes != widget.css_classes:
+        updates["css_classes"] = classes
+    if updates:
+        widget.param.update(**updates)
+
+
 class AssetStylesheets(param.Parameterized):
     """Resolve packaged instance stylesheets before Panel shares them by URL."""
 
@@ -232,16 +264,30 @@ class AssetStylesheets(param.Parameterized):
     _asset_stylesheets: t.ClassVar[tuple[AssetSheet, ...]] = ()
 
     def _process_param_change(self, params):
-        if self._asset_stylesheets and "stylesheets" in params:
-            params = {**params, "stylesheets": [*self._asset_stylesheets, *params["stylesheets"]]}
+        if "stylesheets" in params or "css_classes" in params:
+            sheets = [*self._asset_stylesheets, *params.get("stylesheets", self.stylesheets)]
+            names = [s.name for s in sheets if isinstance(s, AssetSheet)]
+            params = dict(params)
+            if "stylesheets" in params:
+                params["stylesheets"] = sheets
+            classes = params.get("css_classes", self.css_classes)
+            params["css_classes"] = _sheet_classes(names, classes)
         return super()._process_param_change(params)
 
     def _resolve_stylesheets(self, properties, doc):
-        for i, sheet in enumerate(properties.get("stylesheets", [])):
-            if not isinstance(sheet, AssetSheet):
-                continue
-            url = sheet.url(doc)
-            properties["stylesheets"][i] = imported_stylesheet(url) if url else sheet.text()
+        if "stylesheets" in properties:
+            sheets = []
+            seen = set()
+            for sheet in properties["stylesheets"]:
+                if isinstance(sheet, AssetSheet):
+                    url = sheet.url(doc)
+                    if url in seen:
+                        continue
+                    if url:
+                        seen.add(url)
+                    sheet = imported_stylesheet(url) if url else sheet.text()
+                sheets.append(sheet)
+            properties["stylesheets"] = sheets
         super()._resolve_stylesheets(properties, doc)
 
 

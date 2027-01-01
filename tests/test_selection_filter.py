@@ -236,9 +236,9 @@ def test_brush_cancels_only_affected_reads_before_filtering(linked, monkeypatch)
     table = node(linked, "table")
     apply = table._apply_effective_filters
 
-    def record(q):
+    def record(q, filters):
         before_filtering.append(cancelled.copy())
-        return apply(q)
+        return apply(q, filters)
 
     monkeypatch.setattr(table, "_apply_effective_filters", record)
     node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
@@ -368,6 +368,18 @@ def test_migration_respects_registered_view_inputs(linked):
     node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
     assert prices(linked, "custom") == [15, 25]
     assert node(linked, "sink").filter_selection == node(linked, "a").selection
+
+
+def test_restoring_a_version_drops_legacy_edges_like_loading(linked):
+    linked.add_node("Test/CustomTable", {}, name="custom")
+    linked.connect("rows.data", "custom.data")
+    doc = yaml.safe_load(linked.get_dashboard())
+    doc["edges"].append({"from": "a.selection", "to": "custom.filter_selection"})
+    linked.editor._restore_version(yaml.safe_dump(doc))
+    assert not linked.editor._unresolved_edges
+    assert "custom.filter_selection" not in linked.get_dashboard()
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "custom") == [15, 25]
 
 
 def test_saved_legacy_edge_is_removed_without_touching_data_edges(linked):

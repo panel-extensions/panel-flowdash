@@ -224,7 +224,7 @@ class CommandPaletteController:
         """Whether the dataflow canvas, and the status bar with its view controls, is shown."""
         editor = self._editor
         return editor.editable and (
-            editor._is_split or (editor.mode != "dashboard" and editor.surface == "workspace")
+            editor._is_split or (editor.mode != "dashboard" and editor.surface == "canvas")
         )
 
     def _has_rail_toggle(self) -> bool:

@@ -14,7 +14,6 @@ anything.
 from __future__ import annotations
 
 import logging
-import types
 import typing as t
 import zoneinfo
 from functools import partial
@@ -22,17 +21,17 @@ from functools import partial
 import panel as pn
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.access import has_sign_in
-from panel_flowdash.admin.ai import _redacted_log
 from panel_flowdash.admin.audit import _when
-from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
     EDGE_BUTTON_SX,
     EDGE_INSET,
+    AdminSection,
     caption,
     clear_text,
     heading,
+    redact_log,
     toolbar,
+    virtual_section,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, may_view
 from panel_flowdash.delivery import (
@@ -45,7 +44,7 @@ from panel_flowdash.delivery import (
     delivery_settings,
     plaintext_login_refusal,
 )
-from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.project import Project, ProjectError
 from panel_flowdash.schedules import (
     ATTACHMENTS,
     FREQUENCIES,
@@ -67,9 +66,6 @@ from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
-
-if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
 
 logger = logging.getLogger(__name__)
 
@@ -419,7 +415,7 @@ class EmailSettingsDialog(Viewer):
             css_classes=["flowdash-smtp-password"],
         )
         # Panel's debug log records each value a widget receives; never this one's.
-        self._password._log = types.MethodType(_redacted_log, self._password)
+        redact_log(self._password)
         self._sender = pn.ui.TextInput(
             label="From",
             placeholder="FlowDash <reports@example.com>",
@@ -555,25 +551,15 @@ class EmailSettingsDialog(Viewer):
         return self._dialog
 
 
-class SchedulesAdmin(Viewer):
+class SchedulesAdmin(AdminSection):
     """The admin view's Schedules section: scheduled reports and alerts, and their deliveries."""
 
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(**params)
-        self.project = project
-        self.editable = editable
-        self._app: FlowDashApp | None = current_app()
+        super().__init__(project, editable, **params)
         self._schedules: list[Schedule] = []
         self._titles: dict[str, str] = {}
         self._sending: set[str] = set()
-        self._alert = pn.ui.Alert(
-            object="",
-            severity="error",
-            visible=False,
-            sizing_mode="stretch_width",
-            margin=0,
-            css_classes=["flowdash-schedules-alert"],
-        )
+        self._alert.css_classes = ["flowdash-schedules-alert"]
         self._new = pn.ui.Button(
             label="New schedule",
             icon="add",
@@ -644,18 +630,6 @@ class SchedulesAdmin(Viewer):
         )
         self.refresh()
 
-    @property
-    def user(self) -> str | None:
-        """The admin's user name, which new schedules are owned by."""
-        return self._app._identity.user if self._app is not None else None
-
-    def signed_in(self) -> bool:
-        """Whether people sign in, which decides where encrypted secrets may be kept."""
-        return has_sign_in(self._app._identity) if self._app is not None else False
-
-    def _allowed(self) -> bool:
-        return self._app is not None and self._app._still_admin()
-
     def _store(self):
         return self._app._schedule_store() if self._app is not None else None
 
@@ -665,10 +639,10 @@ class SchedulesAdmin(Viewer):
 
     def save_settings(self, settings: DeliverySettings) -> None:
         """Write *settings* to the project file's ``delivery`` section, and log it."""
-        if not self.editable or not self._allowed():
+        if not self.allowed():
             raise PermissionError(NOT_ADMIN)
         self.project.set(DELIVERY_SECTION, settings)
-        self._app._audit("schedule", action="changed the email settings")
+        self.audit("schedule", action="changed the email settings")
         self.refresh()
 
     def channel_names(self) -> list[str]:
@@ -699,9 +673,9 @@ class SchedulesAdmin(Viewer):
     def refresh(self):
         """Read the schedules and deliveries again and show them."""
         store = self._store()
-        if not self._allowed() or store is None:
+        if not self.allowed(write=False) or store is None:
             self._schedules = []
-            self._alert.param.update(object="Only admins can manage schedules.", visible=True)
+            self.show_problems("Only admins can manage schedules.")
             self._table.object, self._history.object = [], []
             return
         self._alert.visible = False
@@ -806,7 +780,7 @@ class SchedulesAdmin(Viewer):
         what it sends or to whom, it becomes theirs, so nobody sends a report
         with another person's rights to a place of their choosing.
         """
-        if not self.editable or not self._allowed():
+        if not self.allowed():
             raise PermissionError(NOT_ADMIN)
         model = self._app.store._load_any(schedule.asset_id)
         if model is None:
@@ -830,7 +804,7 @@ class SchedulesAdmin(Viewer):
             # Another admin may have paused or resumed it since this one loaded it.
             schedule.enabled = current.enabled
         saved = store.save(schedule)
-        self._app._audit(
+        self.audit(
             "schedule",
             action="added" if new else "changed",
             schedule=saved.id,
@@ -845,25 +819,23 @@ class SchedulesAdmin(Viewer):
     def set_enabled(self, schedule_id: str, enabled: bool) -> Schedule | None:
         """Pause or resume the schedule *schedule_id*."""
         schedule = self._store().get(schedule_id)
-        if schedule is None or not self.editable or not self._allowed():
+        if schedule is None or not self.allowed():
             self._table.reset_edits()
             return None
         schedule.enabled = enabled
         saved = self._store().save(schedule)
-        self._app._audit(
-            "schedule", action="resumed" if enabled else "paused", schedule=schedule_id
-        )
+        self.audit("schedule", action="resumed" if enabled else "paused", schedule=schedule_id)
         self.refresh()
         return saved
 
     def delete(self, schedule_id: str) -> bool:
         """Delete the schedule *schedule_id*; its deliveries stay in the history."""
-        if not self.editable or not self._allowed():
-            self._alert.param.update(object=NOT_ADMIN, visible=True)
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             return False
         deleted = self._store().delete(schedule_id)
         if deleted:
-            self._app._audit("schedule", action="deleted", schedule=schedule_id)
+            self.audit("schedule", action="deleted", schedule=schedule_id)
         self.refresh()
         return deleted
 
@@ -872,14 +844,14 @@ class SchedulesAdmin(Viewer):
         schedule = self._store().get(schedule_id)
         if schedule is None or schedule_id in self._sending:
             return None
-        if not self.editable or not self._allowed():
-            self._alert.param.update(object=NOT_ADMIN, visible=True)
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             return None
         model = self._app.store._load_any(schedule.asset_id)
         if model is not None and not may_view(
             model, self._app._identity, default_allow=self._app._default_allow()
         ):
-            self._alert.param.update(object="You may not open this report.", visible=True)
+            self.show_problems("You may not open this report.")
             return None
         self._sending.add(schedule_id)
         self._table.object = [self._row(s) for s in self._schedules]
@@ -889,9 +861,7 @@ class SchedulesAdmin(Viewer):
             )
         except Exception as error:
             logger.exception("Send now failed")
-            self._alert.param.update(
-                object=f"Could not send: {escape_markdown(error_text(error))}", visible=True
-            )
+            self.show_problems(f"Could not send: {error_text(error)}")
             record = None
         finally:
             self._sending.discard(schedule_id)
@@ -917,20 +887,14 @@ class SchedulesAdmin(Viewer):
         return self._layout
 
 
-def _no_section(section):
-    raise ProjectError([Problem("`schedules` is not a project file section.")])
-
-
-# Listed in the admin view, but not a section of the project file: it is not registered.
-SCHEDULES = ProjectSection(
+SCHEDULES = virtual_section(
     "schedules",
-    _no_section,
+    SchedulesAdmin,
     title="Schedules",
     icon="schedule_send",
     description=(
         "Send dashboards and reports by email or webhook on a schedule, alert when a value "
         "crosses a threshold, and see what was sent to whom."
     ),
-    settings_view=SchedulesAdmin,
     group="Content",
 )

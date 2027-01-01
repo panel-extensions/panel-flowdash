@@ -20,7 +20,7 @@ nodes:
   stopped:
     component: Widgets/KPI
     position: [400, 300]
-    config: {label: Time stopped, caption: Share of a stay below 1 knot, column: stopped, aggregation: mean, format: .0f, suffix: ' %', delta: none}
+    config: {label: Time stopped, caption: Share of a stay below 1 knot, column: stopped, aggregation: mean, format: .0f, suffix: '%', delta: none}
   map:
     component: Views/DeckGL
     position: [830, 0]
@@ -43,6 +43,8 @@ nodes:
     position: [830, 260]
     config:
       spec:
+        # Room on the right for the longest port name in the legend.
+        padding: {left: 5, top: 5, right: 24, bottom: 5}
         title: {text: Vessels a day, subtitle: Distinct vessels in each port window, anchor: start}
         transform:
           - {filter: "datum.port !== 'All US waters'"}
@@ -51,7 +53,7 @@ nodes:
         encoding:
           x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
           y: {field: vessels, type: quantitative, title: Vessels}
-          color: {field: port, type: nominal, legend: {title: null, orient: right}}
+          color: {field: port, type: nominal, legend: {title: null, orient: right, labelLimit: 0}}
   stays:
     component: Views/VegaLite
     position: [1240, 0]

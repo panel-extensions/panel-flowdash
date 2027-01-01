@@ -160,6 +160,15 @@ and disconnect checks again on the server that the person is still an admin.
 Each is recorded in the audit log as a Source entry naming the source, its
 kind and whether it worked, never its values.
 
+A host app that connects sources from a dialog of its own can embed the
+same form: `panel_flowdash.admin.sources.SourceForm(kind, values)` shows a
+kind's fields with their `x-when` conditions, keeps secrets out of Panel's
+debug log, and its `validated()` returns the values and the problems the
+Sources section would show, with `${VARIABLE}` references limited to its
+`allowed_env`. Pass `editing=True` when the form edits a stored source, so
+an empty secret field keeps the stored secret, and watch its `changed`
+event to follow the typing.
+
 ## 4. Report how fresh the data is
 
 FlowDash shows when each source's data was last refreshed, warns on views
@@ -235,6 +244,27 @@ run without an admin (`person=None`), so create the registry once, e.g. at
 module level, and don't give it per-user credentials. FlowDash holds it
 weakly: a registry built for each session refreshes only while that session
 lives. A registry without `refresh` schedules nothing and logs one warning.
+
+The refresh times go to the registry's `freshness_log`. Registries that set
+none share the process's default log, which is right for one app per
+process. When one process serves several apps whose sources may share a
+name, give each app's registry a log of its own, so refreshing one app's
+`sales` leaves the other's stale:
+
+```python
+from panel_flowdash.freshness import FreshnessLog
+
+
+class Sources(SourceRegistry):
+    def __init__(self):
+        self.freshness_log = FreshnessLog()
+```
+
+`record_refresh` then writes to the log of the app it runs in: in a
+session, in the registry's `refresh` and on a schedule FlowDash sets it.
+Elsewhere, e.g. in a background job, record to the log directly
+(`registry.freshness_log.record("sales")`) or wrap the call in
+`freshness.use_log(registry.freshness_log)`.
 
 With several processes or hosts behind a load balancer, each one refreshes on
 its own schedule and keeps its own refresh times. Pass

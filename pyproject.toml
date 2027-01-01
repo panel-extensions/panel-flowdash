@@ -1,6 +1,7 @@
 [build-system]
 requires = [
-    "hatchling",
+    # 1.27 reads the PEP 639 license expression and license-files.
+    "hatchling >=1.27",
     "hatch-vcs",
     # hatch_build.py compiles the component bundles against panel-material-ui's
     # MaterialUIComponent._esm_externals.
@@ -11,22 +12,19 @@ requires = [
 build-backend = "hatchling.build"
 
 
-[tool.setuptools_scm]
-version_scheme = "post-release"
-
 [project]
 name = "panel-flowdash"
 dynamic = ["version"]
 description = 'Extends Panel with a dataflow and draggable grid based dashboard editor.'
 readme = "README.md"
-license = { text = "BSD" }
+license = "BSD-3-Clause"
+license-files = ["LICENSE.txt"]
 requires-python = ">=3.12"
 authors = [{ name = "Philipp Rudiger", email = "philipp.jfr@gmail.com" }]
 maintainers = [
     { name = "Philipp Rudiger", email = "philipp.jfr@gmail.com" },
 ]
 classifiers = [
-    "License :: OSI Approved :: BSD License",
     "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
@@ -72,8 +70,9 @@ dependencies = [
     "panel-reactflow >=0.6.0",
     # collapse_threshold, which the Split tab's collapse buttons rely on, arrived in 0.4.0.
     "panel-splitjs >=0.4.0",
-    # 0.8 sizes Compact rows to the natural width of fixed and intrinsic content.
-    "panel-tiles >=0.8.0",
+    # 0.8 sizes Compact rows to the natural width of fixed and intrinsic content; 0.8.1
+    # keeps tiles added outside the document lock from being dropped by the grid.
+    "panel-tiles >=0.8.1",
     # Parameter.metadata, read for output port declarations, arrived in 2.3; 2.5 carries
     # failures along edges (ReactiveError, rx error_mode, bind process_failures), batches
     # cascading watchers, disposes rx expressions and drops a replaced reference's watchers;
@@ -92,6 +91,9 @@ flowdash = "panel_flowdash.command:main"
 [project.urls]
 Homepage = "https://github.com/panel-extensions/panel-flowdash"
 Source = "https://github.com/panel-extensions/panel-flowdash"
+Documentation = "https://panel-extensions.github.io/panel-flowdash/"
+Changelog = "https://panel-extensions.github.io/panel-flowdash/releases/"
+Issues = "https://github.com/panel-extensions/panel-flowdash/issues"
 
 [project.optional-dependencies]
 points = ["panel-deckgl>=0.1.0", "datashader-rs>=0.1.0"]
@@ -235,7 +237,15 @@ path = "hatch_build.py"
 [tool.hatch.build.targets.wheel]
 artifacts = ["src/panel_flowdash/dist/**"]
 
+# The sdist carries what a build needs: the package, the build hook and the bundle compiler.
 [tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/hatch_build.py",
+    "/scripts/compile_components.py",
+    "/README.md",
+    "/LICENSE.txt",
+]
 artifacts = ["src/panel_flowdash/dist/**"]
 
 [tool.hatch.version]

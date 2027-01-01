@@ -1,19 +1,9 @@
+import {deepFindAll, walk} from "./_dom.js"
+
 // Pictures an element of the page as the browser shows it, for an agent that reads images.
 
 const STEP = 100
 const STILL = 3
-
-function collect(root, cls, found) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.classList.contains(cls)) {
-      found.push(el)
-    }
-    if (el.shadowRoot) {
-      collect(el.shadowRoot, cls, found)
-    }
-  }
-  return found
-}
 
 function shown(el) {
   const box = el.getBoundingClientRect()
@@ -46,7 +36,7 @@ function settled(cls, timeout) {
     let last = null
     let still = 0
     const step = () => {
-      const el = collect(document, cls, []).find(shown) || null
+      const el = walk(document, node => node.classList.contains(cls) && shown(node))
       if (el) {
         const box = el.getBoundingClientRect()
         const size = [box.width, box.height, el.scrollHeight].map(Math.round).join()
@@ -69,29 +59,23 @@ function settled(cls, timeout) {
 // the page, so a line of text that just fits would wrap there. Text on one
 // line is kept on one line while the picture is taken. All elements are
 // measured before any is changed, so the page is laid out once.
-function singleLines(root, found, range) {
-  if (root.shadowRoot) {
-    singleLines(root.shadowRoot, found, range)
-  }
-  for (const el of root.querySelectorAll("*")) {
-    if (el.shadowRoot) {
-      singleLines(el.shadowRoot, found, range)
-    }
+function singleLines(root) {
+  const range = document.createRange()
+  const matches = el => {
     const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim())
     if (!text || getComputedStyle(el).whiteSpace === "nowrap") {
-      continue
+      return false
     }
     range.selectNodeContents(el)
     const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)))
-    if (tops.size === 1) {
-      found.push(el)
-    }
+    return tops.size === 1
   }
-  return found
+  const lines = deepFindAll(root, matches)
+  return root.shadowRoot ? [...deepFindAll(root.shadowRoot, matches), ...lines] : lines
 }
 
 function pinLines(root, pinned) {
-  for (const el of singleLines(root, [], document.createRange())) {
+  for (const el of singleLines(root)) {
     pinned.push([el, el.style.whiteSpace])
     el.style.whiteSpace = "nowrap"
   }

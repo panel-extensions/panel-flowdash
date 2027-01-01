@@ -461,7 +461,7 @@ layout:
         editor.explore = True
         assert editor.surface == "explore" and not editor.report_view.shown
         editor.explore = False
-        assert editor.surface == "workspace"
+        assert editor.surface == "canvas"
 
     def test_authored_report_blocks(self, editor):
         editor.editable = False

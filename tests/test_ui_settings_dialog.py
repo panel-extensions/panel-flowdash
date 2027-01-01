@@ -326,7 +326,7 @@ class TestDialog:
         assert editor._inspect_dialog_obj is None
         assert editor._report_export_obj is None
         assert editor._start_card_obj is None
-        assert not editor._dashboard_bar.health_popover._body_built
+        assert editor._dashboard_bar.health_popover._pipeline is None
 
         # Opening a dashboard in view mode keeps edit-only UI and dialogs unbuilt.
         app._load_dashboard_sync(dash.asset_id, edit=False)
@@ -335,7 +335,7 @@ class TestDialog:
         assert editor._inspector_obj is None
         assert editor._layout_panel_obj is None
         assert editor._status_bar_obj is None
-        assert not editor._dashboard_bar.health_popover._body_built
+        assert editor._dashboard_bar.health_popover._pipeline is None
 
         # Opening Settings builds the settings dialog and mounts it in both hosts.
         app._open_share_dialog(dash.asset_id, "Overview")
@@ -368,7 +368,7 @@ class TestDialog:
         editor.editable = True
         inspector = editor._inspector
         assert inspector.bottom and inspector.visible
-        assert editor._workspace_row.sx == {"flexDirection": "column"}
+        assert editor._canvas_row.sx == {"flexDirection": "column"}
         assert "fd-docked" in editor._flow.css_classes
         assert editor._view.styles.get("min-height") == "0"
 
