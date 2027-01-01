@@ -896,7 +896,7 @@ class TestStoredSecretsWithSignIn:
 
     @pytest.fixture
     def signed_in(self, monkeypatch):
-        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
 
     def _http(self, view, name="srv"):
         view.open_server(None)
@@ -935,7 +935,7 @@ class TestStoredSecretsWithSignIn:
         self, sections, tmp_path, monkeypatch, signed_in
     ):
         monkeypatch.delenv(KEY_ENV)
-        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: False)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: False)
         app = _app(tmp_path)
         view = MCPSettings(app._settings_project(), editable=True, app=app)
         self._http(view)
@@ -943,7 +943,7 @@ class TestStoredSecretsWithSignIn:
         view._token_secret.value = TOKEN_SECRET
         assert view.save_server() is True
 
-        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
         view.open_server("srv")
         assert view._token_mode.value == "encrypted"
         assert not view._token_secret.visible
@@ -963,7 +963,7 @@ class TestStoredSecretsWithSignIn:
         self, sections, tmp_path, monkeypatch
     ):
         monkeypatch.delenv(KEY_ENV)
-        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: False)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: False)
         app = _app(tmp_path)
         view = MCPSettings(app._settings_project(), editable=True, app=app)
         self._http(view)
@@ -971,7 +971,7 @@ class TestStoredSecretsWithSignIn:
         view._token_secret.value = TOKEN_SECRET
         assert view.save_server() is True
 
-        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
         view.open_server("srv")
         assert "unless the URL's scheme, host or port changes" in view._token_hint.object
         view._url.value = "https://other.example.com/mcp"

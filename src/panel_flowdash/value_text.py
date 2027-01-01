@@ -262,3 +262,63 @@ class SafeRepr(reprlib.Repr):
 _SAFE_REPR = SafeRepr()
 _SAFE_REPR.maxstring = _SAFE_REPR.maxother = 2000
 _SAFE_REPR.maxlevel = 3
+
+
+def ago(
+    when: dt.datetime | str,
+    now: dt.datetime | None = None,
+    *,
+    long: bool = False,
+    just_now: str = "just now",
+    recent: float = 60,
+    days: int | None = 7,
+    yesterday: bool = True,
+    year: bool | None = None,
+) -> str:
+    """Say how long before *now* *when* was, e.g. "just now", "5 min ago" or "3 days ago".
+
+    *when* may be an ISO 8601 string, which is returned as it is when it isn't
+    one; a time without a timezone is read as UTC. Within *recent* seconds it
+    is *just_now*. Minutes and hours are written "min" and "h", or as words
+    with *long*. Less than *days* days back (any number for None) it is
+    "yesterday" (with *yesterday*) or "3 days ago", where *long* counts
+    calendar days in local time. Older, it is the date, "5 Mar" or with *long*
+    "on Mar 5", with the year when *year* is True or, for None, when it isn't
+    this year.
+    """
+    if isinstance(when, str):
+        try:
+            when = dt.datetime.fromisoformat(when)
+        except ValueError:
+            return when
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.UTC)
+    now = now or dt.datetime.now(dt.UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=dt.UTC)
+    seconds = (now - when).total_seconds()
+    if seconds < recent:
+        return just_now
+    if seconds < 3600:
+        minutes = max(1, int(seconds // 60))
+        if long:
+            return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
+        return f"{minutes} min ago"
+    if seconds < 86400:
+        hours = int(seconds // 3600)
+        if long:
+            return f"{hours} hour{'s' if hours != 1 else ''} ago"
+        return f"{hours} h ago"
+    if long:
+        when, now = when.astimezone(), now.astimezone()
+        count = (now.date() - when.date()).days
+    else:
+        count = int(seconds // 86400)
+    if days is None or count < days:
+        if count <= 1 and yesterday:
+            return "yesterday"
+        return f"{count} day{'s' if count != 1 else ''} ago"
+    with_year = when.year != now.year if year is None else year
+    if long:
+        return f"on {when:%b} {when.day}, {when.year}" if with_year else f"on {when:%b} {when.day}"
+    return f"{when.day} {when:%b %Y}" if with_year else f"{when.day} {when:%b}"

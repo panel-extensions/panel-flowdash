@@ -227,7 +227,7 @@ def test_escape_closes_the_innermost_thing_before_leaving_edit_mode(page):
     wait_until(lambda: editor._flow.selection["nodes"] == ["q"], page, timeout=TIMEOUT)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
-    page.wait_for_timeout(500)
+    expect(_item(page, editor, "q")).to_have_class(re.compile("muuri-selected"))
     page.keyboard.press("Escape")
     wait_until(lambda: editor._flow.selection["nodes"] == [], page, timeout=TIMEOUT)
     wait_until(lambda: editor._selected_tile_id() is None, page, timeout=TIMEOUT)

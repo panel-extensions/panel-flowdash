@@ -333,6 +333,8 @@ class JSONFolderAssetStore(BaseAssetStore):
                     f"The dashboard id {dashboard.asset_id!r} is already used by another user."
                 )
             revision = check_revision(dashboard, revision)
+            if not stored:
+                self._delete_leftovers(dashboard.asset_id)
             self._write(
                 dataclasses.replace(dashboard, revision=revision, _creation_id=creation_id)
             )
@@ -470,6 +472,11 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     def _delete_files(self, asset_id):
         (self.path / f"{asset_id}.json").unlink(missing_ok=True)
+        self._delete_leftovers(asset_id)
+
+    def _delete_leftovers(self, asset_id):
+        # A dashboard file removed outside the store (by hand, by git or by a
+        # delete cut short) leaves these behind for the next asset given its id.
         self._history_path(asset_id).unlink(missing_ok=True)
         self._comments_path(asset_id).unlink(missing_ok=True)
         self._created_path(asset_id).unlink(missing_ok=True)
@@ -612,10 +619,27 @@ class JSONFolderAssetStore(BaseAssetStore):
                 permission=initial_permission(user_id, kind),
                 report=blank_report() if kind == REPORT_KIND else None,
             )
-            try:
-                self._write(dashboard, exclusive=True)
-            except FileExistsError:
-                continue
+            target = self.path / f"{asset_id}.json"
+            with self._locked() as locked:
+                if os.path.lexists(target):
+                    continue
+                if locked:
+                    # Readers take no lock, so the leftovers go before the file
+                    # that would make them visible as the new asset's.
+                    self._delete_leftovers(asset_id)
+                try:
+                    self._write(dashboard, exclusive=True)
+                except FileExistsError:
+                    continue
+                if not locked:
+                    # Without the folder lock another process may create the
+                    # same id meanwhile, so only the winner of the exclusive
+                    # write may clear leftovers, and it backs out if it cannot.
+                    try:
+                        self._delete_leftovers(asset_id)
+                    except BaseException:
+                        target.unlink(missing_ok=True)
+                        raise
             break
         return dashboard
 
@@ -631,7 +655,11 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     @contextlib.contextmanager
     def _locked(self):
-        """Hold the folder's write lock, shared with other processes using the folder."""
+        """Hold the folder's write lock, shared with other processes using the folder.
+
+        Yields whether the OS lock was taken; without it only this process's
+        writers are serialized.
+        """
         with self._thread_lock:
             try:
                 if fcntl is not None:
@@ -648,7 +676,7 @@ class JSONFolderAssetStore(BaseAssetStore):
             try:
                 locked = self._lock_fd(fd)
                 try:
-                    yield
+                    yield locked
                 finally:
                     if locked:
                         _unlock_file(fd)

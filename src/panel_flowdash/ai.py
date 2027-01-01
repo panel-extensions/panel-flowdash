@@ -173,8 +173,9 @@ def _guarded(name: str, base_url: str | None) -> bool:
     parts, default = urlsplit(base_url), urlsplit(OLLAMA_URL)
     return not (
         name == "ollama"
-        and (parts.scheme, parts.hostname, parts.port)
-        == (default.scheme, default.hostname, default.port)
+        and parts.scheme == default.scheme
+        and parts.hostname in (default.hostname, "localhost", "::1")
+        and parts.port == default.port
     )
 
 
@@ -638,14 +639,43 @@ def provider_key(ai: Mapping[str, t.Any] | None, name: str) -> t.Any:
     return f"${{{provider.env}}}" if provider is not None and provider.env else None
 
 
-def model_base_url(name: str | None, base_url: str) -> str:
-    """Return the configured URL the model client uses, including Ollama's OpenAI path."""
-    base = base_url.rstrip("/")
-    return base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
+def ollama_endpoint(base_url: str | None = None) -> str:
+    """Resolve Ollama's OpenAI URL from the project, OLLAMA_BASE_URL, OLLAMA_HOST or localhost."""
+    if base_url is None:
+        base_url = os.getenv("OLLAMA_BASE_URL") or None
+    if base_url is None and (host := os.getenv("OLLAMA_HOST")):
+        base_url = host if "://" in host else f"http://{host}"
+        if valid_endpoint(base_url):
+            url = urlsplit(base_url)
+            if url.port is None:
+                base_url = url._replace(netloc=f"{url.netloc}:11434").geturl()
+    base = (OLLAMA_URL if base_url is None else base_url).rstrip("/")
+    return base if base.endswith("/v1") else f"{base}/v1"
+
+
+def model_base_url(name: str | None, base_url: str | None) -> str | None:
+    """Return the URL the model client uses, including Ollama's environment defaults."""
+    if name == "ollama":
+        return ollama_endpoint(base_url)
+    return base_url.rstrip("/") if base_url else None
+
+
+def ollama_model(name: str, *, base_url: str | None = None, api_key: str | None = None) -> t.Any:
+    """Build a local chat model with tool-call retries and a loaded-context check."""
+    if not name.strip():
+        raise SecretError("Ollama requires a model name after 'ollama:'.")
+    base = ollama_endpoint(base_url)
+    if problem := _base_url_problem("ollama", base):
+        raise SecretError(f"Invalid Ollama {problem}")
+    try:
+        from panel_flowdash._ollama import LocalModel
+    except ImportError as exc:
+        raise SecretError("Ollama requires pydantic-ai-slim[openai].") from exc
+    return LocalModel(name, base, api_key, guarded=_guarded("ollama", base))
 
 
 def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
-    """Return the pydantic-ai model *entry* runs with when its provider's key or URL is in the file.
+    """Build a pydantic-ai model for Ollama or a provider configured in the project.
 
     The key goes to the provider's client, never into ``os.environ``. None
     leaves the id to pydantic-ai, which reads the usual environment
@@ -655,23 +685,25 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
         return entry.model
     name = entry.provider
     config = provider_config(ai, name)
-    if not config or name not in PROVIDERS:
+    if name not in PROVIDERS or (not config and name != "ollama"):
         return None
     if "base_url" in config:
         if not valid_endpoint(config["base_url"]):
             raise SecretError("Invalid provider URL.")
         if _plain_http_to_the_internet(name, config["base_url"]):
             raise SecretError(f"The {name} provider URL must use https.")
-    try:
-        from pydantic_ai.models import infer_model
-        from pydantic_ai.providers import infer_provider_class
-    except ImportError as exc:
-        raise SecretError("The configured provider requires pydantic-ai.") from exc
     kwargs: dict[str, t.Any] = {}
     if "api_key" in config:
         kwargs["api_key"] = resolve_provider_key(config["api_key"])
         if not kwargs["api_key"]:
             raise SecretError(f"The configured {name} key is missing.")
+    if name == "ollama":
+        return ollama_model(entry.id.partition(":")[2], base_url=config.get("base_url"), **kwargs)
+    try:
+        from pydantic_ai.models import infer_model
+        from pydantic_ai.providers import infer_provider_class
+    except ImportError as exc:
+        raise SecretError("The configured provider requires pydantic-ai.") from exc
     if "base_url" in config:
         base = model_base_url(name, config["base_url"])
         kwargs["base_url"] = base
@@ -709,6 +741,8 @@ def model_fingerprint(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> str:
         data: dict[str, t.Any] = {"model": id(entry.model)}
     else:
         config = provider_config(ai, entry.provider)
+        if entry.provider == "ollama":
+            config["base_url"] = ollama_endpoint(config.get("base_url"))
         if "api_key" in config:
             try:
                 config["api_key"] = resolve_provider_key(config["api_key"])
@@ -738,6 +772,20 @@ def check_cost(cost: float | None) -> None:
         raise ValueError("Cost must be finite and non-negative.")
 
 
+def check_requests(requests: int) -> None:
+    """Reject request counts that could reduce the count or corrupt it."""
+    if isinstance(requests, bool) or not isinstance(requests, int) or requests < 0:
+        raise ValueError("Requests must be a non-negative integer.")
+
+
+def sum_costs(costs: t.Iterable[float | None]) -> float | None:
+    """Return the sum of the known *costs*, checking each, or None when none is known."""
+    known = [cost for cost in costs if cost is not None]
+    for cost in known:
+        check_cost(cost)
+    return sum(known) if known else None
+
+
 def month_key(when: dt.datetime | None = None) -> str:
     """Return the month spend is counted in, e.g. ``2026-11`` (UTC)."""
     return (when or dt.datetime.now(dt.UTC)).strftime("%Y-%m")
@@ -748,6 +796,51 @@ ADMIN_LOG_SIZE = 500
 
 # How often the dashboard opens noted in memory are written to the ledger.
 OPENS_FLUSH_SECONDS = 60.0
+
+
+class SpendSnapshot:
+    """One budget decision's view of this month's spend: each model's total and one person's.
+
+    *read* is called with the person on first use and returns the totals
+    and the person's spend by model. While it fails, or an amount is not a
+    valid cost, the spend is infinite, so a capped model falls back or
+    refuses rather than spending without a limit.
+    """
+
+    def __init__(
+        self,
+        read: Callable[[str | None], tuple[Mapping[str, t.Any], Mapping[str, t.Any]]],
+        user: str | None,
+    ):
+        self._load = read
+        self.user = user
+        self._spend: tuple[Mapping[str, t.Any], Mapping[str, t.Any]] | None = None
+        self._failed = False
+
+    def _amounts(self, which: int, model_id: str) -> float:
+        if self._spend is None and not self._failed:
+            try:
+                self._spend = self._load(self.user)
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                logger.warning("Could not read the spend of %s: %s", model_id, exc)
+                self._failed = True
+        if self._spend is None:
+            return math.inf
+        try:
+            amount = float(self._spend[which].get(model_id, 0.0))
+            check_cost(amount)
+        except (ValueError, TypeError) as exc:
+            logger.warning("Could not read the spend of %s: %s", model_id, exc)
+            return math.inf
+        return amount
+
+    def spent(self, model_id: str) -> float:
+        """Return this month's spend on *model_id* in US dollars, infinity if it cannot be read."""
+        return self._amounts(0, model_id)
+
+    def person_spent(self, model_id: str) -> float:
+        """Return the person's spend on *model_id*, infinity on read failure, 0 without a person."""
+        return self._amounts(1, model_id) if self.user else 0.0
 
 
 class UsageLedger:
@@ -769,8 +862,12 @@ class UsageLedger:
         self._thread_lock = threading.Lock()
         self._memory: dict[str, t.Any] = {}
         self._opens: dict[str, str] = {}
+        self._visits: dict[str, dict[str, t.Any]] = {}
         self._opens_lock = threading.Lock()
         self._opens_flushed = time.monotonic()
+        # The file's bytes as last read, by its (inode, mtime, size), so reading
+        # who visited does not take the lock while nobody wrote the file.
+        self._seen: tuple[tuple[int, int, int], bytes] | None = None
         atexit.register(self.flush_opens)
 
     @contextlib.contextmanager
@@ -789,9 +886,16 @@ class UsageLedger:
         # e.g. a sharing violation on Windows, must not reset what the file holds
         # once a change to it is written back.
         try:
+            before = _retry_sharing(self.path.stat)
             raw = _retry_sharing(self.path.read_bytes)
+            after = _retry_sharing(self.path.stat)
         except FileNotFoundError:
             return {}
+        signature = _signature(after)
+        self._seen = (signature, raw) if signature == _signature(before) else None
+        return self._parse(raw)
+
+    def _parse(self, raw: bytes) -> dict[str, t.Any]:
         try:
             # A ValueError covers bytes that are not UTF-8 as well as text that is not JSON.
             data = json.loads(raw.decode("utf-8"))
@@ -805,6 +909,7 @@ class UsageLedger:
         if self.path is None:
             self._memory = data
             return
+        self._seen = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".usage.")
         try:
@@ -823,12 +928,14 @@ class UsageLedger:
         cost: float | None,
         when: dt.datetime | None = None,
         user: str | None = None,
+        requests: int = 1,
     ) -> None:
-        """Count a request by *user* to *model_id* that cost *cost* US dollars (None: unknown)."""
+        """Count *requests* by *user* to *model_id* that cost *cost* US dollars together (None: unknown)."""
         check_cost(cost)
+        check_requests(requests)
         try:
             with self._lock():
-                self._add(model_id, cost, when, user)
+                self._add(model_id, cost, when, user, requests)
         except OSError as exc:
             logger.warning("Could not record the spend of %s: %s", model_id, exc)
 
@@ -836,20 +943,28 @@ class UsageLedger:
         """Count a request before dispatch, atomically refusing it at the monthly limit."""
         when = dt.datetime.now(dt.UTC)
         with self._lock():
-            month = self._read().get("spend", {}).get(month_key(when), {})
+            data = self._read()
+            month = data.get("spend", {}).get(month_key(when), {})
             if month.get(model_id, {}).get("requests", 0) >= limit:
                 return False
-            self._add(model_id, None, when, None)
+            self._add(model_id, None, when, None, data=data)
             return True
 
     def _add(
-        self, model_id: str, cost: float | None, when: dt.datetime | None, user: str | None
+        self,
+        model_id: str,
+        cost: float | None,
+        when: dt.datetime | None,
+        user: str | None,
+        requests: int = 1,
+        data: dict[str, t.Any] | None = None,
     ) -> None:
-        data = self._read()
+        if data is None:
+            data = self._read()
         month = data.setdefault("spend", {}).setdefault(month_key(when), {})
         spent = month.setdefault(model_id, {"usd": 0.0, "requests": 0})
         spent["usd"] = round(spent["usd"] + (cost or 0.0), 6)
-        spent["requests"] += 1
+        spent["requests"] += requests
         if user:
             people = spent.setdefault("people", {})
             people[user] = round(float(people.get(user, 0.0)) + (cost or 0.0), 6)
@@ -862,7 +977,7 @@ class UsageLedger:
 
     def spent(self, model_id: str) -> float:
         """Return this month's spend in US dollars, or infinity if it cannot be read."""
-        return self._spend(model_id, None)
+        return self.snapshot(None).spent(model_id)
 
     def people_spent(self, model_id: str, when: dt.datetime | None = None) -> dict[str, float]:
         """Return the US dollars each person spent on *model_id* this month, by user name."""
@@ -872,20 +987,25 @@ class UsageLedger:
 
     def person_spent(self, model_id: str, user: str | None) -> float:
         """Return *user*'s monthly spend in USD, infinity on read failure, or 0 without a user."""
-        return self._spend(model_id, user) if user else 0.0
+        return self.snapshot(user).person_spent(model_id)
 
-    def _spend(self, model_id, user):
-        try:
-            data = self._locked_read(strict=True)
-            spent = data.get("spend", {}).get(month_key(), {}).get(model_id, {})
-            amount = float(
-                spent.get("people", {}).get(user, 0.0) if user else spent.get("usd", 0.0)
-            )
-            check_cost(amount)
-            return amount
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            logger.warning("Could not read the spend of %s: %s", model_id, exc)
-            return math.inf
+    def snapshot(self, user: str | None) -> SpendSnapshot:
+        """Return this month's spend as one strict read sees it, for one budget decision.
+
+        The ledger is read the first time the snapshot is asked, so a
+        decision on models without limits reads nothing. A snapshot is never
+        kept past the decision: the next one reads the spend again.
+        """
+        return SpendSnapshot(self._month_spend, user)
+
+    def _month_spend(self, user: str | None) -> tuple[dict[str, t.Any], dict[str, t.Any]]:
+        month = self._locked_read(strict=True).get("spend", {}).get(month_key(), {})
+        totals, people = {}, {}
+        for model_id, spent in month.items():
+            totals[model_id] = spent.get("usd", 0.0)
+            if user:
+                people[model_id] = spent.get("people", {}).get(user, 0.0)
+        return totals, people
 
     def see(
         self,
@@ -899,22 +1019,41 @@ class UsageLedger:
 
         *provider_groups* are those of *groups* the sign-in provider and the
         ``resolve_groups`` callback gave, which Admin > Users can't take away.
+
+        Like dashboard opens, a repeat visit to a ledger file is kept in memory
+        and written with them (see `opened`), so opening the app neither waits
+        for the file lock nor for the disk; `people` includes them meanwhile.
+        A first visit, or one whose groups differ from those recorded, is
+        written at once: scheduled reports and schedule edits authorize people
+        by the groups recorded here, so other processes must see a change
+        straight away.
         """
-        try:
-            with self._lock():
-                data = self._read()
-                people = data.setdefault("people", {})
-                known = people.get(user)
-                # The person's preferences, e.g. whether they keep the rail open, stay.
-                people[user] = {
-                    **(known if isinstance(known, dict) else {}),
-                    "last_seen": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
-                    "groups": sorted(groups),
-                    "provider_groups": sorted(provider_groups),
-                }
-                self._write(data)
-        except OSError as exc:
-            logger.warning("Could not record a visit: %s", exc)
+        visit = {
+            "last_seen": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
+            "groups": sorted(groups),
+            "provider_groups": sorted(provider_groups),
+        }
+        if self.path is not None:
+            with self._opens_lock:
+                known = self._visits.get(user)
+            if known is None:
+                people = self._locked_read().get("people")
+                known = people.get(user) if isinstance(people, dict) else None
+            changed = not isinstance(known, dict) or any(
+                known.get(key) != visit[key] for key in ("groups", "provider_groups")
+            )
+            with self._opens_lock:
+                if _newer(visit, self._visits.get(user)):
+                    self._visits[user] = visit
+                due = changed or time.monotonic() - self._opens_flushed >= OPENS_FLUSH_SECONDS
+            if due:
+                self.flush_opens()
+            return
+        with self._lock():
+            data = self._read()
+            people = data.setdefault("people", {})
+            people[user] = _with_visit(people.get(user), visit)
+            self._write(data)
 
     def preference(self, user: str, key: str, default: t.Any = None) -> t.Any:
         """Return what *user* last chose for *key*, e.g. ``"rail"``, else *default*."""
@@ -947,9 +1086,13 @@ class UsageLedger:
                 # Avoid creating a lock before the first write. Path.exists() can
                 # also return False on permission errors, which must block spend.
                 try:
-                    _retry_sharing(self.path.stat)
+                    stat = _retry_sharing(self.path.stat)
                 except FileNotFoundError:
                     return {}
+                seen = self._seen
+                # Spend is always read under the lock, for the budget checks.
+                if not strict and seen is not None and seen[0] == _signature(stat):
+                    return self._parse(seen[1])
             with self._lock():
                 return self._read()
         except OSError:
@@ -964,7 +1107,13 @@ class UsageLedger:
     def people(self) -> dict[str, dict[str, t.Any]]:
         """Return who opened the app, with when they were last seen and their groups then."""
         people = self._locked_read().get("people")
-        return dict(people) if isinstance(people, dict) else {}
+        result = dict(people) if isinstance(people, dict) else {}
+        with self._opens_lock:
+            pending = dict(self._visits)
+        for user, visit in pending.items():
+            if _newer(visit, result.get(user)):
+                result[user] = _with_visit(result.get(user), visit)
+        return result
 
     def opened(self, asset_id: str, when: dt.datetime | None = None) -> None:
         """Note that someone opened the dashboard *asset_id*.
@@ -983,23 +1132,31 @@ class UsageLedger:
             self.flush_opens()
 
     def flush_opens(self) -> None:
-        """Write the opens noted since the last write."""
+        """Write the dashboard opens and visits noted since the last write, in one write."""
         with self._opens_lock:
             opens, self._opens = self._opens, {}
+            visits, self._visits = self._visits, {}
             self._opens_flushed = time.monotonic()
-        if not opens:
+        if not opens and not visits:
             return
         try:
             with self._lock():
                 data = self._read()
-                known = data.setdefault("assets", {})
-                for asset_id, stamp in opens.items():
-                    previous = (known.get(asset_id) or {}).get("last_opened")
-                    if not isinstance(previous, str) or stamp > previous:
-                        known[asset_id] = {"last_opened": stamp}
+                if opens:
+                    known = data.setdefault("assets", {})
+                    for asset_id, stamp in opens.items():
+                        previous = (known.get(asset_id) or {}).get("last_opened")
+                        if not isinstance(previous, str) or stamp > previous:
+                            known[asset_id] = {"last_opened": stamp}
+                if visits:
+                    people = data.setdefault("people", {})
+                    for user, visit in visits.items():
+                        # A visit another process wrote since is newer, groups and all.
+                        if _newer(visit, people.get(user)):
+                            people[user] = _with_visit(people.get(user), visit)
                 self._write(data)
         except OSError as exc:
-            logger.warning("Could not record which dashboards were opened: %s", exc)
+            logger.warning("Could not record dashboard opens and visits: %s", exc)
 
     def dashboards(self) -> dict[str, dict[str, t.Any]]:
         """Return when each dashboard was last opened, by id, including opens not written yet."""
@@ -1075,6 +1232,26 @@ def _renamed_keys(data: dict[str, t.Any]) -> dict[str, t.Any]:
     return data
 
 
+def _newer(visit: dict[str, t.Any], person: t.Any) -> bool:
+    """Whether *visit* is at least as recent as what *person* records."""
+    previous = person.get("last_seen") if isinstance(person, dict) else None
+    return not isinstance(previous, str) or visit["last_seen"] >= previous
+
+
+def _with_visit(person: t.Any, visit: dict[str, t.Any]) -> dict[str, t.Any]:
+    # The person's preferences, e.g. whether they keep the rail open, stay.
+    return {
+        **(person if isinstance(person, dict) else {}),
+        **visit,
+        "groups": list(visit["groups"]),
+        "provider_groups": list(visit["provider_groups"]),
+    }
+
+
+def _signature(stat: os.stat_result) -> tuple[int, int, int]:
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
 _LEDGERS: dict[str, UsageLedger] = {}
 _LEDGERS_LOCK = threading.Lock()
 
@@ -1092,6 +1269,19 @@ def ledger_for(directory: str | os.PathLike | None) -> UsageLedger:
 
 def _dollars(amount: float) -> str:
     return f"${amount:,.2f}"
+
+
+def plan_model(
+    entries: Mapping[str, ModelEntry],
+    model_id: str,
+    ledger: UsageLedger | None,
+    user: str | None,
+) -> tuple[str | None, str | None]:
+    """`select_model` on one snapshot of *ledger*'s spend, read once for the whole decision."""
+    if ledger is None:
+        return select_model(entries, model_id, lambda _m: 0.0)
+    spend = ledger.snapshot(user)
+    return select_model(entries, model_id, spend.spent, spend.person_spent)
 
 
 def select_model(
@@ -1131,7 +1321,7 @@ def select_model(
         if entry is None:
             # A fallback that is no longer a model.
             break
-        if over(entry) is None:
+        if (reason if current == model_id else over(entry)) is None:
             if current == model_id:
                 return current, None
             return current, f"{first.name} reached {reason}, so this request uses {entry.name}."
@@ -1202,9 +1392,8 @@ def _request(
     """Return *url* (a path on a local server) and the headers that carry *key*."""
     headers: dict[str, str] = {}
     if provider.local:
-        base = urlsplit(base_url or OLLAMA_URL)
-        path = base.path.rstrip("/").removesuffix("/v1") + url
-        return base._replace(path=path).geturl(), headers
+        assert base_url is not None
+        return base_url.removesuffix("/v1") + url, headers
     if key:
         if provider.auth == "bearer":
             headers["Authorization"] = f"Bearer {key}"
@@ -1222,6 +1411,8 @@ async def check_key(
     provider = PROVIDERS[name]
     if not provider.local and not key:
         return KeyCheck(False, "No key is set.")
+    if provider.local:
+        base_url = ollama_endpoint(base_url)
     if base_url is not None and (problem := _base_url_problem(name, base_url)):
         return KeyCheck(False, problem)
     url, headers = _request(provider, key, base_url, provider.test_url)
@@ -1348,6 +1539,8 @@ async def list_models(
     provider = PROVIDERS[name]
     if not provider.local and not key and name != "openrouter":
         return ModelList((), "No key is set.")
+    if provider.local:
+        base_url = ollama_endpoint(base_url)
     if base_url is not None and (problem := _base_url_problem(name, base_url)):
         return ModelList((), problem)
     token = hashlib.sha256(f"{key or ''}|{base_url or ''}".encode()).hexdigest()[:16]

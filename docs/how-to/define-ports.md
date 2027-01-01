@@ -145,6 +145,32 @@ metadata outputs alike, so list those in it too if the component has them. A
 Parameter declared as an output in metadata but missing from `provides` is not
 published and does not become an input either.
 
+### Compute an expensive output once
+
+If a tile and its output port both call the same method, each input change
+can run the calculation twice. Store the result in an output Parameter and
+bind the tile to that Parameter. Here the watcher groups the rows once, even
+when several other nodes read the totals:
+
+```python
+class Totals(pn.viewable.Viewer):
+    rows = param.DataFrame(default=None)
+    totals = param.DataFrame(default=None, metadata={"flowdash": {"output": True}})
+
+    @param.depends("rows", watch=True, on_init=True)
+    def _update_totals(self):
+        self.totals = (
+            None if self.rows is None else self.rows.groupby("region")[["sales"]].sum()
+        )
+
+    def __panel__(self):
+        return pn.ui.DataFrame(self.param.totals)
+```
+
+`on_init=True` also computes the initial result if the component receives
+rows at construction. Clear the output when the input disconnects so downstream
+nodes do not keep the previous totals.
+
 ### Inputs from param declarations
 
 ```python

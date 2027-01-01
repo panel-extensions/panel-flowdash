@@ -83,14 +83,31 @@ def test_city_climate_validates_and_loads(editor):
         assert view.truncation_note is None
 
 
+def test_city_climate_sessions_have_independent_outputs_and_options(editor):
+    first = editor.graph.get_state("climate")
+    annual, stations = first.annual.copy(), first.stations.copy()
+    cities = sorted(stations.city.unique())
+    first.annual.loc[:, "city"] = "private"
+    first.stations.loc[:, "city"] = "private"
+
+    other = FlowDash(str(EXAMPLE), store=editor.store, notifications=False)
+    try:
+        other.load("city-climate")
+        second = other.graph.get_state("climate")
+        pd.testing.assert_frame_equal(second.annual, annual)
+        pd.testing.assert_frame_equal(second.stations, stations)
+        assert other._global_filters.options("city") == cities
+    finally:
+        other.dispose()
+
+
 def test_city_and_period_filter_the_headlines(editor):
     editor.set_filter_value("region", ["Europe"])
     editor.set_filter_value("city", ["Berlin"])
     editor.set_filter_value("year", [2024, 2024])
-    stations = editor.node_component("map")._pane.object["layers"][0]["data"]
-    assert len(stations) == 1
-    assert stations[0]["city"] == "Berlin"
-    assert stations[0]["trend"] == pytest.approx(0.38)
+    stations = editor.node_component("map")._pane.get_root().data_sources[0].data
+    assert list(stations["city"]) == ["Berlin"]
+    assert stations["trend"][0] == pytest.approx(0.38)
     assert editor.node_component("hot")._resolved_value() == 20
     assert editor.node_component("anomaly")._resolved_value() == pytest.approx(2.8603)
 

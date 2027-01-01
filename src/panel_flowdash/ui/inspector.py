@@ -706,6 +706,7 @@ class Inspector(Viewer):
         # Watchers following the shown component, released when it is replaced.
         self._releases: list[t.Callable[[], None]] = []
         self._shown: tuple[str, str] | None = None
+        self._summary: tuple[tuple, list[Viewable]] | None = None
         self._status_dot: pn.ui.Tooltip | None = None
         self._status_dot_pane: pn.pane.HTML | None = None
         self._status_line: pn.pane.HTML | None = None
@@ -955,12 +956,12 @@ class Inspector(Viewer):
         else:
             self._release()
             self.editing_spec = False
-            self._shown = None
+            self._shown = self._summary = None
             self._body[:] = []
 
     def _on_canvas_changed(self):
-        # A summary is rebuilt on any change; a component's view follows its own
-        # state, so a form being typed into is not rebuilt.
+        # A component's view follows its own state, so a form being typed
+        # into is not rebuilt.
         if not self.visible:
             return
         if self._shown is None or self._shown != self._selected() or not self._exists():
@@ -992,6 +993,8 @@ class Inspector(Viewer):
         self._shown = selected
         if selected is not None:
             self._shown = selected if self._exists() else None
+        if self._shown is not None:
+            self._summary = None
         inline_close = self._shown is not None and self._shown[0] == "node"
         self._has_inline_close = inline_close
         self._body.margin = 0 if inline_close else (0, 16, 16, 16)
@@ -1008,8 +1011,9 @@ class Inspector(Viewer):
             objects = self._edge_view(self._shown[1])
         self.editing_spec = self._spec_tab_active()
         self.sync_spec_tab()
-        self._body[:] = objects
-        self._sync_save()
+        if self._shown is not None or list(self._body) != objects:
+            self._body[:] = objects
+        self.editor._dashboard_bar.sync_save_button()
 
     def refresh_node(self):
         """Rebuild a node's view if it is shown, e.g. once its spec moves to or from the code panel."""
@@ -1049,7 +1053,7 @@ class Inspector(Viewer):
             tabs.append((HISTORY, self._tab_page(self._history_column)))
 
     def refresh_summary(self):
-        """Rebuild the dashboard summary if it is shown, e.g. after the issues changed."""
+        """Update the dashboard summary if it is shown, e.g. after the issues changed."""
         if self.visible and self._shown is None:
             self.refresh(force=True)
 
@@ -1089,28 +1093,34 @@ class Inspector(Viewer):
         editor = self.editor
         dashboard = editor.dashboard
         nodes, edges = len(component_nodes(editor._flow.nodes)), len(editor._flow.edges)
+        title = dashboard.title if dashboard is not None else "Untitled dashboard"
+        issues = canvas_issues(editor)
+        layout_panel = getattr(editor, "_layout_panel", None)
+        off_grid = None
+        if layout_panel is not None and not self.sheet and editor.editable:
+            layout_panel.refresh()
+            off_grid = layout_panel.off_grid_section
+        # Mode switches can change the off-grid rows without changing the summary.
+        key = (title, nodes, edges, issues, off_grid)
+        if self._summary is not None and self._summary[0] == key:
+            return self._summary[1]
         objects: list[Viewable] = [
-            text_typography(
-                dashboard.title if dashboard is not None else "Untitled dashboard",
-                variant="h6",
-                margin=(0, 0, 4, 0),
-            ),
+            text_typography(title, variant="h6", margin=(0, 0, 4, 0)),
             _caption(
                 f"{nodes} component{'' if nodes == 1 else 's'}, "
                 f"{edges} connection{'' if edges == 1 else 's'}"
             ),
+            self._issue_list(issues),
         ]
-        layout_panel = getattr(editor, "_layout_panel", None)
-        objects.append(self._issue_list(canvas_issues(editor)))
-        if layout_panel is not None and not self.sheet and editor.editable:
-            layout_panel.refresh()
-            objects.append(layout_panel.off_grid_section)
+        if off_grid is not None:
+            objects.append(off_grid)
         objects.append(
             _caption(
                 "Select a component or a tile to see its settings and data.",
                 margin=(16, 0, 0, 0),
             )
         )
+        self._summary = (key, objects)
         return objects
 
     def _issue_list(self, issues) -> IssueList:
@@ -2262,7 +2272,7 @@ class Inspector(Viewer):
 
         *field_names* maps the fields to the params they edit.
         """
-        editor = weakref.ref(self.editor)
+        bar = weakref.ref(self.editor._dashboard_bar)
         field_names = field_names or {}
         code_fields = [*form.select(CodeField)]
         for field in code_fields:
@@ -2271,7 +2281,7 @@ class Inspector(Viewer):
         for field in (*code_fields, *form.select(SpecEditor)):
             # Typed text is applied on blur, so Save is offered while some waits.
             field.param.watch(
-                lambda _event: (e := editor()) is not None and e._sync_toolbar_state(), "unsent"
+                lambda _event: (b := bar()) is not None and b.sync_save_button(), "unsent"
             )
         self._code_fields = code_fields
         self._sync_code_status()
@@ -2285,14 +2295,10 @@ class Inspector(Viewer):
         for field in self._code_fields:
             field.check_status = status
 
-    def _sync_save(self):
-        """Offer Save while a code field shown holds unapplied text, and stop once it is gone."""
-        self.editor._sync_toolbar_state()
-
     def has_unsent_text(self) -> bool:
         """Whether a code field shown holds typed text it has not applied yet."""
-        body = pn.Column(*self._body)
-        return any(field.unsent for field in (*body.select(CodeField), *body.select(SpecEditor)))
+        fields = self._body.select(lambda obj: isinstance(obj, (CodeField, SpecEditor)))
+        return any(field.unsent for field in fields)
 
     async def settle(self) -> bool:
         """Wait for all pending edits, including forms no longer on screen."""
@@ -2337,7 +2343,7 @@ class Inspector(Viewer):
             owner._choices[instance_id] = choices
             if widgets_key(form_widgets(state, names, choices)) != owner._form_key:
                 holder[0] = owner._param_form(instance_id, state, names, choices)
-                owner._sync_save()
+                owner.editor._dashboard_bar.sync_save_button()
             for name, widget in getattr(holder[0], "_widgets", {}).items():
                 if isinstance(widget, SpecEditor):
                     widget.choices = setting_choices(choices, name)

@@ -193,6 +193,21 @@ class TestInspector:
         editor.editable = False
         assert not editor._inspector.visible and not editor._status_bar.visible
 
+    async def test_edit_opens_one_summary_and_keeps_it_across_modes(self, editor):
+        editor.editable = False
+        table = editor.add_component(TABLE)
+        body = editor._inspector._body
+        changes = []
+        body.param.watch(lambda event: changes.append(event.new), "objects")
+
+        editor._start_edit("layout")
+        editor.mode = "wiring"
+
+        assert len(changes) == 1
+        (issues,) = body.select(IssueList)
+        issues._handle_msg({"type": "issue", "index": 0})
+        assert editor._flow.selection["nodes"] == [table]
+
     async def test_summary_without_a_selection(self, editor):
         editor.add_component(TABLE)
         texts = _texts(editor._inspector._body)
@@ -217,6 +232,18 @@ class TestInspector:
             "nodes": [canvas_issues(editor)[5].instance_id],
             "edges": [],
         }
+
+    async def test_selecting_a_node_does_not_query_the_palette(self, editor):
+        table = editor.add_component(TABLE)
+        checked = []
+        editor.refuse_placement = checked.append
+        assert checked
+        checked.clear()
+
+        select_on_canvas(editor._flow, node_id=table)
+
+        assert editor._inspector._shown == ("node", table)
+        assert checked == []
 
     async def test_selecting_a_node_shows_its_config(self, editor):
         table = editor.add_component(TABLE)
