@@ -189,7 +189,7 @@ def test_the_canvas_above_the_docked_inspector_still_selects_and_pans(page):
     expect(sheet).to_be_visible()
 
 
-def test_a_phone_switches_workspace_tabs_with_the_sheet_buttons_following(page):
+def test_a_phone_switches_canvas_tabs_with_the_sheet_buttons_following(page):
     _serve(page)
 
     _tap_header(page.locator(".react-flow__node[data-id='first']"))

@@ -417,7 +417,7 @@ def test_split_on_report_shows_canvas_resizes_and_collapses(page):
     expect(page.locator(".gutter")).to_be_visible()
     page.locator(".toggle-button-right").click()
     wait_until(
-        lambda: editor.surface == "workspace" and editor.mode == "wiring" and not editor.split,
+        lambda: editor.surface == "canvas" and editor.mode == "wiring" and not editor.split,
         page,
         timeout=8000,
     )
@@ -499,9 +499,7 @@ def test_split_on_report_links_selection_and_scrolls(page):
 
     # Switching Report -> Dataflow -> Report (Layout returns to Report) keeps click-to-select attached.
     page.get_by_role("button", name="Dataflow", exact=True).click()
-    wait_until(
-        lambda: editor.surface == "workspace" and editor.mode == "wiring", page, timeout=8000
-    )
+    wait_until(lambda: editor.surface == "canvas" and editor.mode == "wiring", page, timeout=8000)
     expect(page.locator(".gutter")).to_have_count(0)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.surface == "report" and editor._is_split, page, timeout=8000)
@@ -514,7 +512,9 @@ def test_split_on_report_links_selection_and_scrolls(page):
     expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
 
     expect(handle).to_be_visible()
-    expect(page.locator(".fd-inspector-title")).to_contain_text(editor.node_name(chart_id))
+    expect(page.locator(".fd-inspector-header .fd-panel-header-title")).to_contain_text(
+        editor.node_name(chart_id)
+    )
 
     # Closing split clears the selection outline and disables click-to-select in full-width Report edit mode.
     page.get_by_role("button", name=SPLIT_BUTTON).click()

@@ -15,6 +15,7 @@ from panel_flowdash.transforms import TRANSFORMS, parse_transform
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
 from tests._helpers.edge_inspector import COMPONENTS, TURBINES
+from tests._helpers.panel_header import header_action, headers
 
 
 def _edge(transform=None, target=("Test/chart", "rows")):
@@ -28,7 +29,10 @@ def _edge(transform=None, target=("Test/chart", "rows")):
 
 
 def _texts(viewable):
-    return [str(t.object) for t in viewable.select(pn.ui.Typography)]
+    texts = [str(t.object) for t in viewable.select(pn.ui.Typography)]
+    for header in headers(viewable):
+        texts += [header.title, header.subtitle, *(item["text"] for item in header.meta)]
+    return texts
 
 
 def _chip(editor, edge_id):
@@ -95,12 +99,9 @@ class TestEdgeInspector:
 
     async def test_disconnect_removes_the_edge(self):
         editor, key, _, _ = _edge()
-        button = next(
-            b
-            for b in editor._inspector._body.select(pn.ui.IconButton)
-            if b.description == "Remove connection"
-        )
-        button.clicks += 1
+        button = header_action(editor._inspector._body, "disconnect")
+        assert button.description == "Remove connection"
+        button.press()
         assert editor.graph.get_edge_transform(*key) is None
         assert not editor._edge_id_map
         assert "Turbines to Chart" not in _texts(editor._inspector._body)

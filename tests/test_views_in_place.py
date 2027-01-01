@@ -143,10 +143,14 @@ def test_a_datashaded_map_releases_the_deckgl_map(monkeypatch):
     import panel as pn
 
     class FakePointMap:
-        def __init__(self, view, spec, queryable, schema):
+        @staticmethod
+        def reader(view, spec, queryable, schema):
+            return queryable_frame
+
+        def __init__(self, view, spec, frame):
             self.pane = pn.ui.Column()
             self.layout = pn.ui.Column(self.pane)
-            self.data = SimpleNamespace(frame=queryable_frame(queryable))
+            self.data = SimpleNamespace(frame=frame)
 
     # The real module needs the optional panel-flowdash[points] extra.
     fake = ModuleType("panel_flowdash.views._points")

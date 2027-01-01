@@ -71,7 +71,7 @@ async def test_an_answer_added_from_the_dock_is_handed_to_the_assistant_beside_i
     session, editor = app._agent_session, app._editor
     handover = session.handover
     # Edit mode on the Layout tab, with the new tile marked and the assistant open beside it.
-    assert editor.editable and editor.surface == "workspace" and editor.mode == "dashboard"
+    assert editor.editable and editor.surface == "canvas" and editor.mode == "dashboard"
     assert session.highlighter.marked == {"explored": "add"}
     assert editor.ask and session.drawer.open and session.drawer.tab == "chat"
     assert _notice(session)["title"] == "Added explored to the dashboard"
@@ -84,7 +84,7 @@ async def test_an_answer_added_from_the_dock_is_handed_to_the_assistant_beside_i
     # Docked beside the report, Show switches to the dashboard to point the tile out.
     editor.surface = "report"
     await feed.actions.invoke("show_on_dashboard", {"name": "explored"})
-    assert editor.surface == "workspace" and editor.ask_docked and not editor.editable
+    assert editor.surface == "canvas" and editor.ask_docked and not editor.editable
 
 
 async def test_the_assistant_is_handed_the_new_node_as_a_mention(store, monkeypatch):
@@ -197,7 +197,7 @@ async def test_on_a_phone_the_tile_stays_in_sight_until_the_assistant_is_asked_f
     card = await _ask(app, surface="explore")
     await _add(app, card)
     handover = session.handover
-    assert editor.editable and editor.surface == "workspace" and editor.mode == "dashboard"
+    assert editor.editable and editor.surface == "canvas" and editor.mode == "dashboard"
     assert not editor.ask and not session.drawer.open
     assert _actions(session) == ["Undo", "Ask"]
     # Opened, the drawer shows the notice on its input, which needs no way to open it.
@@ -285,7 +285,7 @@ async def test_a_failed_add_stays_where_it_was_asked(store, monkeypatch):
     feed = editor.explore_feed
 
     async def refuse(run, node):
-        assert editor.surface == "workspace" and editor.mode == "dashboard"
+        assert editor.surface == "canvas" and editor.mode == "dashboard"
         raise PermissionError("Busy.")
 
     feed._add = refuse
@@ -442,7 +442,7 @@ async def test_a_wait_after_leaving_the_explore_view_shows_on_the_notice(store, 
     handover = session.handover
     await _until(lambda: _notice(session) is not None, adding)
     # The tiles are on screen, so the notice says what the add waits for.
-    assert editor.surface == "workspace" and _notice(session)["title"].startswith("Waiting for")
+    assert editor.surface == "canvas" and _notice(session)["title"].startswith("Waiting for")
     assert _actions(session) == []
     a_end.set()
     await drawer

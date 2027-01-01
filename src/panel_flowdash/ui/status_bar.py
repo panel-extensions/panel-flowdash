@@ -367,9 +367,7 @@ class StatusBar(Viewer):
 
     def _is_layout(self) -> bool:
         editor = self.editor
-        return (
-            editor.surface == "workspace" and editor.mode == "dashboard" and not editor._is_split
-        )
+        return editor.surface == "canvas" and editor.mode == "dashboard" and not editor._is_split
 
     def _on_tile_layout(self, _event):
         if self._is_layout():

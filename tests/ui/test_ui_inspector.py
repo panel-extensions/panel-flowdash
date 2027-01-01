@@ -101,7 +101,7 @@ def test_selecting_another_node_keeps_the_header_and_tabs_mounted(page):
     original_header, original_tabs = header.element_handle(), tabs.element_handle()
 
     _node(page, src).click()
-    expect(header.locator(".fd-inspector-subtitle")).to_have_text("Rows")
+    expect(header).to_contain_text("Rows")
     expect(tabs.get_by_role("tab", name="Settings")).to_be_visible()
     assert header.evaluate("(el, before) => el === before", original_header)
     assert tabs.evaluate("(el, before) => el === before", original_tabs)
@@ -141,14 +141,14 @@ def test_selecting_a_node_shows_its_config_and_editing_it_updates_the_component(
     expect(page.get_by_text("Configuration", exact=True)).to_have_count(0)
     # The description and the status show on hover, are named for keyboard and
     # screen reader users, and a status other than up to date is also spelled out.
-    page.locator(".fd-inspector-info").hover()
+    page.locator(".fd-panel-header-info button").hover()
     expect(page.get_by_role("tooltip", name="Shows rows.")).to_be_visible()
-    page.locator(".fd-inspector-status").hover()
+    page.locator(".fd-status-dot").hover()
     expect(page.get_by_role("tooltip", name="Needs Rows")).to_be_visible()
     page.mouse.move(1, 1)
     expect(page.get_by_role("tooltip")).to_have_count(0)
-    info = page.locator(".fd-inspector-info button")
-    page.locator(".fd-inspector-title").click()
+    info = page.locator(".fd-panel-header-info button")
+    page.locator(".fd-inspector-header .fd-panel-header-title").click()
     page.keyboard.press("Tab")
     expect(info).to_be_focused()
     expect(page.get_by_role("tooltip", name="Shows rows.")).to_be_visible()

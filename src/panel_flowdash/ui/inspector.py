@@ -42,7 +42,6 @@ from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
 from panel_flowdash.ui.input_rows import InputRows, IssueList
-from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.node_card import (
     STATUS_TEXT,
     component_icon,
@@ -61,6 +60,7 @@ from panel_flowdash.ui.node_preview import (
     holoviews_pane,
     run_off_loop,
 )
+from panel_flowdash.ui.panel_header import PanelHeader
 from panel_flowdash.ui.provenance import provenance_chip, update_provenance_chip
 from panel_flowdash.ui.sidecar import (
     BOTTOM_HEIGHT,
@@ -135,23 +135,27 @@ _MARKDOWN_RE = re.compile(
 _MARKDOWN = markdown_renderer().enable("table")
 
 
-_OVERFLOW_SX = {
-    "minWidth": 0,
-    "width": "28px",
-    "height": "28px",
-    "p": 0,
-    "color": "text.secondary",
-    "flexShrink": 0,
-    "& .MuiButton-startIcon": {"m": 0},
-    "& .MuiButton-endIcon": {"display": "none"},
-}
-
 _HEADER_ICON_SX = {
     "color": "text.secondary",
     "width": "28px",
     "height": "28px",
     "p": 0,
     "flexShrink": 0,
+}
+
+# The dock button shown in each dock position: its icon and label.
+_DOCK_ACTIONS = {
+    "sidecar": ("horizontal_split", "Dock at bottom"),
+    "bottom": ("view_sidebar", "Dock on right"),
+}
+
+# The header's status dot for each status colour.
+_HEADER_STATUS = {
+    "success": "ok",
+    "warning": "warning",
+    "info": "running",
+    "error": "error",
+    "default": "idle",
 }
 
 _PANEL_SX = {"borderColor": "divider", "bgcolor": "background.paper"}
@@ -223,25 +227,6 @@ def _caption(text: str, sx: dict | None = None, **kwargs) -> pn.ui.Typography:
 def _heading(text: str, margin=(16, 0, 4, 0), caps: bool = False) -> pn.ui.Typography:
     sx = _CAPS_SX if caps else _SECTION_SX
     return text_typography(text, variant="subtitle2", margin=margin, sx=sx)
-
-
-def _avatar(icon: str) -> pn.pane.HTML:
-    return AssetHTML(
-        f'<div class="fd-avatar"><span aria-hidden="true">{_esc(icon)}</span></div>',
-        width=36,
-        height=36,
-        margin=(2, 12, 0, 0),
-        stylesheets=[AssetSheet("inspector-avatar")],
-    )
-
-
-def _status_dot_html(label: str, color: str) -> str:
-    # Focusable and named, so the status is not only in a hover tooltip.
-    return (
-        '<div class="fd-status-wrap">'
-        f'<span class="fd-status-dot fd-status-{_esc(color)}" tabindex="0" role="img" '
-        f'aria-label="Status: {_esc(label)}"></span></div>'
-    )
 
 
 def _code_list(names: t.Sequence[str], limit: int = _MAX_SUMMARY_ITEMS) -> str:
@@ -655,96 +640,13 @@ class InspectorHeader:
         self.inspector = inspector
         self.sheet = inspector.sheet
         self.tabs = tabs
+        self.instance_id = ""
+        self.menu_items: list[dict] = []
+        self._edit: tuple[str, str] | None = None
         self._bottom = None
-        self.icon = AssetHTML(
-            "",
-            width=22,
-            height=22,
-            margin=0,
-            align="center",
-            stylesheets=[AssetSheet("inspector-header")],
-            styles={"flex": "0 0 auto"},
-        )
-        self.title = text_typography(
-            "",
-            variant="subtitle2",
-            margin=0,
-            sx={
-                "fontFamily": '"Roboto Mono", ui-monospace, monospace',
-                "fontSize": "var(--fd-text-md, 0.8125rem)",
-                "fontWeight": 500,
-                "lineHeight": "18px",
-                "overflow": "hidden",
-                "textOverflow": "ellipsis",
-                "whiteSpace": "nowrap",
-                "& > p": {"marginBlock": "0 !important"},
-            },
-            styles={"min-width": "0", "flex-shrink": "1"},
-            css_classes=["fd-inspector-title"],
-        )
-        self.subtitle = text_typography(
-            "",
-            variant="caption",
-            margin=0,
-            sx={
-                "color": "text.secondary",
-                "fontSize": "0.75rem",
-                "lineHeight": "16px",
-                "overflow": "hidden",
-                "textOverflow": "ellipsis",
-                "whiteSpace": "nowrap",
-                "& > p": {"marginBlock": "0 !important"},
-            },
-            css_classes=["fd-inspector-subtitle"],
-        )
-        self.info = pn.ui.IconButton(
-            icon="info_outline",
-            icon_size="15px",
-            size="small",
-            width=16,
-            height=16,
-            margin=0,
-            sx={"p": 0, "color": "text.disabled", "cursor": "default"},
-            css_classes=["fd-inspector-info"],
-            # The tooltip renders inside the 16px button, which would wrap it.
-            stylesheets=[stylesheet("inspector-tooltip")],
-        )
-        self.subheading = pn.ui.FlexBox(
-            self.subtitle,
-            self.info,
-            align_items="center",
-            flex_wrap="nowrap",
-            gap="4px",
-            margin=0,
-            sizing_mode="fixed",
-            styles={"min-width": "0"},
-        )
-        self.heading = pn.ui.FlexBox(
-            self.title,
-            self.subheading,
-            flex_direction="column",
-            flex_wrap="nowrap",
-            margin=0,
-            align="center",
-            sizing_mode="stretch_width",
-            css_classes=["fd-inspector-heading"],
-        )
-        self.status_dot_pane = AssetHTML(
-            _status_dot_html(STATUS_TEXT["ok"], "success"),
-            width=18,
-            height=18,
-            margin=0,
-            stylesheets=[AssetSheet("inspector-header")],
-        )
-        self.status_dot = pn.ui.Tooltip(
-            object=self.status_dot_pane,
-            title="Up to date",
-            arrow=True,
-            margin=0,
-            align="center",
-            css_classes=["fd-inspector-status"],
-        )
-        row_items = [self.icon, self.heading]
+        # Set while an inline header shows its empty description field to be written.
+        self._describing = False
+        extras: list[Viewable] = []
         if tabs is not None:
             self.field = pn.ui.TextInput(
                 placeholder="Add a description...",
@@ -778,7 +680,6 @@ class InspectorHeader:
                 active=tabs.active,
                 variant="scrollable",
                 sizing_mode="stretch_width",
-                align="center",
                 margin=0,
                 min_width=148,
                 sx={
@@ -792,66 +693,21 @@ class InspectorHeader:
             self.summary = pn.ui.Tooltip(
                 object=self.field,
                 title=self.field.param.value,
-                visible=self.field.param.visible,
                 sizing_mode="stretch_width",
                 margin=0,
-                align="center",
                 css_classes=["fd-inspector-summary"],
             )
-            row_items.extend([self.summary, self.provenance, self.tab_menu])
-        self.status_line = AssetHTML(
-            "",
-            visible=False,
-            margin=0,
-            sizing_mode="stretch_width",
-            stylesheets=[AssetSheet("inspector-header")],
-            css_classes=["fd-inspector-status-text"],
+            extras = [self.summary, self.provenance, self.tab_menu]
+        self.view = PanelHeader(
+            title_mono=True,
+            size="sm",
+            variant="bar",
+            touch=inspector.sheet,
+            extras=extras,
+            menu_classes=["fd-inspector-menu"],
+            css_classes=["fd-inspector-header"],
         )
-        row_items.extend([self.status_line, self.status_dot])
-        # IconButton renders its initial icon, so keep one button for each action.
-        self.edit_buttons = {}
-        if tabs is not None:
-            self.edit_buttons = {
-                "spec": self._edit_button("edit", "Edit spec", "fd-edit-spec"),
-                "definition": self._edit_button("code", "Show definition", "fd-edit-definition"),
-            }
-            row_items.extend(self.edit_buttons.values())
-        self.menu = pn.ui.MenuButton(
-            label="",
-            icon="more_vert",
-            icon_size="18px",
-            description="More actions",
-            size="small",
-            variant="text",
-            color="default",
-            margin=0,
-            align="center",
-            sx={**_OVERFLOW_SX, **_SHEET_TARGET_SX} if inspector.sheet else _OVERFLOW_SX,
-            stylesheets=menu_stylesheets(danger_last=True),
-            css_classes=["fd-inspector-menu"],
-        )
-
-        self.menu.on_click(self._choose)
-        row_items.extend([self.menu, *inspector._node_dock_buttons])
-        close_btn = pn.ui.IconButton(
-            icon="close",
-            icon_size="18px",
-            description="Hide inspector",
-            size="small",
-            margin=0,
-            align="center",
-            sx={**_HEADER_ICON_SX, **_SHEET_TARGET_SX} if inspector.sheet else _HEADER_ICON_SX,
-            css_classes=["fd-inspector-close", "fd-passive"],
-            stylesheets=[stylesheet("bar-actions")],
-        )
-        close_btn.on_click(lambda _event: inspector.fold(True))
-        row_items.append(close_btn)
-        self.row = pn.ui.Row(
-            *row_items,
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[stylesheet("inspector-bar")],
-        )
+        self.view.on_action(self._act)
 
     def _sync_tab_menu(self, *_events):
         if not self.inspector.bottom:
@@ -866,48 +722,90 @@ class InspectorHeader:
         if self.inspector.bottom and event.new is not None and event.new != self.tabs.active:
             self.tabs.active = event.new
 
-    def _choose(self, item):
-        if not isinstance(item, dict):
-            return
-        if item.get("action") == "description":
-            if self.tabs is not None:
-                self.field.focus()
-        else:
-            self.inspector._on_node_menu(self.instance_id, item)
+    def _bottom_tabs(self) -> bool:
+        return self.inspector.bottom and self.tabs is not None
 
-    def _edit_button(self, icon, label, css_class):
-        button = pn.ui.IconButton(
-            icon=icon,
-            icon_size="18px",
-            description=label,
-            size="small",
-            margin=0,
-            align="center",
-            sx={**_HEADER_ICON_SX, **_SHEET_TARGET_SX}
-            if self.inspector.sheet
-            else _HEADER_ICON_SX,
-            css_classes=[css_class, "fd-inspector-edit", "fd-passive"],
-            visible=False,
-            stylesheets=[stylesheet("bar-actions")],
+    def _menu(self, bottom: bool) -> dict[str, dict]:
+        items = [item for item in self.menu_items if item is not None]
+        if bottom and not self.inspector.editor.read_only:
+            label = "Edit description" if self.field.value else "Add a description"
+            items.insert(0, {"label": label, "icon": "notes", "action": "description"})
+        return {f"menu:{item['action']}": item for item in items}
+
+    def _actions(self, bottom: bool) -> list[dict]:
+        shown: list[dict] = []
+        if self._edit is not None:
+            icon, label = self._edit
+            shown.append(
+                {
+                    "name": "edit",
+                    "icon": icon,
+                    "label": label,
+                    "class": "fd-edit-spec fd-inspector-edit",
+                }
+            )
+        entries = list(self._menu(bottom).items())
+        for index, (name, item) in enumerate(entries):
+            entry = {"name": name, "label": item["label"], "menu": True}
+            if item.get("icon"):
+                entry["icon"] = item["icon"]
+            # The last entry is the destructive one, after a divider.
+            if index == len(entries) - 1:
+                entry["danger"] = True
+            shown.append(entry)
+        inspector = self.inspector
+        dock = _DOCK_ACTIONS.get(inspector.dock)
+        if dock is not None and not inspector.sheet:
+            shown.append(
+                {
+                    "name": "dock",
+                    "icon": dock[0],
+                    "label": dock[1],
+                    "pin": True,
+                    "class": "fd-inspector-dock",
+                }
+            )
+        shown.append(
+            {
+                "name": "close",
+                "icon": "close",
+                "label": "Hide inspector",
+                "pin": True,
+                "class": "fd-inspector-close",
+            }
         )
-        button.on_click(lambda _event: self.inspector.editor.edit_spec(self.instance_id))
-        return button
+        return shown
+
+    def _act(self, name: str):
+        inspector = self.inspector
+        if name == "edit":
+            inspector.editor.edit_spec(self.instance_id)
+        elif name == "close":
+            inspector.fold(True)
+        elif name == "dock":
+            inspector.toggle_dock()
+        elif name == "menu:description":
+            if self.tabs is not None:
+                self._describing = True
+                self.layout()
+                self.field.focus()
+        elif (item := self._menu(self._bottom_tabs()).get(name)) is not None:
+            inspector._on_node_menu(self.instance_id, item)
 
     def update(self, instance_id, icon, title, menu_items, *, spec=None, offered=None):
         self.instance_id = instance_id
         self.menu_items = menu_items
-        self.icon.object = (
-            f'<div class="fd-insp-icon"><span aria-hidden="true">{_esc(icon)}</span></div>'
+        self._edit = {
+            "spec": ("edit", "Edit spec"),
+            "definition": ("code", "Show definition"),
+        }.get(offered)
+        self._describing = False
+        self.view.param.update(
+            icon=icon,
+            title=title,
+            subtitle=spec.title if spec and spec.title else "",
+            description=spec.description if spec and spec.description else "",
         )
-        self.title.object = escape_markdown(title)
-        subtitle = spec.title if spec else None
-        description = spec.description if spec else None
-        self.subtitle.param.update(object=escape_markdown(subtitle), visible=bool(subtitle))
-        self.info.param.update(description=description or "", visible=bool(description))
-        self.subheading.visible = bool(subtitle or description)
-        for action, button in self.edit_buttons.items():
-            if button.visible != (action == offered):
-                button.visible = action == offered
         inspector = self.inspector
         watcher = inspector.param.watch(self.layout, "dock")
         inspector._releases.append(partial(inspector.param.unwatch, watcher))
@@ -923,12 +821,12 @@ class InspectorHeader:
         self._label = None
         self._syncing = False
         self._sync_metadata()
-        for owner, name, callback in (
-            (field, "value", self._on_description),
-            (field, "value", self.layout),
-            (editor, "edited", self._sync_metadata),
+        for owner, names, callback in (
+            (field, ["value"], self._on_description),
+            (field, ["value", "visible"], self.layout),
+            (editor, ["edited"], self._sync_metadata),
         ):
-            watcher = owner.param.watch(callback, name)
+            watcher = owner.param.watch(callback, names)
             inspector._releases.append(partial(owner.param.unwatch, watcher))
 
         def refreshed(only):
@@ -980,50 +878,31 @@ class InspectorHeader:
             self.provenance[:] = [provenance_chip(label)]
 
     def layout(self, *_events):
-        bottom = self.inspector.bottom and self.tabs is not None
-        if bottom != self._bottom:
-            self._layout_dock(bottom)
-            self._bottom = bottom
-        items = list(self.menu_items)
-        if self.tabs is not None:
-            classes = ["fd-inspector-summary"] + ([] if self.field.value else ["fd-empty"])
-            if self.summary.css_classes != classes:
-                self.summary.css_classes = classes
-            if bottom and not self.inspector.editor.read_only:
-                label = "Edit description" if self.field.value else "Add a description"
-                items.insert(0, {"label": label, "icon": "notes", "action": "description"})
-        items = with_danger_last(items)
-        if self.menu.items != items:
-            self.menu.items = items
-
-    def _layout_dock(self, bottom):
-        self.row.sx = {
-            "alignItems": "center",
-            "flexWrap": "nowrap" if bottom else "wrap",
-            "minHeight": "40px" if bottom else "54px",
-            "pl": 1 if bottom else 2,
-            "pr": 1,
-            "columnGap": "4px",
-            "borderBottom": int(bottom),
-            "borderColor": "divider",
-        }
+        bottom = self._bottom_tabs()
         mode = "fd-inline" if bottom else "fd-stacked"
-        self.row.css_classes = ["fd-inspector-header", mode]
-        self.status_line.css_classes = ["fd-inspector-status-text", mode]
+        self.view.param.update(
+            layout="inline" if bottom else "stacked",
+            divider=bottom,
+            actions=self._actions(bottom),
+            css_classes=["fd-inspector-header", mode],
+        )
         if self.tabs is None:
             return
-        self.heading.param.update(
-            flex_direction="row" if bottom else "column",
-            align_items="center" if bottom else "stretch",
-            gap="6px" if bottom else "0px",
+        if self.field.value:
+            self._describing = False
+        # In line, an empty description takes no room until it is being written.
+        self.summary.visible = self.field.visible and (
+            not bottom or bool(self.field.value) or self._describing
         )
-        self._sync_tab_menu()
-        self.tab_menu.visible = bottom
-        self.tabs.sx = {"& > .MuiTabs-root": {"display": "none"}} if bottom else _TABS_SX
+        if bottom != self._bottom:
+            self._bottom = bottom
+            self._sync_tab_menu()
+            self.tab_menu.visible = bottom
+            self.tabs.sx = {"& > .MuiTabs-root": {"display": "none"}} if bottom else _TABS_SX
 
 
 class Inspector(Viewer):
-    """The selected node's editor, docked beside or below the workspace.
+    """The selected node's editor, docked beside or below the canvas.
 
     On phones the same tabs are shown in a sheet. The editor's
     :class:`~panel_flowdash.ui.sidecar.SidecarFold` decides when to fold it.
@@ -1159,7 +1038,6 @@ class Inspector(Viewer):
         self._body = pn.ui.Column(
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
-        self._node_dock_buttons = self._dock_buttons()
         self._actions = pn.ui.Row(
             pn.ui.HSpacer(),
             *self._dock_buttons(),
@@ -1243,10 +1121,7 @@ class Inspector(Viewer):
 
     def _dock_buttons(self):
         buttons = []
-        for position, icon, description in (
-            ("sidecar", "horizontal_split", "Dock at bottom"),
-            ("bottom", "view_sidebar", "Dock on right"),
-        ):
+        for position, (icon, description) in _DOCK_ACTIONS.items():
             button = pn.ui.IconButton(
                 icon=icon,
                 description=description,
@@ -1558,12 +1433,12 @@ class Inspector(Viewer):
         color = _STATUS_COLOR[status]
         self._status_info = (label, color)
         if self._header is not None:
-            self._header.status_dot.title = label
-            self._header.status_dot_pane.object = _status_dot_html(label, color)
-            self._header.status_line.param.update(
-                object=f'<div class="fd-status-text fd-status-text-{_esc(color)}" role="status">'
-                f"{_esc(label)}</div>",
-                visible=status != "ok",
+            # Anything but up to date is also spelled out, so it is not only behind a hover.
+            self._header.view.param.update(
+                status=_HEADER_STATUS[color],
+                status_label=label,
+                message="" if status == "ok" else label,
+                message_tone=color if color in ("info", "warning", "error") else "secondary",
             )
         self._sync_code_status()
 
@@ -1652,16 +1527,11 @@ class Inspector(Viewer):
         count = len(instance_ids)
         grouped = [i for i in instance_ids if editor.group_of(i) is not None]
         objects: list[Viewable] = [
-            pn.Row(
-                _avatar("select_all"),
-                text_typography(
-                    f"{count} components selected",
-                    variant="subtitle1",
-                    margin=0,
-                    sx={"fontWeight": 500},
-                ),
+            PanelHeader(
+                title=f"{count} components selected",
+                icon="select_all",
+                avatar=True,
                 margin=(0, 0, 8, 0),
-                sizing_mode="stretch_width",
             )
         ]
         button = pn.ui.Button(
@@ -1722,22 +1592,15 @@ class Inspector(Viewer):
         )
         label.param.watch(lambda event: editor.rename_group(group_id, event.new), "value")
         objects: list[Viewable] = [
-            pn.Row(
-                _avatar("workspaces"),
-                pn.Column(
-                    text_typography(
-                        group.title, variant="subtitle1", margin=0, sx={"fontWeight": 500}
-                    ),
-                    _caption(
-                        f"{len(group.nodes)} component{'' if len(group.nodes) == 1 else 's'}"
-                        + (", collapsed" if group.collapsed else ""),
-                        margin=(2, 0, 0, 0),
-                    ),
-                    margin=0,
-                    sizing_mode="stretch_width",
-                ),
+            PanelHeader(
+                title=group.title,
+                icon="workspaces",
+                avatar=True,
+                meta=[
+                    f"{len(group.nodes)} component{'' if len(group.nodes) == 1 else 's'}",
+                    *(["collapsed"] if group.collapsed else []),
+                ],
                 margin=(0, 0, 8, 0),
-                sizing_mode="stretch_width",
             ),
             label,
         ]
@@ -1787,7 +1650,7 @@ class Inspector(Viewer):
             self._header = InspectorHeader(self, None)
             self._header.update(instance_id, "extension_off", placeholder.title, menu_items)
             self._set_status("unavailable", STATUS_TEXT["unavailable"])
-            return [self._header.row, _caption(placeholder.message, margin=m(4, 5, 5))]
+            return [self._header.view, _caption(placeholder.message, margin=m(4, 5, 5))]
         spec = editor._component_specs[item["component_id"]]
         graph = editor._dataflow_graph
         state, failures = graph.get_state(instance_id), graph.get_failures(instance_id)
@@ -1941,7 +1804,7 @@ class Inspector(Viewer):
         self._releases.append(partial(tabs.param.unwatch, watcher))
         update()
         self._fill_page(tab)
-        return [header.row, tabs]
+        return [header.view, tabs]
 
     def _fill_page(self, label: str):
         if label == HISTORY:
@@ -2676,36 +2539,25 @@ class Inspector(Viewer):
             port_type = port_spec.type if port_spec else None
             return f"{label} ({port_type})" if port_type else label
 
-        disconnect = pn.ui.IconButton(
-            icon="link_off",
-            description="Remove connection",
-            size="small",
-            color="error",
-            margin=(4, 0, 0, 0),
-        )
-        disconnect.on_click(lambda _event: editor.disconnect(*mapping))
-        header = pn.Row(
-            _avatar("functions"),
-            pn.Column(
-                _caption("Connection", margin=0),
-                text_typography(
-                    connection_title(editor, mapping),
-                    variant="subtitle1",
-                    margin=(2, 0, 0, 0),
-                    sx={"fontWeight": 500, "lineHeight": 1.3},
-                ),
-                _caption(
-                    f"{end(source_id, source_port, True)} into "
-                    f"{end(target_id, target_port, False)}",
-                    margin=(2, 0, 0, 0),
-                ),
-                margin=0,
-                sizing_mode="stretch_width",
-            ),
-            disconnect,
+        header = PanelHeader(
+            title=connection_title(editor, mapping),
+            subtitle="Connection",
+            icon="functions",
+            avatar=True,
+            meta=[
+                f"{end(source_id, source_port, True)} into {end(target_id, target_port, False)}"
+            ],
+            actions=[
+                {
+                    "name": "disconnect",
+                    "icon": "link_off",
+                    "label": "Remove connection",
+                    "danger": True,
+                }
+            ],
             margin=(0, 0, 8, 0),
-            sizing_mode="stretch_width",
         )
+        header.on_action(lambda _name: editor.disconnect(*mapping))
         steps = pn.Row(
             _heading("Transform steps"),
             pn.layout.HSpacer(),

@@ -88,7 +88,7 @@ def _expect_controls(page, title):
 
 @pytest.mark.parametrize("split", [False, True])
 def test_controls_show_after_every_move_between_dashboards(page, split):
-    """Viewers see the grid alone even when the edit workspace is split."""
+    """Viewers see the grid alone even when the edit canvas is split."""
     page.set_viewport_size({"width": 1400, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))

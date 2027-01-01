@@ -400,6 +400,21 @@ flowdash serve my_project/ --warm
 
 Import errors are logged as warnings; they do not abort startup.
 
+### Showing a dashboard's tiles as they load
+
+A dashboard opened in view mode first shows its saved layout with a placeholder
+in each tile. Its components then run, and the tiles show their views together,
+so the page is laid out once. A dashboard with one slow query would then show
+only placeholders until that query finishes, so the hold ends after
+`load_hold_deadline` seconds, counted from the start of the load (2 by default):
+the tiles whose views are ready show them at once, and each other tile shows its
+view as soon as its component finishes.
+
+```python
+# my_project/__init__.py
+load_hold_deadline = 0.5  # 0 shows each tile as soon as it is ready; None always waits
+```
+
 ---
 
 ## Project initialization file
@@ -433,7 +448,8 @@ imported as that package instead, see below.
 After executing `__init__.py`, `flowdash serve` passes these module attributes
 to `FlowDashApp`, each documented in
 [FlowDashApp Parameters](../reference/generated/app-parameters.md). All are
-optional, and a name that is missing or set to `None` keeps its default:
+optional, and a name that is missing or set to `None` keeps its default,
+except `load_hold_deadline = None`, which disables the deadline:
 
 `add_data`, `admin_hidden_sections`, `admin_link`, `admin_section_redirects`,
 `agent`, `agent_approval_rules`, `agent_authorize`, `agent_model`,
@@ -442,7 +458,7 @@ optional, and a name that is missing or set to `None` keeps its default:
 `configure_layout`, `controls_position`, `data_chips`, `database_url`, `deliveries`,
 `editor_class`,
 `editor_options`, `header_layout`, `home`, `home_dashboard`,
-`include_builtin_components`, `mcp_secret_env_vars`, `mcp_servers`,
+`include_builtin_components`, `load_hold_deadline`, `mcp_secret_env_vars`, `mcp_servers`,
 `mcp_stdio_commands`, `mcp_stdio_env`, `nav_variant`, `notifications`,
 `page_options`, `propagate_failures`, `schedule_reports`, `sections`, `settings_class`,
 `suggest_questions`, `title`, `tool_authorize`, `trusted_proxies` and

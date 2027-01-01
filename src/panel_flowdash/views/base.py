@@ -20,6 +20,7 @@ from panel.viewable import Viewer
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.dataflow_engine import failure_text
 from panel_flowdash.global_filters import (
+    QueryableFilterTarget,
     _filter_request,
     selection_predicates,
     skipped_selections,
@@ -32,10 +33,7 @@ from panel_flowdash.queryable import (
     _duckdb_lock,
     _is_na,
     _unwrap_scalar,
-    apply_predicates,
-    lazy_method,
     queryable_frame,
-    queryable_span,
     try_as_queryable,
     vectorisable,
 )
@@ -249,7 +247,7 @@ def register_view(
     return decorator
 
 
-class SpecView(Viewer):
+class SpecView(QueryableFilterTarget, Viewer):
     """Base class for built-in FlowDash spec views backed by Narwhals and :class:`Queryable`.
 
     Accepts any Narwhals-compatible frame (pandas, Polars eager/lazy, PyArrow,
@@ -277,6 +275,7 @@ class SpecView(Viewer):
     highlight_selections: t.ClassVar[bool] = False
     highlight_fallback: str | None = None
     _linked_selections: tuple[Selection, ...] = ()
+    _refresh_pending = False
     _global_filters = param.Dict(default={}, precedence=-1)
     _unapplied_filters = param.Dict(default={}, precedence=-1)
     _error = param.String(default="", precedence=-1)
@@ -305,6 +304,7 @@ class SpecView(Viewer):
         self._extra_columns: set[str] = set()
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
+        self._input_adapter: Queryable | None = None
         self._last_queryable: Queryable | None = None
         self._truncated: int | None = None
         self._container = pn.Column(sizing_mode="stretch_both", margin=0)
@@ -373,43 +373,15 @@ class SpecView(Viewer):
 
     def _input_queryable(self) -> Queryable | None:
         if self.data is None or is_failure(self.data):
+            self._input_adapter = None
             return None
-        return try_as_queryable(self.data)
-
-    def __flowdash_columns__(self) -> list[str] | None:
-        """Return the columns ``data`` can be filtered on, without materializing lazy inputs.
-
-        Those of its schema, or the ones an input offering ``filterable_columns()``
-        names, e.g. a query that also filters the rows it aggregates.
-        """
-        q = self._input_queryable()
-        if q is None:
-            return None
-        declared = lazy_method(q, "filterable_columns")
-        if declared is not None:
-            columns = declared()
-            return None if columns is None else [str(c) for c in columns]
-        return schema_to_columns(q.schema())
-
-    def __flowdash_column_values__(self, column: str) -> t.Any:
-        """Return distinct values or numeric/temporal span for *column*.
-
-        An input offering ``filter_values(column)`` answers for itself, e.g. for
-        a column it filters on but does not return.
-        """
-        q = self._input_queryable()
-        if q is None:
-            return None
-        declared = lazy_method(q, "filter_values")
-        if declared is not None:
-            return declared(column)
-        schema = q.schema()
-        meta = schema.get(column)
-        if meta is None:
-            return None
-        if meta.kind in ("integer", "number", "datetime", "date"):
-            return queryable_span(q, column)
-        return q.distinct_values(column, limit=1000)
+        editor = self.editor
+        if editor is None:
+            self._input_adapter = None
+            return try_as_queryable(self.data)
+        # The editor indexes adapters weakly. Keep this one alive until the input changes.
+        self._input_adapter = editor._global_filters.queryable_for(self.data)
+        return self._input_adapter
 
     _last_render: tuple | None = None
 
@@ -422,27 +394,14 @@ class SpecView(Viewer):
             self._linked_selections,
         )
 
-    def __flowdash_apply_filters__(
-        self, filters: Mapping[str, Predicate]
-    ) -> Mapping[str, str] | None:
-        """Apply active global *filters* (already minus opt-outs) via Queryable push-down.
-
-        The input's ``apply_filters`` takes every predicate, including those on
-        columns only its ``filterable_columns()`` names, and reports the ones it
-        could not apply.
-        """
-        incoming = dict(filters)
+    def _refresh_filters(self, filters: dict[str, Predicate]) -> Mapping[str, str]:
         requested = _filter_request.get() is self
         if requested:
             _filter_request.set(None)
-        if (
-            requested
-            or incoming != self._global_filters
-            or self._last_render != self._render_key()
-        ):
-            self._global_filters = incoming
+        if requested or filters != self._global_filters or self._last_render != self._render_key():
+            self._global_filters = filters
             self._refresh(from_filters=True)
-        return {k: v for k, v in self._unapplied_filters.items() if k in incoming} or None
+        return self._unapplied_filters
 
     def __flowdash_apply_selections__(
         self, selections: Iterable[Selection]
@@ -451,7 +410,9 @@ class SpecView(Viewer):
         incoming = tuple(selections)
         if self._linked_selections != incoming:
             self._linked_selections = incoming
-            if self.highlight_selections:
+            if self._refresh_pending:
+                self._refresh(from_selections=True)
+            elif self.highlight_selections:
                 self._update_highlights()
             else:
                 self._selection_changed()
@@ -464,14 +425,21 @@ class SpecView(Viewer):
     def _update_highlights(self) -> None:
         raise NotImplementedError
 
-    def _query(self, source, fetch, apply):
+    def _query(self, source, fetch, apply, *, on_error=None):
         editor = self.editor
-        if editor is None or not isinstance(source, NarwhalsQueryable) or not source.is_lazy:
+        if (
+            editor is None
+            or not isinstance(source, NarwhalsQueryable)
+            or not source.is_lazy
+            or self.node_id() is None
+        ):
             with _duckdb_lock(source):
                 result = fetch()
             apply(result)
             return
-        editor._global_filters.queries.submit(editor, self.node_id(), source, fetch, apply)
+        editor._global_filters.queries.submit(
+            editor, self.node_id(), source, fetch, apply, on_error=on_error
+        )
 
     # Hooks for subclasses to override.
 
@@ -505,13 +473,8 @@ class SpecView(Viewer):
         """Return ``(column, descending)`` pairs to sort by before the row limit, or None."""
         return None
 
-    def _materialize(
-        self,
-        q: Queryable,
-        spec: dict[str, t.Any],
-        schema: Mapping[str, ColumnMeta],
-    ) -> nw.DataFrame[t.Any]:
-        """Materialize *q* with projection and row limit push-down."""
+    def _plan_view(self, spec, source, schema):
+        """Plan on the document thread. Only read(filtered_source) runs on the worker."""
         cols = self._needed_columns(spec, schema)
         if self.highlight_selections and cols is not None:
             # Keep brushed columns resident so moving or clearing a brush needs no fetch.
@@ -523,22 +486,30 @@ class SpecView(Viewer):
             self._projected_out = set(schema) - keep
         limit = self.row_limit
         sort = self._sort_order(spec)
-        if self._projected_out and not sort and isinstance(q, NarwhalsQueryable):
-            # Flags join by position. Check order while loading rows so a brush
-            # never waits for the connection lock to read this setting.
-            if not q.frame.implementation.is_duckdb() or q._duckdb_scalar(
-                "current_setting('preserve_insertion_order')"
-            ):
-                self._flag_source = q
-        if not limit:
-            self._truncated = None
-            return queryable_frame(q, columns=cols, limit=limit, sort=sort)
-        frame = queryable_frame(q, columns=cols, limit=limit + 1, sort=sort)
-        if len(frame) > limit:
-            self._truncated = limit
-            return frame.head(limit)
-        self._truncated = None
-        return frame
+        check_order = bool(self._projected_out) and not sort
+
+        def read(q):
+            flags = None
+            if check_order and isinstance(q, NarwhalsQueryable):
+                # Selection flags join the projected rows by position.
+                if not q.frame.implementation.is_duckdb() or q._duckdb_scalar(
+                    "current_setting('preserve_insertion_order')"
+                ):
+                    flags = q
+            return self._materialize(q, cols, limit, sort), flags
+
+        def build(q, result):
+            frame, self._flag_source = result
+            self._truncated = limit if len(frame) > limit else None
+            self._last_frame = frame.head(limit) if self._truncated else frame
+            self._last_spec = spec
+            return self._build_pane(spec, self._last_frame, q)
+
+        return read, build
+
+    @staticmethod
+    def _materialize(q, cols, limit, sort):
+        return queryable_frame(q, columns=cols, limit=limit + 1, sort=sort)
 
     @property
     def truncation_note(self) -> str | None:
@@ -564,13 +535,6 @@ class SpecView(Viewer):
         if not self.highlight_selections:
             filters.extend(selection_predicates(self._linked_selections))
         return filters
-
-    def _apply_effective_filters(self, q: Queryable) -> tuple[Queryable, dict[str, str]]:
-        filters = self._effective_predicates()
-        if not filters:
-            return q, {}
-        filtered, unapplied = apply_predicates(q, filters)
-        return filtered, {u.column: u.reason for u in unapplied}
 
     def _apply_default(self, q: Queryable) -> bool:
         """Populate a default spec on new placement if none is configured."""
@@ -606,6 +570,7 @@ class SpecView(Viewer):
     ) -> None:
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
+        self._refresh_pending = False
         self._last_render = None
         raw = self.data
         self._projected_out.clear()
@@ -614,84 +579,82 @@ class SpecView(Viewer):
             self._extra_columns.clear()
         self._truncated = None
         self._connected = raw is not None
-        if raw is None:
+        q = self._input_queryable()
+        if q is not None and self._may_default and self._apply_default(q):
+            return
+        if q is None or (self.requires_spec and not self.spec):
             self._unapplied_filters = {}
-            self._error = ""
+            if is_failure(raw):
+                self._error = f"The input failed: {failure_text(raw)}"
+            elif q is None and raw is not None:
+                self._error = f"Expected a DataFrame, Narwhals frame, or Queryable, got {type(raw).__name__}."
+            else:
+                self._error = ""
             self._rendered = None
-            self._last_frame = None
-            self._last_spec = None
-            self._last_queryable = None
+            self._last_frame = self._last_spec = self._last_queryable = None
             self._sync_container()
             return
-        if is_failure(raw):
-            self._unapplied_filters = {}
-            self._error = f"The input failed: {failure_text(raw)}"
-            self._rendered = None
-            self._last_frame = None
-            self._sync_container()
-            return
-        q = try_as_queryable(raw)
-        if q is None:
-            self._unapplied_filters = {}
-            self._error = (
-                f"Expected a DataFrame, Narwhals frame, or Queryable, got {type(raw).__name__}."
-            )
-            self._rendered = None
-            self._last_frame = None
-            self._sync_container()
-            return
-        if self._may_default and self._apply_default(q):
-            return
-        if self.requires_spec and not self.spec:
-            self._unapplied_filters = {}
-            self._error = ""
-            self._rendered = None
-            self._last_frame = None
-            self._sync_container()
-            return
-        prev_unapplied = dict(self._unapplied_filters)
-        try:
-            schema = q.schema()
-            columns = schema_to_columns(schema)
-            checked = self.check_spec(self.spec or {}, columns)
-            filtered_q, reported = self._apply_effective_filters(q)
-            self._unapplied_filters = reported
-            self._last_queryable = filtered_q
-            with _duckdb_lock(filtered_q):
-                pane = self._resolve_view(checked, filtered_q, schema)
-            self._error = ""
-            self._rendered = pane
-            if self.highlight_selections and self._linked_selections:
-                self._update_highlights()
-            self._last_render = self._render_key()
-        except Exception as exc:
+        prev_unapplied = self._unapplied_filters
+        deferred = False
+
+        def failed(exc):
+            self._refresh_pending = False
             self._error = str(exc) or type(exc).__name__
             self._rendered = None
             self._last_frame = self._last_spec = self._last_queryable = None
             self._truncated = None
-        if (
-            not from_filters
-            and not from_selections
-            and self._unapplied_filters != prev_unapplied
-            and (self._global_filters or self._linked_selections)
-        ):
-            # Filter and selection handovers return their notes directly.
-            from panel_flowdash.ui.global_filters import GlobalFilters
+            self._sync_container()
 
-            GlobalFilters.request(self)
-        self._sync_container()
+        def fetch():
+            filtered, reported = self._apply_effective_filters(q, filters)
+            return filtered, reported, read(filtered)
 
-    def _resolve_view(
-        self,
-        checked_spec: dict[str, t.Any],
-        filtered_q: Queryable,
-        schema: Mapping[str, ColumnMeta],
-    ) -> t.Any:
-        """Materialize data and construct the Panel view; subclasses may override for datasets."""
-        frame = self._materialize(filtered_q, checked_spec, schema)
-        self._last_frame = frame
-        self._last_spec = checked_spec
-        return self._build_pane(checked_spec, frame, filtered_q)
+        def display(result):
+            self._refresh_pending = False
+            filtered, self._unapplied_filters, data = result
+            self._last_queryable = filtered
+            try:
+                self._rendered = build(filtered, data)
+                self._error = ""
+                if self.highlight_selections and self._linked_selections:
+                    self._update_highlights()
+                self._last_render = self._render_key()
+            except Exception as exc:
+                failed(exc)
+                return
+            if deferred and self.editor is not None:
+                state = self.editor._global_filters
+                if self._unapplied_filters != prev_unapplied and self._global_filters:
+                    state.refresh_filter_notes(self.node_id(), self._unapplied_filters)
+                if self._linked_selections:
+                    errors = (
+                        self._highlight_errors
+                        if self.highlight_selections
+                        else self._unapplied_filters
+                    )
+                    state.refresh_selection_notes(self.node_id(), errors)
+            elif (
+                not from_filters
+                and not from_selections
+                and self._unapplied_filters != prev_unapplied
+                and (self._global_filters or self._linked_selections)
+            ):
+                # Filter and selection handovers return their notes directly.
+                from panel_flowdash.ui.global_filters import GlobalFilters
+
+                GlobalFilters.request(self)
+            self._sync_container()
+
+        try:
+            schema = q.schema()
+            checked = self.check_spec(self.spec or {}, schema_to_columns(schema))
+            filters = self._effective_predicates()
+            read, build = self._plan_view(checked, q, schema)
+            self._refresh_pending = True
+            self._query(q, fetch, display, on_error=failed)
+            deferred = True
+        except Exception as exc:
+            failed(exc)
 
     def _empty_state(self) -> pn.viewable.Viewable:
         from panel_flowdash.ui.text import markdown_pane

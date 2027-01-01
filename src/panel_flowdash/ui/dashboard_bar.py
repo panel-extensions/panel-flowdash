@@ -1066,7 +1066,7 @@ class DashboardBar(DashboardActions, Viewer):
         editor = self.editor
         if editor.surface == "report":
             return "dashboard"
-        return editor.mode if editor.surface == "workspace" else None
+        return editor.mode if editor.surface == "canvas" else None
 
     def _sync_switchers(self, *_events):
         """Show the open tab in the tabs and whether Ask is open."""

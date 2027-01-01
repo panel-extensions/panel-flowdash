@@ -493,31 +493,44 @@ class Table(SpecView):
     check_spec = staticmethod(check_table)
     spec_fields = staticmethod(table_fields)
 
-    def _resolve_view(self, checked_spec, filtered_q, schema):
+    def _plan_view(self, spec, source, schema):
         if (
-            not isinstance(filtered_q, NarwhalsQueryable)
-            or not filtered_q.frame.implementation.is_duckdb()
+            not isinstance(source, NarwhalsQueryable)
+            or not source.frame.implementation.is_duckdb()
         ):
-            return super()._resolve_view(checked_spec, filtered_q, schema)
-        size = _page_size(checked_spec.get("page_size"), self.row_limit)
-        order = self._sort_order(checked_spec)
-        cols = self._needed_columns(checked_spec, schema)
-        source = filtered_q.select(cols) if cols else filtered_q
-        frame, count, _ = _page(source, 1, size, order, [])
-        self._last_frame, self._last_spec = frame, checked_spec
-        table = self._build_pane(checked_spec, frame, source, count=count, size=size)
-        table.param.watch(self._load_page, ["page", "page_size", "sorters", "filters"])
-        return table
+            return super()._plan_view(spec, source, schema)
+        size = _page_size(spec.get("page_size"), self.row_limit)
+        order = self._sort_order(spec)
+        cols = self._needed_columns(spec, schema)
+
+        def read(q):
+            return _page(q.select(cols) if cols else q, 1, size, order, [])
+
+        def build(q, result):
+            frame, count, _ = result
+            self._last_frame, self._last_spec = frame, spec
+            table = self._build_pane(spec, frame, q, count=count, size=size)
+            table.param.watch(self._load_page, ["page", "page_size", "sorters", "filters"])
+            return table
+
+        return read, build
 
     def _selection_changed(self):
         table = self._rendered
         if isinstance(table, _PagedTable):
             self._load_page()
+        elif isinstance(self._last_queryable, NarwhalsQueryable) and self._last_queryable.is_lazy:
+            super()._selection_changed()
         elif isinstance(table, pn.widgets.Tabulator):
-            q, self._unapplied_filters = self._apply_effective_filters(self._input_queryable())
+            q, self._unapplied_filters = self._apply_effective_filters(
+                self._input_queryable(), self._effective_predicates()
+            )
             self._last_queryable = q
             previous = self._truncated
-            self._last_frame = self._materialize(q, self._last_spec, q.schema())
+            cols = self._needed_columns(self._last_spec, q.schema())
+            frame = self._materialize(q, cols, self.row_limit, self._sort_order(self._last_spec))
+            self._truncated = self.row_limit if len(frame) > self.row_limit else None
+            self._last_frame = frame.head(self.row_limit) if self._truncated else frame
             table.param.update(value=_table_values(self._last_frame), page=1)
             if self._truncated != previous:
                 self._sync_container()
@@ -528,14 +541,14 @@ class Table(SpecView):
         table = self._rendered
         if (
             self._loading_page
+            or self._refresh_pending
             or not isinstance(table, _PagedTable)
             or (events and events[0].obj is not table)
         ):
             return
-        q, self._unapplied_filters = self._apply_effective_filters(self._input_queryable())
-        self._last_queryable = q
-        cols = self._needed_columns(self._last_spec, q.schema())
-        source = q.select(cols) if cols else q
+        source = self._input_queryable()
+        predicates = self._effective_predicates()
+        cols = self._needed_columns(self._last_spec, source.schema())
         page = table.page if events and events[0].name == "page" else 1
         # The browser may set the table's page size, so it is bounded here too.
         size = _page_size(table.page_size, self.row_limit)
@@ -546,16 +559,29 @@ class Table(SpecView):
             table.count_valid = False
         count = table.count if table.count_valid else None
 
+        def fetch():
+            q, errors = self._apply_effective_filters(source, predicates)
+            return (
+                q,
+                errors,
+                _page(q.select(cols) if cols else q, page, size, order, filters, count),
+            )
+
         def display(result):
-            self._last_frame, table.count, number = result
+            self._last_queryable, self._unapplied_filters, data = result
+            self._last_frame, table.count, number = data
             table.count_valid = True
+            if self.editor is not None and self._linked_selections:
+                self.editor._global_filters.refresh_selection_notes(
+                    self.node_id(), self._unapplied_filters
+                )
             self._loading_page = True
             try:
                 table.param.update(value=_table_values(self._last_frame), page=number)
             finally:
                 self._loading_page = False
 
-        self._query(source, lambda: _page(source, page, size, order, filters, count), display)
+        self._query(source, fetch, display)
 
     _loading_page = False
 

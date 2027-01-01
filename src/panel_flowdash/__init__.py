@@ -65,7 +65,12 @@ if TYPE_CHECKING:
         using_dashboard,
     )
     from panel_flowdash.geometry import Box, Circle, Polygon, simplify_lasso
-    from panel_flowdash.global_filters import FilterTarget, SelectionTarget, request_filters
+    from panel_flowdash.global_filters import (
+        FilterTarget,
+        QueryableFilterTarget,
+        SelectionTarget,
+        request_filters,
+    )
     from panel_flowdash.home import DataAction, DataChip, Suggestion
     from panel_flowdash.json_store import JSONFolderAssetStore
     from panel_flowdash.node_actions import (
@@ -104,6 +109,7 @@ if TYPE_CHECKING:
         UnappliedFilter,
         XarrayQueryable,
         as_queryable,
+        coerce_values,
         is_queryable,
         queryable_aggregate,
         queryable_frame,
@@ -217,6 +223,7 @@ _LAZY: dict[str, str] = {
     "Polygon": "panel_flowdash.geometry",
     "simplify_lasso": "panel_flowdash.geometry",
     "FilterTarget": "panel_flowdash.global_filters",
+    "QueryableFilterTarget": "panel_flowdash.global_filters",
     "SelectionTarget": "panel_flowdash.global_filters",
     "request_filters": "panel_flowdash.global_filters",
     "DataAction": "panel_flowdash.home",
@@ -252,6 +259,7 @@ _LAZY: dict[str, str] = {
     "UnappliedFilter": "panel_flowdash.queryable",
     "XarrayQueryable": "panel_flowdash.queryable",
     "as_queryable": "panel_flowdash.queryable",
+    "coerce_values": "panel_flowdash.queryable",
     "is_queryable": "panel_flowdash.queryable",
     "queryable_aggregate": "panel_flowdash.queryable",
     "queryable_frame": "panel_flowdash.queryable",
@@ -400,6 +408,7 @@ __all__: list[str] = [
     "PreviewCaller",
     "Provenance",
     "Queryable",
+    "QueryableFilterTarget",
     "Registration",
     "RegistryEntry",
     "RequestIdentityResolver",
@@ -436,6 +445,7 @@ __all__: list[str] = [
     "check_requirements",
     "check_table",
     "check_vegalite",
+    "coerce_values",
     "columns_of",
     "conversion",
     "convert_value",

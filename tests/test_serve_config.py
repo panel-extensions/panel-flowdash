@@ -87,6 +87,26 @@ def test_project_split_mode_sets_the_layout_and_respects_an_explicit_split(
     assert routes["editor_options"] == {"mode": "dashboard", "split": split}
 
 
+@pytest.mark.parametrize(
+    "init, expected",
+    [
+        ("load_hold_deadline = None\n", None),
+        ("load_hold_deadline = 0\n", 0),
+        ("load_hold_deadline = 0.5\n", 0.5),
+    ],
+)
+def test_project_load_hold_deadline_passes_none_and_numbers(project, monkeypatch, init, expected):
+    _write_init(project, init)
+    routes = _serve(project, monkeypatch)["routes"]
+    assert "load_hold_deadline" in routes
+    assert routes["load_hold_deadline"] == expected
+
+
+def test_project_none_keeps_the_default_of_other_options(project, monkeypatch):
+    _write_init(project, "title = None\n")
+    assert "title" not in _serve(project, monkeypatch)["routes"]
+
+
 async def test_project_options_reach_the_app_and_editor(project, monkeypatch):
     _write_init(project, PROJECT_INIT.replace("propagate_failures = True", ""))
 

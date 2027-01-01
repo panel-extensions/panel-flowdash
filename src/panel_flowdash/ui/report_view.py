@@ -5,7 +5,7 @@ own report, or the one derived from its groups and tile layout. The
 dashboard's controls sit in a bar above a centred column of blocks, with a
 list of contents beside it on wide screens. A node block shows the view
 object the node's tile shows, so the Report view, the Explore view and the
-workspace are never on screen together (see ``FlowDash.surface``). Text
+canvas are never on screen together (see ``FlowDash.surface``). Text
 blocks fill their ``{{ node.port }}`` placeholders from the current outputs
 and follow them as they change.
 
@@ -69,6 +69,7 @@ from panel_flowdash.ui.controls_bar import (
 )
 from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
 from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
+from panel_flowdash.ui.panel_header import MetaLine, meta_items
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
     MIN_BLOCK_HEIGHT,
@@ -352,12 +353,11 @@ class ReportView(Viewer):
             stylesheets=[stylesheet("report-phone-row")],
         )
 
-        self._meta = AssetHTML(
-            "",
-            margin=0,
-            sizing_mode="stretch_width",
+        self._meta = MetaLine(
+            wrap=True,
+            size="md",
             styles={"flex": "1 1 auto", "min-width": "0"},
-            stylesheets=[AssetSheet("report-meta")],
+            css_classes=["fd-report-meta"],
         )
         self._title = pn.ui.Typography(
             "",
@@ -772,9 +772,9 @@ class ReportView(Viewer):
             rendered = render_report_text(self.editor, text, VALUE_CLASS)
             if text_editor.editor.html != rendered:
                 text_editor.editor.html = rendered
-        meta = self._meta_html()
-        if self._meta.object != meta:
-            self._meta.object = meta
+        meta = meta_items(self._meta_items())
+        if self._meta.items != meta:
+            self._meta.items = meta
 
     def _unwatch(self):
         for state, watcher in self._watchers:
@@ -824,7 +824,7 @@ class ReportView(Viewer):
         self._title_input.visible = False
         self._edit_button.visible = False
         self._notice.visible = False
-        self._meta.object = ""
+        self._meta.items = []
         self._clear_editing()
         objects = []
         for block in blocks:
@@ -1003,7 +1003,7 @@ class ReportView(Viewer):
             if port is not None:
                 self._refs.append((iid, port))
         self._watch_outputs(self._refs)
-        self._meta.object = self._meta_html()
+        self._meta.items = self._meta_items()
         self._render_later = False
         self._render_generation += 1
         generation = self._render_generation
@@ -1069,7 +1069,7 @@ class ReportView(Viewer):
             return label.strip()
         return tile_layout.tile_title(self.editor, item)
 
-    def _meta_html(self) -> str:
+    def _meta_items(self) -> list:
         """Return the line above the title: live, and the values the controls hold."""
         editor = self.editor
         parts = []
@@ -1082,7 +1082,7 @@ class ReportView(Viewer):
             if not text or len(text) > 60:
                 continue
             title = self._node_title(items[iid])
-            parts.append(f"{html.escape(title)}: {html.escape(text)}")
+            parts.append(f"{title}: {text}")
         filters = editor._global_filters
         for column, keep in filters.active().items():
             entry = filters.entry(column) or {"column": column}
@@ -1093,11 +1093,8 @@ class ReportView(Viewer):
             )
             if len(text) > 60:
                 text = text[:59] + "…"
-            parts.append(f"{html.escape(filter_label(entry))}: {html.escape(text)}")
-        summary = f"<span>{' · '.join(parts)}</span>" if parts else ""
-        return (
-            f'<div class="fd-report-meta"><span class="fd-report-live">Live</span>{summary}</div>'
-        )
+            parts.append(f"{filter_label(entry)}: {text}")
+        return [{"status": "ok", "text": "Live"}, *parts]
 
     def _sync_controls(self):
         editor = self.editor
@@ -2512,7 +2509,7 @@ class ReportView(Viewer):
             with param.parameterized.batch_call_watchers(editor):
                 if editor.mode == "dashboard":
                     editor.mode = "wiring"
-                editor.surface = "workspace"
+                editor.surface = "canvas"
 
     def _move(self, index: int, to: int):
         if not self._editing() or self._ask_running:

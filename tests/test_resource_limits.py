@@ -15,6 +15,7 @@ import zipfile
 import pandas as pd
 import pytest
 
+from panel_flowdash import project
 from panel_flowdash.agent.yaml_format import MAX_EXPORT_SIZE, read_dashboard_text
 from panel_flowdash.asset_store import MAX_DASHBOARD_FILE_BYTES
 from panel_flowdash.export import pdf
@@ -22,7 +23,6 @@ from panel_flowdash.export.build import ExportUnavailable
 from panel_flowdash.favicon import MAX_ICON_BYTES, write_icon
 from panel_flowdash.project import (
     MAX_ALIASED_CHARS,
-    MAX_ALIASED_VALUES,
     ProjectError,
     parse_project_data,
 )
@@ -455,10 +455,15 @@ class TestYAMLAliases:
         # ruamel's round-trip reader breaks the cycle while it reads, before the budget runs.
         assert parse_spec_yaml("a: &a [*a]\n")[0] == {"a": [None]}
 
-    def test_the_budget_counts_only_repeated_values(self):
-        lines = "\n".join(f"k{i}: {i}" for i in range(MAX_ALIASED_VALUES + 10))
+    def test_the_budget_counts_only_repeated_values(self, monkeypatch):
+        # A smaller budget checks the same count without parsing 100,000 lines.
+        budget = 50
+        monkeypatch.setattr(project, "MAX_ALIASED_VALUES", budget)
+        lines = "\n".join(f"k{i}: {i}" for i in range(budget + 10))
         data, _ = parse_project_data(lines)
-        assert len(data) == MAX_ALIASED_VALUES + 10
+        assert len(data) == budget + 10
+        with pytest.raises(ProjectError, match="Aliases repeat more than 50 values"):
+            parse_project_data(_laughs(2))
 
 
 class TestWebTableDecoding:

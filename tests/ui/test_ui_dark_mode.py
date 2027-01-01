@@ -77,7 +77,7 @@ def test_primary_text_uses_the_theme_tint(page, dark):
     theme = {"palette": {"primary": {"main": "#0072B5"}}}
     serve_component(page, pn.ui.Page(main=[editor], dark_theme=dark, theme_config=theme))
     page.locator(f".react-flow__node[data-id='{query}']").click()
-    expect(page.locator(".fd-insp-icon").first).to_be_visible(timeout=8000)
+    expect(page.locator(".fd-panel-header-icon").first).to_be_visible(timeout=8000)
     # #0072B5 reaches only 3.6:1 on the dark background, so text takes pmui's tint there.
     color = "rgb(89, 163, 207)" if dark else "rgb(0, 114, 181)"
-    assert _style(page, ".fd-insp-icon", "color") == color
+    assert _style(page, ".fd-panel-header-icon", "color") == color
