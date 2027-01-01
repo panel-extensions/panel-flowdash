@@ -6,6 +6,7 @@ import ast
 import datetime as dt
 import json
 from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -474,6 +475,123 @@ def test_within_rejects_malformed_shapes_and_fields():
         Polygon([(0, 0), (1, 1), (2, float("nan"))])
     with pytest.raises(ValueError, match="negative"):
         Circle(0, 0, -1)
+
+
+@pytest.mark.parametrize(
+    "value", ["9007199254740993", "+9.007199254740993e15", Decimal("9007199254740993")]
+)
+@pytest.mark.parametrize("op", ["eq", "in"])
+def test_filter_exact_nullable_integer_id(value, op):
+    frame = pd.DataFrame({"id": pd.array([2**53, 2**53 + 1, None], dtype="Int64")})
+    filtered, skipped = as_queryable(frame).apply_filters([Predicate("id", op, (value,))])
+    assert not skipped
+    assert filtered.to_native().id.tolist() == [2**53 + 1]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "NaN",
+        "inf",
+        float("inf"),
+        float("nan"),
+        np.float32("inf"),
+        np.float32("nan"),
+        Decimal("-Infinity"),
+        True,
+    ],
+)
+def test_invalid_numeric_filter_does_not_match_null_rows(value):
+    q = as_queryable(pd.DataFrame({"x": [1.0, None]}))
+    filtered, skipped = q.apply_filters([Predicate("x", "eq", value)])
+    assert [s.column for s in skipped] == ["x"]
+    assert filtered is q
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2025-01-01T00:00:00.000000001Z",
+        np.datetime64("2025-01-01T00:00:00.000000001"),
+        pd.Timestamp("2024-12-31T19:00:00.000000001-05:00"),
+    ],
+)
+def test_filter_preserves_nanoseconds_through_predicate_round_trip(value):
+    times = pd.date_range("2025-01-01", periods=2, freq="ns", tz="UTC")
+    q = as_queryable(pd.DataFrame({"time": times}))
+    pred = Predicate.from_dict(Predicate("time", "eq", value).to_dict())
+    filtered, skipped = q.apply_filters([pred])
+    assert not skipped
+    assert filtered.to_native().time.tolist() == [times[1]]
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "duckdb", "pyarrow"])
+@pytest.mark.parametrize("op", ["eq", "in", "range", "not_in"])
+def test_filter_nanosecond_rows_on_native_backends(backend, op):
+    times = pd.date_range("2025-01-01", periods=3, freq="ns")
+    frame = pd.DataFrame({"time": [*times, pd.NaT], "id": [1, 2, 3, 4]})
+    if backend == "polars":
+        frame = pytest.importorskip("polars").from_pandas(frame)
+    elif backend == "duckdb":
+        frame = pytest.importorskip("duckdb").from_df(frame)
+    elif backend == "pyarrow":
+        frame = pytest.importorskip("pyarrow").Table.from_pandas(frame)
+    values = (times[1],) * (2 if op == "range" else 1)
+    filtered, skipped = as_queryable(frame).apply_filters([Predicate("time", op, values)])
+    assert not skipped
+    assert filtered.to_frame()["id"].to_list() == ([1, 3] if op == "not_in" else [2])
+
+
+def test_coerce_values_preserves_decimals_and_timezone():
+    from panel_flowdash import coerce_values
+
+    assert coerce_values(Predicate("x", "range", ("-1.0000000000000001", None)), "number") == (
+        Decimal("-1.0000000000000001"),
+        None,
+    )
+    moment = "2025-01-01T00:00:00.000000001+02:00"
+    (stamp,) = coerce_values(Predicate("time", "eq", moment), "datetime")
+    assert stamp.isoformat() == moment
+
+
+@pytest.mark.parametrize(
+    ("pred", "expected"),
+    [
+        (Predicate("flag", "in", ("true",)), None),
+        (Predicate("label", "range", ("a", "b")), [1, 2]),
+        (Predicate("n", "gt", 2), [3, 4]),
+    ],
+)
+def test_queryable_filter_target_matches_view_and_backend(pred, expected):
+    from panel_flowdash import QueryableFilterTarget
+    from panel_flowdash.views.table import Table
+
+    data = pd.DataFrame(
+        {"flag": [True, False, True, False], "label": list("abcd"), "n": [1, 2, 3, 4]}
+    )
+    q = as_queryable(data)
+
+    class Target(QueryableFilterTarget):
+        def _input_queryable(self):
+            return q
+
+    target = Target()
+    view = Table(data=data)
+    assert target.__flowdash_columns__() == list(data.columns)
+    assert target.__flowdash_column_values__("n") == (1, 4)
+    assert target.__flowdash_column_values__("label") == list("abcd")
+    filters = {pred.column: pred}
+    filtered, errors = q.apply_filters([pred])
+    skipped = target.__flowdash_apply_filters__(filters)
+    assert skipped == view.__flowdash_apply_filters__(filters)
+    assert (skipped or {}) == {e.column: e.reason for e in errors}
+    assert bool(skipped) == (expected is None)
+    for frame in (filtered.to_frame(), target.filtered_queryable.to_frame(), view._last_frame):
+        assert frame["n"].to_list() == (expected or [1, 2, 3, 4])
+    target.__flowdash_apply_filters__({})
+    assert target.filtered_queryable is q
+    view.data = "invalid"
+    assert view.filtered_queryable is None
 
 
 class TestNarwhalsQueryableConformance:

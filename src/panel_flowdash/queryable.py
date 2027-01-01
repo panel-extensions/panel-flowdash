@@ -23,7 +23,9 @@ import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+from decimal import Decimal, InvalidOperation
 from functools import wraps
+from numbers import Integral, Real
 from zoneinfo import ZoneInfo
 
 import narwhals as nw
@@ -141,14 +143,18 @@ def vectorisable(dtype: t.Any) -> bool:
 
 
 def _unwrap_scalar(value: t.Any) -> t.Any:
-    """Return a plain Python scalar for numpy, pandas, or PyArrow scalar objects."""
+    """Unbox a scalar, retaining Timestamp when datetime would lose nanoseconds."""
     if _is_na(value):
         return None
     if type(value).__name__ == "datetime64":
         import pandas as pd
 
         ts = pd.Timestamp(value)
-        return None if pd.isna(ts) else ts.to_pydatetime(warn=False)
+        if pd.isna(ts):
+            return None
+        value = ts
+    if isinstance(value, dt.datetime) and getattr(value, "nanosecond", 0):
+        return value
     if hasattr(value, "to_pydatetime") and callable(value.to_pydatetime):
         try:
             return value.to_pydatetime(warn=False)
@@ -179,9 +185,18 @@ def _as_datetime(value: t.Any) -> t.Any:
     return _unwrap_scalar(value)
 
 
+def _parse_datetime(value: str) -> dt.datetime:
+    parsed = dt.datetime.fromisoformat(value)
+    if re.search(r"[.,]\d{7}", value):
+        import pandas as pd
+
+        return pd.Timestamp(value)
+    return parsed
+
+
 def _parse_temporal(value: t.Any, kind: str | None) -> t.Any:
     if kind == "datetime" and isinstance(value, str):
-        return dt.datetime.fromisoformat(value)
+        return _parse_datetime(value)
     if kind == "date" and isinstance(value, str):
         return dt.date.fromisoformat(value)
     return value
@@ -761,20 +776,23 @@ def _dtype_kind(
     return "other"
 
 
-def _to_number(value: t.Any) -> t.Any:
+def _to_number(value: t.Any) -> int | float | Decimal | None:
+    if isinstance(value, Real) and not isinstance(value, Integral) and not math.isfinite(value):
+        raise _FilterMismatch(f"holds numbers, and {value!r} is not one")
     value = _unwrap_scalar(value)
-    if value is None:
-        return None
-    if _is_number(value):
+    if value is None or _is_number(value):
         return value
-    if isinstance(value, str):
+    if isinstance(value, (str, Decimal)):
         try:
-            num = float(value)
-        except ValueError:
+            number = Decimal(value)
+        except InvalidOperation:
             pass
         else:
-            if math.isfinite(num):
-                return int(num) if num.is_integer() else num
+            if number.is_finite():
+                # Avoid expanding a short exponent string into an unbounded Python int.
+                if number.adjusted() < 38 and number == number.to_integral_value():
+                    return int(number)
+                return number
     raise _FilterMismatch(f"holds numbers, and {value!r} is not one")
 
 
@@ -794,19 +812,26 @@ def _to_date(value: t.Any) -> dt.date | None:
     raise _FilterMismatch(f"holds dates, and {value!r} is not one")
 
 
-def _to_datetime(value: t.Any, time_zone: str | None) -> dt.datetime | None:
+def _datetime_value(value: t.Any) -> dt.datetime | None:
     value = _unwrap_scalar(value)
     if value is None:
         return None
     if isinstance(value, str):
         try:
-            value = dt.datetime.fromisoformat(value)
+            value = _parse_datetime(value)
         except ValueError:
             raise _FilterMismatch(f"holds dates, and {value!r} is not one") from None
     if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
         value = dt.datetime.combine(value, dt.time())
     if not isinstance(value, dt.datetime):
         raise _FilterMismatch(f"holds dates, and {value!r} is not one")
+    return value
+
+
+def _to_datetime(value: t.Any, time_zone: str | None) -> dt.datetime | None:
+    value = _datetime_value(value)
+    if value is None:
+        return None
     if time_zone is not None:
         tz = _zone(time_zone)
         if value.tzinfo is None:
@@ -833,6 +858,15 @@ def _to_bool(value: t.Any) -> bool | None:
     if value is None or isinstance(value, bool):
         return value
     raise _FilterMismatch(f"holds booleans, and {value!r} is not one")
+
+
+def coerce_values(predicate: Predicate, kind: ColumnKind) -> tuple[t.Any, ...]:
+    """Parse filter values without rounding numeric strings or changing time zones.
+
+    Return integers or Decimal for numeric text. Backends align datetimes
+    with the target column's time zone. Raise ValueError on a mismatch.
+    """
+    return _coerce_values(predicate, kind, None, False, coerce_datetime=_datetime_value)
 
 
 def _coerce_values(
@@ -869,7 +903,12 @@ def _coerce_values(
         return tuple(_unwrap_scalar(v) for v in p.values)
 
     if kind in ("integer", "number"):
-        return tuple(_to_number(v) for v in p.values)
+        numbers = tuple(_to_number(v) for v in p.values)
+        if dtype in (nw.Float32, nw.Float64):
+            numbers = tuple(float(v) if isinstance(v, Decimal) else v for v in numbers)
+            if any(isinstance(v, float) and not math.isfinite(v) for v in numbers):
+                raise _FilterMismatch("number outside the column's finite range")
+        return numbers
 
     if kind == "date":
         return tuple(_to_date(v) for v in p.values)
@@ -899,30 +938,43 @@ def _coerce_values(
 
 
 def _predicate_expr(
-    p: Predicate, values: tuple[t.Any, ...], kind: ColumnKind = "other"
+    p: Predicate, values: tuple[t.Any, ...], kind: ColumnKind, implementation: nw.Implementation
 ) -> nw.Expr | None:
     """Build a Narwhals filter expression for *p* using coerced *values*, or None for a no-op."""
     col = nw.col(p.field)
+    if kind == "datetime" and any(getattr(v, "nanosecond", 0) for v in values):
+        # Several backends lower datetime literals to microseconds. DuckDB
+        # accepts TIMESTAMP_NS literals but has no Narwhals dt.timestamp.
+        if implementation.is_duckdb():
+            if any(v is not None and v.tzinfo is not None for v in values):
+                raise _FilterMismatch("DuckDB cannot compare timezone-aware nanoseconds")
+            values = tuple(
+                nw.lit(v.isoformat()).cast(nw.Datetime("ns")) if v is not None else None
+                for v in values
+            )
+        elif not implementation.is_pandas():
+            import pandas as pd
+
+            col = col.dt.timestamp("ns")
+            values = tuple(pd.Timestamp(v).value if v is not None else None for v in values)
     if p.op == "is_null":
         return col.is_null()
     if p.op == "is_not_null":
         return ~col.is_null()
-    if p.op == "in":
+    if p.op in ("in", "not_in"):
         if not values:
-            return col.is_null() & (~col.is_null())
-        has_null = any(v is None for v in values)
+            return None if p.op == "not_in" else col.is_null() & (~col.is_null())
         non_null = [v for v in values if v is not None]
         if not non_null:
-            return col.is_null()
-        expr = col.is_in(non_null).fill_null(False)
-        return (expr | col.is_null()) if has_null else expr
-    if p.op == "not_in":
-        if not values:
-            return None
-        non_null = [v for v in values if v is not None]
-        if not non_null:
-            return ~col.is_null()
-        return (~col.is_in(non_null).fill_null(False)) & (~col.is_null())
+            return col.is_null() if p.op == "in" else ~col.is_null()
+        if isinstance(non_null[0], nw.Expr):
+            matches = nw.any_horizontal([col == v for v in non_null], ignore_nulls=False)
+        else:
+            matches = col.is_in(non_null)
+        matches = matches.fill_null(False)
+        if p.op == "not_in":
+            return (~matches) & (~col.is_null())
+        return (matches | col.is_null()) if len(non_null) < len(values) else matches
     if p.op == "contains":
         target_col = col.cast(nw.String) if kind == "categorical" else col
         return target_col.str.contains(values[0], literal=True).fill_null(False)
@@ -1101,7 +1153,7 @@ class NarwhalsQueryable:
             )
             try:
                 coerced = _coerce_values(p, kind, dtype, unordered_cat, string_cat=string_cat)
-                expr = _predicate_expr(p, coerced, kind)
+                expr = _predicate_expr(p, coerced, kind, current.implementation)
                 if expr is not None:
                     prepared.append((replace(p, values=coerced), expr))
             except _FilterMismatch as exc:
@@ -1875,6 +1927,7 @@ __all__ = [
     "XarrayQueryable",
     "accepts_queryable_delivery",
     "as_queryable",
+    "coerce_values",
     "deliver_for_port",
     "deliver_inputs",
     "delivery_kind",

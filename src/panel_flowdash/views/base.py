@@ -18,7 +18,12 @@ from panel.viewable import Viewer
 
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.dataflow_engine import failure_text
-from panel_flowdash.global_filters import request_filters, selection_predicates, skipped_selections
+from panel_flowdash.global_filters import (
+    QueryableFilterTarget,
+    request_filters,
+    selection_predicates,
+    skipped_selections,
+)
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
@@ -26,10 +31,7 @@ from panel_flowdash.queryable import (
     Queryable,
     _duckdb_lock,
     _unwrap_scalar,
-    apply_predicates,
-    lazy_method,
     queryable_frame,
-    queryable_span,
     try_as_queryable,
 )
 from panel_flowdash.registry import register
@@ -220,7 +222,7 @@ def register_view(
     return decorator
 
 
-class SpecView(Viewer):
+class SpecView(QueryableFilterTarget, Viewer):
     """Base class for built-in FlowDash spec views backed by Narwhals and :class:`Queryable`.
 
     Accepts any Narwhals-compatible frame (pandas, Polars eager/lazy, PyArrow,
@@ -345,62 +347,20 @@ class SpecView(Viewer):
 
     def _input_queryable(self) -> Queryable | None:
         if self.data is None or is_failure(self.data):
+            self._input_adapter = None
             return None
         if self.editor is None:
             return try_as_queryable(self.data)
-        self._source = self.editor._global_filters.queryable_for(self.data)
-        return self._source
+        # The editor indexes adapters weakly. Keep this one alive until the input changes.
+        self._input_adapter = self.editor._global_filters.queryable_for(self.data)
+        return self._input_adapter
 
-    def __flowdash_columns__(self) -> list[str] | None:
-        """Return the columns ``data`` can be filtered on, without materializing lazy inputs.
-
-        Those of its schema, or the ones an input offering ``filterable_columns()``
-        names, e.g. a query that also filters the rows it aggregates.
-        """
-        q = self._input_queryable()
-        if q is None:
-            return None
-        declared = lazy_method(q, "filterable_columns")
-        if declared is not None:
-            columns = declared()
-            return None if columns is None else [str(c) for c in columns]
-        return schema_to_columns(q.schema())
-
-    def __flowdash_column_values__(self, column: str) -> t.Any:
-        """Return distinct values or numeric/temporal span for *column*.
-
-        An input offering ``filter_values(column)`` answers for itself, e.g. for
-        a column it filters on but does not return.
-        """
-        q = self._input_queryable()
-        if q is None:
-            return None
-        declared = lazy_method(q, "filter_values")
-        if declared is not None:
-            return declared(column)
-        schema = q.schema()
-        meta = schema.get(column)
-        if meta is None:
-            return None
-        if meta.kind in ("integer", "number", "datetime", "date"):
-            return queryable_span(q, column)
-        return q.distinct_values(column, limit=1000)
-
-    def __flowdash_apply_filters__(
-        self, filters: Mapping[str, Predicate]
-    ) -> Mapping[str, str] | None:
-        """Apply active global *filters* (already minus opt-outs) via Queryable push-down.
-
-        The input's ``apply_filters`` takes every predicate, including those on
-        columns only its ``filterable_columns()`` names, and reports the ones it
-        could not apply.
-        """
-        incoming = dict(filters)
-        if incoming != self._global_filters:
-            self._global_filters = incoming
+    def _refresh_filters(self, filters: dict[str, Predicate]) -> Mapping[str, str]:
+        if filters != self._global_filters:
+            self._global_filters = filters
         else:
             self._refresh()
-        return {k: v for k, v in self._unapplied_filters.items() if k in incoming} or None
+        return self._unapplied_filters
 
     def __flowdash_apply_selections__(
         self, selections: Iterable[Selection]
@@ -535,13 +495,6 @@ class SpecView(Viewer):
             filters.extend(selection_predicates(self._linked_selections))
         return filters
 
-    @staticmethod
-    def _apply_effective_filters(q: Queryable, filters) -> tuple[Queryable, dict[str, str]]:
-        if not filters:
-            return q, {}
-        filtered, unapplied = apply_predicates(q, filters)
-        return filtered, {u.column: u.reason for u in unapplied}
-
     def _apply_default(self, q: Queryable) -> bool:
         """Populate a default spec on new placement if none is configured."""
         if self.spec:
@@ -576,47 +529,25 @@ class SpecView(Viewer):
             self.editor._global_filters.queries.cancel(self.node_id())
         self._refresh_pending = False
         raw = self.data
-        if raw is None or is_failure(raw):
-            self._source = None
         self._projected_out.clear()
         self._flag_source = None
         if not from_selections:
             self._extra_columns.clear()
         self._truncated = None
         self._connected = raw is not None
-        if raw is None:
-            self._unapplied_filters = {}
-            self._error = ""
-            self._rendered = None
-            self._last_frame = None
-            self._last_spec = None
-            self._last_queryable = None
-            self._sync_container()
-            return
-        if is_failure(raw):
-            self._unapplied_filters = {}
-            self._error = f"The input failed: {failure_text(raw)}"
-            self._rendered = None
-            self._last_frame = None
-            self._sync_container()
-            return
         q = self._input_queryable()
-        if q is None:
-            self._unapplied_filters = {}
-            self._error = (
-                f"Expected a DataFrame, Narwhals frame, or Queryable, got {type(raw).__name__}."
-            )
-            self._rendered = None
-            self._last_frame = None
-            self._sync_container()
+        if q is not None and self._may_default and self._apply_default(q):
             return
-        if self._may_default and self._apply_default(q):
-            return
-        if self.requires_spec and not self.spec:
+        if q is None or (self.requires_spec and not self.spec):
             self._unapplied_filters = {}
-            self._error = ""
+            if is_failure(raw):
+                self._error = f"The input failed: {failure_text(raw)}"
+            elif q is None and raw is not None:
+                self._error = f"Expected a DataFrame, Narwhals frame, or Queryable, got {type(raw).__name__}."
+            else:
+                self._error = ""
             self._rendered = None
-            self._last_frame = None
+            self._last_frame = self._last_spec = self._last_queryable = None
             self._sync_container()
             return
         prev_unapplied = self._unapplied_filters

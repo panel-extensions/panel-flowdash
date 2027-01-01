@@ -36,6 +36,7 @@ from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
+    QueryableFilterTarget,
     _distinct,
     accepts_filters,
     check_filters,
@@ -533,18 +534,20 @@ class GlobalFilters(param.Parameterized):
 
     def _declared_values(self, column: str, counted: set[Queryable]) -> list:
         """Return what self-filtering views report beyond their ordinary inputs."""
-        from panel_flowdash.views.base import SpecView
-
         reported = []
         for iid in self.targets():
             instance = self.editor._component_instances.get(iid)
             values = getattr(instance, "__flowdash_column_values__", None)
             if not callable(values):
                 continue
-            if getattr(values, "__func__", None) is SpecView.__flowdash_column_values__:
-                q = instance._input_queryable()
-                if isinstance(q, _EditorQueryable) and q in counted:
-                    continue
+            adapter = getattr(instance, "_input_adapter", None)
+            if (
+                isinstance(adapter, _EditorQueryable)
+                and adapter in counted
+                and getattr(values, "__func__", None)
+                is QueryableFilterTarget.__flowdash_column_values__
+            ):
+                continue
             try:
                 result = values(column)
             except Exception as exc:
