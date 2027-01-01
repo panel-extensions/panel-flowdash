@@ -245,6 +245,27 @@ module level, and don't give it per-user credentials. FlowDash holds it
 weakly: a registry built for each session refreshes only while that session
 lives. A registry without `refresh` schedules nothing and logs one warning.
 
+The refresh times go to the registry's `freshness_log`. Registries that set
+none share the process's default log, which is right for one app per
+process. When one process serves several apps whose sources may share a
+name, give each app's registry a log of its own, so refreshing one app's
+`sales` leaves the other's stale:
+
+```python
+from panel_flowdash.freshness import FreshnessLog
+
+
+class Sources(SourceRegistry):
+    def __init__(self):
+        self.freshness_log = FreshnessLog()
+```
+
+`record_refresh` then writes to the log of the app it runs in: in a
+session, in the registry's `refresh` and on a schedule FlowDash sets it.
+Elsewhere, e.g. in a background job, record to the log directly
+(`registry.freshness_log.record("sales")`) or wrap the call in
+`freshness.use_log(registry.freshness_log)`.
+
 With several processes or hosts behind a load balancer, each one refreshes on
 its own schedule and keeps its own refresh times. Pass
 `FlowDashApp(refresh_schedules=False)` on all but one of them, or refresh the

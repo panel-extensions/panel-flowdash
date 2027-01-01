@@ -11,6 +11,7 @@ Registers four endpoints (under an optional ``url_prefix`` and the app's mount):
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -54,6 +55,7 @@ from panel_flowdash.oauth import (
     oauth_storage_blocked,
     safe_return_to,
 )
+from panel_flowdash.project import use_environ
 from panel_flowdash.request_identity import _matches_provider, _panel_login
 from panel_flowdash.users import ADMIN, _call_host, check_mount, mounted_gate
 from panel_flowdash.value_text import error_text
@@ -102,6 +104,18 @@ class OAuthRouteContext:
     url_prefix: str = ""
     client_name: str = "FlowDash"
     mount: str = ""
+    #: The environment the project file's ``${NAME}`` references read, None for the process's.
+    get_environ: Callable[[], Mapping[str, str] | None] = lambda: None
+
+    @contextlib.contextmanager
+    def scope(self):
+        """Read the project's ``${NAME}`` references from its environment inside the block."""
+        environ = self.get_environ()
+        if environ is None:
+            yield
+            return
+        with use_environ(environ):
+            yield
 
 
 def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()) -> str:
@@ -134,6 +148,14 @@ class _RequestDocument:
 
 
 def _resolve_request_identity(
+    handler: RequestHandler, ctx: OAuthRouteContext
+) -> tuple[Identity | None, bool, bool, bool]:
+    """Return ``(identity, signed_in, is_local, is_admin)`` for an OAuth HTTP request, see `_request_identity`."""
+    with ctx.scope():
+        return _request_identity(handler, ctx)
+
+
+def _request_identity(
     handler: RequestHandler, ctx: OAuthRouteContext
 ) -> tuple[Identity | None, bool, bool, bool]:
     """Return ``(identity, signed_in, is_local, is_admin)`` for an OAuth HTTP request.
@@ -222,7 +244,8 @@ class OAuthClientMetadataHandler(_BaseOAuthHandler):
     """Serves the OAuth 2.1 Client ID Metadata Document (CIMD) at ``/oauth/client.json``."""
 
     def get(self) -> None:
-        req_origin, public = self._effective_base_url()
+        with self.oauth_ctx.scope():
+            req_origin, public = self._effective_base_url()
         candidate = public or req_origin
         parsed = url_origin(candidate)
         if parsed is None or parsed[0] != "https":
@@ -269,7 +292,8 @@ class _FlowHandler(_BaseOAuthHandler):
     async def get(self) -> None:
         self.back = f"{_clean_prefix(self.oauth_ctx.url_prefix)}/admin/mcp"
         try:
-            target = await self._flow()
+            with self.oauth_ctx.scope():
+                target = await self._flow()
         except _Refused as exc:
             _fail(self, exc.status, str(exc))
             return
@@ -417,6 +441,10 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
         return url_origin(source) in allowed
 
     async def post(self) -> None:
+        with self.oauth_ctx.scope():
+            await self._post()
+
+    async def _post(self) -> None:
         if not self._same_origin():
             self._reply(403, {"ok": False, "error": "Cross-origin disconnect refused."})
             return
@@ -488,7 +516,13 @@ def build_project_oauth_context(
     from panel_flowdash.delivery import delivery_settings
     from panel_flowdash.mcp import MCP_SECTION, server_configs
     from panel_flowdash.oauth import oauth_manager_for
-    from panel_flowdash.project import PROJECT_FILE, current_section, load_project
+    from panel_flowdash.project import (
+        PROJECT_FILE,
+        ProjectEnviron,
+        current_section,
+        environ_for,
+        load_project,
+    )
 
     resolved_dir = Path(project_dir).resolve()
     resolved_file = (
@@ -533,6 +567,11 @@ def build_project_oauth_context(
             return None
         return delivery_settings(proj).base_url
 
+    def get_environ() -> Mapping[str, str] | None:
+        # Restricted in workspace mode (`FlowDashApp.build_routes`' env_allowlist).
+        environ = environ_for(resolved_dir)
+        return environ if isinstance(environ, ProjectEnviron) else None
+
     return OAuthRouteContext(
         get_manager=get_manager,
         get_servers=get_servers,
@@ -543,6 +582,7 @@ def build_project_oauth_context(
         url_prefix=url_prefix.rstrip("/") + check_mount(mount),
         client_name=client_name,
         mount=mount,
+        get_environ=get_environ,
     )
 
 
