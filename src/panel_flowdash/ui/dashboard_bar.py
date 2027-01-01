@@ -1242,7 +1242,7 @@ class DashboardBar(Viewer):
     def _sync_overflow(self):
         items = self._overflow_items()
         sheets = menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR)
-        classes = ["fd-more-actions"]
+        classes = [c for c in self.overflow.css_classes if c != "fd-view-utility"]
         if not self.editor.editable:
             # The bar-actions rules may arrive through the shared shell bundle
             # in edit mode too, so the view-mode look is keyed on the class.
