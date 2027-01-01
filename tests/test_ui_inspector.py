@@ -6,9 +6,12 @@ import pandas as pd
 import panel as pn
 import pytest
 
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.node_actions import Provenance
 from panel_flowdash.placeholders import Placeholder
+from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.input_rows import IssueList
 from panel_flowdash.ui.inspector import _MAX_ISSUES
 from panel_flowdash.ui.node_card import (
@@ -18,9 +21,11 @@ from panel_flowdash.ui.node_card import (
     placeholder_card,
     summarize_value,
 )
+from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
 from tests._helpers.components import CHART, COMPONENTS, FAILING_COMPONENTS, SELECTOR
+from tests._helpers.spec_settings import COMPONENTS as SPEC_COMPONENTS
 from tests._helpers.tables import (
     CUSTOM,
     ROWS,
@@ -272,6 +277,105 @@ class TestInspector:
         field.value = "Changed table"
         assert editor.node_description(source) == "Changed source"
         assert editor.node_description(table) == "Changed table"
+
+    @pytest.mark.parametrize("field_type", [CodeField, SpecEditor])
+    def test_unsent_text_in_settings_follows_selection(self, field_type, monkeypatch):
+        editor = FlowDash(SPEC_COMPONENTS, notifications=False)
+        monkeypatch.setattr(editor, "_code_panel_allowed", lambda: False)
+        node = editor.add_component("D/both")
+        other = editor.add_component("D/frame")
+        inspector = editor._inspector
+        select_on_canvas(editor._flow, node_id=node)
+        (field,) = inspector._body.select(field_type)
+        assert not inspector.has_unsent_text()
+        if field_type is CodeField:
+            field._large.value_input = "SELECT 2"
+        else:
+            field.editor.value_input = "{}"
+        assert inspector.has_unsent_text()
+        select_on_canvas(editor._flow, node_id=other)
+        assert not inspector.has_unsent_text()
+
+    @pytest.mark.parametrize("leave", ["discard", "select", "close", "code"])
+    def test_unsent_spec_text_only_counts_while_mounted(self, leave):
+        editor = FlowDash(SPEC_COMPONENTS, notifications=False, store=MemoryAssetStore())
+        editor.new_dashboard("Charts")
+        node = editor.add_component("D/plain")
+        other = editor.add_component("D/both" if leave == "code" else "D/frame")
+        editor.save()
+        inspector = editor._inspector
+        bar = editor._dashboard_bar
+        assert editor.open_code_panel(node)
+        panel = editor.code_panel
+        panel.run_on_change = False
+        panel.view_toggle.value = "json"
+        assert not inspector.has_unsent_text()
+        panel.spec_editor.editor.value_input = '{"title":'
+        assert inspector.has_unsent_text()
+        assert not bar.save_button.disabled
+        if leave == "discard":
+            bar.discard()
+            assert not editor.dirty and not panel.has_drafts
+            assert bar.save_button.disabled
+        elif leave == "close":
+            editor.close_code_panel()
+        elif leave == "code":
+            assert editor.open_code_panel(other, "sql")
+        else:
+            select_on_canvas(editor._flow, node_id=other)
+        assert not inspector.has_unsent_text()
+        if leave in ("close", "code"):
+            assert panel.has_drafts and not bar.save_button.disabled
+            editor.drop_code_drafts()
+            assert bar.save_button.disabled
+
+    def test_bottom_tabs_follow_selection_and_catch_up_after_redocking(self):
+        editor = FlowDash(SPEC_COMPONENTS, notifications=False)
+        chart = editor.add_component("D/plain")
+        frame = editor.add_component("D/frame")
+        inspector = editor._inspector
+        select_on_canvas(editor._flow, node_id=chart)
+        header = inspector._header
+        menu = header.tab_menu
+        inspector.toggle_dock()
+        menu.active = 3
+        assert header.tabs.active == 3 and inspector._tab_labels[3] == "Tile"
+        for node, count in [(frame, 3), (chart, 4)]:
+            select_on_canvas(editor._flow, node_id=node)
+            assert len(menu.items) == count
+            assert menu.items == inspector._tab_labels
+            assert menu.active == header.tabs.active
+        inspector.toggle_dock()
+        changes = []
+        menu.param.watch(lambda *events: changes.extend(events), ["items", "active"])
+        select_on_canvas(editor._flow, node_id=frame)
+        inspector.open_tab(frame, "Tile")
+        assert not changes
+        inspector.toggle_dock()
+        assert menu.items == inspector._tab_labels
+        assert menu.active == header.tabs.active == 2
+
+    def test_switching_provenance_does_not_hide_the_chip(self, editor, monkeypatch):
+        first, second, third = (editor.add_component(TABLE) for _ in range(3))
+        labels = {node: (Provenance(node), node) for node in (first, second)}
+        monkeypatch.setattr(editor, "node_provenance", labels.get)
+        select_on_canvas(editor._flow, node_id=first)
+        row = editor._inspector._header.provenance
+        changes = []
+        row.param.watch(lambda event: changes.append(event.new), "visible")
+        select_on_canvas(editor._flow, node_id=second)
+        assert row.visible and row[0].label == second
+        assert changes == []
+        select_on_canvas(editor._flow, node_id=third)
+        assert not row.visible
+
+    def test_tile_activation_after_node_removal(self, editor, monkeypatch):
+        node = editor.add_component(TABLE)
+        select_on_canvas(editor._flow, node_id=node)
+        inspector = editor._inspector
+        monkeypatch.setattr(inspector, "_item", lambda _: None)
+        inspector.open_tab(node, "Tile")
+        assert inspector.tile_options is None
 
     async def test_tile_options_built_once_on_first_activation(self, editor):
         node = editor.add_component(TABLE)
@@ -543,11 +647,25 @@ class TestInspector:
                 items=[AssetItem(instance_id="gone", component_id="Gone/widget", x=0, y=0)],
             )
         )
+        node = editor.add_component(ROWS)
+        inspector = editor._inspector
+        state = editor.graph.get_state(node)
+        watchers = list(state.param.watchers["rows"]["value"])
+        select_on_canvas(editor._flow, node_id=node)
+        assert inspector._header.tabs is not None
         select_on_canvas(editor._flow, node_id="gone")
+        placeholder = inspector._header
+        assert placeholder.tabs is None
+        assert state.param.watchers["rows"]["value"] == watchers
+        for item in (None, {}, {"action": "description"}):
+            placeholder._choose(item)
         texts = _texts(editor._inspector._body)
         assert "Gone/widget" in texts
         menu = _menu(pn.ui.Column(*editor._inspector._body))
         assert [item["label"] for item in menu.items if item] == ["Remove from dashboard"]
+        select_on_canvas(editor._flow, node_id=node)
+        assert inspector._header is not placeholder
+        assert inspector._header.tabs is inspector._node_tabs is not None
 
     @pytest.mark.parametrize("component_id", ["Gone/widget", SELECTOR])
     async def test_placeholder_node_and_tile_are_separate_views(self, component_id):

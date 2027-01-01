@@ -11,9 +11,9 @@ from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.app import ASSET_ROUTE_PREFIX
 from panel_flowdash.dataflow_engine import InputFailure
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.routing import ASSET_ROUTE_PREFIX
 from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.dashboard_actions import format_period
 from panel_flowdash.ui.dashboard_bar import DashboardBar

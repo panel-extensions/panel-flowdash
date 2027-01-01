@@ -655,6 +655,7 @@ class InspectorHeader:
         self.inspector = inspector
         self.sheet = inspector.sheet
         self.tabs = tabs
+        self._bottom = None
         self.icon = AssetHTML(
             "",
             width=22,
@@ -786,9 +787,8 @@ class InspectorHeader:
                     "& .MuiTabs-scrollButtons": {"width": "24px"},
                 },
             )
-            tabs.link(self.tab_menu, active="active", bidirectional=True)
-
-            tabs.param.watch(self._sync_labels, "objects")
+            tabs.param.watch(self._sync_tab_menu, ["objects", "active"])
+            self.tab_menu.param.watch(self._select_tab, "active")
             self.summary = pn.ui.Tooltip(
                 object=self.field,
                 title=self.field.param.value,
@@ -808,7 +808,14 @@ class InspectorHeader:
             css_classes=["fd-inspector-status-text"],
         )
         row_items.extend([self.status_line, self.status_dot])
-        self.edit = None
+        # IconButton renders its initial icon, so keep one button for each action.
+        self.edit_buttons = {}
+        if tabs is not None:
+            self.edit_buttons = {
+                "spec": self._edit_button("edit", "Edit spec", "fd-edit-spec"),
+                "definition": self._edit_button("code", "Show definition", "fd-edit-definition"),
+            }
+            row_items.extend(self.edit_buttons.values())
         self.menu = pn.ui.MenuButton(
             label="",
             icon="more_vert",
@@ -846,26 +853,30 @@ class InspectorHeader:
             stylesheets=[stylesheet("inspector-bar")],
         )
 
-    def _sync_labels(self, _event):
-        self.tab_menu.items = list(self.inspector._tab_labels)
+    def _sync_tab_menu(self, *_events):
+        if not self.inspector.bottom:
+            return
+        # TabMenu derives the bounds of active from items.
+        if self.tab_menu.items != self.inspector._tab_labels:
+            self.tab_menu.items = list(self.inspector._tab_labels)
+        if self.tab_menu.active != self.tabs.active:
+            self.tab_menu.active = self.tabs.active
+
+    def _select_tab(self, event):
+        if self.inspector.bottom and event.new is not None and event.new != self.tabs.active:
+            self.tabs.active = event.new
 
     def _choose(self, item):
-        if item["action"] == "description":
-            self.field.focus()
+        if not isinstance(item, dict):
+            return
+        if item.get("action") == "description":
+            if self.tabs is not None:
+                self.field.focus()
         else:
             self.inspector._on_node_menu(self.instance_id, item)
 
-    def _set_edit(self, offered):
-        # IconButton keeps its initial icon, so replace only this button when the action changes.
-        if self.edit == offered:
-            return
-        if self.edit is not None:
-            self.row.remove(self.edit_button)
-        self.edit = offered
-        if offered is None:
-            return
-        icon, label = ("edit", "Edit spec") if offered == "spec" else ("code", "Show definition")
-        self.edit_button = pn.ui.IconButton(
+    def _edit_button(self, icon, label, css_class):
+        button = pn.ui.IconButton(
             icon=icon,
             icon_size="18px",
             description=label,
@@ -875,11 +886,12 @@ class InspectorHeader:
             sx={**_HEADER_ICON_SX, **_SHEET_TARGET_SX}
             if self.inspector.sheet
             else _HEADER_ICON_SX,
-            css_classes=["fd-edit-spec", "fd-inspector-edit", "fd-passive"],
+            css_classes=[css_class, "fd-inspector-edit", "fd-passive"],
+            visible=False,
             stylesheets=[stylesheet("bar-actions")],
         )
-        self.edit_button.on_click(lambda _event: self.inspector.editor.edit_spec(self.instance_id))
-        self.row.insert(self.row.objects.index(self.menu), self.edit_button)
+        button.on_click(lambda _event: self.inspector.editor.edit_spec(self.instance_id))
+        return button
 
     def update(self, instance_id, icon, title, menu_items, *, spec=None, offered=None):
         self.instance_id = instance_id
@@ -893,7 +905,9 @@ class InspectorHeader:
         self.subtitle.param.update(object=escape_markdown(subtitle), visible=bool(subtitle))
         self.info.param.update(description=description or "", visible=bool(description))
         self.subheading.visible = bool(subtitle or description)
-        self._set_edit(offered)
+        for action, button in self.edit_buttons.items():
+            if button.visible != (action == offered):
+                button.visible = action == offered
         inspector = self.inspector
         watcher = inspector.param.watch(self.layout, "dock")
         inspector._releases.append(partial(inspector.param.unwatch, watcher))
@@ -907,7 +921,6 @@ class InspectorHeader:
         field = self.field
         instance_id = self.instance_id
         self._label = None
-        self.provenance.visible = False
         self._syncing = False
         self._sync_metadata()
         for owner, name, callback in (
@@ -956,6 +969,8 @@ class InspectorHeader:
         if found is None and kept and editor._keeps_provenance(self.instance_id):
             return
         label = None if found is None else found[0]
+        if self.provenance.visible != (label is not None):
+            self.provenance.visible = label is not None
         if label == self._label:
             return
         self._label = label
@@ -963,10 +978,25 @@ class InspectorHeader:
             update_provenance_chip(self.provenance[0], label)
         elif label is not None:
             self.provenance[:] = [provenance_chip(label)]
-        self.provenance.visible = label is not None
 
     def layout(self, *_events):
         bottom = self.inspector.bottom and self.tabs is not None
+        if bottom != self._bottom:
+            self._layout_dock(bottom)
+            self._bottom = bottom
+        items = list(self.menu_items)
+        if self.tabs is not None:
+            classes = ["fd-inspector-summary"] + ([] if self.field.value else ["fd-empty"])
+            if self.summary.css_classes != classes:
+                self.summary.css_classes = classes
+            if bottom and not self.inspector.editor.read_only:
+                label = "Edit description" if self.field.value else "Add a description"
+                items.insert(0, {"label": label, "icon": "notes", "action": "description"})
+        items = with_danger_last(items)
+        if self.menu.items != items:
+            self.menu.items = items
+
+    def _layout_dock(self, bottom):
         self.row.sx = {
             "alignItems": "center",
             "flexWrap": "nowrap" if bottom else "wrap",
@@ -981,23 +1011,15 @@ class InspectorHeader:
         self.row.css_classes = ["fd-inspector-header", mode]
         self.status_line.css_classes = ["fd-inspector-status-text", mode]
         if self.tabs is None:
-            self.menu.items = with_danger_last(self.menu_items)
             return
         self.heading.param.update(
             flex_direction="row" if bottom else "column",
             align_items="center" if bottom else "stretch",
             gap="6px" if bottom else "0px",
         )
-        self.summary.css_classes = ["fd-inspector-summary"] + (
-            [] if self.field.value else ["fd-empty"]
-        )
+        self._sync_tab_menu()
         self.tab_menu.visible = bottom
         self.tabs.sx = {"& > .MuiTabs-root": {"display": "none"}} if bottom else _TABS_SX
-        items = list(self.menu_items)
-        if bottom and not self.inspector.editor.read_only:
-            label = "Edit description" if self.field.value else "Add a description"
-            items.insert(0, {"label": label, "icon": "notes", "action": "description"})
-        self.menu.items = with_danger_last(items)
 
 
 class Inspector(Viewer):
@@ -1924,10 +1946,13 @@ class Inspector(Viewer):
     def _fill_page(self, label: str):
         if label == HISTORY:
             self._fill_history()
-        elif label == TILE and self.tile_options is None:
+        elif label == TILE and self.tile_options is None and self._data_view is not None:
             instance_id, spec = self._data_view
+            item = self._item(instance_id)
+            if item is None:
+                return
             page = self._node_tabs[self._tab_labels.index(TILE)]
-            page[:] = [self._tile_tab(instance_id, self._item(instance_id), spec)]
+            page[:] = [self._tile_tab(instance_id, item, spec)]
 
     def _tab_page(self, page: Viewable | None = None) -> Viewable:
         """Hold a tab's content, scrolling on its own beside the canvas.
@@ -1970,11 +1995,16 @@ class Inspector(Viewer):
         if not column.objects:
             column[:] = [panel]
 
-    def _keep_spec_text(self, column: pn.ui.Column | None = None):
-        """Apply text typed in the code panel the Spec tab holds, before it renders afresh."""
-        column = column or self._spec_column
+    def _mounted_spec_panel(self, column):
         panel = self.editor._code_panel
         if panel is not None and column is not None and panel._layout in column.objects:
+            return panel
+        return None
+
+    def _keep_spec_text(self, column: pn.ui.Column | None = None):
+        """Apply text typed in the code panel the Spec tab holds, before it renders afresh."""
+        panel = self._mounted_spec_panel(column or self._spec_column)
+        if panel is not None:
             panel._keep_text()
 
     def _release_spec_tab(self):
@@ -2285,11 +2315,16 @@ class Inspector(Viewer):
 
     def has_unsent_text(self) -> bool:
         """Whether a code field shown holds typed text it has not applied yet."""
-        panel = self.editor._code_panel
+        if any(field.unsent for field in self._code_fields) or any(
+            field.unsent for field in self._spec_fields
+        ):
+            return True
+        panel = self._mounted_spec_panel(self._spec_column)
         return (
-            any(field.unsent for field in self._code_fields)
-            or any(field.unsent for field in self._spec_fields)
-            or (panel is not None and panel.spec_editor.unsent)
+            panel is not None
+            and panel.spec_editor.unsent
+            and self._spec_tab_active()
+            and panel._kind() == "spec"
         )
 
     async def settle(self) -> bool:

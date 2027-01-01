@@ -331,13 +331,20 @@ class TestInspector:
 
         def header_button(node):
             select_on_canvas(editor._flow, node_id=node)
-            body = pn.Column(*editor._inspector._body)
-            found = [b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes]
-            return found[0].description if found else None
+            buttons = [
+                b
+                for b in editor._inspector._body.select(pn.ui.IconButton)
+                if "fd-inspector-edit" in b.css_classes and b.visible
+            ]
+            assert len(buttons) <= 1
+            return buttons[0].description if buttons else None
 
         assert header_button(query) == "Edit spec"
+        header = editor._inspector._header.row
+        children = list(header)
         assert header_button(defined) == "Show definition"
         assert header_button(source) is None
+        assert list(header) == children
         cards = editor._node_cards()
         assert (cards[query].edit, cards[defined].edit, cards[source].edit) == (
             "spec",
