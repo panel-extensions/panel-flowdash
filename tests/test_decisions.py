@@ -1023,6 +1023,14 @@ def test_decision_identity_excludes_credentials_and_normalizes_hosts(scheme):
     assert identity == first
 
 
+def test_ollama_decisions_follow_the_server_in_the_environment(monkeypatch):
+    service = ModelService()
+    monkeypatch.setenv("OLLAMA_BASE_URL", "https://first.example/v1")
+    first = decisions.decision_identity(service, "ollama:llama3")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "https://second.example/v1")
+    assert decisions.decision_identity(service, "ollama:llama3") != first
+
+
 def test_ollama_decisions_use_the_same_v1_path_as_the_client():
     config = {"base_url": "http://127.0.0.1:11434"}
     service = ModelService(ai={"providers": {"ollama": config}})

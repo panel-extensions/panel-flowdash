@@ -419,11 +419,8 @@ async def test_ai_model_requests_go_through_the_guarded_client(dns, local_server
 
     port = local_server.server_address[1]
     dns["llm.example"] = ["127.0.0.1"]
-    config = {
-        "providers": {
-            "openai": {"api_key": "sk-test", "base_url": f"http://llm.example:{port}/v1"}
-        }
-    }
+    provider = {"api_key": "sk-test", "base_url": f"https://llm.example:{port}/v1"}
+    config = {"providers": {"openai": provider}}
     monkeypatch.setattr(ai, "resolve_provider_key", lambda key: key)
     model = ai.model_object(ai.ModelEntry("openai:gpt-test"), config)
     with pytest.raises(Exception) as info:
@@ -435,8 +432,10 @@ async def test_ai_model_requests_go_through_the_guarded_client(dns, local_server
     assert any(isinstance(e, EndpointBlocked) for e in chain), chain
     assert local_server.seen == []
 
-    monkeypatch.setenv(ALLOW_ENV, "llm.example")
+    # The test server speaks plain HTTP, allowed for a local gateway but not a public name.
+    provider["base_url"] = f"http://127.0.0.1:{port}/v1"
+    monkeypatch.setenv(ALLOW_ENV, "127.0.0.1")
     local_server.state["body"] = b'{"object": "list", "data": []}'
     model = ai.model_object(ai.ModelEntry("openai:gpt-test"), config)
     await model.client.models.list()
-    assert local_server.seen == [("/v1/models", f"llm.example:{port}")]
+    assert local_server.seen == [("/v1/models", f"127.0.0.1:{port}")]
