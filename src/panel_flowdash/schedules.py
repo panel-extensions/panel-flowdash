@@ -264,11 +264,16 @@ def next_run(schedule: Schedule, after: dt.datetime) -> dt.datetime:
     hours, minutes = _clock(schedule.time)
     local = after.astimezone(tz)
     if schedule.frequency == "hourly":
-        candidate = local.replace(minute=minutes, second=0, microsecond=0)
-        while candidate.astimezone(dt.UTC) <= after:
-            candidate = (candidate.astimezone(dt.UTC) + dt.timedelta(hours=1)).astimezone(tz)
-            candidate = candidate.replace(minute=minutes, second=0, microsecond=0)
-        return candidate.astimezone(dt.UTC)
+        # Step whole hours in UTC and snap each to the minute in local time. Snapping can land
+        # on the previous candidate across a 30 minute DST shift (Lord Howe Island), so the
+        # stepping must not start from the snapped time.
+        start = after.astimezone(dt.UTC).replace(minute=0, second=0, microsecond=0)
+        for step in range(-1, 49):
+            hour = (start + dt.timedelta(hours=step)).astimezone(tz)
+            candidate = hour.replace(minute=minutes, second=0, microsecond=0).astimezone(dt.UTC)
+            if candidate > after:
+                return candidate
+        raise ScheduleError("The schedule never runs.")
     day = local.date()
     for _ in range(400):
         if _runs_on(schedule, day):
