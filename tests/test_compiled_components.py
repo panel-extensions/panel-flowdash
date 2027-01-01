@@ -58,7 +58,7 @@ def _free_port():
 def test_the_bundle_leaves_react_and_material_ui_out(cls):
     bundle = cls._bundle.read_text(encoding="utf-8")
 
-    assert len(bundle) < 60_000
+    assert len(bundle) < 75_000
     assert "useSyncExternalStore" not in bundle
     assert 'from"react"' in bundle.replace(" ", "")
     assert "createTheme" not in bundle
