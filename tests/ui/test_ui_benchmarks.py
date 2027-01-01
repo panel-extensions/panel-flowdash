@@ -1,13 +1,16 @@
 """Exercise the browser benchmarks against the served examples in Chromium."""
 
 import importlib.util
+import json
 import pathlib
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 import pytest
 
 from benchmarks import bench_helpers, route_gate
+from tests._helpers.ui.wind_energy import EXAMPLE_LOAD_TIMEOUT
 
 pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.ui
@@ -41,9 +44,33 @@ def test_static_route_waits_for_bokeh_documents(page):
     page.wait_for_function("window.routeSettled()")
 
 
+_PLAIN_BASEMAP = json.dumps(
+    {
+        "version": 8,
+        "sources": {},
+        "layers": [{"id": "background", "type": "background"}],
+    }
+)
+
+
+def _without_basemap_tiles(cache):
+    # The cache fetches each CARTO tile live, one at a time, on the first load,
+    # which on a slow macOS runner delays the charts past the load budget.
+    def handle(route):
+        url = urlsplit(route.request.url)
+        if url.hostname != "basemaps.cartocdn.com":
+            cache(route)
+        elif url.path.endswith("/style.json"):
+            route.fulfill(status=200, content_type="application/json", body=_PLAIN_BASEMAP)
+        else:
+            route.abort()
+
+    return handle
+
+
 @pytest.mark.parametrize("project", ["wind_energy", "climate"])
 def test_routes_send_content_and_settle_in_chromium(browser, project):
-    cache = bench_helpers.cache_external_resources()
+    cache = _without_basemap_tiles(bench_helpers.cache_external_resources())
     with route_gate.worker(_BENCH_PATH.parents[1], project) as pipe:
         paths = pipe.recv()
         for name in paths:
@@ -56,7 +83,7 @@ def test_routes_send_content_and_settle_in_chromium(browser, project):
         port = pipe.recv()
         for name, path in paths.items():
             url = f"http://127.0.0.1:{port}{path}"
-            times = route_gate.browser_sample(browser, cache, url, name)
+            times = route_gate.browser_sample(browser, cache, url, name, EXAMPLE_LOAD_TIMEOUT)
             assert 0 < times["first ms"] <= times["settled ms"]
 
 

@@ -51,9 +51,11 @@ def worker(tree, project):
                 proc.join(timeout=5)
 
 
-def browser_sample(browser, cache, url, name):
+def browser_sample(browser, cache, url, name, timeout=None):
     """Wait for the route's actual content, then read both timestamps from Chromium."""
     with browser.new_context(viewport={"width": 1440, "height": 1050}) as context:
+        if timeout is not None:
+            context.set_default_timeout(timeout)
         context.route("https://**", cache)
         page = context.new_page()
         script = Path(__file__).with_name("observe_route.js").read_text()
