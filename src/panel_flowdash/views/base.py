@@ -279,6 +279,7 @@ class SpecView(QueryableFilterTarget, Viewer):
         self._extra_columns: set[str] = set()
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
+        self._input_adapter: Queryable | None = None
         self._last_queryable: Queryable | None = None
         self._truncated: int | None = None
         self._container = pn.Column(sizing_mode="stretch_both", margin=0)
@@ -349,10 +350,12 @@ class SpecView(QueryableFilterTarget, Viewer):
         if self.data is None or is_failure(self.data):
             self._input_adapter = None
             return None
-        if self.editor is None:
+        editor = self.editor
+        if editor is None:
+            self._input_adapter = None
             return try_as_queryable(self.data)
         # The editor indexes adapters weakly. Keep this one alive until the input changes.
-        self._input_adapter = self.editor._global_filters.queryable_for(self.data)
+        self._input_adapter = editor._global_filters.queryable_for(self.data)
         return self._input_adapter
 
     def _refresh_filters(self, filters: dict[str, Predicate]) -> Mapping[str, str]:

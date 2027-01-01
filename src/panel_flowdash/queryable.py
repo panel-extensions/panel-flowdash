@@ -23,7 +23,7 @@ import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, Inexact, InvalidOperation
 from functools import wraps
 from numbers import Integral, Real
 from zoneinfo import ZoneInfo
@@ -190,7 +190,7 @@ def _parse_datetime(value: str) -> dt.datetime:
     if re.search(r"[.,]\d{7}", value):
         import pandas as pd
 
-        return pd.Timestamp(value)
+        return pd.Timestamp(value.replace(",", ".", 1))
     return parsed
 
 
@@ -675,6 +675,11 @@ class _FilterMismatch(ValueError):
 
 
 _UNCOMPARABLE = "holds values the filter cannot be compared with"
+_OUT_OF_RANGE = "number outside the column's finite range"
+_FILTER_ERRORS = (TypeError, ValueError, OverflowError, nw.exceptions.NarwhalsError)
+_INTEGER_BOUNDS = {
+    f"Int{bits}": (-(2 ** (bits - 1)), 2 ** (bits - 1) - 1) for bits in (8, 16, 32, 64, 128)
+} | {f"UInt{bits}": (0, 2**bits - 1) for bits in (8, 16, 32, 64, 128)}
 
 
 def _wrap_narwhals(obj: t.Any) -> nw.DataFrame[t.Any] | nw.LazyFrame[t.Any] | None:
@@ -777,9 +782,13 @@ def _dtype_kind(
 
 
 def _to_number(value: t.Any) -> int | float | Decimal | None:
-    if isinstance(value, Real) and not isinstance(value, Integral) and not math.isfinite(value):
+    # _unwrap_scalar treats a floating NaN as missing, but it must not select nulls.
+    if isinstance(value, Real) and not isinstance(value, Integral):
+        value = float(value)
+    else:
+        value = _unwrap_scalar(value)
+    if isinstance(value, float) and not math.isfinite(value):
         raise _FilterMismatch(f"holds numbers, and {value!r} is not one")
-    value = _unwrap_scalar(value)
     if value is None or _is_number(value):
         return value
     if isinstance(value, (str, Decimal)):
@@ -907,7 +916,17 @@ def _coerce_values(
         if dtype in (nw.Float32, nw.Float64):
             numbers = tuple(float(v) if isinstance(v, Decimal) else v for v in numbers)
             if any(isinstance(v, float) and not math.isfinite(v) for v in numbers):
-                raise _FilterMismatch("number outside the column's finite range")
+                raise _FilterMismatch(_OUT_OF_RANGE)
+        elif isinstance(dtype, nw.Decimal):
+            # Bind at the column's scale, rejecting any loss of precision before execution.
+            context = Context(prec=dtype.precision, traps=[InvalidOperation, Inexact])
+            unit = Decimal(1).scaleb(-dtype.scale)
+            try:
+                numbers = tuple(
+                    None if v is None else context.quantize(Decimal(str(v)), unit) for v in numbers
+                )
+            except (InvalidOperation, Inexact):
+                raise _FilterMismatch(_OUT_OF_RANGE) from None
         return numbers
 
     if kind == "date":
@@ -937,11 +956,35 @@ def _coerce_values(
     return tuple(_unwrap_scalar(v) for v in p.values)
 
 
+def _integer_predicate(p: Predicate, dtype: nw.dtypes.DType) -> Predicate:
+    """Use integer literals so backends neither truncate fractions nor round IDs to floats."""
+    lo, hi = _INTEGER_BOUNDS[str(dtype)]
+    if any(v is not None and not lo <= v <= hi for v in p.values):
+        raise _FilterMismatch(_OUT_OF_RANGE)
+    if all(v is None or isinstance(v, int) for v in p.values):
+        return p
+    if p.op == "range":
+        start, end = p.values
+        lower = math.ceil if p.closed in ("left", "both") else math.floor
+        upper = math.floor if p.closed in ("right", "both") else math.ceil
+        values = (None if start is None else lower(start), None if end is None else upper(end))
+    elif p.op in ("lt", "le", "gt", "ge"):
+        bound = math.floor if p.op in ("gt", "le") else math.ceil
+        values = (bound(p.value),)
+    else:
+        # A fractional value can never equal an integer, even in a membership list.
+        values = tuple(None if v is None else int(v) for v in p.values if v is None or int(v) == v)
+        if not values:
+            return Predicate(p.field, "is_not_null" if p.op in ("ne", "not_in") else "in")
+    return replace(p, values=values)
+
+
 def _predicate_expr(
-    p: Predicate, values: tuple[t.Any, ...], kind: ColumnKind, implementation: nw.Implementation
+    p: Predicate, kind: ColumnKind, implementation: nw.Implementation
 ) -> nw.Expr | None:
-    """Build a Narwhals filter expression for *p* using coerced *values*, or None for a no-op."""
+    """Build a Narwhals filter expression for a coerced predicate, or None for a no-op."""
     col = nw.col(p.field)
+    values = p.values
     if kind == "datetime" and any(getattr(v, "nanosecond", 0) for v in values):
         # Several backends lower datetime literals to microseconds. DuckDB
         # accepts TIMESTAMP_NS literals but has no Narwhals dt.timestamp.
@@ -1153,12 +1196,15 @@ class NarwhalsQueryable:
             )
             try:
                 coerced = _coerce_values(p, kind, dtype, unordered_cat, string_cat=string_cat)
-                expr = _predicate_expr(p, coerced, kind, current.implementation)
+                p = replace(p, values=coerced)
+                if dtype.is_integer():
+                    p = _integer_predicate(p, dtype)
+                expr = _predicate_expr(p, kind, current.implementation)
                 if expr is not None:
-                    prepared.append((replace(p, values=coerced), expr))
+                    prepared.append((p, expr))
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
-            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
+            except _FILTER_ERRORS:
                 unapplied.append(UnappliedFilter(p.column, _UNCOMPARABLE))
         return prepared, unapplied
 
@@ -1222,14 +1268,14 @@ class NarwhalsQueryable:
                 combined = combined & expr
             try:
                 return NarwhalsQueryable(current.filter(combined)), unapplied
-            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
+            except _FILTER_ERRORS:
                 pass
         applied_any = False
         for p, expr in prepared:
             try:
                 current = current.filter(expr)
                 applied_any = True
-            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
+            except _FILTER_ERRORS:
                 unapplied.append(UnappliedFilter(p.column, _UNCOMPARABLE))
         if not applied_any:
             return self, unapplied

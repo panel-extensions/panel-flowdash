@@ -118,6 +118,7 @@ class _EditorQueryable(NarwhalsQueryable):
 
     def apply_filters(self, predicates):
         # Keep only the current slice, not a frame for every slider position.
+        predicates = tuple(predicates)
         key = tuple((p, tuple(map(type, p.values))) for p in predicates)
         try:
             cached = self._filtered.get(key)

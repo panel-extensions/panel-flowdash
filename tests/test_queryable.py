@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import panel as pn
 import param
+import pyarrow as pa
 import pytest
 from panel.viewable import Viewer
 
@@ -497,13 +498,19 @@ def test_filter_exact_nullable_integer_id(value, op):
         float("nan"),
         np.float32("inf"),
         np.float32("nan"),
+        pa.scalar(float("nan")),
+        pa.scalar(float("inf")),
+        pa.scalar(float("-inf")),
         Decimal("-Infinity"),
         True,
     ],
 )
 def test_invalid_numeric_filter_does_not_match_null_rows(value):
     q = as_queryable(pd.DataFrame({"x": [1.0, None]}))
-    filtered, skipped = q.apply_filters([Predicate("x", "eq", value)])
+    pred = Predicate("x", "eq", value)
+    with pytest.raises(ValueError, match="holds numbers"):
+        queryable_module.coerce_values(pred, "number")
+    filtered, skipped = q.apply_filters([pred])
     assert [s.column for s in skipped] == ["x"]
     assert filtered is q
 
@@ -512,6 +519,7 @@ def test_invalid_numeric_filter_does_not_match_null_rows(value):
     "value",
     [
         "2025-01-01T00:00:00.000000001Z",
+        "2025-01-01T00:00:00,000000001Z",
         np.datetime64("2025-01-01T00:00:00.000000001"),
         pd.Timestamp("2024-12-31T19:00:00.000000001-05:00"),
     ],
@@ -525,17 +533,79 @@ def test_filter_preserves_nanoseconds_through_predicate_round_trip(value):
     assert filtered.to_native().time.tolist() == [times[1]]
 
 
-@pytest.mark.parametrize("backend", ["pandas", "polars", "duckdb", "pyarrow"])
-@pytest.mark.parametrize("op", ["eq", "in", "range", "not_in"])
-def test_filter_nanosecond_rows_on_native_backends(backend, op):
-    times = pd.date_range("2025-01-01", periods=3, freq="ns")
-    frame = pd.DataFrame({"time": [*times, pd.NaT], "id": [1, 2, 3, 4]})
+@pytest.fixture(params=["pandas", "polars", "duckdb", "pyarrow"])
+def native_frame(request):
+    if request.param == "polars":
+        return pytest.importorskip("polars").from_pandas
+    if request.param == "duckdb":
+        return pytest.importorskip("duckdb").from_df
+    if request.param == "pyarrow":
+        return pa.Table.from_pandas
+    return lambda frame: frame
+
+
+@pytest.mark.parametrize("value", ["1e100", "9999999999999999999999999999", "1.5", Decimal("1.5")])
+@pytest.mark.parametrize("op", ["eq", "gt", "in", "range"])
+def test_integer_filters_handle_extreme_and_fractional_values(native_frame, op, value):
+    q = as_queryable(native_frame(pd.DataFrame({"id": [1, 2, 3]})))
+    values = (value, 2) if op == "range" else (value,)
+    filtered, skipped = q.apply_filters([Predicate("id", op, values)])
+    if Decimal(value) > 2**63 - 1:
+        assert skipped == [UnappliedFilter("id", "number outside the column's finite range")]
+        assert filtered is q
+    else:
+        assert not skipped
+        expected = {"eq": [], "gt": [2, 3], "in": [], "range": [2]}
+        assert filtered.to_frame()["id"].to_list() == expected[op]
+
+
+@pytest.mark.parametrize("value", ["1e100", "1e-100", "1000", "1.201", "1.2000"])
+@pytest.mark.parametrize("backend", ["pyarrow", "polars"])
+def test_decimal_filter_respects_precision_and_scale(backend, value):
+    frame = pa.table({"price": pa.array([Decimal("1.20")], type=pa.decimal128(5, 2))})
     if backend == "polars":
-        frame = pytest.importorskip("polars").from_pandas(frame)
-    elif backend == "duckdb":
-        frame = pytest.importorskip("duckdb").from_df(frame)
-    elif backend == "pyarrow":
-        frame = pytest.importorskip("pyarrow").Table.from_pandas(frame)
+        frame = pytest.importorskip("polars").from_arrow(frame)
+    q = as_queryable(frame)
+    filtered, skipped = q.apply_filters([Predicate("price", "eq", value)])
+    if value == "1.2000":
+        assert not skipped
+        assert filtered.to_frame()["price"].to_list() == [Decimal("1.20")]
+    else:
+        assert skipped == [UnappliedFilter("price", "number outside the column's finite range")]
+        assert filtered is q
+
+
+@pytest.mark.parametrize(
+    "predicate, expected",
+    [
+        (Predicate("n", "range", ("-1.5", "1.5"), closed="neither"), [-1, 0, 1]),
+        (Predicate("n", "le", "-0.1"), [-2, -1]),
+        (Predicate("n", "ge", "-0.1"), [0, 1, 2]),
+        (Predicate("n", "lt", "1.0000000000000001"), [-2, -1, 0, 1]),
+        (Predicate("n", "in", (1, "1.5", None)), [1, None]),
+        (Predicate("n", "not_in", ("1.5",)), [-2, -1, 0, 1, 2]),
+        (Predicate("n", "ne", "1.5"), [-2, -1, 0, 1, 2]),
+    ],
+)
+def test_fractional_integer_filters_preserve_bounds_and_nulls(predicate, expected):
+    q = as_queryable(pa.table({"n": [-2, -1, 0, 1, 2, None]}))
+    filtered, skipped = q.apply_filters([predicate])
+    assert not skipped
+    assert filtered.to_frame()["n"].to_list() == expected
+
+
+@pytest.mark.parametrize("dtype, value", [("int8", -129), ("uint8", -1), ("uint16", 65536)])
+def test_integer_filter_checks_column_width_and_sign(dtype, value):
+    q = as_queryable(pd.DataFrame({"id": np.array([1, 2], dtype=dtype)}))
+    filtered, skipped = q.apply_filters([Predicate("id", "eq", value)])
+    assert skipped == [UnappliedFilter("id", "number outside the column's finite range")]
+    assert filtered is q
+
+
+@pytest.mark.parametrize("op", ["eq", "in", "range", "not_in"])
+def test_filter_nanosecond_rows_on_native_backends(native_frame, op):
+    times = pd.date_range("2025-01-01", periods=3, freq="ns")
+    frame = native_frame(pd.DataFrame({"time": [*times, pd.NaT], "id": [1, 2, 3, 4]}))
     values = (times[1],) * (2 if op == "range" else 1)
     filtered, skipped = as_queryable(frame).apply_filters([Predicate("time", op, values)])
     assert not skipped

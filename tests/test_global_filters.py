@@ -1091,6 +1091,22 @@ class TestBatching:
         assert len(span_calls) == 1
         editor.dispose()
 
+    def test_shared_adapter_applies_single_pass_predicates(self, ops):
+        q = ops.editor._global_filters.queryable_for(FLEET)
+        predicates = (Predicate("state", "eq", state) for state in ["TX"])
+        filtered, skipped = q.apply_filters(predicates)
+        assert not skipped
+        assert filtered.to_frame()["mw"].to_list() == [1.0, 3.0]
+
+    def test_view_releases_shared_adapter_without_editor(self, ops, monkeypatch):
+        ops.add_node(TABLE_ID, {}, name="table")
+        ops.connect("fleet.data", "table.data")
+        table = instance(ops, "table")
+        assert table._input_adapter is not None
+        monkeypatch.setattr(table, "_editor", None)
+        assert table._input_queryable() is not None
+        assert table._input_adapter is None
+
     def test_spec_views_share_filter_scans_with_input_filtered_views(self, monkeypatch):
         editor = FlowDash(COMPONENTS, notifications=False)
         ops = DashboardOps(editor)

@@ -596,10 +596,11 @@ def query_session(monkeypatch):
         add_next_tick_callback=callbacks.append,
         add_timeout_callback=lambda cb, delay: timers.append((delay, cb)),
     )
-    monkeypatch.setattr(pn.state, "execute", lambda run: tasks.append(asyncio.create_task(run())))
-    monkeypatch.setattr(type(pn.state), "curdoc", property(lambda self: doc))
     editor = SimpleNamespace(_inspect_tiles={"chart": SimpleNamespace(set_status=statuses.append)})
-    return editor, callbacks, timers, tasks, statuses
+    with monkeypatch.context() as patch:
+        patch.setattr(pn.state, "execute", lambda run: tasks.append(asyncio.create_task(run())))
+        patch.setattr(type(pn.state), "curdoc", property(lambda self: doc))
+        yield editor, callbacks, timers, tasks, statuses
 
 
 async def test_newest_query_wins_and_a_slow_query_shows_pending(query_session):
@@ -743,6 +744,49 @@ async def test_lazy_refresh_leaves_loop_free_and_builds_only_latest_pane(
         assert builds == [loop_thread]
         assert not queries.pending_nodes
         assert chart._last_frame["x"].to_list() == [2]
+
+
+@pytest.fixture
+def lazy_table():
+    editor = FlowDash({}, notifications=False)
+    node = editor.add_component("Views/Table")
+    table = editor._component_instances[node]
+    table.data = duckdb.sql("SELECT 1 AS x")
+    yield table
+    editor.dispose()
+
+
+async def test_failed_lazy_refresh_clears_previous_pane(lazy_table, query_session):
+    _, callbacks, _, tasks, _ = query_session
+    table = lazy_table
+    assert table._rendered is not None
+    assert table._last_frame["x"].to_list() == [1]
+    table.data = duckdb.sql("SELECT error('read failed') AS x")
+    assert table._refresh_pending
+    await asyncio.gather(*tasks)
+    for callback in callbacks:
+        callback()
+    assert not table._refresh_pending
+    assert "read failed" in table._error
+    assert table._rendered is None
+    assert table._last_frame is None
+
+
+async def test_lazy_refresh_updates_skipped_filter_notes(lazy_table, query_session):
+    _, callbacks, _, tasks, _ = query_session
+    editor = lazy_table.editor
+    filters = editor._global_filters
+    node = lazy_table.node_id()
+    editor.set_filters([{"column": "x", "value": ["not a number"]}])
+    assert filters.queries.pending_nodes == (node,)
+    assert not filters.notes(node)[1]
+    await asyncio.gather(*tasks)
+    for callback in callbacks:
+        callback()
+    _, hint, detail = filters.notes(node)
+    assert hint == "Not filtered by x"
+    assert "holds numbers" in detail
+    assert not filters.queries.pending_nodes
 
 
 async def test_chart_refresh_shares_a_duckdb_connection_with_a_linked_read(query_session):
