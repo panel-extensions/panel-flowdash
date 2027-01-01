@@ -29,6 +29,9 @@ from panel_flowdash.tool_node import (
 )
 from tests._helpers.tool_node import ME, TOOL, Calls, Genes, _service, _tools
 
+# Only stops a hang in a wait below; no test comes near it.
+pytestmark = pytest.mark.timeout(300)
+
 
 @pytest.fixture(autouse=True)
 def clear_cache():
@@ -62,10 +65,17 @@ def _tool(editor, node) -> Tool:
     return editor._component_instances[node]
 
 
-async def _until(check, timeout=5.0):
-    async with asyncio.timeout(timeout):
-        while not check():
-            await asyncio.sleep(0.01)
+async def _until(check, run=None):
+    """Wait until *check* holds, failing at once if *run* ends before it does.
+
+    There is no deadline to miss on a slow machine: a run that finishes without
+    getting there fails the test, and a hang is stopped by the module's timeout.
+    """
+    while not check():
+        if run is not None and run.done():
+            run.result()
+            pytest.fail("the run finished before the condition held")
+        await asyncio.sleep(0.01)
 
 
 def test_a_placeholder_alone_takes_the_input_itself():
@@ -509,7 +519,7 @@ async def test_a_denied_call_does_not_run_and_says_why(calls):
     editor, _source, node = _editor(_service(_tools(calls, approval=True), audited))
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     card = tool._card
     card._reason.value = "Not this week"
     card.deny()
@@ -528,7 +538,7 @@ async def test_approving_for_the_dashboard_skips_later_approvals_until_revoked(c
     editor, _source, node = _editor(_service(_tools(calls, approval=True), audited))
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     tool._standing_button.param.trigger("clicks")
     await run
     assert tool.standing["tool"] == "count" and tool.standing["by"] == ME
@@ -541,7 +551,7 @@ async def test_approving_for_the_dashboard_skips_later_approvals_until_revoked(c
     tool.revoke()
     assert tool.standing is None and audited[-1]["decision"] == "revoked"
     run = asyncio.ensure_future(tool.run(force=True))
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     tool._card.approve()
     await run
 
@@ -554,7 +564,7 @@ async def test_the_apps_approval_rules_apply_to_a_call_with_their_arguments(call
     assert len(calls.args) == 1
     tool.arguments = {"data": "{{ data }}", "label": "secret"}
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     tool._card.approve()
     await run
     assert len(calls.args) == 2
@@ -565,7 +575,7 @@ async def test_someone_the_rule_does_not_name_cannot_approve(calls):
     editor, _source, node = _editor(_service(_tools(calls), rules=[rule]))
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     card = tool._card
     assert not card.permitted and card._approve.disabled
     # A standing approval written into the spec does not stand in for the named approvers.
@@ -583,7 +593,7 @@ async def test_a_standing_approval_does_not_skip_a_rule_naming_its_approvers(cal
     )
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     tool._card.approve()
     await run
     assert len(calls.args) == 1
@@ -593,7 +603,7 @@ async def test_every_run_asks_when_the_node_says_so(calls):
     editor, _source, node = _editor(_service(_tools(calls)), approval="always")
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     assert tool.__flowdash_preview__() == "Count rows: waiting for approval."
     tool._card.approve()
     await run
@@ -755,7 +765,7 @@ async def test_an_mcp_tool_runs_on_the_apps_connection_and_waits_for_approval(mo
     editor.connect(listing, "text", poster, "context")
     post = _tool(editor, poster)
     run = asyncio.ensure_future(post.run())
-    await _until(lambda: post.waiting and post._card is not None)
+    await _until(lambda: post.waiting and post._card is not None, run)
     assert post._card.request.args["channel"] == "#ops" and not posted
     post._card.approve()
     await run
@@ -803,7 +813,7 @@ async def test_a_standing_approval_written_into_the_spec_still_asks(calls):
     )
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     assert not calls.args
     tool._card.approve()
     await run
@@ -816,7 +826,7 @@ async def test_a_standing_approval_counts_only_on_the_dashboard_it_was_granted_o
     editor, _source, node = _editor(_service(_tools(calls, approval=True), audited, trail=trail))
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     tool._standing_button.param.trigger("clicks")
     await run
     standing = dict(tool.standing)
@@ -826,7 +836,7 @@ async def test_a_standing_approval_counts_only_on_the_dashboard_it_was_granted_o
     )
     copied = _tool(other, other_node)
     run = asyncio.ensure_future(copied.run(force=True))
-    await _until(lambda: copied.waiting)
+    await _until(lambda: copied.waiting, run)
     copied._drop_approval()
     assert await run is None and len(calls.args) == 1
 
@@ -868,7 +878,7 @@ async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
         assert "Only people who may edit" in tool.message
     else:
         run = asyncio.create_task(tool.run())
-        await _until(lambda: tool.waiting or run.done())
+        await _until(lambda: tool.waiting or run.done(), run)
         assert tool.waiting
         tool._drop_approval()
         assert await run is None
@@ -974,7 +984,7 @@ async def test_an_mcp_server_withdrawn_from_nodes_is_not_offered(monkeypatch):
 
 async def _approve_standing(tool):
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     tool._standing_button.param.trigger("clicks")
     await run
 
@@ -1003,7 +1013,7 @@ async def test_a_standing_approval_lapses_once_the_call_is_edited(calls):
     await _approve_standing(tool)
     tool.arguments = {"data": "{{ data }}", "label": "other"}
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     tool._drop_approval()
     assert await run is None and len(calls.args) == 1
     # The call approved, with new inputs reaching its arguments, runs without asking.
@@ -1018,7 +1028,7 @@ async def test_a_node_asking_every_run_offers_no_standing_approval(calls):
     editor, _source, node = _editor(_service(_tools(calls), audited), approval="always")
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     assert tool._standing_button is None and len(tool._approval_holder) == 1
     tool._card.request._flowdash_standing = True
     tool._card.approve()
@@ -1108,7 +1118,7 @@ async def test_a_standing_approval_lapses_once_an_input_is_rewired(calls):
     editor.connect(other, "rows", node, "data")
     assert not tool._standing_for("count") and not tool._revoke_button.visible
     run = asyncio.ensure_future(tool.run(force=True))
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     tool._drop_approval()
     assert await run is None and len(calls.args) == 2
 
@@ -1125,7 +1135,7 @@ async def test_a_standing_approval_lapses_once_the_node_runs_by_itself(calls):
     await _approve_standing(tool)
     tool.refresh = "when_shown"
     run = asyncio.ensure_future(tool.run(force=True))
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     tool._drop_approval()
     assert await run is None and len(calls.args) == 1
 
@@ -1147,7 +1157,7 @@ async def test_a_standing_approval_from_before_it_covered_the_call_asks_again(ca
     tool.standing = {"tool": "count", "by": ME, "at": entry["time"]}
     assert not tool._revoke_button.visible
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting)
+    await _until(lambda: tool.waiting, run)
     tool._drop_approval()
     assert await run is None and not calls.args
 
@@ -1158,7 +1168,7 @@ async def test_no_one_signed_in_gets_no_standing_approval(calls):
     editor, _source, node = _editor(service)
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     assert tool._standing_button is None
     tool._card.request._flowdash_standing = True
     tool._card.approve()

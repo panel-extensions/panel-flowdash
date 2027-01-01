@@ -119,6 +119,12 @@ def open_assistant(page):
         ask.click()
         # Off Ask, whose tooltip would otherwise stay over the edit actions beside it.
         page.mouse.move(0, 0)
+    # The drawer slides in from off screen; a control inside it reached by the
+    # keyboard before it lands is still outside the window and may refuse to open.
+    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
+    drawer = page.locator(".MuiDrawer-paper").filter(has=chat)
+    if drawer.count():
+        expect(drawer).to_have_css("transform", "none")
 
 
 def ask_agent(page, text):

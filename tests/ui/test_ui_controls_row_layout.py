@@ -235,6 +235,7 @@ def test_a_phone_gives_each_control_the_whole_row(page):
     serve_component(
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
+    page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
     row = page.locator(".fd-controls-bar")
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(4)

@@ -1,5 +1,6 @@
 """Fixtures shared by the UI tests."""
 
+import json
 import pathlib
 
 import panel as pn
@@ -54,6 +55,29 @@ def _from_cache(route):
     route.fulfill(**cached)
 
 
+# The maps' basemaps load a MapLibre style and vector tiles from CARTO, so a
+# test would wait on the internet, and each tile that arrives redraws the map,
+# in software on a CI machine without a GPU, while the test clicks around it.
+# Tests get a plain background instead, with no tiles to fetch.
+_BASEMAPS = "https://basemaps.cartocdn.com/**"
+_BASEMAP_STYLE = json.dumps(
+    {
+        "version": 8,
+        "sources": {},
+        "layers": [
+            {"id": "background", "type": "background", "paint": {"background-color": "#f2f2f0"}}
+        ],
+    }
+)
+
+
+def _plain_basemap(route):
+    if route.request.url.endswith("style.json"):
+        route.fulfill(status=200, content_type="application/json", body=_BASEMAP_STYLE)
+    else:
+        route.abort()
+
+
 @pytest.fixture
 def new_cached_context(new_context):
     """Serve esm.sh from the worker's cache in contexts pytest-playwright closes at teardown."""
@@ -61,6 +85,7 @@ def new_cached_context(new_context):
     def create(**kwargs):
         context = new_context(**kwargs)
         context.route(_CDN, _from_cache)
+        context.route(_BASEMAPS, _plain_basemap)
         return context
 
     return create
