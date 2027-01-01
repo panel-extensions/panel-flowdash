@@ -78,7 +78,6 @@ from collections.abc import Collection, Iterable, Mapping
 
 import narwhals as nw
 import numpy as np
-import pandas as pd
 
 from panel_flowdash._output_cache import cached_output, is_cached_frame
 from panel_flowdash.queryable import (
@@ -95,6 +94,8 @@ from panel_flowdash.queryable import (
 )
 
 if t.TYPE_CHECKING:
+    import pandas as pd
+
     from panel_flowdash.selection import Selection
 
 SELECTION_KEYS = ("group", "exclude")
@@ -429,12 +430,13 @@ def widget_for(entry: Mapping, sample: t.Any = None) -> str:
         if sample.kind in ("integer", "number", "datetime", "date"):
             return "range"
         return "select"
-    if sample is not None and (
-        pd.api.types.is_datetime64_any_dtype(sample.dtype)
-        or (
-            pd.api.types.is_numeric_dtype(sample.dtype)
-            and not pd.api.types.is_bool_dtype(sample.dtype)
-        )
+    if sample is None:
+        return "select"
+    import pandas as pd
+
+    if pd.api.types.is_datetime64_any_dtype(sample.dtype) or (
+        pd.api.types.is_numeric_dtype(sample.dtype)
+        and not pd.api.types.is_bool_dtype(sample.dtype)
     ):
         return "range"
     return "select"
@@ -548,6 +550,8 @@ def filter_frame(frame: t.Any, predicates: Mapping[str, Predicate]) -> t.Any:
 
 def plain_value(value: t.Any) -> t.Any:
     """Return a column value as JSON can hold it: dates and datetimes as ISO strings."""
+    import pandas as pd
+
     if isinstance(value, np.datetime64):
         value = pd.Timestamp(value)
     if isinstance(value, pd.Timestamp):
@@ -585,6 +589,8 @@ def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
 
 def _scalar_value(value: t.Any) -> t.Any:
     if isinstance(value, np.datetime64):
+        import pandas as pd
+
         return pd.Timestamp(value)
     if isinstance(value, np.generic):
         return value.item()
@@ -594,12 +600,14 @@ def _scalar_value(value: t.Any) -> t.Any:
 def _span_kind(value: t.Any) -> str | None:
     if _is_number(value):
         return "number"
-    if isinstance(value, (dt.date, pd.Timestamp)):
+    if isinstance(value, dt.date):
         return "moment"
     return None
 
 
 def _moment(value: t.Any) -> dt.datetime:
+    import pandas as pd
+
     if isinstance(value, pd.Timestamp):
         value = value.to_pydatetime()
     if not isinstance(value, dt.datetime):

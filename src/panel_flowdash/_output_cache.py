@@ -8,8 +8,6 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from functools import wraps
 
-import pandas as pd
-
 _MAX_BYTES = 16 * 1024 * 1024
 _MAX_CACHE_BYTES = 256 * 1024 * 1024
 _MAX_ENTRIES = 256
@@ -33,6 +31,8 @@ def _setting(value):
 
 
 def is_cached_frame(frame):
+    import pandas as pd
+
     return type(frame) is pd.DataFrame and "_flowdash_snapshot" in vars(frame)
 
 
@@ -74,6 +74,8 @@ def _remember(key, payload):
 
 
 def _reuse(component, source, settings, compute):
+    import pandas as pd
+
     key = (component, source, settings)
     with _lock:
         snapshot = _cache.get(key)

@@ -70,6 +70,9 @@ _HEAVY = ("pandas", "panel_agents", "panel_flowdash.editor", "panel_flowdash.app
     [
         "panel_flowdash",
         "panel_flowdash.command",
+        "panel_flowdash.global_filters",
+        "panel_flowdash.geometry",
+        "panel_flowdash.mcp",
         "panel_flowdash.asset_store",
         "panel_flowdash.routing_store",
         "panel_flowdash.json_store",
@@ -86,6 +89,24 @@ def test_importing_a_light_module_does_not_load_the_editor_or_pandas(module):
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
+
+
+@pytest.mark.parametrize("args", [[], ["store"], ["project"], ["serve"]])
+def test_help_only_imports_the_selected_command(args):
+    code = f"""
+import sys
+from panel_flowdash.command import main
+try:
+    main({args!r} + ["--help"])
+except SystemExit as exc:
+    assert exc.code == 0
+else:
+    raise AssertionError("--help did not exit")
+for command in ("serve", "project", "store"):
+    if command not in {args!r}:
+        assert "panel_flowdash.command." + command not in sys.modules, command
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_every_public_name_resolves():
