@@ -57,6 +57,7 @@ from panel_flowdash.asset_store import (
     AssetStore,
     AssetStoreError,
     BaseAssetStore,
+    check_model_version,
     decode_output_schema,
     extract_frame_schema,
     legacy_selection_edge,
@@ -11621,6 +11622,7 @@ class FlowDash(Viewer):
             )
             model.replace_nodes(copied.items, copied.edges)
         if self.store is not None:
+            check_model_version(model)
             created = self.store.create_asset(self.user, title)
             model.asset_id, model.user_id = created.asset_id, created.user_id
             model.title, model.revision = created.title, created.revision

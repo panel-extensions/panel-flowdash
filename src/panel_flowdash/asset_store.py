@@ -146,6 +146,10 @@ class AssetStoreError(Exception):
     """
 
 
+class NewerModelError(AssetStoreError):
+    """A model was saved by a newer FlowDash than this release, so it is not rewritten."""
+
+
 class AssetConflictError(AssetStoreError):
     """A save was refused because the dashboard changed since it was loaded.
 
@@ -795,6 +799,27 @@ def _migrated(version: Any) -> int:
     if isinstance(version, bool) or not isinstance(version, int) or version <= 5:
         return MODEL_VERSION
     return version
+
+
+def check_model_version(model: AssetModel, stored_version: Any = None) -> None:
+    """Refuse to write *model* if a newer FlowDash stored it or the asset it replaces.
+
+    This release reads only the fields it knows, so writing such a model back would drop
+    whatever the newer release added. *stored_version* is the version of the asset
+    already stored under the same id, if any.
+    """
+    if _migrated(model.version) > MODEL_VERSION:
+        raise NewerModelError(
+            f"{model.title or model.asset_id!r} was saved by a newer FlowDash (stored "
+            f"model version {model.version}, this release writes {MODEL_VERSION}). Upgrade "
+            "FlowDash to change it."
+        )
+    if _migrated(stored_version) > MODEL_VERSION:
+        raise NewerModelError(
+            f"The stored asset {model.asset_id!r} was saved by a newer FlowDash (stored "
+            f"model version {stored_version}, this release writes {MODEL_VERSION}). Upgrade "
+            "FlowDash to change it."
+        )
 
 
 def _parse_sqlite_time(value: Any) -> datetime | None:
@@ -1519,9 +1544,11 @@ class MemoryAssetStore(BaseAssetStore):
             self.save_asset(copy.deepcopy(dashboard))
 
     def save_asset(self, dashboard: AssetModel) -> None:
+        check_model_version(dashboard)
         with self._lock:
             stored = self._dashboards.get(dashboard.asset_id)
             dashboard._check_metadata(stored._metadata() if stored else None)
+            check_model_version(dashboard, stored.version if stored else None)
             revision = check_revision(dashboard, None if stored is None else stored.revision)
             saved = copy.deepcopy(dashboard)
             saved._expected_metadata = None
@@ -2283,6 +2310,7 @@ class AssetStore(BaseAssetStore):
         return cursor.rowcount > 0
 
     def save_asset(self, dashboard: AssetModel) -> None:
+        check_model_version(dashboard)
         columns = {
             "title": dashboard.title,
             "version": dashboard.version,
@@ -2313,7 +2341,8 @@ class AssetStore(BaseAssetStore):
                 (dashboard.asset_id,),
             )
             row = conn.execute(
-                "SELECT revision, user_id, title, permission_json FROM assets WHERE asset_id = ?",
+                "SELECT revision, user_id, title, permission_json, version FROM assets "
+                "WHERE asset_id = ?",
                 (dashboard.asset_id,),
             ).fetchone()
             if dashboard._expected_metadata is not None:
@@ -2327,6 +2356,7 @@ class AssetStore(BaseAssetStore):
                         None,
                     )
                 )
+            check_model_version(dashboard, None if row is None else row["version"])
             revision = check_revision(dashboard, None if row is None else row["revision"])
             if row is None:
                 names = ["asset_id", "user_id", *columns, "revision"]
