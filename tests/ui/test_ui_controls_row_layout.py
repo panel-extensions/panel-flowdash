@@ -8,7 +8,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import AssetItem, MemoryAssetStore, register
+from panel_flowdash import AssetItem, FlowDash, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -108,6 +108,23 @@ def test_widgets_sharing_a_bundle_keep_opposite_breakpoints(page):
         page.set_viewport_size({"width": width, "height": 800})
         expect(page.get_by_text(shown, exact=True)).to_be_visible()
         expect(page.get_by_text(hidden, exact=True)).to_be_hidden()
+
+
+def test_loading_controls_align_with_taller_kpis(page):
+    controls = FlowDash(COMPONENTS, notifications=False)._view_controls
+    controls.show_loading(top=[None, "kpi"], side=[])
+    serve_component(page, controls)
+
+    placeholders = page.locator(".fd-controls-bar .fd-control-full")
+    expect(placeholders).to_have_count(2)
+    control, kpi = stable_boxes([placeholders.nth(0), placeholders.nth(1)], page)
+    assert control["height"] < kpi["height"]
+    control_margin, kpi_margin = placeholders.evaluate_all(
+        "els => els.map(el => parseFloat(getComputedStyle(el).marginBottom))"
+    )
+    control_bottom = control["y"] + control["height"] + control_margin
+    kpi_bottom = kpi["y"] + kpi["height"] + kpi_margin
+    assert abs(control_bottom - kpi_bottom) <= 1
 
 
 def test_the_shell_loads_its_stylesheets_in_their_own_roots(page):

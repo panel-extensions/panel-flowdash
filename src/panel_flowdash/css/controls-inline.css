@@ -1,7 +1,7 @@
 :host, .flex-box, [id^="flexbox-"] {
   display: contents !important;
 }
-/* Let the outer controls row align widgets of different heights. */
-.fd-control-row {
+/* Panel wraps each child in display: contents. Let the outer row align the widget hosts. */
+.MuiBox-root * {
   align-self: auto !important;
 }
