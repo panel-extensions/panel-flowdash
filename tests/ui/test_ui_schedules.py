@@ -34,7 +34,6 @@ def test_admin_adds_a_schedule_sends_it_now_and_sees_the_delivery(page, tmp_path
     expect(dialog).to_contain_text("New schedule")
     dialog.get_by_label("Send to").fill("alice@example.com, group:sales")
     dialog.locator(".flowdash-schedule-time input").fill("07:45")
-    page.wait_for_timeout(400)
     _shot(page, "schedules-dialog")
     dialog.get_by_role("button", name="Save").click()
     expect(dialog).to_have_count(0)

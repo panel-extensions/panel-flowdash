@@ -63,6 +63,7 @@ jobs:
               - 'src/**'
               - 'tests/ui/**'
               - 'tests/conftest.py'
+              - 'scripts/ui_durations.py'
               - 'pyproject.toml'
               - 'pixi.toml'
               - '.github/workflows/ci.yml'
@@ -220,9 +221,42 @@ jobs:
           PYTHON_GIL: "0"
         run: pixi run -e test-314t test -n logical --timeout 600 --color=yes
 
+  ui_durations:
+    # Every UI shard partitions the suite with the same file, so it is fetched once here.
+    name: UI durations
+    needs: [setup]
+    if: needs.setup.outputs.code_change == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ui_durations.py
+            tests/ui/durations.json
+          sparse-checkout-cone-mode: false
+      - name: Median durations of recent runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Tests no recent run timed keep their committed times; the committed
+          # file is the whole plan when no recent run uploaded durations.
+          python3 scripts/ui_durations.py fetch --repo "${REPO}" --runs 5 \
+            --fallback tests/ui/durations.json -o ui_durations_plan.json \
+            || cp tests/ui/durations.json ui_durations_plan.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ui_durations_plan
+          path: ./ui_durations_plan.json
+
   pytest_ui:
     name: ui:${{ matrix.environment }}:${{ matrix.os }}:${{ matrix.shard }}
-    needs: [pre_commit, setup, pixi_lock]
+    needs: [pre_commit, setup, pixi_lock, ui_durations]
     runs-on: ${{ matrix.os }}
     if: needs.setup.outputs.code_change == 'true'
     strategy:
@@ -243,6 +277,11 @@ jobs:
         with:
           environments: ${{ matrix.environment }}
 
+      - name: Download UI durations
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ui_durations_plan
+
       - name: Test UI
         env:
           ENV: ${{ matrix.environment }}
@@ -253,7 +292,7 @@ jobs:
           TRACE="--tracing retain-on-failure"
           if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then TRACE="--trace-reruns"; fi
           FAIL="--screenshot only-on-failure --full-page-screenshot --output ui_screenshots ${TRACE}"
-          pixi run -e "${ENV}" test-ui --shard "${SHARD}" -n "${WORKERS}" --write-durations ui_durations.json $FAIL
+          pixi run -e "${ENV}" test-ui --shard "${SHARD}" --durations-file ui_durations_plan.json -n "${WORKERS}" --write-durations ui_durations.json $FAIL
 
       - name: Upload UI Screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -263,10 +302,9 @@ jobs:
           path: ./ui_screenshots
           if-no-files-found: ignore
 
-      # Refresh tests/ui/durations.json from a CI run by downloading and merging
-      # the Linux shard artifacts:
-      #   gh run download <run-id> -p 'ui_durations_Linux_*' -D /tmp/ui-durations
-      #   python -c "import glob, json, pathlib; merged = {}; [merged.update(json.loads(pathlib.Path(p).read_text())) for p in sorted(glob.glob('/tmp/ui-durations/*/ui_durations.json'))]; pathlib.Path('tests/ui/durations.json').write_text(json.dumps(dict(sorted(merged.items())), indent=2) + '\n')"
+      # The ui_durations job balances the next runs' shards with these. To
+      # refresh the committed fallback, tests/ui/durations.json:
+      #   python scripts/ui_durations.py fetch -o tests/ui/durations.json
       - name: Upload UI Durations
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

@@ -56,7 +56,7 @@ def editor(project):
 
 def texts(view):
     alerts = [a.title for a in view.select(pn.ui.Alert) if a.visible]
-    return [*alerts, *(str(t.object) for t in view.select(pn.ui.Typography) if t.visible)]
+    return [*alerts, *(str(t.object) for t in view.select(pn.ui.Markdown) if t.visible)]
 
 
 def test_every_module_imports(project):
@@ -119,23 +119,39 @@ def test_overview_summarizes_projects_once_per_selection(editor, project):
         assert editor.graph.get_state("projects").projects["year"].min() >= 2005
 
 
+def test_showing_the_wind_summaries_reuses_the_port_values(editor, project):
+    editor.load("wind-state-deep-dive")
+    source = importlib.import_module(f"{project.__name__}.Sources.turbines")
+    filters = importlib.import_module(f"{project.__name__}.Transforms.filter_turbines")
+    summary = importlib.import_module(f"{project.__name__}.Transforms.project_summary")
+    with (
+        patch.object(source, "load_turbines", wraps=source.load_turbines) as load,
+        patch.object(filters, "_mask", wraps=filters._mask) as mask,
+        patch.object(summary, "_capacity_mw", wraps=summary._capacity_mw) as capacity,
+        patch.object(pd.DataFrame, "merge", autospec=True, side_effect=pd.DataFrame.merge) as join,
+    ):
+        for name in ("turbines", "filter", "projects", "join"):
+            view = editor._component_instances[name].__panel__()
+            assert any("**" in text for text in texts(view))
+        assert [f.call_count for f in (load, mask, capacity, join)] == [0, 0, 0, 0]
+
+
 def test_wind_filter_skips_snapshots_for_no_op_and_slider_changes(project):
     source = importlib.import_module(f"{project.__name__}.Sources.turbines")
     filters = importlib.import_module(f"{project.__name__}.Transforms.filter_turbines")
-    rows = source.app().turbines()
+    rows = source.app().turbines
     view = filters.app(turbines=rows)
     for state in (None, "", "All"):
         view.state = state
-        assert view.filtered() is rows
+        assert view.filtered is rows
     view.years = (2005, 2015)
-    selected = view.filtered()
+    selected = view.filtered
     pd.testing.assert_frame_equal(selected, rows[rows.p_year.between(2005, 2015)])
     assert not is_cached_frame(selected)
+    summary = view.__panel__()
     view.state = "TX"
     count = (selected.t_state == "TX").sum()
-    assert view._summary(rows, view.state, view.years) == (
-        f"**{count:,}** of {len(rows):,} turbines (TX, 2005 to 2015)"
-    )
+    assert f"**{count:,}** of {len(rows):,} turbines (TX, 2005 to 2015)" in texts(summary)
 
 
 def test_project_summary_reuses_only_unchanged_public_inputs(project):
@@ -144,9 +160,9 @@ def test_project_summary_reuses_only_unchanged_public_inputs(project):
     summary = importlib.import_module(f"{project.__name__}.Transforms.project_summary")
 
     def projects(state, complete=False):
-        data = source.app(complete_only=complete).turbines()
-        rows = filters.app(turbines=data, state=state).filtered()
-        return summary.app(turbines=rows).projects()
+        data = source.app(complete_only=complete).turbines
+        rows = filters.app(turbines=data, state=state).filtered
+        return summary.app(turbines=rows).projects
 
     with patch.object(summary, "_capacity_mw", wraps=summary._capacity_mw) as compute:
         first = projects("TX")
@@ -196,12 +212,16 @@ def test_project_modes_ignore_missing_values_and_break_ties_alphabetically(proje
     assert projects["state"].tolist() == ["TX", "IA", "CA"]
     assert projects["manufacturer"].fillna("-").tolist() == ["Z", "B", "-"]
     assert projects["model"].fillna("-").tolist() == ["A", "-", "A"]
-    assert summary.app(turbines=turbines)._summary(turbines) == "**3** projects, **6 MW**"
+    view = summary.app(turbines=turbines)
+    pane = view.__panel__()
+    assert "**3** projects, **6 MW**" in texts(pane)
 
     missing = turbines[turbines["t_manu"].isna()]
     assert summary.summarize_projects(missing)["manufacturer"].isna().all()
-    empty = turbines.iloc[:0]
-    assert summary.app(turbines=empty)._summary(empty) == "**0** projects, **0 MW**"
+    view.turbines = turbines.iloc[:0]
+    assert "**0** projects, **0 MW**" in texts(pane)
+    view.turbines = None
+    assert "Waiting for turbines" in texts(pane)
 
 
 def test_overview_edge_transform_keeps_the_ten_largest_projects(editor):
@@ -263,11 +283,14 @@ def test_port_types_keep_the_population_and_turbine_tables_apart(editor):
 
 
 @pytest.mark.failures
-def test_quality_gate_failure_propagates_and_recovers(editor):
+def test_quality_gate_failure_propagates_and_recovers(editor, project):
     editor.load("wind-data-quality")
     picker = editor.graph.get_state("state")
 
-    picker.state = "CT"
+    gate = importlib.import_module(f"{project.__name__}.Transforms.quality_gate")
+    with patch.object(gate, "check", wraps=gate.check) as check:
+        picker.state = "CT"
+        assert check.call_count == 1
     assert "turbines" in editor.graph.get_failures("timeline").failed
     assert isinstance(editor.graph.get_state("status").checked, param.ReactiveError)
     assert any("Selection blocked" in t for t in texts(tile(editor, "status")))

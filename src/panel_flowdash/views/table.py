@@ -13,6 +13,7 @@ import typing as t
 from collections.abc import Collection, Mapping
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 from panel.io.model import JSCode
 
@@ -409,14 +410,15 @@ def _table_values(frame):
     return geometry_to_wkt(pdf) if is_geodataframe(pdf) else pdf
 
 
-def _page(q, page, size, order, filters):
+def _page(q, page, size, order, filters, count=None):
     if filters:
         predicates = [
             Predicate(f["field"], "contains" if f["type"] == "like" else "eq", f["value"])
             for f in filters
         ]
         q, _ = q.apply_filters(predicates)
-    count = int(q.frame.select(nw.len().alias("n")).collect()["n"][0])
+    if count is None:
+        count = int(q.frame.select(nw.len().alias("n")).collect()["n"][0])
     page = min(page, max(1, (count + size - 1) // size))
     if order:
         q = q.sorted(order)
@@ -429,11 +431,26 @@ def _page_size(size: t.Any, row_limit: int) -> int:
     return min(size, MAX_PAGE_SIZE, row_limit)
 
 
+def _has_live_query(table) -> bool:
+    return bool(table.sorters or table.filters)
+
+
+def _opaque_values(pdf) -> bool:
+    """Whether a column or the index holds values a dtype comparison cannot tell apart.
+
+    Object and extension columns can change type under an unchanged dtype, which breaks
+    a sorter or filter the browser still holds, so those tables are rebuilt.
+    """
+    dtypes = [*pdf.dtypes, pdf.index.dtype]
+    return any(not isinstance(d, np.dtype) or d.kind == "O" for d in dtypes)
+
+
 class _PagedTable(pn.widgets.Tabulator):
     """Tabulator with a server-side count and an already paged value."""
 
     def __init__(self, value, count, **params):
         self.count = count
+        self.count_valid = True
         super().__init__(value, pagination="remote", **params)
 
     @property
@@ -524,16 +541,21 @@ class Table(SpecView):
         size = _page_size(table.page_size, self.row_limit)
         order = [(s["field"], s["dir"] == "desc") for s in table.sorters]
         filters = table.filters
+        # A page turn can supersede an in-flight filter or selection query.
+        if not events or any(event.name == "filters" for event in events):
+            table.count_valid = False
+        count = table.count if table.count_valid else None
 
         def display(result):
             self._last_frame, table.count, number = result
+            table.count_valid = True
             self._loading_page = True
             try:
                 table.param.update(value=_table_values(self._last_frame), page=number)
             finally:
                 self._loading_page = False
 
-        self._query(source, lambda: _page(source, page, size, order, filters), display)
+        self._query(source, lambda: _page(source, page, size, order, filters, count), display)
 
     _loading_page = False
 
@@ -597,7 +619,26 @@ class Table(SpecView):
             opts.pop("pagination", None)
             opts["page_size"] = size
             return _PagedTable(pdf, count, disabled=True, sizing_mode="stretch_both", **opts)
-        return pn.widgets.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
+        # Sorters, header filters and formatters on screen refer to columns by name.
+        layout = (
+            opts,
+            tuple(pdf.columns),
+            tuple(pdf.dtypes),
+            tuple(pdf.index.names),
+            pdf.index.dtype,
+        )
+        shown = self._rendered
+        if (
+            type(shown) is pn.ui.Tabulator
+            and getattr(shown, "_fd_layout", None) == layout
+            and not (_has_live_query(shown) and _opaque_values(pdf))
+        ):
+            # Same schema and options: only the rows change in the table on screen.
+            shown.param.update(value=pdf, page=1)
+            return shown
+        table = pn.ui.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
+        table._fd_layout = layout
+        return table
 
     def _display_frame(
         self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]

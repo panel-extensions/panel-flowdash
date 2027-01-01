@@ -51,11 +51,7 @@ class app(pn.viewable.Viewer):
     def checked(self):
         if self.turbines is None:
             return None
-        failed = [
-            name
-            for name, ok in check(self.turbines, self.min_turbines, self.max_missing)
-            if not ok
-        ]
+        failed = [name for name, ok in self._results if not ok]
         if failed:
             raise QualityGateError("Selection failed the quality gate: " + "; ".join(failed))
         return self.turbines

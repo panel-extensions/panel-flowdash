@@ -12,25 +12,32 @@ import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.dataflow_engine import failure_text
-from panel_flowdash.global_filters import request_filters, selection_predicates, skipped_selections
+from panel_flowdash.global_filters import (
+    _filter_request,
+    selection_predicates,
+    skipped_selections,
+)
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
     Predicate,
     Queryable,
     _duckdb_lock,
+    _is_na,
     _unwrap_scalar,
     apply_predicates,
     lazy_method,
     queryable_frame,
     queryable_span,
     try_as_queryable,
+    vectorisable,
 )
 from panel_flowdash.registry import register
 from panel_flowdash.report import PlaceholderHint
@@ -100,14 +107,10 @@ def _column_values(series: nw.Series[t.Any]) -> list[t.Any]:
     """Return *series* as a list of JSON-safe Python values with dtype-specialized fast paths."""
     dtype = series.dtype
     raw = series.to_list()
-    if dtype == nw.Boolean or dtype.is_integer() or dtype == nw.String:
-        return raw
-    if isinstance(dtype, (nw.Categorical, nw.Enum)) or dtype in (nw.Categorical, nw.Enum):
-        return [
-            None if (v is None or (isinstance(v, float) and math.isnan(v))) else v for v in raw
-        ]
+    if dtype.is_integer() or dtype in (nw.Boolean, nw.String, nw.Categorical, nw.Enum):
+        return [None if _is_na(v) else v for v in raw] if series.null_count() else raw
     if dtype.is_float():
-        return [None if (v is None or not math.isfinite(v)) else v for v in raw]
+        return [None if _is_na(v) or not math.isfinite(v) else v for v in raw]
     if isinstance(dtype, nw.Datetime) or dtype == nw.Datetime or dtype == nw.Date:
         out: list[t.Any] = []
         for v in raw:
@@ -115,6 +118,32 @@ def _column_values(series: nw.Series[t.Any]) -> list[t.Any]:
             out.append(None if u is None else _format_temporal(u))
         return out
     return [_clean_cell(v) for v in raw]
+
+
+def frame_to_columns(frame: nw.DataFrame[t.Any]) -> dict[str, t.Any]:
+    """Keep dense numbers in arrays and preserve the JSON cell semantics of chart records."""
+    columns = {}
+    for series in frame.iter_columns():
+        name = str(series.name)
+        if name in columns:
+            raise ValueError("DataFrame has duplicate column names.")
+        dtype = series.dtype
+        if vectorisable(dtype) or dtype == nw.Boolean:
+            values = series.to_numpy()
+            if values.dtype.kind in "biu" or (
+                values.dtype.kind == "f" and np.isfinite(values).all()
+            ):
+                columns[name] = values
+                continue
+        elif (
+            isinstance(dtype, nw.Datetime) and dtype.time_zone is None and not series.null_count()
+        ):
+            values = series.to_numpy()
+            if values.dtype.kind == "M":
+                columns[name] = np.datetime_as_string(values, unit="ms").tolist()
+                continue
+        columns[name] = _column_values(series)
+    return columns
 
 
 def frame_to_records(frame: nw.DataFrame[t.Any]) -> list[dict[str, t.Any]]:
@@ -382,6 +411,17 @@ class SpecView(Viewer):
             return queryable_span(q, column)
         return q.distinct_values(column, limit=1000)
 
+    _last_render: tuple | None = None
+
+    def _render_key(self):
+        return (
+            id(self.data),
+            copy.deepcopy(self.spec),
+            self.row_limit,
+            dict(self._global_filters),
+            self._linked_selections,
+        )
+
     def __flowdash_apply_filters__(
         self, filters: Mapping[str, Predicate]
     ) -> Mapping[str, str] | None:
@@ -392,10 +432,16 @@ class SpecView(Viewer):
         could not apply.
         """
         incoming = dict(filters)
-        if incoming != self._global_filters:
+        requested = _filter_request.get() is self
+        if requested:
+            _filter_request.set(None)
+        if (
+            requested
+            or incoming != self._global_filters
+            or self._last_render != self._render_key()
+        ):
             self._global_filters = incoming
-        else:
-            self._refresh()
+            self._refresh(from_filters=True)
         return {k: v for k, v in self._unapplied_filters.items() if k in incoming} or None
 
     def __flowdash_apply_selections__(
@@ -554,10 +600,13 @@ class SpecView(Viewer):
         self.spec = default
         return True
 
-    @param.depends("data", "spec", "row_limit", "_global_filters", watch=True)
-    def _refresh(self, *_events: t.Any, from_selections: bool = False) -> None:
+    @param.depends("data", "spec", "row_limit", watch=True)
+    def _refresh(
+        self, *_events: t.Any, from_selections: bool = False, from_filters: bool = False
+    ) -> None:
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
+        self._last_render = None
         raw = self.data
         self._projected_out.clear()
         self._flag_source = None
@@ -614,17 +663,22 @@ class SpecView(Viewer):
             self._rendered = pane
             if self.highlight_selections and self._linked_selections:
                 self._update_highlights()
+            self._last_render = self._render_key()
         except Exception as exc:
             self._error = str(exc) or type(exc).__name__
             self._rendered = None
             self._last_frame = self._last_spec = self._last_queryable = None
             self._truncated = None
         if (
-            not from_selections
+            not from_filters
+            and not from_selections
             and self._unapplied_filters != prev_unapplied
             and (self._global_filters or self._linked_selections)
         ):
-            request_filters(self)
+            # Filter and selection handovers return their notes directly.
+            from panel_flowdash.ui.global_filters import GlobalFilters
+
+            GlobalFilters.request(self)
         self._sync_container()
 
     def _resolve_view(
@@ -712,9 +766,20 @@ class SpecView(Viewer):
         if note:
             from panel_flowdash.ui.text import alert_pane
 
-            objects.append(
-                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0)
-            )
+            current = self._container.objects
+            kept = current[1] if len(current) == 2 and current[0] is body else None
+            if kept is not None and getattr(kept, "object", None) == note:
+                # The pane was updated in place; the same note needs no new model.
+                objects.append(kept)
+            else:
+                objects.append(
+                    alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0)
+                )
+        current = self._container.objects
+        if len(current) == len(objects) and all(
+            a is b for a, b in zip(current, objects, strict=True)
+        ):
+            return
         self._container.objects = objects
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:

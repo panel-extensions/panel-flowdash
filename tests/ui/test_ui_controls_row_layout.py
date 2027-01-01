@@ -14,7 +14,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.widgets import DateRange, MultiChoice, Select, Toggle
 
-from .util import serve_component, stable_box, stable_boxes
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -199,7 +199,7 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
     row = page.locator(".fd-controls-bar")
     row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
-    expect(outlines).to_have_count(3)
+    expect(outlines).to_have_count(3, timeout=DASHBOARD_LOAD_TIMEOUT)
     select, dates, last, switch = stable_boxes(
         [outlines.nth(0), outlines.nth(1), outlines.nth(2), row.locator(".MuiSwitch-root")], page
     )
@@ -237,6 +237,7 @@ def test_a_phone_gives_each_control_the_whole_row(page):
     serve_component(
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
+    page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
     row = page.locator(".fd-controls-bar")
     row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
