@@ -183,6 +183,22 @@ def test_a_missing_bundle_is_reported_once(tmp_path, monkeypatch, caplog):
     ]
 
 
+def test_asset_digest_is_cached_except_under_autoreload(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    manifest = tmp_path / "manifest.json"
+    sheet = tmp_path / "test.css"
+    sheet.touch()
+    manifest.write_text('{"test.css": "first"}', encoding="utf-8")
+    with pn.config.set(autoreload=False):
+        url = compiled.asset_url(sheet, None)
+        assert url.endswith("test.css?v=first")
+        with patch.object(type(sheet), "stat", side_effect=AssertionError("unexpected stat")):
+            assert compiled.asset_url(sheet, None) == url
+    manifest.write_text('{"test.css": "second"}', encoding="utf-8")
+    with pn.config.set(autoreload=True):
+        assert compiled.asset_url(sheet, None).endswith("test.css?v=second")
+
+
 def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
     monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
     (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")

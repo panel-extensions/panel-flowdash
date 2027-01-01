@@ -19,7 +19,7 @@ about the same data.
 The Explore agent is told the scope, and tools read it as
 `ctx.deps.scope`. FlowDash does not keep the agent inside it: a host whose
 tools reach the data is the one that enforces it, and can show a notice
-under an answer offering to add data to the chat's scope or ask in a new
+above the composer offering to add data to the chat's scope or ask in a new
 chat.
 
 See [Ask on the homepage](../how-to/serve-project.md#ask-on-the-homepage) and

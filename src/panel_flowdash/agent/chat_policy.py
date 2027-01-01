@@ -647,7 +647,7 @@ class ChatTurns:
         target = kwargs.get("model", runner.model)
         if target is None:
             target = session.running_model(runner._surface, runner.agent)
-        model_id, options, note = session.plan_request(target, runner._surface)
+        model_id, options, note = await session.plan_request_async(target, runner._surface)
         if (note and not model_id) or not app._assistant_still_allowed():
             runner._last_refusal = "Ask is not available."
             app._notify("error", runner._last_refusal)

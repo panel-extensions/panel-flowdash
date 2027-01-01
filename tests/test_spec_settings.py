@@ -35,6 +35,7 @@ from panel_flowdash.ui.column_types import icon_token
 from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests._helpers.config_choices import _settle
+from tests._helpers.panel_header import header_action
 from tests._helpers.spec_settings import (
     COMPONENTS,
     SETTINGS,
@@ -401,8 +402,8 @@ class TestCodePanel:
         select_on_canvas(editor._flow, node_id=node)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(SpecEditor))
-        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
-        button.clicks += 1
+        button = header_action(body, "edit")
+        button.press()
         panel = editor.code_panel
         assert (panel.instance_id, panel.field) == (node, "spec")
         assert panel.spec_editor.value == SPEC

@@ -1,14 +1,17 @@
 """Report exports: the document built from a report, and the HTML, Markdown, Word, notebook and PDF writers."""
 
 import ast
+import asyncio
 import importlib.util
 import io
 import json
 import re
+import threading
 import types
 import typing as t
 import zipfile
 
+import duckdb
 import pandas as pd
 import panel as pn
 import param
@@ -38,6 +41,7 @@ from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
 from panel_flowdash.node_actions import Provenance
 from panel_flowdash.ui.report_view import BLOCK_HEIGHT
 from panel_flowdash.ui.tile_layout import update_tile
+from tests._helpers.fakes import SessionDoc
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -363,6 +367,90 @@ class TestDocument:
         item["config"]["caption"] = f"postgresql://bob:{SECRET}@db/sales"
         (parameter,) = build_document(editor).provenance.parameters
         assert parameter == ("caption", "postgresql://bob:***@db/sales")
+
+    async def test_export_waits_for_pending_view_even_with_stable_outputs(
+        self, editor, monkeypatch
+    ):
+        from panel_flowdash.export import build
+
+        node = editor.add_component("Views/Table")
+        table = editor._component_instances[node]
+        editor.set_report({"blocks": [{"node": node}]})
+        doc = SessionDoc()
+        tasks = []
+        loop = asyncio.get_running_loop()
+        started, release = asyncio.Event(), threading.Event()
+
+        def read(value):
+            loop.call_soon_threadsafe(started.set)
+            release.wait()
+            return value
+
+        async def poll(delay):
+            if not started.is_set():
+                await started.wait()
+            else:
+                release.set()
+                await asyncio.gather(*tasks)
+                doc.run_ticks()
+
+        with duckdb.connect() as connection, monkeypatch.context() as patch:
+            patch.setattr(type(pn.state), "curdoc", property(lambda self: doc))
+            patch.setattr(
+                pn.state, "execute", lambda run: tasks.append(asyncio.create_task(run()))
+            )
+            patch.setattr(build, "asyncio", types.SimpleNamespace(sleep=poll))
+            connection.create_function(
+                "read_value", read, ["INTEGER"], "INTEGER", side_effects=True
+            )
+            table.data = connection.sql("SELECT read_value(42) AS x")
+            try:
+                assert await build.wait_for_outputs(editor, quiet=0)
+                assert table._rendered is not None
+                (block,) = build_document(editor).blocks
+                assert block.rows == [["42"]]
+            finally:
+                release.set()
+                await asyncio.gather(*tasks)
+
+    @needs_vl_convert
+    @pytest.mark.parametrize("format", ["html", "md"])
+    async def test_async_export_draws_charts_off_the_loop(self, editor, monkeypatch, format):
+        from panel_flowdash.export import build
+
+        loop_thread = threading.get_ident()
+        threads = []
+        convert = build._convert
+
+        def draw(*args, **kwargs):
+            threads.append(threading.get_ident())
+            return convert(*args, **kwargs)
+
+        monkeypatch.setattr(build, "_convert", draw)
+        file = await export_report_async(editor, format, timeout=0)
+        chart = next(b for b in file.document.walk() if isinstance(b, Chart))
+        assert chart.caption == "The first five regions"
+        assert chart.svg if format == "html" else chart.png
+        assert threads and loop_thread not in threads
+
+    @needs_vl_convert
+    async def test_async_document_draws_both_chart_formats_by_default(self, editor):
+        from panel_flowdash.export.build import build_document_async
+
+        document = await build_document_async(editor)
+        chart = next(b for b in document.walk() if isinstance(b, Chart))
+        assert chart.svg and chart.png
+
+    async def test_async_export_keeps_the_caption_when_drawing_fails(self, editor, monkeypatch):
+        from panel_flowdash.export import build
+
+        def fail(*args, **kwargs):
+            raise ValueError("Invalid chart")
+
+        monkeypatch.setattr(build, "_convert", fail)
+        file = await export_report_async(editor, "html", timeout=0)
+        assert b"The first five regions" in file.data
+        assert any(isinstance(b, Placeholder) for b in file.document.walk())
 
     async def test_async_export_waits_for_outputs(self, editor):
         file = await export_report_async(editor, "md", timeout=2)
@@ -1384,7 +1472,7 @@ class TestControlsAndParameters:
     def test_the_report_view_lists_the_label(self, energy):
         energy.surface = "report"
         energy.report_view.sync()
-        assert "Metric: CO₂ per person" in energy.report_view._meta.object
+        assert "Metric: CO₂ per person" in [i["text"] for i in energy.report_view._meta.items]
 
     def test_a_parameter_left_at_its_default_shows_the_default(self, energy):
         energy.declare_parameter("first_year", "metric", "first_year", type="integer")

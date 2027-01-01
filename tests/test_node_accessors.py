@@ -56,14 +56,19 @@ NON_MODEL_ALLOWLIST: dict[str, frozenset[str]] = {
     "ui/command_palette.py": frozenset({"self.items"}),
     "ui/global_filters.py": frozenset({"self._add.items"}),
     "ui/home.py": frozenset({"self._suggestion_list.items", "self._recent.items"}),
-    "ui/inspector.py": frozenset({"copied.items", "tab_menu.items", "menu.items"}),
+    "ui/inspector.py": frozenset({"copied.items", "tab_menu.items"}),
     "ui/launcher.py": frozenset({"copied.items", "copied.edges"}),
     "ui/palette.py": frozenset({"self.items", "other.items", "self.menu.items"}),
     "ui/report_editing.py": frozenset(
         {"self.value_list.items", "self.node_list.items", "self.group_list.items"}
     ),
     "ui/report_view.py": frozenset(
-        {"self._contents.items", "self._contents_chip.items", "item.menu.items"}
+        {
+            "self._contents.items",
+            "self._contents_chip.items",
+            "item.menu.items",
+            "self._meta.items",
+        }
     ),
     "ui/settings_dialog.py": frozenset({"self._nav.items"}),
     "ui/shell.py": frozenset(

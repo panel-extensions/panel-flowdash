@@ -11,13 +11,15 @@ flowdash serve examples/climate
 
 Open **Is my city warming?** under **Dashboards**. Choose a **Region** or a **City** and drag the **Period** slider. The cards show the average temperature difference and the average annual counts of hot days, warm nights and frost days. The map keeps its 1961–2025 trend even when you narrow the period. Zoom in and hover over a station for its rate in °C per decade.
 
-![City Climate with a station map, annual temperature differences, hot days and warm nights, and a month-by-year heatmap](../assets/images/climate-dashboard.webp)
+![City Climate with a station map, annual temperature differences, hot days and warm nights, and a month-by-year heatmap](../assets/images/climate-dashboard-light.webp#only-light)
+![City Climate with a station map, annual temperature differences, hot days and warm nights, and a month-by-year heatmap](../assets/images/climate-dashboard-dark.webp#only-dark)
 
 ## Read the report
 
 Choose **More actions**, **Report**. **How much warmer have our cities got?** compares 2011–2025 with 1961–1990. The prose reads the full-sample figures from the source. Pick a city to see how its charts compare.
 
-![The report compares two periods and shows annual temperature differences against the same baseline](../assets/images/climate-report.webp)
+![The report compares two periods and shows annual temperature differences against the same baseline](../assets/images/climate-report-light.webp#only-light)
+![The report compares two periods and shows annual temperature differences against the same baseline](../assets/images/climate-report-dark.webp#only-dark)
 
 ## What it shows
 

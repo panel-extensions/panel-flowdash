@@ -881,7 +881,7 @@ class TestInspectorDraft:
         form = self._form(editor, query)
         await _checked(editor)
         inspector = editor._inspector
-        assert inspector._status_dot.title != "Edit not applied"
+        assert inspector._header_view.status_label != "Edit not applied"
         before = inspector._status_info
         form._widgets["sql"].value = "DROP t"
         await _checked(editor)
@@ -907,7 +907,7 @@ class TestInspectorDraft:
         self._form(editor, query)
         inspector = editor._inspector
         inspector._set_config_status(inspector._draft, CheckResult(["bad"]), {"sql": "x"})
-        assert inspector._status_dot.title == "Edit not applied"
+        assert inspector._header_view.status_label == "Edit not applied"
         inspector._set_status("failed", "Data failed")
         assert inspector._status_info == ("Data failed", "error")
 

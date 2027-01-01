@@ -25,6 +25,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
 )
 from panel_flowdash.auth import AuthConfig, wrap_auth_provider
+from panel_flowdash.command import _SERVE_HELP
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import (
     DATABASE_ENV,
@@ -77,6 +78,7 @@ PROJECT_OPTIONS = (
     "home",
     "home_dashboard",
     "include_builtin_components",
+    "load_hold_deadline",
     "mcp_secret_env_vars",
     "mcp_servers",
     "mcp_stdio_commands",
@@ -247,16 +249,22 @@ def _load_project_init(project_dir: Path, package: str | None):
 def _project_options(init_mod, project_dir: Path) -> dict:
     """Return the FlowDashApp options defined in the project's ``__init__.py``.
 
-    Names in ``PROJECT_OPTIONS`` that the module leaves undefined or sets to
-    ``None`` are omitted. A value the parameter rejects exits with an error.
+    Names in ``PROJECT_OPTIONS`` that the module leaves undefined are omitted,
+    and so are those set to ``None``, unless ``None`` is a value the parameter
+    accepts in place of a non-``None`` default (``load_hold_deadline``). A
+    value the parameter rejects exits with an error.
     """
     from panel_flowdash.app import FlowDashApp
 
     options = {}
     for name in PROJECT_OPTIONS:
-        value = getattr(init_mod, name, None)
-        if value is None:
+        if not hasattr(init_mod, name):
             continue
+        value = getattr(init_mod, name)
+        if value is None:
+            p = FlowDashApp.param[name]
+            if not (p.allow_None and p.default is not None):
+                continue
         try:
             FlowDashApp.param[name]._validate(value)
         except (TypeError, ValueError) as exc:
@@ -304,7 +312,7 @@ class Serve(_PanelServe):
     _current_auth_config: Callable[..., AuthConfig] | None = None
 
     name = "serve"
-    help = "Launch the FlowDash dashboard server from a project directory."
+    help = _SERVE_HELP
 
     args = (
         (

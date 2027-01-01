@@ -1,5 +1,5 @@
 general:
-  edit_workspace: split
+  edit_canvas: split
   live_values: hover
   explore: ask
   agent_palette: true

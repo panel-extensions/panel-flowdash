@@ -61,8 +61,8 @@ class TestEditor:
         editor.fullscreen = True
         assert not editor._dashboard_bar.__panel__().visible
         assert _presenting(editor)
-        assert editor._view_controls.__panel__() in editor._workspace_area
-        assert editor._tile_grid in editor._workspace_area
+        assert editor._view_controls.__panel__() in editor._canvas_area
+        assert editor._tile_grid in editor._canvas_area
 
     async def test_overlay_shows_the_health_and_is_named_by_the_title(self, editor):
         editor.new_dashboard("Plant")

@@ -236,9 +236,9 @@ def test_brush_cancels_only_affected_reads_before_filtering(linked, monkeypatch)
     table = node(linked, "table")
     apply = table._apply_effective_filters
 
-    def record(q):
+    def record(q, filters):
         before_filtering.append(cancelled.copy())
-        return apply(q)
+        return apply(q, filters)
 
     monkeypatch.setattr(table, "_apply_effective_filters", record)
     node(linked, "a")._pane.selection.brush = {"price": [10, 30]}

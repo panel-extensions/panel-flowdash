@@ -40,6 +40,7 @@ def package(tmp_path, monkeypatch):
     for source in (
         *compiler.COMPONENTS.values(),
         *compiler.JS_COMPONENTS.values(),
+        *{path for shared in compiler.SHARED.values() for path in shared.values()},
         *scripts,
     ):
         target = tmp_path / source
@@ -117,6 +118,15 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
     source.write_text(source.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
 
     assert compiler.stale() == ["AssetBrowser", "Tile", "DashboardCamera"]
+
+
+def test_a_shared_module_makes_the_bundles_importing_it_stale(package):
+    for name in compiler.COMPONENTS:
+        compiler.bundle_path(name).write_text(f"{compiler.header(name)}\nexport default {{}}\n")
+    shared = package / "ui" / "material_parts.jsx"
+    shared.write_text(shared.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
+
+    assert compiler.stale() == ["IconActions", "MetaLine", "PanelHeader"]
 
 
 def test_line_endings_do_not_make_a_bundle_stale(package):
