@@ -38,6 +38,7 @@ from panel_flowdash.ui.chat_steps import (
     ANSWER_NOTICE,
     ChatNotices,
     WhatIDid,
+    clear_sent_text,
     failed_notice,
     use_what_i_did,
 )
@@ -344,6 +345,7 @@ class AgentSession:
             ["running", "runs"],
         )
         use_what_i_did(self.drawer.chat, self._sync_drawer_notices)
+        clear_sent_text(self.drawer.chat)
         dock = self.drawer.chat.pending_dock
         if dock is not None:
             # The dock decides as the person this session asks for, whatever the browser session says.

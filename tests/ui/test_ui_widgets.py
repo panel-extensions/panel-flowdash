@@ -118,3 +118,19 @@ def test_range_slider_and_date_range_send_browser_values(page):
     march.get_by_text("11", exact=True).click()
     march.get_by_text("15", exact=True).click()
     wait_until(lambda: state(dates).selected == (dt.date(2024, 3, 11), dt.date(2024, 3, 15)), page)
+
+
+def test_every_widget_setting_explains_itself_in_the_inspector(page):
+    editor = FlowDash({}, notifications=False)
+    select = editor.add_component("Widgets/Select", config={"label": "Region"})
+    serve_component(page, editor)
+
+    page.locator(f".react-flow__node[data-id='{select}']").click()
+    wait_until(lambda: editor._inspector._shown == ("node", select), page)
+    for text in (
+        "Text shown with the widget.",
+        "How the field is drawn: with an outline, filled, or with an underline only.",
+        "How large the widget is drawn.",
+    ):
+        # The outlined field draws its label twice, once in the notch of its border.
+        expect(page.get_by_label(text, exact=True).first).to_be_visible()

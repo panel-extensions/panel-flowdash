@@ -34,6 +34,7 @@ from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 from panel_flowdash.ui.tokens import TYPE, m, px
 from panel_flowdash.value_text import is_finite_number
+from panel_flowdash.views._resident import view_script
 
 try:
     import datashader_rs as ds
@@ -126,9 +127,7 @@ def _layer_module(bundle: str) -> str:
         source = Path(bundle).read_bytes()
     except OSError:
         raise ValueError("FLOWDASH_DATASHADER_BUNDLE could not be read.") from None
-    url = _module_url(source)
-    adapter = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
-    return _module_url(adapter.replace("datashader-js/deckgl", url).encode())
+    return _module_url(source)
 
 
 def _mercator(lon, lat, chunk=1 << 22):
@@ -660,7 +659,7 @@ class _PointPane(DeckGL):
 
     def _get_properties(self, doc):
         props = super()._get_properties(doc)
-        source = Path(__file__).with_name("_points_pane.js").read_text(encoding="utf-8")
+        source = view_script(Path(__file__).with_name("_points_pane.js"))
         props.update(esm=source, bundle=None, css_bundle=None, importmap={})
         return props
 
@@ -678,8 +677,8 @@ class PointMap:
             BASEMAPS,
             WORLD_VIEW,
             WebGLGuard,
+            _fit_positions,
             deckgl_fields,
-            fit_view_state,
             position_columns,
         )
 
@@ -802,10 +801,7 @@ class PointMap:
             )
             state = _cartesian_state(*(self.data.columns[c] for c in position))
         elif not state:
-            # The ordinary fit helper converts every coordinate to a Python scalar.
-            step = max(1, self.data.length // 5000)
-            sample = pd.DataFrame({c: self.data.columns[c][::step] for c in position})
-            state = fit_view_state(spec, sample) or dict(WORLD_VIEW)
+            state = _fit_positions(*(self.data.columns[c] for c in position)) or dict(WORLD_VIEW)
         rendered = {
             "@@type": "DatashaderLayer",
             "id": "points",
@@ -829,7 +825,10 @@ class PointMap:
                 "mapStyle": spec.get("mapStyle", BASEMAPS["dark"]),
                 "initialViewState": state,
             },
-            layer_modules={"points": module},
+            layer_modules={
+                "points": module,
+                "adapter": _module_url(view_script(Path(__file__).with_suffix(".js")).encode()),
+            },
             tooltips=False,
             css_classes=["fd-point-map"],
             margin=0,

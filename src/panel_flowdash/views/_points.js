@@ -1,6 +1,4 @@
-import {createDatashaderLayer, Selection} from 'datashader-js/deckgl'
-
-export default (imports) => {
+export default (imports, {createDatashaderLayer, Selection}) => {
   const {CompositeLayer} = imports['@deck.gl/core']
   const DatashaderLayer = createDatashaderLayer({...imports['@deck.gl/core'], ...imports['@deck.gl/layers']})
 

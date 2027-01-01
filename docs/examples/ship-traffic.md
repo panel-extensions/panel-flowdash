@@ -16,7 +16,8 @@ The maps use a `DatashaderLayer` ([Brush a large point map](../how-to/link-selec
 
 Open **Every ship in US waters**. The map aggregates every position on the server and colours each pixel by the most common vessel type. Choose **Box** and drag over a coast: the cards, the vessel types, the speed histogram and the daily counts all switch to the positions inside. Brush the histogram above 15 knots, or click **Tanker** in the legend, and the map highlights the matching positions.
 
-![Every ship in US waters: a national map of 232 million AIS positions coloured by vessel type, with cards, vessel types, speeds and positions per day](../assets/images/ship-traffic-dashboard.webp)
+![Every ship in US waters: a national map of 232 million AIS positions coloured by vessel type, with cards, vessel types, speeds and positions per day](../assets/images/ship-traffic-dashboard-light.webp#only-light)
+![Every ship in US waters: a national map of 232 million AIS positions coloured by vessel type, with cards, vessel types, speeds and positions per day](../assets/images/ship-traffic-dashboard-dark.webp#only-dark)
 
 On a laptop, with the full month, the first render takes 9 to 16 seconds, mostly reading and projecting the positions. After that a pan or zoom aggregate takes 20 to 50 ms on the server, and a box selection updates every card and chart in about 2 seconds, most of it in the DuckDB queries behind the cards and charts.
 
@@ -24,7 +25,8 @@ On a laptop, with the full month, the first render takes 9 to 16 seconds, mostly
 
 **Baltimore after the Key Bridge** compares the 15 days before the collapse with the 15 days after. About 25 cargo ships and tankers were in Baltimore's port window on an average day before, and 15 after. The harbour map colours positions by period, and the line chart puts Baltimore next to Norfolk, New York and New Jersey, and Philadelphia.
 
-![Baltimore after the Key Bridge: cards with the daily counts before and after, a harbour map coloured by period, daily cargo ships in four ports and the change in each port](../assets/images/ship-traffic-baltimore.webp)
+![Baltimore after the Key Bridge: cards with the daily counts before and after, a harbour map coloured by period, daily cargo ships in four ports and the change in each port](../assets/images/ship-traffic-baltimore-light.webp#only-light)
+![Baltimore after the Key Bridge: cards with the daily counts before and after, a harbour map coloured by period, daily cargo ships in four ports and the change in each port](../assets/images/ship-traffic-baltimore-dark.webp#only-dark)
 
 Choose **More actions**, **Report** for **US port traffic around the Key Bridge collapse**. The prose reads its numbers from the source, including the share of reports after the collapse that came from ships held above the bridge.
 

@@ -173,8 +173,9 @@ def _guarded(name: str, base_url: str | None) -> bool:
     parts, default = urlsplit(base_url), urlsplit(OLLAMA_URL)
     return not (
         name == "ollama"
-        and (parts.scheme, parts.hostname, parts.port)
-        == (default.scheme, default.hostname, default.port)
+        and parts.scheme == default.scheme
+        and parts.hostname in (default.hostname, "localhost", "::1")
+        and parts.port == default.port
     )
 
 
@@ -638,14 +639,43 @@ def provider_key(ai: Mapping[str, t.Any] | None, name: str) -> t.Any:
     return f"${{{provider.env}}}" if provider is not None and provider.env else None
 
 
-def model_base_url(name: str | None, base_url: str) -> str:
-    """Return the configured URL the model client uses, including Ollama's OpenAI path."""
-    base = base_url.rstrip("/")
-    return base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
+def ollama_endpoint(base_url: str | None = None) -> str:
+    """Resolve Ollama's OpenAI URL from the project, OLLAMA_BASE_URL, OLLAMA_HOST or localhost."""
+    if base_url is None:
+        base_url = os.getenv("OLLAMA_BASE_URL") or None
+    if base_url is None and (host := os.getenv("OLLAMA_HOST")):
+        base_url = host if "://" in host else f"http://{host}"
+        if valid_endpoint(base_url):
+            url = urlsplit(base_url)
+            if url.port is None:
+                base_url = url._replace(netloc=f"{url.netloc}:11434").geturl()
+    base = (OLLAMA_URL if base_url is None else base_url).rstrip("/")
+    return base if base.endswith("/v1") else f"{base}/v1"
+
+
+def model_base_url(name: str | None, base_url: str | None) -> str | None:
+    """Return the URL the model client uses, including Ollama's environment defaults."""
+    if name == "ollama":
+        return ollama_endpoint(base_url)
+    return base_url.rstrip("/") if base_url else None
+
+
+def ollama_model(name: str, *, base_url: str | None = None, api_key: str | None = None) -> t.Any:
+    """Build a local chat model with tool-call retries and a loaded-context check."""
+    if not name.strip():
+        raise SecretError("Ollama requires a model name after 'ollama:'.")
+    base = ollama_endpoint(base_url)
+    if problem := _base_url_problem("ollama", base):
+        raise SecretError(f"Invalid Ollama {problem}")
+    try:
+        from panel_flowdash._ollama import LocalModel
+    except ImportError as exc:
+        raise SecretError("Ollama requires pydantic-ai-slim[openai].") from exc
+    return LocalModel(name, base, api_key, guarded=_guarded("ollama", base))
 
 
 def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
-    """Return the pydantic-ai model *entry* runs with when its provider's key or URL is in the file.
+    """Build a pydantic-ai model for Ollama or a provider configured in the project.
 
     The key goes to the provider's client, never into ``os.environ``. None
     leaves the id to pydantic-ai, which reads the usual environment
@@ -655,23 +685,25 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
         return entry.model
     name = entry.provider
     config = provider_config(ai, name)
-    if not config or name not in PROVIDERS:
+    if name not in PROVIDERS or (not config and name != "ollama"):
         return None
     if "base_url" in config:
         if not valid_endpoint(config["base_url"]):
             raise SecretError("Invalid provider URL.")
         if _plain_http_to_the_internet(name, config["base_url"]):
             raise SecretError(f"The {name} provider URL must use https.")
-    try:
-        from pydantic_ai.models import infer_model
-        from pydantic_ai.providers import infer_provider_class
-    except ImportError as exc:
-        raise SecretError("The configured provider requires pydantic-ai.") from exc
     kwargs: dict[str, t.Any] = {}
     if "api_key" in config:
         kwargs["api_key"] = resolve_provider_key(config["api_key"])
         if not kwargs["api_key"]:
             raise SecretError(f"The configured {name} key is missing.")
+    if name == "ollama":
+        return ollama_model(entry.id.partition(":")[2], base_url=config.get("base_url"), **kwargs)
+    try:
+        from pydantic_ai.models import infer_model
+        from pydantic_ai.providers import infer_provider_class
+    except ImportError as exc:
+        raise SecretError("The configured provider requires pydantic-ai.") from exc
     if "base_url" in config:
         base = model_base_url(name, config["base_url"])
         kwargs["base_url"] = base
@@ -709,6 +741,8 @@ def model_fingerprint(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> str:
         data: dict[str, t.Any] = {"model": id(entry.model)}
     else:
         config = provider_config(ai, entry.provider)
+        if entry.provider == "ollama":
+            config["base_url"] = ollama_endpoint(config.get("base_url"))
         if "api_key" in config:
             try:
                 config["api_key"] = resolve_provider_key(config["api_key"])
@@ -1358,9 +1392,8 @@ def _request(
     """Return *url* (a path on a local server) and the headers that carry *key*."""
     headers: dict[str, str] = {}
     if provider.local:
-        base = urlsplit(base_url or OLLAMA_URL)
-        path = base.path.rstrip("/").removesuffix("/v1") + url
-        return base._replace(path=path).geturl(), headers
+        assert base_url is not None
+        return base_url.removesuffix("/v1") + url, headers
     if key:
         if provider.auth == "bearer":
             headers["Authorization"] = f"Bearer {key}"
@@ -1378,6 +1411,8 @@ async def check_key(
     provider = PROVIDERS[name]
     if not provider.local and not key:
         return KeyCheck(False, "No key is set.")
+    if provider.local:
+        base_url = ollama_endpoint(base_url)
     if base_url is not None and (problem := _base_url_problem(name, base_url)):
         return KeyCheck(False, problem)
     url, headers = _request(provider, key, base_url, provider.test_url)
@@ -1504,6 +1539,8 @@ async def list_models(
     provider = PROVIDERS[name]
     if not provider.local and not key and name != "openrouter":
         return ModelList((), "No key is set.")
+    if provider.local:
+        base_url = ollama_endpoint(base_url)
     if base_url is not None and (problem := _base_url_problem(name, base_url)):
         return ModelList((), problem)
     token = hashlib.sha256(f"{key or ''}|{base_url or ''}".encode()).hexdigest()[:16]
