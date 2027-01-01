@@ -546,7 +546,11 @@ class Table(SpecView):
 
         def fetch():
             q, errors = self._apply_effective_filters(source, predicates)
-            return q, errors, _page(q.select(cols) if cols else q, page, size, order, filters, count)
+            return (
+                q,
+                errors,
+                _page(q.select(cols) if cols else q, page, size, order, filters, count),
+            )
 
         def display(result):
             self._last_queryable, self._unapplied_filters, data = result
