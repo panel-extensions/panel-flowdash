@@ -1,9 +1,9 @@
 """The build hook compiles the component bundles the same way the components render."""
 
+import ast
 import builtins
 import json
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +17,7 @@ from hatchling.builders.sdist import SdistBuilder
 from hatchling.builders.wheel import WheelBuilder
 
 from panel_flowdash.agent import camera
+from panel_flowdash.ui import compiled
 from panel_flowdash.ui.compiled import CompiledComponent
 
 from ._components import ROOT, compiler, import_all, load, subclasses
@@ -225,9 +226,12 @@ def test_script_fingerprint_covers_all_imports(name, tmp_path):
 
 def test_build_removes_retired_bundles(package):
     obsolete = package / "dist/Retired.bundle.js"
+    sheet = package / "dist/css/admin-kit.css"
+    sheet.touch()
     obsolete.touch()
     compiler.main()
     assert not obsolete.exists()
+    assert not sheet.exists()
 
 
 def test_script_bundle_uses_lf(package, monkeypatch):
@@ -238,23 +242,37 @@ def test_script_bundle_uses_lf(package, monkeypatch):
 
 
 def test_every_referenced_stylesheet_is_in_the_manifest():
-    reference = re.compile(r"""\b(?:AssetSheet|stylesheet)\(\s*["']([^"']+)["']\s*\)""")
+    known = set().union(*compiler.STYLESHEETS.values())
     for source in compiler.PACKAGE.rglob("*.py"):
-        names = reference.findall(source.read_text(encoding="utf-8"))
-        missing = {f"{name}.css" for name in names}.difference(compiler.STYLESHEETS)
-        assert not missing, f"{source}: {missing}"
+        tree = ast.parse(source.read_bytes())
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+                continue
+            helper = call.func.id
+            if helper not in {"AssetSheet", "stylesheet", "sheet_params", "add_sheet"}:
+                continue
+            for arg in call.args[1:] if helper == "add_sheet" else call.args:
+                if not isinstance(arg, ast.Constant):
+                    continue
+                assert arg.value in known, f"{source}:{call.lineno}: {arg.value}"
+                if helper == "stylesheet":
+                    # A URL alone can't opt a host into scoped rules.
+                    assert arg.value not in compiled._SCOPED_SHEETS, f"{source}:{call.lineno}"
 
 
 def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):
     sheet = package / "css" / "admin-kit.css"
-    out = package / compiler.DIST / "css" / sheet.name
-    assert sorted(p.name for p in sheet.parent.glob("*.css")) == sorted(compiler.STYLESHEETS)
+    out = package / compiler.DIST / "css/admin.css"
+    sources = [stem for group in compiler.STYLESHEETS.values() for stem in group]
+    assert sorted(p.stem for p in sheet.parent.glob("*.css")) == sorted(sources)
     before = compiler.manifest()
-    sheet.write_bytes(out.read_bytes().replace(b"\n", b"\r\n"))
+    sheet.write_bytes(sheet.read_bytes().replace(b"\n", b"\r\n"))
     assert compiler.stale() == []
     sheet.write_bytes(b".k { color: red; }\r\n")
     assert compiler.main() == [out]
-    assert out.read_bytes() == b".k { color: red; }\n"
+    assert b":where(:host(.fd-css-admin-kit)){.k{color:red}}" in out.read_bytes()
+    assert b"\r" not in out.read_bytes()
+    assert compiler.stale() == []
     assert compiler.manifest() != before
     assert not compiler.missing()
 
@@ -275,7 +293,7 @@ def test_missing_detects_each_required_asset(package):
 @pytest.mark.parametrize(
     ("target", "version"), [("wheel", "standard"), ("wheel", "editable"), ("sdist", "standard")]
 )
-@pytest.mark.parametrize("asset", ["css/tile.css", "Tile.bundle.js", "manifest.json"])
+@pytest.mark.parametrize("asset", ["css/dashboard.css", "Tile.bundle.js", "manifest.json"])
 def test_skip_compile_requires_all_assets(package, monkeypatch, target, version, asset):
     (package / compiler.DIST / asset).unlink()
     hatch_build, hook = _hook(target)
@@ -321,6 +339,7 @@ def test_sdist_can_build_a_wheel_offline(tmp_path, monkeypatch):
             *compiler.assets(),
             compiler.PACKAGE / compiler.DIST / "manifest.json",
             compiler.PACKAGE / "js.json",
+            compiler.PACKAGE / "css.json",
         ]:
             name = path.relative_to(compiler.PACKAGE.parent).as_posix()
             assert (

@@ -59,6 +59,8 @@ from panel_flowdash.ui.compiled import (
     AssetHTML,
     AssetSheet,
     CompiledJSComponent,
+    add_sheet,
+    sheet_params,
     stylesheet,
 )
 from panel_flowdash.ui.controls_bar import (
@@ -296,7 +298,9 @@ class ReportView(Viewer):
         self._watchers: list[tuple[t.Any, t.Any]] = []
         self._filters: list[str] = []
 
-        self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
+        self._controls = pn.ui.FlexBox(
+            margin=0, sx={"display": "contents"}, **sheet_params("controls-inline")
+        )
         # After the last widget, on the line of its input, and right-aligned where there is room.
         self._controls_hint = pn.ui.Typography(
             "The dashboard's controls. Changing one updates the report.",
@@ -305,7 +309,7 @@ class ReportView(Viewer):
             styles={"margin-left": "auto"},
             # Typography pads the text by 3px, so a 34px line makes it as tall as an input.
             sx={"color": "text.secondary", "lineHeight": "34px", "display": "block"},
-            stylesheets=[stylesheet("hide-below-lg")],
+            **sheet_params("hide-below-lg"),
         )
         from panel_flowdash.ui.global_filters import FilterBar
 
@@ -323,8 +327,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={"padding": "8px 24px 4px"},
-            css_classes=["fd-report-controls"],
-            stylesheets=[stylesheet("report-controls")],
+            **sheet_params("report-controls", css_classes=["fd-report-controls"]),
         )
         self._filters_chip = pn.ui.Button(
             label="Filters",
@@ -348,8 +351,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={"padding": "12px 16px", "gap": "8px"},
-            css_classes=["fd-report-phone-row"],
-            stylesheets=[stylesheet("report-phone-row")],
+            **sheet_params("report-phone-row", css_classes=["fd-report-phone-row"]),
         )
 
         self._meta = AssetHTML(
@@ -456,7 +458,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": "24px"},
-            stylesheets=[stylesheet("control-fit"), stylesheet("report-no-scroll-button")],
+            **sheet_params("control-fit", "report-no-scroll-button"),
         )
         # Edit mode: the blocks with handles and menus, and the bar inserting a block between them.
         self._edit_items: list[_EditItem] = []
@@ -467,8 +469,7 @@ class ReportView(Viewer):
         self._edit_blocks = pn.Column(
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-report-blocks"],
-            stylesheets=[stylesheet("control-fit")],
+            **sheet_params("control-fit", css_classes=["fd-report-blocks"]),
         )
         self._slots: list[tuple[pn.FlexBox, pn.ui.IconButton]] = []
         self._insert_index: int | None = None
@@ -628,25 +629,23 @@ class ReportView(Viewer):
                 # The sheet is a card on the page; on a phone it is the page.
                 "bgcolor": {"xs": "transparent", "sm": SURFACE_CARD},
             },
-            css_classes=["fd-report-article"],
-            stylesheets=[stylesheet("report-article")],
+            **sheet_params("report-article", css_classes=["fd-report-article"]),
         )
         self._body = pn.FlexBox(
             pn.Column(
                 self._contents,
                 margin=0,
-                css_classes=["fd-report-side"],
-                stylesheets=[stylesheet("report-side"), stylesheet("report-sticky")],
+                **sheet_params("report-side", "report-sticky", css_classes=["fd-report-side"]),
             ),
             self._article,
-            pn.Spacer(margin=0, stylesheets=[stylesheet("report-side")]),
+            pn.ui.Spacer(margin=0, **sheet_params("report-side")),
             flex_wrap="nowrap",
             justify_content="center",
             align_items="flex-start",
             gap="32px",
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("report-body")],
+            **sheet_params("report-body"),
         )
         self._layout = pn.Column(
             self._controls_row,
@@ -660,13 +659,11 @@ class ReportView(Viewer):
                 margin=0,
                 scroll="y-auto",
                 sizing_mode="stretch_both",
-                css_classes=["fd-report-scroll"],
-                stylesheets=[stylesheet("report-scroll")],
+                **sheet_params("report-scroll", css_classes=["fd-report-scroll"]),
             ),
             margin=0,
             sizing_mode="stretch_both",
-            css_classes=["flowdash-report"],
-            stylesheets=[stylesheet("report-layout")],
+            **sheet_params("report-layout", css_classes=["flowdash-report"]),
         )
         editor.param.watch(
             self.schedule,
@@ -886,8 +883,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             sx=_FRAME_SX,
-            css_classes=["fd-report-node"],
-            stylesheets=[stylesheet("report-fit")],
+            **sheet_params("report-fit", css_classes=["fd-report-node"]),
         )
 
     @pn.io.hold()
@@ -1113,11 +1109,11 @@ class ReportView(Viewer):
                     margin=0,
                     width=_row_width(view),
                     styles={"max-width": "100%"},
-                    stylesheets=[
-                        *([] if getattr(view, "height", None) else [stylesheet("control-fit")]),
-                        stylesheet("control-row"),
-                    ],
-                    css_classes=["fd-report-control"],
+                    **sheet_params(
+                        *([] if getattr(view, "height", None) else ["control-fit"]),
+                        "control-row",
+                        css_classes=["fd-report-control"],
+                    ),
                 )
             views.append(wrapper)
         self._control_wrappers = {
@@ -1192,7 +1188,9 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": px(step), **(styles or {})},
-            stylesheets=[stylesheet("control-fit"), *extra_sheets],
+            **sheet_params(
+                "control-fit", css_classes=params.pop("css_classes", []), stylesheets=extra_sheets
+            ),
             **params,
         )
 
@@ -1318,8 +1316,7 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 sx=_FRAME_SX,
-                css_classes=classes,
-                stylesheets=[stylesheet("report-fit"), stylesheet("report-selected")],
+                **sheet_params("report-fit", "report-selected", css_classes=classes),
             )
         else:
             wrapper = self._section(
@@ -1444,16 +1441,19 @@ class ReportView(Viewer):
             spec = editor._component_specs.get(item["component_id"])
             body = self._value(instance_id, spec.outputs[0].name)
             if block.get("height"):
-                sized = {"height": int(block["height"]), "scroll": "y-auto"}
+                sized = {
+                    "height": int(block["height"]),
+                    "scroll": "y-auto",
+                    "css_classes": [SIZED_CLASS],
+                }
             else:
-                sized = {"stylesheets": [stylesheet("control-fit")]}
+                sized = sheet_params("control-fit", css_classes=[SIZED_CLASS])
             return (
                 self._shown_later(
                     pn.Column(
                         body,
                         margin=0,
                         sizing_mode="stretch_width",
-                        css_classes=[SIZED_CLASS],
                         **sized,
                     )
                 ),
@@ -1496,7 +1496,7 @@ class ReportView(Viewer):
                 view,
                 margin=0,
                 sizing_mode="stretch_width",
-                stylesheets=[stylesheet("control-fit")],
+                **sheet_params("control-fit"),
             ),
             kind,
         )
@@ -2032,8 +2032,7 @@ class ReportView(Viewer):
                 align_items="center",
                 margin=0,
                 sizing_mode="stretch_width",
-                css_classes=["fd-report-insert"],
-                stylesheets=[stylesheet("report-slot")],
+                **sheet_params("report-slot", css_classes=["fd-report-insert"]),
             )
             self._slots.append((slot, button))
         slot, button = self._slots[index]
@@ -2041,7 +2040,9 @@ class ReportView(Viewer):
         if button.description != description:
             button.description = description
         last = "fd-report-insert-last"
-        classes = ["fd-report-insert", *([last] if index == count else [])]
+        classes = [c for c in slot.css_classes if c != last]
+        if index == count:
+            classes.append(last)
         if slot.css_classes != classes:
             slot.css_classes = classes
         return slot
@@ -2092,12 +2093,9 @@ class ReportView(Viewer):
             size="small",
             margin=(2, 0, 0, 0),
             sx={"cursor": "grab", "color": "text.secondary", "touchAction": "none"},
-            css_classes=["fd-report-handle"],
-            stylesheets=[stylesheet("report-handle")],
+            **sheet_params("report-handle", css_classes=["fd-report-handle"]),
         )
-        layout = pn.Column(
-            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
-        )
+        layout = pn.ui.Column(margin=0, sizing_mode="stretch_width", **sheet_params("control-fit"))
         row = pn.FlexBox(
             handle,
             layout,
@@ -2106,8 +2104,11 @@ class ReportView(Viewer):
             gap="8px",
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-report-block", f"fd-report-block-{kind}"],
-            stylesheets=[stylesheet("report-block"), stylesheet("report-selected")],
+            **sheet_params(
+                "report-block",
+                "report-selected",
+                css_classes=["fd-report-block", f"fd-report-block-{kind}"],
+            ),
         )
         layout.styles = {"flex": "1 1 auto", "min-width": "0"}
         item = _EditItem(
@@ -2144,7 +2145,7 @@ class ReportView(Viewer):
                 "",
                 on_commit=lambda text, item=item: self._on_text(item, text),
                 on_open=lambda item=item: self._on_text_opened(item),
-                stylesheets=[stylesheet("report-prose")],
+                stylesheets=[AssetSheet("report-prose")],
                 choices=lambda: value_choices(self.editor),
             )
             row = pn.FlexBox(
@@ -2189,8 +2190,8 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             css_classes=["fd-report-block-header"],
         )
-        item.body = pn.Column(
-            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
+        item.body = pn.ui.Column(
+            margin=0, sizing_mode="stretch_width", **sheet_params("control-fit")
         )
         objects: list[Viewable] = [page_break, header, item.body]
         if kind == "node":
@@ -2207,8 +2208,7 @@ class ReportView(Viewer):
                     "height": "20px",
                     "borderRadius": "var(--fd-radius-full, 999px)",
                 },
-                css_classes=["fd-report-resize"],
-                stylesheets=[stylesheet("report-handle")],
+                **sheet_params("report-handle", css_classes=["fd-report-resize"]),
             )
             item.resize_row = pn.FlexBox(
                 item.resize,
@@ -2217,8 +2217,7 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 visible=False,
-                css_classes=["fd-report-resize-row"],
-                stylesheets=[stylesheet("report-resize")],
+                **sheet_params("report-resize", css_classes=["fd-report-resize-row"]),
             )
             objects.append(item.resize_row)
             item.caption = pn.ui.TextInput(
@@ -2663,7 +2662,7 @@ class ReportView(Viewer):
             )
             view = picker.__panel__()
             view.margin = 0
-            view.stylesheets = [*view.stylesheets, stylesheet("model-picker")]
+            add_sheet(view, "model-picker")
             self._ask_picker = picker
             self._ask_picker_model_id = model_id
             self._insert_bar.set_model_picker(picker)

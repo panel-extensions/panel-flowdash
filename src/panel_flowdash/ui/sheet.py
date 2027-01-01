@@ -5,7 +5,7 @@ from __future__ import annotations
 import panel as pn
 import param
 
-from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, sheet_params
 from panel_flowdash.ui.inspector_slot import InspectorSlot
 from panel_flowdash.ui.text import text_typography
 
@@ -89,6 +89,5 @@ def sheet_button(icon: str, label: str, css_class: str) -> pn.ui.Fab:
         color="primary",
         visible=False,
         margin=0,
-        stylesheets=[stylesheet("sheet-button"), stylesheet("phone-only")],
-        css_classes=[css_class],
+        **sheet_params("sheet-button", "phone-only", css_classes=[css_class]),
     )

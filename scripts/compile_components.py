@@ -45,170 +45,35 @@ ESBUILD_VERSION = "0.28.1"
 ESBUILD_OPTIONS = ("--bundle", "--format=esm", "--minify", "--loader:.js=jsx")
 PANEL_OPTIONS = {"minify": True}
 
-#: Required even if the source is missing from a checkout or sdist.
-STYLESHEETS = (
-    "access-card.css",
-    "access-page.css",
-    "access-text.css",
-    "ace-diagnostics.css",
-    "ace-position.css",
-    "ace-theme.css",
-    "admin-center.css",
-    "admin-connection.css",
-    "admin-content.css",
-    "admin-details.css",
-    "admin-diff.css",
-    "admin-icon.css",
-    "admin-kit.css",
-    "admin-log.css",
-    "admin-provider.css",
-    "admin-server.css",
-    "admin-setting.css",
-    "admin-status.css",
-    "admin-theme.css",
-    "admin-users.css",
-    "admin-wizard.css",
-    "admin-wrap.css",
-    "answer-card.css",
-    "approval.css",
-    "artifact-cell.css",
-    "bar-actions.css",
-    "bar-tooltips.css",
-    "breadcrumb-shrink.css",
-    "breadcrumb-stretch.css",
-    "canvas-width.css",
-    "canvas.css",
-    "changed-tiles.css",
-    "chart-preview.css",
-    "chat-bar.css",
-    "chat-navigator.css",
-    "chat-split.css",
-    "chat-turn.css",
-    "code-consumers.css",
-    "code-footer.css",
-    "code-frame.css",
-    "code-message.css",
-    "code-number.css",
-    "code-snippet.css",
-    "code-stale.css",
-    "code-strip.css",
-    "code-switch.css",
-    "code-table.css",
-    "column-icon.css",
-    "comment.css",
-    "composer.css",
-    "control-fit.css",
-    "control-input.css",
-    "control-row.css",
-    "controls-inline.css",
-    "controls.css",
-    "data-repr.css",
-    "deckgl-controls.css",
-    "deckgl-dark.css",
-    "dock-find.css",
-    "dock-handle.css",
-    "drawer-align.css",
-    "drawer-clip.css",
-    "drawer-handle.css",
-    "drop-slot.css",
-    "explore-feed.css",
-    "filter-remove.css",
-    "follow-up.css",
-    "gate.css",
-    "grid-content.css",
-    "grid-drag.css",
-    "grid-edit.css",
-    "hidden-bridge.css",
-    "hide-above-md.css",
-    "hide-below-lg.css",
-    "hide-below-md.css",
-    "home-footer.css",
-    "image.css",
-    "in-place.css",
-    "input-rows.css",
-    "inspect-reserve.css",
-    "inspect-table.css",
-    "inspector-avatar.css",
-    "inspector-badge.css",
-    "inspector-chart.css",
-    "inspector-bar.css",
-    "inspector-header.css",
-    "inspector-slot.css",
-    "inspector-markdown.css",
-    "inspector-spec.css",
-    "inspector-table.css",
-    "inspector-tooltip.css",
-    "kpi.css",
-    "launcher-card.css",
-    "launcher-grid.css",
-    "launcher-icon.css",
-    "launcher-item.css",
-    "launcher-layout.css",
-    "launcher-paper.css",
-    "layout-icon.css",
-    "lineage.css",
-    "map-attribution.css",
-    "map-toolbar.css",
-    "markdown.css",
-    "menu-danger.css",
-    "menus.css",
-    "model-picker.css",
-    "model-result.css",
-    "multichoice-chips.css",
-    "multichoice-oneline.css",
-    "navigation-progress.css",
-    "node-card.css",
-    "off-phone.css",
-    "palette-fold.css",
-    "phone-only.css",
-    "phone-touch.css",
-    "popout-table.css",
-    "queued-question.css",
-    "rail-align.css",
-    "rendered-text.css",
-    "report-article.css",
-    "report-block.css",
-    "report-body.css",
-    "report-contents.css",
-    "report-controls.css",
-    "report-fit.css",
-    "report-handle.css",
-    "report-icon.css",
-    "report-layout.css",
-    "report-meta.css",
-    "report-name.css",
-    "report-no-scroll-button.css",
-    "report-page-break.css",
-    "report-phone-row.css",
-    "report-prose.css",
-    "report-resize.css",
-    "report-scroll.css",
-    "report-selected.css",
-    "report-side.css",
-    "report-slot.css",
-    "report-sticky.css",
-    "sheet-button.css",
-    "side-panel.css",
-    "spec-gutter.css",
-    "spec-hidden-label.css",
-    "spec-paths.css",
-    "split-gutter.css",
-    "start-card.css",
-    "status-counts.css",
-    "status-keys.css",
-    "status-toggle.css",
-    "table-surface.css",
-    "template-preview.css",
-    "text-editor.css",
-    "text-headings.css",
-    "text-tile.css",
-    "tile.css",
-    "tokens.css",
-    "tool-result.css",
-    "transform-step.css",
-    "unsaved-changes.css",
-    "warning-note.css",
-)
+# Shared with AssetSheet so a release wheel needs no compiler at runtime.
+CSS = json.loads((PACKAGE / "css.json").read_bytes())
+STYLESHEETS = {f"{name}.css": sources for name, sources in CSS["bundles"].items()}
+CSS_OPTIONS = ("--loader=css", "--minify")
+
+
+def css_source(name: str) -> str:
+    """Scope each sheet to its own host without increasing selector specificity."""
+    sources = STYLESHEETS[name]
+    parts = []
+    for stem in sources:
+        css = (PACKAGE / "css" / f"{stem}.css").read_text(encoding="utf-8")
+        if len(sources) > 1 and stem not in CSS["unscoped"]:
+            # Keyframes belong at the top level, outside the nesting selector.
+            if css.startswith("@keyframes "):
+                keyframes, css = css.split("\n}\n", 1)
+                parts.append(keyframes + "\n}")
+            # A nested :host must match the host itself, not a descendant.
+            css = css.replace(":host", "&:host")
+            css = f":where(:host(.fd-css-{stem})) {{\n{css}\n}}"
+        parts.append(css)
+    return "\n".join(parts)
+
+
+def _css_header(source: str) -> str:
+    digest = hashlib.sha256(source.encode())
+    digest.update(json.dumps([ESBUILD_VERSION, *CSS_OPTIONS]).encode())
+    return f"/* source {digest.hexdigest()[:16]} */"
+
 
 #: Each compiled component's class name and its source, relative to the package.
 
@@ -386,8 +251,10 @@ def stale() -> list[str]:
                 names.append(name)
     for name in STYLESHEETS:
         out = PACKAGE / DIST / "css" / name
-        source = (PACKAGE / "css" / name).read_text(encoding="utf-8")
-        if not out.is_file() or out.read_bytes() != source.encode():
+        if (
+            not out.is_file()
+            or out.read_bytes().split(b"\n", 1)[0] != _css_header(css_source(name)).encode()
+        ):
             names.append(name)
     return names
 
@@ -503,8 +370,13 @@ def main(force: bool = False) -> list[pathlib.Path]:
         if name in STYLESHEETS:
             out = PACKAGE / DIST / "css" / name
             out.parent.mkdir(parents=True, exist_ok=True)
-            css = (PACKAGE / "css" / name).read_text(encoding="utf-8")
-            out.write_text(css, encoding="utf-8", newline="\n")
+            css = css_source(name)
+            result = subprocess.run(
+                [*esbuild(), *CSS_OPTIONS], input=css.encode(), stdout=subprocess.PIPE, check=True
+            )
+            out.write_bytes(
+                _css_header(css).encode() + b"\n" + result.stdout.replace(b"\r\n", b"\n")
+            )
         else:
             out = compile_component(name)
         sys.stdout.write(f"{out}: {out.stat().st_size:,} bytes\n")

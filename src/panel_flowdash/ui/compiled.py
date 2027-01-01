@@ -30,8 +30,8 @@ from panel.io.resources import (
 from panel.io.save import save
 from panel.io.state import state
 from panel.models.esm import ReactComponent
-from panel.pane import HTML
 from panel.reactive import Reactive
+from panel.ui import HTML
 from panel.ui.base import MaterialUIComponent
 from panel.viewable import Viewable
 from pyviz_comms import Comm
@@ -55,6 +55,17 @@ _SCRIPTS = {
     for bundle, entries in json.loads((_PACKAGE_PATH / "js.json").read_bytes()).items()
     for name, source in entries.items()
 }
+
+_CSS = json.loads((_PACKAGE_PATH / "css.json").read_bytes())
+_CSS_BUNDLES = {name: bundle for bundle, names in _CSS["bundles"].items() for name in names}
+_SCOPED_SHEETS = {
+    name for names in _CSS["bundles"].values() if len(names) > 1 for name in names
+}.difference(_CSS["unscoped"])
+
+
+def _sheet_classes(names: t.Iterable[str]) -> list[str]:
+    return [f"fd-css-{name}" for name in names if name in _SCOPED_SHEETS]
+
 
 try:
     __version__ = importlib.metadata.version("panel-flowdash")
@@ -191,7 +202,7 @@ class AssetSheet:
 
     def url(self, doc: Document | None) -> str | None:
         """Return None when a standalone document needs inline CSS."""
-        url = asset_url(DIST_PATH / "css" / f"{self.name}.css", doc)
+        url = asset_url(DIST_PATH / "css" / f"{_CSS_BUNDLES[self.name]}.css", doc)
         return None if url.startswith("./static/extensions/") else url
 
     def text(self) -> str:
@@ -210,6 +221,28 @@ def stylesheet(name: str) -> str:
     return sheet.url(state.curdoc) or sheet.text()
 
 
+def sheet_params(*names: str, css_classes=(), stylesheets=()) -> dict[str, list[str]]:
+    """Opt an ordinary widget into just its rules in a shared shadow-root sheet."""
+    sheets = [stylesheet(name) for name in names]
+    return {
+        "css_classes": [*css_classes, *_sheet_classes(names)],
+        "stylesheets": list(dict.fromkeys([*sheets, *stylesheets])),
+    }
+
+
+def add_sheet(widget: Viewable, name: str) -> None:
+    """Append a sheet to an existing widget even if it already loads the bundle."""
+    sheet = stylesheet(name)
+    updates = {}
+    if sheet not in widget.stylesheets:
+        updates["stylesheets"] = [*widget.stylesheets, sheet]
+    classes = [c for c in _sheet_classes([name]) if c not in widget.css_classes]
+    if classes:
+        updates["css_classes"] = [*widget.css_classes, *classes]
+    if updates:
+        widget.param.update(**updates)
+
+
 class AssetStylesheets(param.Parameterized):
     """Resolve packaged instance stylesheets before Panel shares them by URL."""
 
@@ -226,16 +259,30 @@ class AssetStylesheets(param.Parameterized):
     _asset_stylesheets: t.ClassVar[tuple[AssetSheet, ...]] = ()
 
     def _process_param_change(self, params):
-        if self._asset_stylesheets and "stylesheets" in params:
-            params = {**params, "stylesheets": [*self._asset_stylesheets, *params["stylesheets"]]}
+        if "stylesheets" in params or "css_classes" in params:
+            sheets = [*self._asset_stylesheets, *params.get("stylesheets", self.stylesheets)]
+            names = [s.name for s in sheets if isinstance(s, AssetSheet)]
+            params = dict(params)
+            if "stylesheets" in params:
+                params["stylesheets"] = sheets
+            classes = params.get("css_classes", self.css_classes)
+            params["css_classes"] = [*classes, *_sheet_classes(names)]
         return super()._process_param_change(params)
 
     def _resolve_stylesheets(self, properties, doc):
-        for i, sheet in enumerate(properties.get("stylesheets", [])):
-            if not isinstance(sheet, AssetSheet):
-                continue
-            url = sheet.url(doc)
-            properties["stylesheets"][i] = imported_stylesheet(url) if url else sheet.text()
+        if "stylesheets" in properties:
+            sheets = []
+            seen = set()
+            for sheet in properties["stylesheets"]:
+                if isinstance(sheet, AssetSheet):
+                    url = sheet.url(doc)
+                    if url in seen:
+                        continue
+                    if url:
+                        seen.add(url)
+                    sheet = imported_stylesheet(url) if url else sheet.text()
+                sheets.append(sheet)
+            properties["stylesheets"] = sheets
         super()._resolve_stylesheets(properties, doc)
 
 

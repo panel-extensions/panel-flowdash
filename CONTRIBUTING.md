@@ -21,6 +21,14 @@ on the PATH, sets the bundles up. A clone from before the bundles left git
 loses them on its next pull, so run `pixi run compile` (or reinstall) once
 after that.
 
+Register new stylesheets in `src/panel_flowdash/css.json`. The compiler nests
+rules under a host class so widgets sharing a bundle only pick up their own
+styles. Use `**sheet_params("name", css_classes=[...])` on ordinary widgets
+or pass `AssetSheet("name")` to a component with `AssetStylesheets`. Both
+attach the class and load the bundle. Reserve `unscoped` for selectors that
+already identify their target. A single-source bundle, such as document
+tokens or a Bokeh toolbar sheet, needs no host class.
+
 An sdist ships the bundles, so building from it needs no esbuild or npm, and
 `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda
 recipe; a build that would package no bundles fails instead.

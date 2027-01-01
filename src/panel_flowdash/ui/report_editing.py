@@ -181,7 +181,7 @@ class TextBlockEditor(Viewer):
         html: str,
         on_commit: Callable[[str], None],
         on_open: Callable[[], None] | None = None,
-        stylesheets: list[str] | None = None,
+        stylesheets: list[str | AssetSheet] | None = None,
         choices: Callable[[], list[dict]] | None = None,
         **params,
     ):

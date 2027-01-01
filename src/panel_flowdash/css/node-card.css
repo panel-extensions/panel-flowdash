@@ -1,3 +1,7 @@
+@keyframes fd-pulse {
+  50% { opacity: 0.35; }
+}
+
 :host {
   display: block;
   width: 100%;
@@ -101,7 +105,7 @@
   background: var(--mui-palette-info-main, #0288d1);
   animation: fd-pulse 1.2s ease-in-out infinite;
 }
-@keyframes fd-pulse { 50% { opacity: 0.35; } }
+
 @media (prefers-reduced-motion: reduce) { .fd-pending .fd-dot { animation: none; } }
 .fd-stale-mark {
   flex: none;

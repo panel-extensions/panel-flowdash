@@ -12,9 +12,10 @@ from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.ui.compiled import sheet_params
 from panel_flowdash.widgets import DateRange, MultiChoice, Select, Toggle
 
-from .util import serve_component, stable_box
+from .util import serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -95,6 +96,20 @@ def _serve(page, width, header_layout, copies=1, **params):
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 
 
+def test_widgets_sharing_a_bundle_keep_opposite_breakpoints(page):
+    def app():
+        return pn.ui.Row(
+            pn.ui.Button(label="Phone", **sheet_params("phone-only")),
+            pn.ui.Button(label="Desktop", **sheet_params("off-phone")),
+        )
+
+    serve_component(page, app)
+    for width, shown, hidden in [(390, "Phone", "Desktop"), (1200, "Desktop", "Phone")]:
+        page.set_viewport_size({"width": width, "height": 800})
+        expect(page.get_by_text(shown, exact=True)).to_be_visible()
+        expect(page.get_by_text(hidden, exact=True)).to_be_hidden()
+
+
 def test_the_shell_loads_its_stylesheets_in_their_own_roots(page):
     """Only the tokens belong to the document, before the host's overrides."""
     _serve(page, 1440, "compact", page_options={"raw_css": [":root { --fd-gutter: 30px; }"]})
@@ -107,11 +122,11 @@ def test_the_shell_loads_its_stylesheets_in_their_own_roots(page):
 
     assert sheets("html") == ["tokens.css"]
     expect(page.locator("html")).to_have_css("--fd-gutter", "30px")
-    assert sheets(".fd-nav-progress") == ["navigation-progress.css", "bar-actions.css"]
-    assert sheets(".fd-edit-button button") == ["bar-actions.css"]
-    assert sheets(".fd-more-actions button") == ["menus.css", "bar-actions.css"]
-    assert sheets(".fd-controls-bar .MuiOutlinedInput-root") == ["control-input.css"]
-    assert sheets(".fd-control-handle") == ["controls.css"]
+    assert sheets(".fd-nav-progress") == ["shell.css"]
+    assert sheets(".fd-edit-button button") == ["shell.css"]
+    assert sheets(".fd-more-actions button") == ["shell.css"]
+    assert sheets(".fd-controls-bar .MuiOutlinedInput-root") == ["dashboard.css"]
+    assert sheets(".fd-control-handle") == ["dashboard.css"]
 
 
 @pytest.mark.parametrize("header_layout", ["compact", "full"])
@@ -197,10 +212,12 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     row = page.locator(".fd-controls-bar")
+    row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(3)
-    select, dates, last = (stable_box(outlines.nth(i), page) for i in range(3))
-    switch = stable_box(row.locator(".MuiSwitch-root"), page)
+    select, dates, last, switch = stable_boxes(
+        [outlines.nth(0), outlines.nth(1), outlines.nth(2), row.locator(".MuiSwitch-root")], page
+    )
 
     # Each control keeps clear of the next, the switch included.
     assert switch["x"] - (select["x"] + select["width"]) >= 16
@@ -236,6 +253,7 @@ def test_a_phone_gives_each_control_the_whole_row(page):
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     row = page.locator(".fd-controls-bar")
+    row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(4)
     boxes = [stable_box(outlines.nth(i), page) for i in range(4)]

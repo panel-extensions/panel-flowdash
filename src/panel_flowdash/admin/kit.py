@@ -17,7 +17,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT
 
@@ -99,7 +99,13 @@ def toolbar(*objects, **params) -> pn.Row:
     params.setdefault("sizing_mode", "stretch_width")
     # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
     params.setdefault("min_width", 0)
-    stylesheets = [stylesheet("admin-center"), *params.pop("stylesheets", [])]
+    sheets = sheet_params(
+        "admin-center",
+        css_classes=params.get("css_classes", []),
+        stylesheets=params.pop("stylesheets", []),
+    )
+    params["css_classes"] = sheets["css_classes"]
+    stylesheets = sheets["stylesheets"]
     return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
 
 

@@ -78,7 +78,12 @@ from panel_flowdash.decisions import (
 from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    sheet_params,
+)
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.util import ResultCache, is_failure
 
@@ -1587,8 +1592,7 @@ class Model(_AutoRefresh, Viewer):
             self._regenerate_button,
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-model-stale"],
-            stylesheets=[stylesheet("model-result")],
+            **sheet_params("model-result", css_classes=["fd-model-stale"]),
         )
         self._text_pane = markdown_pane(
             "", margin=0, sizing_mode="stretch_width", css_classes=["fd-model-text"]
@@ -1627,8 +1631,7 @@ class Model(_AutoRefresh, Viewer):
             self._shown,
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-model-node"],
-            stylesheets=[stylesheet("model-result")],
+            **sheet_params("model-result", css_classes=["fd-model-node"]),
         )
         self._update_view()
 

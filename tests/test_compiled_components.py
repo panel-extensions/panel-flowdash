@@ -137,7 +137,7 @@ async def test_the_shared_bundle_is_anchored_at_the_server_root(
     assert picker.startswith(base + "AppComponents.bundle.js?v=")
     assert camera.startswith(base + "DashboardCamera.bundle.js?v=")
     assert shell.startswith(base + "Shell.bundle.js?v=")
-    assert sheet.startswith(base + "css/admin-kit.css?v=")
+    assert sheet.startswith(base + "css/admin.css?v=")
 
 
 @pytest.fixture
@@ -255,8 +255,31 @@ def test_widget_stylesheet_uses_the_current_server_document(monkeypatch):
     monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
     with set_resource_mode("server"), set_curdoc(doc):
         url = compiled.stylesheet("menus")
-        assert url.startswith("/dash/static/extensions/panel-flowdash/css/menus.css?v=")
+        assert url.startswith("/dash/static/extensions/panel-flowdash/css/shell.css?v=")
         assert url == compiled.AssetSheet("menus").url(doc)
+
+
+def test_bundle_sharing_keeps_widget_scopes_separate():
+    with set_resource_mode("server"), set_curdoc(_Doc()):
+        phone = compiled.sheet_params("phone-only")
+        desktop = compiled.sheet_params("off-phone")
+        both = compiled.sheet_params("off-phone", "rail-align")
+    assert phone["stylesheets"] == desktop["stylesheets"] == both["stylesheets"]
+    assert len(both["stylesheets"]) == 1
+    assert set(phone["css_classes"]).isdisjoint(desktop["css_classes"])
+    assert len(both["css_classes"]) == 2
+
+
+def test_changing_a_sheet_in_the_same_bundle_switches_the_active_rules(cdn):
+    pane = compiled.AssetHTML("x", stylesheets=[compiled.AssetSheet("admin-kit")])
+    with set_resource_mode("cdn"):
+        model = pane.get_root()
+        before = model.stylesheets[-1].url
+        pane.stylesheets = [compiled.AssetSheet("admin-setting")]
+        pane.css_classes = ["custom"]
+    assert model.stylesheets[-1].url == before
+    assert "fd-css-admin-kit" not in model.css_classes
+    assert {"custom", "fd-css-admin-setting"} <= set(model.css_classes)
 
 
 def test_widget_stylesheet_inlines_css_without_a_server():
@@ -272,7 +295,7 @@ def test_asset_sheet_names_cannot_escape_the_css_directory():
 
 
 def test_shipped_styles_match_chart_and_layout_constants():
-    css = DIST_PATH / "css"
+    css = compiler.PACKAGE / "css"
     card = (css / "node-card.css").read_text(encoding="utf-8")
     chart = (css / "chart-preview.css").read_text(encoding="utf-8")
     assert f"--fd-viz-1: {CHART_COLOR};" in card
@@ -327,9 +350,7 @@ async def test_a_served_app_loads_the_bundle_from_the_extensions_endpoint(serve_
     try:
         page = await AsyncHTTPClient().fetch(f"http://127.0.0.1:{port}{prefix}/app")
         assert page.code == 200
-        for name, url in zip(
-            ["css/admin-kit.css", "AppComponents.bundle.js"], assets, strict=True
-        ):
+        for name, url in zip(["css/admin.css", "AppComponents.bundle.js"], assets, strict=True):
             body = (DIST_PATH / name).read_bytes()
             digest = hashlib.sha256(body).hexdigest()[:16]
             assert url == f"{prefix}/static/extensions/panel-flowdash/{name}?v={digest}"
@@ -365,7 +386,7 @@ def test_a_notebook_prefers_the_jupyter_endpoint(monkeypatch, cdn):
     assert shell.esm.startswith(base + "Shell.bundle.js?v=")
     assert model.bundle == "url"
     assert model.esm.startswith(base + "AppComponents.bundle.js?v=")
-    assert sheet.url.startswith(base + "css/admin-kit.css?v=")
+    assert sheet.url.startswith(base + "css/admin.css?v=")
 
 
 @pytest.mark.parametrize(
@@ -396,8 +417,8 @@ def test_only_published_versions_register_with_panel(
     assert resources.EXTENSION_CDN.get(DIST_PATH) == expected
     if expected:
         assert url == f"{expected}/AppComponents.bundle.js"
-        assert resources.resolve_resource_cdn(DIST_PATH / "css/admin-kit.css") == (
-            f"{expected}/css/admin-kit.css"
+        assert resources.resolve_resource_cdn(DIST_PATH / "css/admin.css") == (
+            f"{expected}/css/admin.css"
         )
     else:
         assert url.startswith("./static/extensions/panel-flowdash/AppComponents.bundle.js?v=")
@@ -413,7 +434,7 @@ def test_a_notebook_without_a_jupyter_endpoint_uses_the_registered_cdn(monkeypat
     assert model.bundle == "url"
     assert model.esm == f"{cdn}/AppComponents.bundle.js"
     assert shell.esm == f"{cdn}/Shell.bundle.js"
-    assert sheet.url == f"{cdn}/css/admin-kit.css"
+    assert sheet.url == f"{cdn}/css/admin.css"
 
 
 @pytest.mark.parametrize("notebook", ["cdn", "jupyter"])
@@ -486,7 +507,7 @@ def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(tmp_path,
     assert not any(r.name == compiled.__name__ for r in caplog.records)
     html = path.read_text(encoding="utf-8")
     assert ".k .chip" in html
-    assert "admin-kit.css" not in html
+    assert "admin.css" not in html
     assert cdn not in html
     assert compiled.MUI_CDN_DIST not in html
     assert 'href="https://cdn.holoviz.org/' not in html

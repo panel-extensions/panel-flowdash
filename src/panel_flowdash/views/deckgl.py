@@ -31,7 +31,6 @@ from panel_flowdash.ui.compiled import (
     AssetSheet,
     AssetStylesheets,
     CompiledJSComponent,
-    stylesheet,
 )
 from panel_flowdash.value_text import is_finite_number
 from panel_flowdash.views._geo import (
@@ -899,8 +898,15 @@ def map_summary(spec: Mapping[str, t.Any], frame: t.Any, truncated: bool = False
     return text
 
 
-class _DeckGLPane(AssetStylesheets, pn.pane.DeckGL):
+class _DeckGLPane(AssetStylesheets, pn.ui.DeckGL):
     __abstract = True
+
+    # Keep AssetSheets on the pane, not the wrapper Row which expects strings.
+    _skip_layoutable = (*pn.ui.DeckGL._skip_layoutable, "stylesheets")
+
+    @property
+    def _synced_params(self) -> list[str]:
+        return [*super()._synced_params, "stylesheets"]
 
     # Tile actions and MapLibre controls live in different shadow roots.
     _asset_stylesheets = (AssetSheet("deckgl-controls"),)
@@ -1038,7 +1044,7 @@ class DeckGL(ChartView):
         # toggled between two equivalent settings to apply the new basemap.
         return {
             "configuration": "{}" if dark else "",
-            "stylesheets": [stylesheet("deckgl-dark")] if dark else [],
+            "stylesheets": [AssetSheet("deckgl-dark")] if dark else [],
         }
 
     def _layer_data(self, frame: nw.DataFrame[t.Any], layers: list[dict[str, t.Any]]) -> t.Any:

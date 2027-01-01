@@ -15,7 +15,7 @@ from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.namespaces import CORE
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
@@ -641,7 +641,7 @@ class StartCard(Viewer):
             width=380,
             margin=0,
             # The canvas's bottom panel; lift the card to about the middle of the canvas.
-            stylesheets=[stylesheet("start-card")],
+            **sheet_params("start-card", css_classes=["flowdash-start-card"]),
             # Dashed, as an empty state, but otherwise a level-1 surface.
             sx={
                 "p": px(5),
@@ -649,7 +649,6 @@ class StartCard(Viewer):
                 "borderRadius": 2,
                 "bgcolor": SURFACE_CARD,
             },
-            css_classes=["flowdash-start-card"],
         )
         self.editor.param.watch(self.refresh, ["dashboard", "read_only", "editable"])
         self.refresh()

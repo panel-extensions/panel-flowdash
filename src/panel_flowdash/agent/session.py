@@ -41,7 +41,7 @@ from panel_flowdash.ui.chat_steps import (
     failed_notice,
     use_what_i_did,
 )
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import add_sheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 from panel_flowdash.util import confirm
@@ -143,13 +143,13 @@ def _overlay_resize_handle(drawer: AgentDrawer):
     mui_drawer = getattr(drawer, "_drawer", None)
     if handle is None or frame is None or mui_drawer is None:
         return
-    handle.stylesheets = [*handle.stylesheets, stylesheet("drawer-handle")]
+    add_sheet(handle, "drawer-handle")
     frame.styles = {**frame.styles, "position": "relative"}
     # The drawer's paper scrolls nothing itself (its content does), so it need not clip the handle.
     mui_drawer.param.update(
         sx={**(mui_drawer.sx or {}), "overflow": "visible"},
-        stylesheets=[*mui_drawer.stylesheets, stylesheet("drawer-clip")],
     )
+    add_sheet(mui_drawer, "drawer-clip")
 
 
 class _PolicyDeps(FlowDashDeps):
@@ -351,7 +351,7 @@ class AgentSession:
             dock.user = editor.user
             editor.param.watch(lambda event: setattr(dock, "user", event.new), "user")
         composer = self.drawer.chat.feed.active_widget
-        composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
+        add_sheet(composer, "composer")
         _overlay_resize_handle(self.drawer)
         editor.explore_feed.chat_turns = self.chat_turns
         if self.explore_runner is not None:
