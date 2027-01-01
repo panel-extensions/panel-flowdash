@@ -236,6 +236,19 @@ class TestApp:
         keys = [item["key"] for item in chats_app._shell.rail_items()]
         assert keys[:4] == ["home", "dashboards", CHATS_SECTION_ID, "reports"]
 
+    async def test_browsing_without_a_model_defers_the_feed_until_a_chat_opens(self, chats_app):
+        app = chats_app
+        chat = app.store.create_asset(app._user_id, "Question", kind=CHAT_KIND)
+        app._shell.refresh(CHATS_SECTION_ID)
+        assert not app._can_ask()
+        assert app._editor._explore_feed is None
+
+        app._load_dashboard_sync(chat.asset_id)
+        feed = app._editor.explore_feed
+        assert feed.snackbar is app._snackbar
+        assert feed.page_actions["rename"] == app._rename_open_chat
+        assert app._editor.explore_feed is feed
+
     async def test_without_a_model_chats_are_left_out_for_someone_with_none(self, chats_app):
         assert not chats_app._can_ask() and not chats_app.is_admin
         keys = [item["key"] for item in chats_app._shell.rail_items()]

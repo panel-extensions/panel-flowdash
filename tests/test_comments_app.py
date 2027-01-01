@@ -66,6 +66,30 @@ def test_commenting_on_a_tile_counts_it_on_the_tile_and_the_button(cwd, monkeypa
     assert entries[-1]["asset_title"] == "Sales"
 
 
+@pytest.mark.parametrize("close_first", [True, False])
+def test_switching_assets_counts_comments_but_waits_to_render_them(cwd, monkeypatch, close_first):
+    store = MemoryAssetStore()
+    app = make_app(monkeypatch, store=store)
+    sales = store.create_asset("olga", "Sales")
+    costs = store.create_asset("olga", "Costs")
+    app._current_dashboard = sales
+    app._open_comments(None)
+    panel = app._comments_panel
+    panel.post("Check sales")
+    if close_first:
+        panel.close_button.clicks += 1
+
+    app._comments_service.add(costs.asset_id, "Check costs", anchor={"node": "fees"})
+    app._current_dashboard = costs
+    assert not app._comments_drawer.open
+    assert app._editor.comment_counts == {"node:fees": 1}
+    assert not panel._threads.objects
+
+    app._open_comments(None)
+    assert panel.asset_id == costs.asset_id
+    assert len(panel._threads.objects) == 1
+
+
 def test_a_viewer_reads_but_does_not_comment_until_allowed(cwd, monkeypatch):
     store = MemoryAssetStore()
     model = store.create_asset("olga", "Sales")
@@ -75,6 +99,7 @@ def test_a_viewer_reads_but_does_not_comment_until_allowed(cwd, monkeypatch):
     app = make_app(monkeypatch, user="vic", store=store)
     app._current_dashboard = store._load_any(model.asset_id)
     assert app._comments_badge.visible and app._comments_badge.content == 1
+    assert not app._comments_drawer.objects
     assert not app._editor.can_comment
     app._open_comments(None)
     assert not app._comments_panel._composer.visible

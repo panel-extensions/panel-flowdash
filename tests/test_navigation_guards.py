@@ -97,6 +97,7 @@ class TestCurrentDashboardWhileEditing:
         model = _open(app)
         path = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         app._editor.add_component("Analytics/selector")
+        assert "_unsaved_view" not in app.__dict__
 
         if entry == "palette":
             app._command_palette.run(f"dashboard:{model.asset_id}")
@@ -108,6 +109,7 @@ class TestCurrentDashboardWhileEditing:
         else:
             app._on_nav_click({"path": path})
 
+        assert app._action_dialogs.objects == [app._unsaved_dialog]
         assert app._unsaved_dialog.open
         assert app._unsaved_view.changes == [("add_circle", "Added selector")]
         assert app._pending_navigation == (path, "")
