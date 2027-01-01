@@ -941,6 +941,15 @@ class WebGLGuard(CompiledJSComponent):
     available = param.Boolean(default=True)
 
 
+def _structure(spec: dict[str, t.Any]) -> dict[str, t.Any]:
+    """*spec* without its rows and camera, which a map on screen can take in place."""
+    rest = {k: v for k, v in spec.items() if k not in ("layers", "initialViewState")}
+    rest["layers"] = [
+        {k: v for k, v in layer.items() if k != "data"} for layer in spec.get("layers") or []
+    ]
+    return rest
+
+
 @register_view(
     title="DeckGL Map",
     icon="map",
@@ -994,6 +1003,7 @@ class DeckGL(ChartView):
         self._dark: bool | None = None
         self._drawn_dark: bool | None = None
         self._pane: t.Any = None
+        self._wrapper: t.Any = None
         self._points = None
         super().__init__(**params)
 
@@ -1010,6 +1020,7 @@ class DeckGL(ChartView):
         from panel_flowdash.views._points import PointMap
 
         self._drawn_dark = None
+        self._wrapper = None
         self._points = PointMap(self, checked_spec, filtered_q, schema)
         self._pane = self._points.pane
         self._last_frame = self._points.data.frame
@@ -1028,7 +1039,7 @@ class DeckGL(ChartView):
     def _sync_container(self):
         # A disconnected input skips _resolve_view. Release the column cache too.
         if self._rendered is None:
-            self._points = self._pane = None
+            self._points = self._pane = self._wrapper = None
         super()._sync_container()
 
     def _update_highlights(self):
@@ -1103,18 +1114,26 @@ class DeckGL(ChartView):
             for layer in layers:
                 layer["data"] = data
 
+        style = self._style(bool(self._drawn_dark))
+        structure = (_structure(rendered_spec), tooltip)
+        if self._updates_in_place(structure):
+            # New rows for the map on screen: deck.gl swaps its layers' data and
+            # moves the camera, keeping the MapLibre basemap it already loaded.
+            pane = self._pane
+            pane.tags = []
+            pane._columns = frame_to_columns(frame) if data is None else None
+            pane.param.update(object=rendered_spec, tooltips=tooltip, **style)
+            return self._wrapper
         pane = _DeckGLPane(
-            rendered_spec,
-            tooltips=tooltip,
-            sizing_mode="stretch_both",
-            margin=0,
-            **self._style(bool(self._drawn_dark)),
+            rendered_spec, tooltips=tooltip, sizing_mode="stretch_both", margin=0, **style
         )
+        pane._fd_structure = structure
         if data is None:
             pane._columns = frame_to_columns(frame)
         self._pane = pane
         guard = WebGLGuard(margin=0)
         wrapper = pn.ui.Column(guard, pane, sizing_mode="stretch_both", margin=0)
+        self._wrapper = wrapper
         node = weakref.ref(self)
 
         def _follow(event: t.Any) -> None:
@@ -1125,6 +1144,23 @@ class DeckGL(ChartView):
         self._follow_theme(bool(wrapper.dark_theme))
         return wrapper
 
+    def _updates_in_place(self, structure: tuple[t.Any, t.Any]) -> bool:
+        """Whether the map on screen can take a spec with *structure* by swapping its rows.
+
+        Only a plain deck.gl map this view built and still shows, with the same
+        layers, basemap and tooltip. Once linked highlights have replaced its
+        layers in the browser, Panel no longer maps them to their column sources,
+        so new rows need a new map.
+        """
+        pane = self._pane
+        return (
+            self._wrapper is not None
+            and self._rendered is self._wrapper
+            and type(pane) is _DeckGLPane
+            and not getattr(pane, "_fd_linked", False)
+            and getattr(pane, "_fd_structure", None) == structure
+        )
+
     def _highlight(self, predicates, filters):
         if self._pane is None or self._last_frame is None:
             return {}
@@ -1133,6 +1169,8 @@ class DeckGL(ChartView):
 
         def update(masks):
             tags = [p.to_dict() for p in ready] + masks
+            if tags:
+                self._pane._fd_linked = True
             self._pane.tags = [dict(tag, filter=True) for tag in tags] if filters else tags
 
         highlight_rows(self, remote, update)
@@ -1151,6 +1189,11 @@ class DeckGL(ChartView):
                 stylesheets=style["stylesheets"],
             )
             pane.configuration = style["configuration"]
+            if (structure := getattr(pane, "_fd_structure", None)) is not None:
+                pane._fd_structure = (
+                    {**structure[0], "mapStyle": pane.object["mapStyle"]},
+                    structure[1],
+                )
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
         return map_summary(spec, frame, truncated=bool(self._truncated))
