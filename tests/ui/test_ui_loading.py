@@ -17,7 +17,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.ui.states import ASSET_LOADING_CLASS, VIEW_LOADING_CLASS
 from panel_flowdash.ui.tile import TILE_KEY_PREFIX
 
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, PatchRecorder, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -489,3 +489,77 @@ def test_past_its_load_hold_deadline_a_dashboard_shows_its_ready_charts_first(pa
     expect(page.get_by_text("held chart in kW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(page.locator(f".flowdash-tile .{VIEW_LOADING_CLASS}")).to_have_count(0)
     expect(page.get_by_text("quick chart in kW")).to_have_count(2)
+
+
+@register(page=False, component=True, tags=["transform", "filter"], title="Unit filter")
+class UnitFilter(Viewer):
+    unit = param.String(default=None, allow_None=True)
+
+    @param.output(param.String)
+    @param.depends("unit")
+    def filtered(self):
+        return self.unit
+
+    def __panel__(self):
+        return pn.ui.Typography("unit filter")
+
+
+def test_past_its_load_hold_deadline_a_tile_shows_its_view_and_its_padding_in_one_message(page):
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Filtered plant")
+    model.items = [
+        AssetItem(instance_id="picker", component_id="Test/picker", x=0, y=0),
+        AssetItem(instance_id="quick", component_id="Test/quick", x=300, y=0),
+        AssetItem(instance_id="filter", component_id="Test/filter", x=300, y=200),
+        AssetItem(instance_id="held", component_id="Test/held", x=600, y=200),
+    ]
+    model.edges = [
+        AssetEdge("picker", "picked", "quick", "unit"),
+        AssetEdge("picker", "picked", "filter", "unit"),
+        AssetEdge("filter", "filtered", "held", "unit"),
+    ]
+    store.save_asset(model)
+    components = {
+        "Test/picker": Picker,
+        "Test/quick": QuickChart,
+        "Test/filter": UnitFilter,
+        "Test/held": HeldChart,
+    }
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(components),
+            store=store,
+            notifications=False,
+            load_hold_deadline=0,
+        )
+
+    recorder = PatchRecorder(page)
+    HOLD.clear()
+    try:
+        serve_component(
+            page,
+            {"/": factory, "/asset/[^/]+": factory},
+            suffix=f"/asset/{model.asset_id}",
+            wait=False,
+        )
+        expect(page.get_by_text("quick chart in kW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+        expect(page.locator(f".flowdash-tile .{VIEW_LOADING_CLASS}")).to_have_count(1)
+    finally:
+        HOLD.set()
+    expect(page.get_by_text("held chart in kW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".flowdash-tile-noted")).to_have_count(1)
+    recorder.settle()
+
+    # The held chart's loading tile has no notes; its view arrives with its filter
+    # note, which moves the view down, clear of the note floating in its corner.
+    padded = [events for events in recorder.since(0) if _changes(events, "body_margin")]
+    margins = [e["new"] for events in padded for e in _changes(events, "body_margin")]
+    assert margins == [[32, 12, 12, 12]]
+    for events in padded:
+        assert _changes(events, "object"), [e.get("attr") for e in events]
+        assert _changes(events, "notes"), [e.get("attr") for e in events]
+
+
+def _changes(events, attr):
+    return [e for e in events if e.get("attr") == attr]
