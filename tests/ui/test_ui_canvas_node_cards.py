@@ -112,6 +112,6 @@ def test_dropped_node_card_renders(page, run):
         )
 
     wait_until(lambda: len(_node_heights(page)) == 4, page, timeout=10000)
-    page.wait_for_timeout(1500)
+    wait_until(lambda: all(height > 20 for height in _node_heights(page).values()), page)
     heights = _node_heights(page)
     assert all(height > 20 for height in heights.values()), heights

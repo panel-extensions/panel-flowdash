@@ -641,7 +641,7 @@ def test_a_click_leaving_the_section_overrides_a_pending_move_within_it(
         }}"""
     )
     page.locator(".pmui-rail-item").get_by_text("Home", exact=True).click()
-    page.wait_for_timeout(1200)
+    page.wait_for_function("() => window.__kept.some((sample) => sample.at >= 1000)")
     # From the frame after the click is seen, which is when the browser knows it.
     samples = [sample for sample in page.evaluate("window.__kept") if sample["at"] > 100]
     assert len(samples) > 5
