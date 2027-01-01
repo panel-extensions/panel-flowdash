@@ -4,7 +4,6 @@ import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
-import panel_flowdash.app  # noqa: F401  (ui.shell imports the app module, which imports ui.shell)
 from panel_flowdash.admin.sections import FontLoader, font_href
 from panel_flowdash.ui.shell import UrlOpener
 

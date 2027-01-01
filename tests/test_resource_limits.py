@@ -632,12 +632,14 @@ class TestDashboardUploads:
     @pytest.fixture
     def chooser(self, monkeypatch):
         from panel_flowdash import FlowDash
-        from panel_flowdash.ui import dashboard_bar
+        from panel_flowdash.ui import dashboard_actions
 
         editor = FlowDash({}, notifications=False)
         dropped, notes, dialogs = [], [], []
-        monkeypatch.setattr(dashboard_bar, "open_dialog", lambda *args, **kw: dialogs.append(args))
-        monkeypatch.setattr(dashboard_bar, "close_dialog", lambda: None)
+        monkeypatch.setattr(
+            dashboard_actions, "open_dialog", lambda *args, **kw: dialogs.append(args)
+        )
+        monkeypatch.setattr(dashboard_actions, "close_dialog", lambda: None)
         monkeypatch.setattr(editor, "_on_files_dropped", dropped.append)
         monkeypatch.setattr(editor, "_notify", lambda *args, **kw: notes.append(args))
         editor._dashboard_bar.open_import()
@@ -655,10 +657,12 @@ class TestDashboardUploads:
         assert notes == []
 
     def test_an_oversize_file_is_refused_before_it_is_decoded(self, chooser, monkeypatch):
-        from panel_flowdash.ui import dashboard_bar
+        from panel_flowdash.ui import dashboard_actions
 
         chooser, dropped, notes = chooser
-        monkeypatch.setattr(dashboard_bar.base64, "b64decode", lambda *a: pytest.fail("decoded"))
+        monkeypatch.setattr(
+            dashboard_actions.base64, "b64decode", lambda *a: pytest.fail("decoded")
+        )
         chooser.value = "data:application/json;base64," + "A" * (MAX_DASHBOARD_FILE_BYTES * 2)
         assert dropped == []
         assert "larger than" in notes[0][1]

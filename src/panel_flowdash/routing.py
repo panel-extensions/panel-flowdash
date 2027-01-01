@@ -31,6 +31,14 @@ if t.TYPE_CHECKING:
 
 # The component gallery's page, whose path Panel's component resources share.
 COMPONENTS_PAGE = "components"
+ACCESS_DENIED_ROUTE = "/access-denied"
+COMPONENTS_ROUTE = f"/{COMPONENTS_PAGE}"
+#: Opens a dashboard, chat or other asset by id: ``/asset/<id>``.
+ASSET_ROUTE_PREFIX = "/asset/"
+#: Legacy Browse route kept as a bookmark redirect to ``/?view=browse``.
+LAUNCHER_ROUTE = "/browse"
+LAUNCHER_ROUTES = (LAUNCHER_ROUTE,)
+
 # A route capturing the subpath below an app, as Panel compiles ``{subpath:path}``.
 _SUBPATH_GROUP = re.compile(r"\(\?:/\(\?P<(?P<name>\w+)>\.\*\)\)\?")
 # The endpoints Bokeh serves below the page an app is loaded on.

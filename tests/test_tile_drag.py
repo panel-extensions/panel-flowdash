@@ -349,6 +349,7 @@ class TestControls:
         select_on_canvas(editor._flow, node_id="kpi")
         inspector = editor._inspector
         inspector.refresh(force=True)
+        inspector.open_tab("kpi", "Tile")
 
         def buttons():
             return {
@@ -365,10 +366,12 @@ class TestControls:
 
         select_on_canvas(editor._flow, node_id="chart")
         inspector.refresh(force=True)
+        inspector.open_tab("chart", "Tile")
         assert buttons() == {}
 
     def test_tile_tab_moves_the_selected_tile_and_back(self, editor):
         select_on_canvas(editor._flow, node_id="kpi")
+        editor._inspector.open_tab("kpi", "Tile")
         options = editor._inspector.tile_options
         top = options._move_buttons["top"]
         assert top.visible and not options._move_buttons["grid"].visible

@@ -337,8 +337,11 @@ class TestInspector:
             return found.description if found else None
 
         assert header_button(query) == "Edit spec"
+        header = editor._inspector._header.view
+        children = list(header.extras)
         assert header_button(defined) == "Show definition"
         assert header_button(source) is None
+        assert list(header.extras) == children
         cards = editor._node_cards()
         assert (cards[query].edit, cards[defined].edit, cards[source].edit) == (
             "spec",

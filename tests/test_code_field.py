@@ -150,7 +150,7 @@ class TestInspector:
         field._large.value = "DROP TABLE t"
         await _check_done(field, ("error", "1 problem"))
         assert editor._component_instances[node].sql == "SELECT 1"
-        assert editor._inspector._header_view.status_label == "Edit not applied"
+        assert editor._inspector._header.view.status_label == "Edit not applied"
         assert "1 problem" in field._status_html.object
         field._large.value = "SELECT 2"
         await _check_done(field, ("ok", "Check passed"))

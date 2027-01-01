@@ -127,7 +127,10 @@ from panel_flowdash.project import (
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.routing import (
-    COMPONENTS_PAGE,
+    ACCESS_DENIED_ROUTE,
+    ASSET_ROUTE_PREFIX,
+    COMPONENTS_ROUTE,
+    LAUNCHER_ROUTES,
     Route,
     claim_served_components_endpoints,
     navigate,
@@ -201,8 +204,8 @@ from panel_flowdash.ui.shell import (
     RAIL_TOGGLE,
     TRAIL_HEADER_SX,
     AppShell,
-    Crumb,
 )
+from panel_flowdash.ui.shell_routes import Crumb
 from panel_flowdash.ui.split_view import EDIT_VIEWS
 from panel_flowdash.ui.states import (
     LoadingSkeleton,
@@ -239,15 +242,8 @@ if t.TYPE_CHECKING:
     from panel_flowdash.agent.session import AgentSession
 
 
-ACCESS_DENIED_ROUTE = "/access-denied"
-COMPONENTS_ROUTE = f"/{COMPONENTS_PAGE}"
-#: Opens a dashboard, chat or other asset by id: ``/asset/<id>``.
-ASSET_ROUTE_PREFIX = "/asset/"
 #: The route assets had before; its links redirect to ``/asset/<id>`` until 0.2.0.
 DASH_ROUTE_PREFIX = "/dash/"
-#: Legacy Browse route kept as a bookmark redirect to ``/?view=browse``.
-LAUNCHER_ROUTE = "/browse"
-LAUNCHER_ROUTES = (LAUNCHER_ROUTE,)
 #: The tab title's page label for built-in routes when there is no rail
 #: breadcrumb to take it from.
 _ROUTE_LABELS = {

@@ -9,6 +9,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from tests._helpers.code_panel import make_editor
 from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS, _editor
 from tests.ui.util import SHADOW_ALL, center, serve_component, stable_box
 
@@ -88,6 +89,45 @@ def test_switching_to_layout_keeps_the_open_inspector_summary(page):
     issue.click()
     wait_until(lambda: editor._inspector._shown == ("node", table), page)
     expect(page.locator(".fd-inspector-header")).to_be_visible()
+
+
+def test_selecting_another_node_keeps_the_header_and_tabs_mounted(page):
+    editor, src, table = _editor()
+    serve_component(page, editor)
+    _node(page, table).click()
+    header = page.locator(".fd-inspector-header")
+    tabs = page.locator(".fd-sidecar-tabs")
+    expect(header).to_contain_text("Table")
+    original_header, original_tabs = header.element_handle(), tabs.element_handle()
+
+    _node(page, src).click()
+    expect(header).to_contain_text("Rows")
+    expect(tabs.get_by_role("tab", name="Settings")).to_be_visible()
+    assert header.evaluate("(el, before) => el === before", original_header)
+    assert tabs.evaluate("(el, before) => el === before", original_tabs)
+    tabs.get_by_role("tab", name="Tile").click()
+    expect(page.get_by_role("combobox", name="Width")).to_be_visible()
+    assert editor._inspector.tile_options.instance_id == src
+
+
+def test_header_edit_action_follows_the_selected_node(page):
+    editor, query = make_editor()
+    defined = editor.add_component("D/defined", position=(640, 0))
+    page.set_viewport_size({"width": 1440, "height": 900})
+    serve_component(page, editor)
+    header = page.locator(".fd-inspector-header")
+    edit = header.get_by_role("button", name="Edit spec")
+    definition = header.get_by_role("button", name="Show definition")
+    _node(page, query).click()
+    expect(edit).to_be_visible()
+    _node(page, defined).click()
+    expect(definition).to_be_visible()
+    expect(edit).not_to_be_visible()
+    _node(page, query).click()
+    expect(definition).not_to_be_visible()
+    edit.click()
+    expect(page.locator(".fd-code-panel-editor")).to_be_visible()
+    assert editor.code_panel.instance_id == query
 
 
 def test_selecting_a_node_shows_its_config_and_editing_it_updates_the_component(page):

@@ -45,7 +45,7 @@ def _assert_shown_as_text(viewable, text=PAYLOAD):
     assert any(text in s for s in shown), shown
 
 
-@register(page=False, component=True, title="Titled", config=["title"])
+@register(page=False, component=True, title=PAYLOAD, config=["title"])
 class Titled(Viewer):
     title = param.String(default="")
 
@@ -117,7 +117,7 @@ class TestEditorSurfaces:
         _assert_shown_as_text(bar.description)
 
     def test_tile_title(self, editor):
-        editor.add_component("Test/titled", config={"title": PAYLOAD})
+        editor.add_component("Test/titled")
         editor.settings.tile_titles = True
         editor.editable = False
         (tile,) = editor._tile_grid.objects
@@ -126,10 +126,10 @@ class TestEditorSurfaces:
 
     def test_inspector_summary_and_component_header(self, editor):
         _assert_shown_as_text(pn.Column(*editor._inspector._summary_view()))
-        instance_id = editor.add_component("Test/titled", config={"title": PAYLOAD})
-        header = editor._inspector._header("widgets", editor._instance_title(instance_id), None)
-        # PanelHeader renders its title as a React text node, which the browser never parses.
-        assert header.title == PAYLOAD
+        instance_id = editor.add_component("Test/titled")
+        editor._flow.selection = {"nodes": [instance_id], "edges": []}
+        # PanelHeader renders its subtitle as a React text node, which the browser never parses.
+        assert editor._inspector._header.view.subtitle == PAYLOAD
 
     def test_inspect_sheet_facts_and_column_chips(self):
         _assert_shown_as_text(facts([("Comes from", PAYLOAD)]))

@@ -25,7 +25,8 @@ from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, _parked_class, breakpoint_for_width
-from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
+from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE
+from panel_flowdash.ui.shell_routes import Crumb
 from tests._helpers.components import COMPONENTS, SELECTOR
 from tests._helpers.fakes import FakeLocation
 from tests._helpers.projects import project_package
