@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import Mock
@@ -344,6 +346,39 @@ class TestDatashaderLayer:
     def test_fields_while_editing_a_peer(self, fields):
         layer = dict(self.layer, selectionFields=fields, category=None, key=[])
         assert deckgl_fields({"layers": [layer]}) == {"lon", "lat"}
+
+    def test_point_module_transfers_the_bundle_directly(self, monkeypatch, tmp_path):
+        bundle = tmp_path / "layer.mjs"
+        bundle.write_text("export const Selection = {};", encoding="utf-8")
+        monkeypatch.setenv("FLOWDASH_DATASHADER_BUNDLE", str(bundle))
+        view = DeckGL(data=_geo_points_df(), spec={"layers": [self.layer]})
+        url = view._pane.layer_modules["points"]
+        assert base64.b64decode(url.split(",", 1)[1]) == bundle.read_bytes()
+
+    def test_view_scripts_are_read_once(self, monkeypatch, point_spec):
+        reads = []
+        read_text = Path.read_text
+
+        def track(path, *args, **kwargs):
+            if path.name in ("Selection.bundle.js", "_points_pane.js"):
+                reads.append(path.name)
+            return read_text(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", track)
+        for spec in (
+            point_spec,
+            {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]},
+        ):
+            view = DeckGL(data=_geo_points_df(), spec=spec)
+            view._pane.get_root()
+            view._pane.get_root()
+        assert len(reads) == len(set(reads))
+
+    def test_fit_includes_points_between_strides(self, point_spec):
+        rows = pd.concat([_geo_points_df()] * 2500, ignore_index=True)
+        rows["lon"] = np.tile([0.0, 60.0], 5000)
+        view = DeckGL(data=rows, spec=point_spec)
+        assert view._pane.object["initialViewState"]["longitude"] == 30
 
     def test_missing_bundle_hides_host_path(self, monkeypatch, tmp_path):
         monkeypatch.setenv("FLOWDASH_DATASHADER_BUNDLE", str(tmp_path / "missing.mjs"))

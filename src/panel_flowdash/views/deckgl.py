@@ -814,10 +814,9 @@ def deckgl_default(schema: Mapping[str, t.Any] | None) -> dict[str, t.Any] | Non
     }
 
 
-def _valid_positions(
+def _position_arrays(
     frame: nw.DataFrame[t.Any], lon_col: str, lat_col: str
-) -> tuple[t.Any, t.Any]:
-    """Return the finite in-range longitudes and latitudes of the rows where both are."""
+) -> tuple[np.ndarray, np.ndarray]:
     lon, lat = frame[lon_col], frame[lat_col]
     if vectorisable(lon.dtype) and vectorisable(lat.dtype):
         try:
@@ -825,9 +824,7 @@ def _valid_positions(
             # NumPy converts integers beyond float precision, which Arrow's safe cast refuses.
             x = np.asarray(rows["lon"].to_numpy(), dtype=float)
             y = np.asarray(rows["lat"].to_numpy(), dtype=float)
-            with np.errstate(invalid="ignore"):
-                keep = (np.abs(x) <= 180) & (np.abs(y) <= 90)
-            return x[keep], y[keep]
+            return x, y
         except Exception:
             pass
     # Other dtypes, e.g. decimals or objects, keep only plain finite numbers.
@@ -841,7 +838,7 @@ def _valid_positions(
         if is_finite_number(x) and is_finite_number(y) and -180 <= x <= 180 and -90 <= y <= 90:
             valid_lon.append(float(x))
             valid_lat.append(float(y))
-    return valid_lon, valid_lat
+    return np.asarray(valid_lon), np.asarray(valid_lat)
 
 
 def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] | None:
@@ -856,13 +853,20 @@ def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] 
         return None
     lon_col, lat_col = columns
     try:
-        valid_lon, valid_lat = _valid_positions(nw_frame, lon_col, lat_col)
+        x, y = _position_arrays(nw_frame, lon_col, lat_col)
     except Exception:
         return None
-    if not len(valid_lon):
+    return _fit_positions(x, y)
+
+
+def _fit_positions(x: np.ndarray, y: np.ndarray) -> dict[str, t.Any] | None:
+    with np.errstate(invalid="ignore"):
+        keep = (x >= -180) & (x <= 180) & (y >= -90) & (y <= 90)
+    if not keep.any():
         return None
-    west, east = np.quantile(valid_lon, [0.01, 0.99])
-    south, north = np.quantile(valid_lat, [0.01, 0.99])
+    # Boolean indexing makes a private copy. Partition one axis at a time, never the shared data.
+    west, east = np.quantile(x[keep], [0.01, 0.99], overwrite_input=True)
+    south, north = np.quantile(y[keep], [0.01, 0.99], overwrite_input=True)
     span = max(float(east - west), float(north - south) * 1.5, 1e-3)
     zoom = min(max(math.log2(400 / span), 0), 15)
     return {

@@ -574,6 +574,23 @@ def test_deckgl_guards_share_and_release_the_probe_context(page, supported, atte
     assert result["guards"] == [[available, "none" if available else "block"]] * 3
 
 
+def test_point_map_loads_the_host_module_and_initializes_the_layer(page, monkeypatch, tmp_path):
+    pytest.importorskip("datashader_rs")
+    pytest.importorskip("panel_deckgl")
+    bundle = tmp_path / "points.mjs"
+    bundle.write_text(
+        "export const createDatashaderLayer = ({ScatterplotLayer}) => ScatterplotLayer;",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FLOWDASH_DATASHADER_BUNDLE", str(bundle))
+    layer = {"@@type": "DatashaderLayer", "getPosition": "@@=[x, y]"}
+    view = DeckGL(
+        data=pl.DataFrame({"x": [1], "y": [2]}), spec={"mapStyle": None, "layers": [layer]}
+    )
+    serve_component(page, pn.ui.Column(view, width=500, height=400))
+    wait_until(lambda: view._points.ready, page, timeout=15000)
+
+
 @pytest.mark.parametrize("coordinates", ["cartesian", "lnglat"])
 def test_point_map_without_webgl2(page, monkeypatch, coordinates):
     """A WebGL 1 browser gets a message instead of a failed deck.gl device."""
