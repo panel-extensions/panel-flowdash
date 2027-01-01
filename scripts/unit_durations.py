@@ -12,29 +12,62 @@ changing how the shards balance.
 
 from __future__ import annotations
 
+import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
 MIN_SECONDS = 0.5
+# tests/conftest.py ignores a __default__ of 0 and falls back to the median of
+# the listed (slow) tests, so the shared default never rounds below this.
+MIN_DEFAULT = 0.001
 OUT = Path(__file__).parent.parent / "tests" / "durations.json"
 
 
-def main(folder: str) -> None:
-    """Merge the durations under *folder* into tests/durations.json."""
+def _load(path: Path) -> dict[str, float]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected a JSON object of test durations")
+    for nodeid, seconds in data.items():
+        if (
+            isinstance(seconds, bool)
+            or not isinstance(seconds, int | float)
+            or not math.isfinite(seconds)
+            or seconds < 0
+        ):
+            raise ValueError(f"{path}: {nodeid!r} has an invalid duration {seconds!r}")
+    return {nodeid: float(seconds) for nodeid, seconds in data.items()}
+
+
+def merge(folder: Path, out: Path = OUT) -> int:
+    """Merge the durations under *folder* into *out* and return how many tests it lists."""
     merged: dict[str, float] = {}
-    for path in sorted(Path(folder).glob("*/unit_durations.json")):
-        merged.update(json.loads(path.read_text(encoding="utf-8")))
+    for path in sorted(folder.glob("*/unit_durations.json")):
+        merged.update(_load(path))
     if not merged:
-        sys.exit(f"No */unit_durations.json under {folder}")
+        raise ValueError(f"No */unit_durations.json under {folder}")
     short = [seconds for seconds in merged.values() if seconds < MIN_SECONDS]
-    durations = {"__default__": round(sum(short) / len(short), 3) if short else 0.1}
+    default = round(sum(short) / len(short), 3) if short else 0.1
+    durations = {"__default__": max(default, MIN_DEFAULT)}
     durations.update(
         sorted((nodeid, seconds) for nodeid, seconds in merged.items() if seconds >= MIN_SECONDS)
     )
-    OUT.write_text(json.dumps(durations, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(durations) - 1} of {len(merged)} tests listed in {OUT}")  # noqa: T201
+    out.write_text(json.dumps(durations, indent=2) + "\n", encoding="utf-8")
+    return len(durations) - 1
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Merge the shard durations in the folder given on the command line."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("folder", type=Path, help="the folder gh run download wrote the shards to")
+    args = parser.parse_args(argv)
+    try:
+        listed = merge(args.folder)
+    except ValueError as error:
+        sys.exit(str(error))
+    print(f"{listed} tests listed in {OUT}")  # noqa: T201
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()

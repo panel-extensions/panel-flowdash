@@ -1,8 +1,10 @@
 """Tests for duration-weighted UI sharding, module-scoped server fixtures, and FLAKY_UI_TESTS."""
 
 import ast
+import importlib.util
 import inspect
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -128,6 +130,59 @@ def test_partition_uses_explicit_default_duration_when_present():
     # t::0 (25s) should be balanced against the five 5s unknown tests (25s).
     counts = sorted(len(s) for s in shards)
     assert counts == [1, 5], counts
+
+
+def _unit_durations():
+    path = Path(__file__).parent.parent / "scripts" / "unit_durations.py"
+    spec = importlib.util.spec_from_file_location("unit_durations", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_shards(folder: Path, *shards: object) -> None:
+    for i, data in enumerate(shards):
+        (folder / f"shard{i}").mkdir()
+        (folder / f"shard{i}" / "unit_durations.json").write_text(json.dumps(data))
+
+
+def test_unit_durations_lists_slow_tests_and_shares_a_default(tmp_path):
+    _write_shards(tmp_path, {"a::slow": 2.0, "a::fast": 0.1}, {"b::fast": 0.3, "b::slow": 0.5})
+    out = tmp_path / "durations.json"
+    assert _unit_durations().merge(tmp_path, out) == 2
+    assert json.loads(out.read_text()) == {"__default__": 0.2, "a::slow": 2.0, "b::slow": 0.5}
+
+
+def test_unit_durations_default_never_rounds_to_zero(tmp_path):
+    # conftest ignores a __default__ of 0 and would weigh unknown tests like slow ones.
+    _write_shards(tmp_path, {"a::instant": 0.0001, "a::slow": 3.0})
+    out = tmp_path / "durations.json"
+    module = _unit_durations()
+    module.merge(tmp_path, out)
+    assert json.loads(out.read_text())["__default__"] == module.MIN_DEFAULT > 0
+
+
+@pytest.mark.parametrize(
+    "data",
+    [[1.0], {"t": True}, {"t": "1"}, {"t": None}, {"t": -1.0}, {"t": math.inf}, {"t": math.nan}],
+    ids=["list", "bool", "str", "null", "negative", "inf", "nan"],
+)
+def test_unit_durations_rejects_invalid_files(tmp_path, data):
+    _write_shards(tmp_path, data)
+    out = tmp_path / "durations.json"
+    with pytest.raises(ValueError):
+        _unit_durations().merge(tmp_path, out)
+    assert not out.exists()
+
+
+def test_unit_durations_cli_reports_usage_and_empty_folders(tmp_path, capsys):
+    module = _unit_durations()
+    with pytest.raises(SystemExit) as exc:
+        module.main([])
+    assert exc.value.code == 2
+    assert "folder" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match=r"No \*/unit_durations\.json"):
+        module.main([str(tmp_path)])
 
 
 def test_select_shard_rejects_bad_spec():
