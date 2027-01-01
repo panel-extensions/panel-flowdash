@@ -42,7 +42,6 @@ from panel_flowdash.admin.kit import (
 from panel_flowdash.ai import (
     KEY_CHECKS,
     MODEL_SETTINGS,
-    OLLAMA_URL,
     PROVIDERS,
     SCHEMA as AI_SCHEMA,
     SURFACES,
@@ -57,6 +56,7 @@ from panel_flowdash.ai import (
     list_models,
     load_ai,
     model_entries,
+    ollama_endpoint,
     provider_config,
     provider_key,
     provider_name,
@@ -74,6 +74,7 @@ from panel_flowdash.secret_store import (
     SecretError,
     encrypt_secret,
     storage_blocked,
+    valid_endpoint,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.data_table import DataTable
@@ -190,12 +191,20 @@ class ProviderStatus(t.NamedTuple):
     rejected: bool
 
 
+def _ollama_server(base_url: str | None) -> str:
+    # Never echo credentials from a malformed environment URL into the browser.
+    endpoint = ollama_endpoint(base_url)
+    return endpoint.removesuffix("/v1") if valid_endpoint(endpoint) else ""
+
+
 def provider_status(ai: t.Mapping[str, t.Any], name: str) -> ProviderStatus:
     """Return where provider *name*'s key comes from and whether it works, without the key."""
     provider = PROVIDERS[name]
     check = KEY_CHECKS.get(name)
     if provider.local:
-        url = provider_config(ai, name).get("base_url") or OLLAMA_URL
+        url = _ollama_server(provider_config(ai, name).get("base_url"))
+        if not url:
+            return ProviderStatus("Local endpoint", "Invalid URL", "error", "", False, True)
         detail = f"{LINK_SVG}<code>{esc(url)}</code>"
         if check is None:
             return ProviderStatus("Local endpoint", "Not tested", "", detail, True, False)
@@ -1082,7 +1091,8 @@ class AISettings(AdminSection):
         with pn.io.hold():
             self._env_name.value = env or ""
             self._use_env.value = not stored
-            self._base_url.value = configured.get("base_url") or OLLAMA_URL
+            url = configured.get("base_url")
+            self._base_url.value = _ollama_server(url) if provider.local else url or ""
             title = (
                 f"Set up {provider.label}"
                 if provider.local
