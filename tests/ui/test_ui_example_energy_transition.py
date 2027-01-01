@@ -382,12 +382,16 @@ def test_a_tile_shows_its_view_and_its_padding_in_one_message(
         # A dashboard shown once its components ran, in view or edit mode, shows each
         # chart's placeholder, padded for its notes, and then its view in the holder
         # inside it, one tile per message, with the padding for the view's own heading.
+        # A grid that arrives with its views already loaded has no swap to check,
+        # only the padding it carries.
         padded = [events for events in messages if _changes(events, "body_margin")]
         for events in padded:
             assert _changes(events, view_attr), [e.get("attr") for e in events]
-        assert any(
-            e["new"] == margin for events in padded for e in _changes(events, "body_margin")
-        )
+        if padded:
+            margins = [e["new"] for events in padded for e in _changes(events, "body_margin")]
+        else:
+            margins = page.evaluate(_BODY_MARGINS)
+        assert margin in margins
     else:
         # One whose load passed its hold deadline puts each view in its loading tile,
         # which has no notes yet, with the view's notes and their padding.
@@ -399,6 +403,17 @@ def test_a_tile_shows_its_view_and_its_padding_in_one_message(
         assert any(_changes(events, "notes") for events in noted)
         for events in noted:
             assert _changes(events, view_attr), [e.get("attr") for e in events]
+
+
+_BODY_MARGINS = """() => {
+  const margins = []
+  for (const view of Object.values(window.Bokeh.index)) {
+    for (const model of view.model.document.all_models) {
+      if ('body_margin' in model.properties) margins.push(model.body_margin)
+    }
+  }
+  return margins
+}"""
 
 
 def _changes(events, attr):
