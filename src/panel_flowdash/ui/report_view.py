@@ -67,6 +67,7 @@ from panel_flowdash.ui.controls_bar import (
     _ROW_ALIGN,
     _ROW_GAP,
     _loading_control,
+    _loading_height,
     _row_width,
 )
 from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
@@ -123,6 +124,10 @@ RESTRICTED_TEXT = "This output uses a component you may not see."
 VALUE_CLASS = "fd-report-value"
 
 _COALESCE_MS = 50
+
+# The height of the filters row while its control placeholders render: its
+# vertical padding and bottom border (report-controls.css, border-box) around one.
+_CONTROLS_ROW_LOADING_HEIGHT = 8 + _loading_height(None) + 4 + 1
 
 
 # A block's optional frame: a line around content that sits on the sheet, not
@@ -814,6 +819,9 @@ class ReportView(Viewer):
         ]
         self._controls[:] = [_loading_control() for _ in controls]
         self._controls_row.visible = bool(controls)
+        # The row holds its placeholders' room until they render, so the
+        # report below is placed once.
+        self._controls_row.min_height = _CONTROLS_ROW_LOADING_HEIGHT if controls else None
         self._contents_items = []
         self._anchor = 0
         self._title.object = escape_markdown(report.get("title") or model.title or "")
@@ -881,6 +889,7 @@ class ReportView(Viewer):
             *objects,
             variant="outlined",
             margin=0,
+            min_height=int(height),
             sizing_mode="stretch_width",
             sx=_FRAME_SX,
             **sheet_params("report-fit", css_classes=["fd-report-node"]),
@@ -1118,6 +1127,8 @@ class ReportView(Viewer):
         }
         if list(self._controls) != views:
             self._controls[:] = views
+        if self._controls_row.min_height is not None:
+            self._controls_row.min_height = None
         filters = len(editor._global_filters.filters)
         shown = bool(views) or self._filter_bar.has_content
         self._controls_row.visible = shown

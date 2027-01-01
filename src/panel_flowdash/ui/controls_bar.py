@@ -80,9 +80,14 @@ _NOTE_MARGIN = m(b=2, l=4)
 #: The height and the spacing steps of the top and bottom margins of the placeholder of a KPI and of a control, by kind.
 _LOADING_SIZES = {"kpi": (72, 2, 2), None: (40, 4, 1)}
 
-# The row's top padding (controls.css) and the least height of a control in it
-# (control-row.css), which the row holds while its placeholders render.
-_LOADING_ROW_HEIGHT = 12 + 54
+# The top padding of the row of controls (controls.css :host(.fd-controls-bar)).
+_ROW_PADDING_TOP = 12
+
+
+def _loading_height(kind: str | None) -> int:
+    """Return the height of the placeholder of a control or KPI of *kind* with its margins."""
+    height, top, bottom = _LOADING_SIZES.get(kind, _LOADING_SIZES[None])
+    return height + space(top) + space(bottom)
 
 
 def _loading_control(kind: str | None = None, in_row: bool = True) -> pn.ui.Skeleton:
@@ -533,7 +538,9 @@ class ControlsBar(Viewer):
         self._row.visible = bool(top)
         # The placeholders render a moment after the row shows, and the grid
         # below would move down when they do.
-        self._row.min_height = _LOADING_ROW_HEIGHT if top else None
+        self._row.min_height = (
+            _ROW_PADDING_TOP + max(_loading_height(kind) for kind in top) if top else None
+        )
         body = [] if self.collapsed else [_loading_control(kind, in_row=False) for kind in side]
         self._panel[1:] = body
         self._panel.visible = bool(body)
@@ -592,6 +599,7 @@ class ControlsBar(Viewer):
             )
         if list(self._controls) != top:
             self._controls[:] = top
+        if self._row.min_height is not None:
             self._row.min_height = None
         self._row.visible = shown and (bool(self._controls) or self._filter_bar.has_content)
         self._sync_top()

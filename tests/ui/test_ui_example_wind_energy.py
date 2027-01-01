@@ -355,7 +355,7 @@ def test_moving_a_tile_from_the_middle_of_a_row_leaves_no_overlap(page, serve_ex
     wait_until(lambda: not _tiles_overlap(page), page, timeout=8000)
 
 
-# Sums the layout shifts the page makes without input, as the CLS metric does.
+# Sums all layout shifts without input (an upper bound on CLS).
 _LAYOUT_SHIFTS = """
 window.layoutShift = 0
 new PerformanceObserver((list) => {
@@ -396,8 +396,12 @@ def test_the_overview_loads_without_moving_its_tiles(new_context, browser_name, 
     expect(
         page.get_by_text(re.compile(r"Commissioned: \d")).filter(visible=True).first
     ).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
-    page.wait_for_function("window.Bokeh?.documents?.[0]?.is_idle === true")
-    expect(page.locator(".MuiSkeleton-root").filter(visible=True)).to_have_count(0)
+    page.wait_for_function(
+        "window.Bokeh?.documents?.[0]?.is_idle === true", timeout=EXAMPLE_LOAD_TIMEOUT
+    )
+    expect(page.locator(".MuiSkeleton-root").filter(visible=True)).to_have_count(
+        0, timeout=EXAMPLE_LOAD_TIMEOUT
+    )
 
     # Shifts are reported after the frame they happen in.
     page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
