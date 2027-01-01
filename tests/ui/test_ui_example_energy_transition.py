@@ -43,6 +43,10 @@ pytestmark = [
 ]
 
 
+#: The `load_hold_deadline` a test can pick with `serve_example(hold=...)`.
+_HOLDS = {"none": None, "zero": 0}
+
+
 @pytest.fixture(scope="module")
 def _energy_server(tmp_path_factory):
     """Load the energy transition example once and serve its dashboards from one server."""
@@ -61,6 +65,8 @@ def _energy_server(tmp_path_factory):
             args = pn.state.session_args
             asset_id = args.get("asset", [b"energy-overview"])[0].decode()
             dark = args.get("dark", [b"0"])[0].decode() == "1"
+            hold = args.get("hold", [b"default"])[0].decode()
+            options = {} if hold == "default" else {"load_hold_deadline": _HOLDS[hold]}
             store = MemoryAssetStore()
             project.seed_dashboards(store, owner)
             return FlowDashApp(
@@ -70,6 +76,7 @@ def _energy_server(tmp_path_factory):
                 notifications=False,
                 editor_options=project.editor_options,
                 page_options={**project.page_options, "dark_theme": dark},
+                **options,
             )
 
         routes = {"/": factory, "/asset/[^/]+": factory}
@@ -85,12 +92,13 @@ def _energy_server(tmp_path_factory):
 
 @pytest.fixture
 def serve_example(page, _energy_server):
-    def serve(asset_id, dark=False, edit=False):
+    def serve(asset_id, dark=False, edit=False, hold="default"):
         dark_arg = "1" if dark else "0"
+        hold_arg = "" if hold == "default" else f"&hold={hold}"
         if edit:
-            suffix = f"/asset/{asset_id}?edit=true&dark={dark_arg}"
+            suffix = f"/asset/{asset_id}?edit=true&dark={dark_arg}{hold_arg}"
         else:
-            suffix = f"/?asset={asset_id}&dark={dark_arg}"
+            suffix = f"/?asset={asset_id}&dark={dark_arg}{hold_arg}"
         goto_served(page, _energy_server, suffix=suffix)
 
     return serve
@@ -352,18 +360,45 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
     assert errors == []
 
 
-def test_a_tile_shows_its_view_and_its_padding_in_one_message(page, serve_example):
+@pytest.mark.parametrize(
+    ("hold", "edit", "view_attr", "margin"),
+    [
+        ("none", False, "children", [12, 12, 12, 12]),
+        ("zero", False, "object", None),
+        ("default", True, "children", [30, 12, 12, 12]),
+    ],
+    ids=["loaded-then-shown", "adopted-while-loading", "edit-mode"],
+)
+def test_a_tile_shows_its_view_and_its_padding_in_one_message(
+    page, serve_example, hold, edit, view_attr, margin
+):
     recorder = PatchRecorder(page)
-    serve_example("energy-overview")
+    serve_example("energy-overview", edit=edit, hold=hold)
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
     recorder.settle()
+    messages = recorder.since(0)
 
-    # A chart's tile shows a placeholder until its view replaces it, one tile per
-    # message; the tile's padding for the view changes in that same message.
-    padded = [events for events in recorder.since(0) if _changes(events, "body_margin")]
-    assert padded
-    for events in padded:
-        assert _changes(events, "children"), [e.get("attr") for e in events]
+    if margin is not None:
+        # A dashboard shown once its components ran, in view or edit mode, shows each
+        # chart's placeholder, padded for its notes, and then its view in the holder
+        # inside it, one tile per message, with the padding for the view's own heading.
+        padded = [events for events in messages if _changes(events, "body_margin")]
+        for events in padded:
+            assert _changes(events, view_attr), [e.get("attr") for e in events]
+        assert any(
+            e["new"] == margin for events in padded for e in _changes(events, "body_margin")
+        )
+    else:
+        # One whose load passed its hold deadline puts each view in its loading tile,
+        # which has no notes yet, with the view's notes and their padding.
+        noted = [
+            events
+            for events in messages
+            if _changes(events, "notes") or _changes(events, "body_margin")
+        ]
+        assert any(_changes(events, "notes") for events in noted)
+        for events in noted:
+            assert _changes(events, view_attr), [e.get("attr") for e in events]
 
 
 def _changes(events, attr):
