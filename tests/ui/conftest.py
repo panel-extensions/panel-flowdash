@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+from urllib.parse import urlsplit
 
 import panel as pn
 import pytest
@@ -72,7 +73,7 @@ _BASEMAP_STYLE = json.dumps(
 
 
 def _plain_basemap(route):
-    if route.request.url.endswith("style.json"):
+    if urlsplit(route.request.url).path.endswith("/style.json"):
         route.fulfill(status=200, content_type="application/json", body=_BASEMAP_STYLE)
     else:
         route.abort()
@@ -80,7 +81,7 @@ def _plain_basemap(route):
 
 @pytest.fixture
 def new_cached_context(new_context):
-    """Serve esm.sh from the worker's cache in contexts pytest-playwright closes at teardown."""
+    """Serve esm.sh from the worker's cache and stub the CARTO basemaps in contexts pytest-playwright closes at teardown."""
 
     def create(**kwargs):
         context = new_context(**kwargs)

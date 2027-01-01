@@ -225,6 +225,16 @@ def test_a_store_opens_and_writes_while_sqlite_refuses_its_transactions_at_once(
     store.close()
 
 
+def test_a_write_transaction_gives_up_after_the_busy_timeout(monkeypatch):
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(asset_store.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(asset_store.time, "sleep", lambda _: None)
+    conn = _LockedConnection([sqlite3.OperationalError("database is locked")] * 100)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        asset_store._begin_immediate(conn)
+    assert conn.calls <= BUSY_TIMEOUT / 10 + 1
+
+
 def test_a_write_transaction_does_not_retry_other_errors(tmp_path, monkeypatch):
     _refusing(monkeypatch, [sqlite3.OperationalError("disk I/O error")])
     with pytest.raises(sqlite3.OperationalError, match="disk"):

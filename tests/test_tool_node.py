@@ -483,8 +483,8 @@ async def test_a_viewer_sees_the_result_but_cannot_run(calls):
     assert not tool._run_button.visible
 
 
-async def _approve_when_asked(tool):
-    await _until(lambda: tool.waiting and tool._card is not None)
+async def _approve_when_asked(tool, run):
+    await _until(lambda: tool.waiting and tool._card is not None, run)
     card = tool._card
     card.approve()
     return card
@@ -495,7 +495,7 @@ async def test_a_tool_that_needs_approval_waits_for_it_then_runs(calls):
     editor, _source, node = _editor(_service(_tools(calls, approval=True), audited))
     tool = _tool(editor, node)
     run = asyncio.ensure_future(tool.run())
-    card = await _approve_when_asked(tool)
+    card = await _approve_when_asked(tool, run)
     assert card.request.tool_name == "count" and card.request.args["label"] == "n"
     assert card._approve.label == "Approve and run"
     result = await run
@@ -878,7 +878,7 @@ async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
         assert "Only people who may edit" in tool.message
     else:
         run = asyncio.create_task(tool.run())
-        await _until(lambda: tool.waiting or run.done(), run)
+        await _until(lambda: tool.waiting, run)
         assert tool.waiting
         tool._drop_approval()
         assert await run is None

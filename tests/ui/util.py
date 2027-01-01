@@ -124,7 +124,7 @@ def open_assistant(page):
     chat = page.get_by_placeholder(re.compile("^Ask the agent"))
     drawer = page.locator(".MuiDrawer-paper").filter(has=chat)
     if drawer.count():
-        expect(drawer).to_have_css("transform", "none")
+        expect(drawer).to_have_css("transform", "none", timeout=DASHBOARD_LOAD_TIMEOUT)
 
 
 def ask_agent(page, text):

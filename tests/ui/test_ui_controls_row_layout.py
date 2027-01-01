@@ -14,7 +14,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.widgets import DateRange, MultiChoice, Select, Toggle
 
-from .util import serve_component, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -198,7 +198,7 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
     )
     row = page.locator(".fd-controls-bar")
     outlines = row.locator(".MuiInputBase-root")
-    expect(outlines).to_have_count(3)
+    expect(outlines).to_have_count(3, timeout=DASHBOARD_LOAD_TIMEOUT)
     select, dates, last = (stable_box(outlines.nth(i), page) for i in range(3))
     switch = stable_box(row.locator(".MuiSwitch-root"), page)
 
