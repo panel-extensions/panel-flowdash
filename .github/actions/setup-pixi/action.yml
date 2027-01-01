@@ -11,6 +11,15 @@ inputs:
 runs:
   using: composite
   steps:
+    # The CI workflow's pixi_lock job solves every environment once and uploads the
+    # lock. Installing from it skips each job's own solve and gives every job the
+    # same packages. Workflows without that job solve here as before.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      if: hashFiles('pixi.lock') == ''
+      continue-on-error: true
+      with:
+        name: pixi-lock
+        path: .
     - uses: prefix-dev/setup-pixi@f00437f565399d418b0acc85936d12c1fb668347 # v0.10.1
       with:
         run-install: false
