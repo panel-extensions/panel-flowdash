@@ -310,6 +310,34 @@ try:
 except ImportError:
     _validate_node_data = None
 
+try:
+    # Panel's private guard that lets only the outermost layout update run preprocessing hooks.
+    from panel.layout.base import _batch_update as _panel_batch_update
+except ImportError:  # pragma: no cover
+
+    @contextmanager
+    def _panel_batch_update():
+        yield True
+
+
+@contextmanager
+def _freeze_doc_models(doc):
+    """Recompute *doc*'s model graph once after the block rather than once per updated layout."""
+    # A destroyed document has no `_roots`, as in Panel's `freeze_doc`.
+    if doc is None or not getattr(doc, "_roots", None):
+        yield
+        return
+    # Bokeh's public `freeze()` leaves the graph frozen when the block raises.
+    models = doc.models
+    models._push_freeze()
+    try:
+        yield
+    finally:
+        if hasattr(doc, "_roots"):
+            models._pop_freeze()
+        else:
+            models._freeze_count -= 1
+
 
 @cache
 def _warn_validation_unavailable():
@@ -721,6 +749,8 @@ _CARD_BORDER = 2
 _COLLAPSED_GROUP_WIDTH = 260
 
 _MISSING = object()
+# Lets `_release_held_grid` release whichever load holds the tile grid.
+_ANY_HOLD = object()
 
 
 def export_model(
@@ -2111,6 +2141,13 @@ class FlowDash(Viewer):
         self._deferred_inputs: dict[str, _HeldInputs] | None = None
         # Whether a load leaves those inputs held for `settle_held_inputs`, see `holding_inputs`.
         self._hold_loaded_inputs = False
+        # Whether `_hydrate` kept `_tile_grid` held until `settle_held_inputs` finishes.
+        self._held_grid_for_inputs = False
+        # The loading tiles that hold belongs to, so releasing it drops no newer ones.
+        self._held_loading_tiles: dict[str, Tile] | None = None
+        self._adopting_loading_tiles = False
+        # While a load adopts its tiles as their components finish, those not run yet, see `_adopt_ready_tiles`.
+        self._waiting_tiles: set[str] | None = None
         # What `show_loading` shows in place of the open surface.
         self._loading_shown: Viewable | None = None
         # The tiles a dashboard shows its placeholders in while it loads, by instance id, see `show_loading_view`.
@@ -4230,7 +4267,9 @@ class FlowDash(Viewer):
             return None
         return self._component_specs.get(item["component_id"])
 
-    def _grid_view(self, item: dict, view: Viewable) -> Viewable:
+    def _grid_view(
+        self, item: dict, view: Viewable, *, updated_tiles: set[int] | None = None
+    ) -> Viewable:
         """Return the tile's view in a frame with a title bar and its actions.
 
         A tile with width bounds carries them on the frame, gutter included, since
@@ -4243,26 +4282,41 @@ class FlowDash(Viewer):
         spec = self._tile_spec(item)
         bounds = tile_layout.grid_width_bounds(spec and spec.min_size, spec and spec.max_size)
         tile = self._inspect_tiles.get(instance_id)
-        if (
-            tile is not None
-            and tile.view is not view
-            and (not tile.shown or isinstance(view, UnshownView))
-        ):
-            # Hiding or showing a tile keeps its frame, and the watchers that frame holds.
-            self._offer_overlay_actions(instance_id, view)
-            tile.set_view(view)
-        elif tile is None or tile.view is not view:
-            # A tile shown while the dashboard loaded keeps its place in the browser's grid.
-            loading = self._loading_tiles.pop(instance_id, None) if tile is None else None
-            tile = self._inspect_tiles[instance_id] = self._make_tile(
-                item, spec, view, bounds, tile=loading
-            )
-        tile.set_chrome(not self._tile_grid.editable)
-        tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
-        tile.set_stale(self._code_stale(instance_id))
-        tile.set_filters(*self._global_filters.notes(instance_id))
-        self._sync_tile_comments(instance_id, tile)
-        self._sync_tile(instance_id, tile, spec)
+        loading = None
+        if tile is None:
+            loading = self._loading_tiles.pop(instance_id, None)
+        existing = tile if tile is not None else loading
+        was_mounted = bool(existing._models) if existing is not None else False
+        prev_view = existing.view if existing is not None else None
+        prev_warning = existing.warning if existing is not None else None
+        batch = (
+            param.parameterized.batch_call_watchers(existing)
+            if existing is not None
+            else nullcontext()
+        )
+        with batch:
+            if (
+                tile is not None
+                and tile.view is not view
+                and (not tile.shown or isinstance(view, UnshownView))
+            ):
+                # Hiding or showing a tile keeps its frame, and the watchers that frame holds.
+                self._offer_overlay_actions(instance_id, view)
+                tile.set_view(view)
+            elif tile is None or tile.view is not view:
+                # A tile shown while the dashboard loaded keeps its place in the browser's grid.
+                tile = self._inspect_tiles[instance_id] = self._make_tile(
+                    item, spec, view, bounds, tile=loading
+                )
+            tile.set_chrome(not self._tile_grid.editable)
+            tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
+            tile.set_stale(self._code_stale(instance_id))
+            tile.set_filters(*self._global_filters.notes(instance_id))
+            self._sync_tile_comments(instance_id, tile)
+            self._sync_tile(instance_id, tile, spec)
+        changed = tile.view is not prev_view or tile.warning is not prev_warning
+        if was_mounted and changed and updated_tiles is not None:
+            updated_tiles.add(id(tile))
         return tile
 
     def open_comments(self, anchor: dict | None = None):
@@ -7054,10 +7108,10 @@ class FlowDash(Viewer):
 
     @pn.io.hold()
     def _rebuild_tile_grid(self):
-        if self._grid_holds:
+        if self._grid_holds and not self._adopting_loading_tiles:
             self._grid_rebuild_held = True
             return
-        if self._loading_tiles and not self._hydrating:
+        if self._loading_tiles and not (self._hydrating or self._adopting_loading_tiles):
             # The grid shows the tiles of the dashboard loading, which loading it replaces.
             return
         # Capture the layout keyed by instance id before the objects change, so it
@@ -7074,53 +7128,84 @@ class FlowDash(Viewer):
             config = self._grid_config()
         grid_views, grid_ids = [], []
         self._grid_areas, self._area_entries = {}, {}
-        deferred = self.take_views_later("grid")
+        # Not while a load adopts its tiles as they are ready: it holds the Document
+        # lock, so the ticks that render them later would wait for the whole load.
+        deferred = self.take_views_later("grid") and self._waiting_tiles is None
         swaps: list[tuple[bool, str, Viewable]] = []
         self._coming_generation += 1
         self._coming_views = {}
+        prev_ids = [id(o) for o in self._tile_grid.objects]
+        prev_id_set = set(prev_ids)
+        adopting = bool(self._loading_tiles)
+        updated_tiles: set[int] = set()
         # The grid's objects follow the tiles' display order. TileGrid sorts its
         # tiles by object order when the objects change and only moves them to
         # their layout index afterwards, so other orders leave tiles overlapping.
         positions = range(len(self._tile_items))
-        for i in sorted(positions, key=lambda i: _display_rank(entries, self._tile_items[i], i)):
-            item = self._tile_items[i]
-            instance_id = item["instance_id"]
-            area = tile_layout.area_of(self, item, entries)
-            if area != tile_layout.GRID:
-                if area is not None and instance_id in entries:
-                    self._area_entries[instance_id] = (area, dict(entries[instance_id]))
-                continue
-            stored = entries.get(instance_id, {}).get("area")
-            if stored == tile_layout.GRID or (
-                "placeholder" in item and stored in tile_layout.AREAS
+        with _panel_batch_update() as outermost:
+            for i in sorted(
+                positions, key=lambda i: _display_rank(entries, self._tile_items[i], i)
             ):
-                self._grid_areas[instance_id] = stored
-            hidden = _hidden_everywhere(instance_id, entries, config)
-            if hidden and (
-                self._tile_box(item).kind in auto_layout.HIDDEN_KINDS
-                or (i < len(self._tile_objects) and self._tile_objects[i] is None)
-            ):
-                view = self._unshown_view(instance_id)
-            else:
-                view = self._tile_object(i)
-            if view is None:
-                view = markdown_pane(f"*{escape_markdown(tile_layout.tile_title(self, item))}*")
-            elif deferred and self._renders_later(item, view):
-                swaps.append((hidden, instance_id, view))
-                self._coming_views[instance_id] = view
-                loading = self._loading_tiles.get(instance_id)
-                # The placeholder the tile showed while loading stays, rather than a new one.
-                view = loading.view if loading is not None and loading.shown else view_loading()
-            grid_views.append(self._grid_view(item, view))
-            grid_ids.append(item["instance_id"])
-        # TileGrid keeps the selection on its tile while the objects change, but
-        # the instance ids only follow afterwards.
-        changed = grid_ids != self._grid_ids
-        self._rebuilding_grid = True
-        try:
-            self._tile_grid[:] = grid_views
-        finally:
-            self._rebuilding_grid = False
+                item = self._tile_items[i]
+                instance_id = item["instance_id"]
+                area = tile_layout.area_of(self, item, entries)
+                if area != tile_layout.GRID:
+                    if area is not None and instance_id in entries:
+                        self._area_entries[instance_id] = (area, dict(entries[instance_id]))
+                    continue
+                stored = entries.get(instance_id, {}).get("area")
+                if stored == tile_layout.GRID or (
+                    "placeholder" in item and stored in tile_layout.AREAS
+                ):
+                    self._grid_areas[instance_id] = stored
+                if self._waiting_tiles is not None:
+                    # Tiles waiting for their component keep their placeholder, and those
+                    # adopted earlier in the load their view or the swap pending for it.
+                    if instance_id in self._waiting_tiles:
+                        kept = self._loading_tiles.get(instance_id)
+                    elif instance_id not in self._loading_tiles:
+                        kept = self._inspect_tiles.get(instance_id)
+                    else:
+                        kept = None
+                    if kept is not None and id(kept) in prev_id_set:
+                        grid_views.append(kept)
+                        grid_ids.append(instance_id)
+                        continue
+                hidden = _hidden_everywhere(instance_id, entries, config)
+                if hidden and (
+                    self._tile_box(item).kind in auto_layout.HIDDEN_KINDS
+                    or (i < len(self._tile_objects) and self._tile_objects[i] is None)
+                ):
+                    view = self._unshown_view(instance_id)
+                else:
+                    view = self._tile_object(i)
+                if view is None:
+                    view = markdown_pane(
+                        f"*{escape_markdown(tile_layout.tile_title(self, item))}*"
+                    )
+                elif deferred and self._renders_later(item, view):
+                    swaps.append((hidden, instance_id, view))
+                    self._coming_views[instance_id] = view
+                    loading = self._loading_tiles.get(instance_id)
+                    # The placeholder the tile showed while loading stays, rather than a new one.
+                    view = (
+                        loading.view if loading is not None and loading.shown else view_loading()
+                    )
+                grid_views.append(self._grid_view(item, view, updated_tiles=updated_tiles))
+                grid_ids.append(item["instance_id"])
+            # TileGrid keeps the selection on its tile while the objects change, but
+            # the instance ids only follow afterwards.
+            changed = grid_ids != self._grid_ids
+            same_objects = adopting and [id(o) for o in grid_views] == prev_ids
+            if not same_objects:
+                self._rebuilding_grid = True
+                try:
+                    self._tile_grid[:] = grid_views
+                finally:
+                    self._rebuilding_grid = False
+        if outermost and self._tile_grid._models and (updated_tiles or not same_objects):
+            dirty = updated_tiles | {id(o) for o in grid_views if id(o) not in prev_id_set}
+            self._preprocess_tile_grid(dirty)
         self._grid_ids = grid_ids
         self._grid_populated = True
         self._rebuild_sidebar(entries)
@@ -7130,7 +7215,12 @@ class FlowDash(Viewer):
             self._pending_grid_config = None
         self._set_grid_layout(self._sized_layout(_align_layout(layout, grid_ids)), changed)
         self._pending_tile_layout = []
-        self._loading_tiles = {}
+        if self._waiting_tiles is not None:
+            # In place, as the load that holds them knows them by this dict.
+            for iid in [iid for iid in self._loading_tiles if iid not in self._waiting_tiles]:
+                del self._loading_tiles[iid]
+        else:
+            self._loading_tiles = {}
         self._sync_tile_selection()
         if swaps:
             # Hidden tiles last, as nobody waits for them.
@@ -7138,6 +7228,22 @@ class FlowDash(Viewer):
             self._render_views_later([(iid, view) for _, iid, view in swaps])
         else:
             self.sync_loading_bar()
+
+    def _preprocess_tile_grid(self, dirty_tile_ids: set[int]):
+        """Run Panel preprocessing hooks once for tiles added or replaced in the grid."""
+        grid = self._tile_grid
+        for ref in list(grid._models):
+            live = grid._get_live_view(ref)
+            if live is None:
+                continue
+            root_view, root_model = live[0], live[1]
+            unchanged = [
+                model
+                for obj in grid.objects
+                if id(obj) not in dirty_tile_ids
+                and (model := obj._models.get(ref, (None,))[0]) is not None
+            ]
+            root_view._preprocess(root_model, grid, unchanged)
 
     def take_views_later(self, view: str) -> bool:
         """Return whether the next build of *view* ("grid" or "report") renders slow views later.
@@ -10442,7 +10548,8 @@ class FlowDash(Viewer):
         self._global_filters.selections = []
         self._global_filters.load([])
         self._pushed = {}
-        self._rebuild_sidebar()
+        if not (self._hydrating and self._loading_tiles):
+            self._rebuild_sidebar()
         with self._muted_canvas():
             self._flow.param.update(nodes=[], edges=[])
         self._coming_generation += 1
@@ -10668,18 +10775,51 @@ class FlowDash(Viewer):
         finally:
             self._history_quiet = quiet
 
+    def _freeze_mounted_doc(self, doc=None):
+        """Freeze Bokeh's model graph while the mounted editor adopts its loading tiles.
+
+        Elsewhere Panel attaches the few models an update adds without a recompute,
+        which a freeze around the whole load would turn into one full recompute.
+        """
+        if not (self._loading_tiles and self._fullscreen._models):
+            return nullcontext()
+        return _freeze_doc_models(pn.state.curdoc if doc is None else doc)
+
     @pn.io.hold()
     def _hydrate(self, model: AssetModel, keep_open_turns: bool):
         # Built once, from the tiles shown while loading, so none leaves the grid in between.
-        grid = self._holding_tile_grid() if self._loading_tiles else nullcontext()
-        with (
-            self._holding_toolbar(),
-            self._holding_controls(),
-            self._global_filters.hold(),
-            self._inputs_applied_once(),
-            grid,
-        ):
-            self._hydrate_items(model, keep_open_turns)
+        # When inputs are held for `settle_held_inputs`, keep the placeholders on screen
+        # until the leaf components finish populating their views off the event loop.
+        if self._hold_loaded_inputs:
+            # Whatever an earlier held load still holds is superseded by this one, even
+            # while that load's `settle_held_inputs` waits for its last component.
+            self._release_held_grid(rebuild=False)
+            self._deferred_inputs = None
+        defer_grid = bool(self._loading_tiles and self._hold_loaded_inputs)
+        if defer_grid:
+            self._grid_holds += 1
+            self._held_grid_for_inputs = True
+            self._held_loading_tiles = self._loading_tiles
+        grid = (
+            nullcontext()
+            if defer_grid
+            else (self._holding_tile_grid() if self._loading_tiles else nullcontext())
+        )
+        try:
+            with (
+                # Deferred, the tiles are adopted in `_release_held_grid`, which freezes then.
+                nullcontext() if defer_grid else self._freeze_mounted_doc(),
+                self._holding_toolbar(),
+                self._holding_controls(),
+                self._global_filters.hold(),
+                self._inputs_applied_once(),
+                grid,
+            ):
+                self._hydrate_items(model, keep_open_turns)
+        except BaseException:
+            if defer_grid:
+                self._release_held_grid(rebuild=False)
+            raise
 
     @contextmanager
     def _holding_toolbar(self):
@@ -10730,41 +10870,144 @@ class FlowDash(Viewer):
         finally:
             self._hold_loaded_inputs = False
 
-    async def settle_held_inputs(self):
+    def _release_held_grid(self, *, rebuild: bool, owner: t.Any = _ANY_HOLD):
+        """Release the tile-grid hold kept across `settle_held_inputs`, rebuilding once if requested.
+
+        With *owner*, only while the hold is still the one for those loading tiles.
+        """
+        if not self._held_grid_for_inputs:
+            return
+        if owner is not _ANY_HOLD and self._held_loading_tiles is not owner:
+            return
+        held, self._held_loading_tiles = self._held_loading_tiles, None
+        self._held_grid_for_inputs = False
+        self._grid_holds = max(0, self._grid_holds - 1)
+        if not rebuild:
+            self._grid_rebuild_held = False
+            # Unless a newer `show_loading_view` replaced them meanwhile.
+            if held is not None and self._loading_tiles is held:
+                self._drop_loading_tiles()
+            return
+        if self._grid_holds:
+            return
+        if self._grid_rebuild_held:
+            self._grid_rebuild_held = False
+            self._adopt_loading_tiles()
+        elif held and self._loading_tiles is held:
+            # A load that adopted tiles as they got ready stopped before its last ones.
+            self._adopt_loading_tiles(set())
+
+    def _adopt_loading_tiles(self, waiting: t.AbstractSet[str] | None = None):
+        """Show the loaded views in the loading tiles, in one rebuild, except the *waiting* ones.
+
+        With *waiting*, even if empty, the tiles adopted earlier are left as they are.
+        """
+        doc = pn.state.curdoc
+        self._waiting_tiles = None if waiting is None else set(waiting)
+        try:
+            with pn.io.hold(doc), self._freeze_mounted_doc(doc):
+                self._adopting_loading_tiles = True
+                try:
+                    self._rebuild_tile_grid()
+                finally:
+                    self._adopting_loading_tiles = False
+        except BaseException:
+            self._waiting_tiles = None
+            self._drop_loading_tiles()
+            raise
+        finally:
+            self._waiting_tiles = None
+
+    def _adopt_ready_tiles(self, owner: dict[str, Tile] | None, pending: set[str]) -> bool:
+        """Adopt the loading tiles of *owner* no *pending* component is upstream of, returning whether any.
+
+        Only while *owner* still holds the grid, so a load dropped or superseded
+        meanwhile adopts nothing into the newer one.
+        """
+        if not self._held_grid_for_inputs or self._held_loading_tiles is not owner:
+            return False
+        waiting = pending | self._dataflow_graph.downstream_of(pending) if pending else set()
+        if all(iid in waiting for iid in self._loading_tiles):
+            return False
+        # This rebuild makes the one held meanwhile, which the hold's release then skips.
+        self._grid_rebuild_held = False
+        self._adopt_loading_tiles({iid for iid in self._loading_tiles if iid in waiting})
+        return True
+
+    async def settle_held_inputs(
+        self,
+        deadline: t.Awaitable | None = None,
+        *,
+        flush: t.Callable[[], t.Awaitable] | None = None,
+    ):
         """Run the components a load in `holding_inputs` placed, each once, off the event loop.
 
         One component at a time, upstream first, in a worker thread, so the
         event loop serves other sessions and sends what is already on its way
         to the browser while a slow component runs. The outputs each produces
         reach the components downstream of it, which run after it.
+
+        The loading tiles show their views once all have run, in one rebuild.
+        Once *deadline* is done, if that is earlier, the tiles whose views are
+        ready show them in one rebuild, then each other one as its component
+        finishes, each rebuild followed by awaiting *flush*, which sends it.
         """
+        # A newer load replaces both while this one waits, and owns them from then on.
+        deferred = self._deferred_inputs
+        owner = self._held_loading_tiles
+        cancelled = False
+        passed = None if deadline is None else asyncio.ensure_future(deadline)
+        progressive = False
+
+        async def adopt(pending: set[str]):
+            if self._adopt_ready_tiles(owner, pending) and flush is not None:
+                await flush()
+
         try:
-            while (held := self._next_held_inputs()) is not None:
+            while (
+                self._deferred_inputs is deferred
+                and (held := self._next_held_inputs()) is not None
+            ):
                 node_id, inputs = held
                 if node_id not in self._component_instances:
                     continue
                 run = asyncio.ensure_future(asyncio.to_thread(inputs.apply, list(inputs.names)))
                 try:
+                    if passed is not None and not progressive:
+                        await asyncio.wait({run, passed}, return_when=asyncio.FIRST_COMPLETED)
+                        if passed.done():
+                            progressive = True
+                            running = set() if run.done() else {node_id}
+                            await adopt(set(deferred) | running)
                     await asyncio.shield(run)
-                except asyncio.CancelledError:
+                    if progressive:
+                        await adopt(set(deferred))
+                except BaseException as exc:
                     # The thread cannot be stopped, so the component finishes before the rest is dropped.
-                    await run
-                    self._deferred_inputs = None
-                    self.sync_loading_bar()
+                    cancelled = isinstance(exc, asyncio.CancelledError)
+                    if not run.done():
+                        await asyncio.wait({run})
                     raise
         finally:
-            if self._deferred_inputs is not None:
-                try:
-                    self._apply_deferred_inputs()
-                finally:
-                    self._deferred_inputs = None
-                    self.sync_loading_bar()
+            if passed is not None:
+                passed.cancel()
+            try:
+                if deferred is not None and self._deferred_inputs is deferred:
+                    try:
+                        if not cancelled:
+                            self._apply_deferred_inputs()
+                    finally:
+                        self._deferred_inputs = None
+            finally:
+                self._release_held_grid(rebuild=not cancelled, owner=owner)
+                self.sync_loading_bar()
 
     def drop_held_inputs(self):
         """Forget the inputs a load in `holding_inputs` held, as its page is not shown after all."""
         if self._deferred_inputs is not None:
             self._deferred_inputs = None
             self.sync_loading_bar()
+        self._release_held_grid(rebuild=False)
 
     def _defer_inputs(
         self, node_id: str, names: list[str], apply: t.Callable[[list[str]], None]
