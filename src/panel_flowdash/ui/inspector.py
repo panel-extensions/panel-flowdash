@@ -37,7 +37,7 @@ from panel_flowdash.transforms import parse_transform, summarize_transform
 from panel_flowdash.ui.choice_widgets import form_widgets, setting_choices, widgets_key
 from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.column_types import column_icon_html
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params, stylesheet
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
@@ -449,8 +449,9 @@ def _table_preview(value: t.Any) -> list[Viewable]:
         index=False,
         sizing_mode="stretch_width",
         margin=0,
-        stylesheets=[stylesheet("inspector-table"), *([align] if align else [])],
-        css_classes=["fd-data-table"],
+        **sheet_params(
+            "inspector-table", css_classes=["fd-data-table"], stylesheets=[align] if align else []
+        ),
     )
     objects: list[Viewable] = [caption, table]
     if not rows:
@@ -1631,9 +1632,11 @@ class Inspector(Viewer):
             self._spec_column = pn.Column(
                 margin=0,
                 sizing_mode="stretch_width" if self.sheet else "stretch_both",
-                css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
                 styles=self._spec_styles(),
-                stylesheets=[stylesheet("inspector-spec")],
+                **sheet_params(
+                    "inspector-spec",
+                    css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
+                ),
             )
             pages.insert(1, (SPEC, self._spec_column))
         if editor.made_by_agent(instance_id):
@@ -1660,8 +1663,7 @@ class Inspector(Viewer):
             sizing_mode="stretch_width" if self.sheet else "stretch_both",
             margin=0,
             sx=_TABS_SX,
-            css_classes=["fd-sidecar-tabs"],
-            stylesheets=[stylesheet("phone-touch")],
+            **sheet_params("phone-touch", css_classes=["fd-sidecar-tabs"]),
         )
         # The Data tab runs the components' preview hooks, which may query, only while it is shown.
         self._node_tabs = tabs

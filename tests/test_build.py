@@ -1,9 +1,9 @@
 """The build hook compiles the component bundles the same way the components render."""
 
+import ast
 import builtins
 import json
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +17,7 @@ from hatchling.builders.sdist import SdistBuilder
 from hatchling.builders.wheel import WheelBuilder
 
 from panel_flowdash.agent import camera
+from panel_flowdash.ui import compiled
 from panel_flowdash.ui.compiled import CompiledComponent
 
 from ._components import ROOT, compiler, import_all, load, subclasses
@@ -39,6 +40,7 @@ def package(tmp_path, monkeypatch):
     scripts = [source for group in compiler.SCRIPT_INPUTS.values() for source in group]
     for source in (
         *compiler.COMPONENTS.values(),
+        "ui/_mui.jsx",
         *compiler.JS_COMPONENTS.values(),
         *{path for shared in compiler.SHARED.values() for path in shared.values()},
         *scripts,
@@ -63,7 +65,8 @@ def test_every_compiled_component_is_compiled():
             compiler.source_path(name)
             == pathlib.Path(sys.modules[cls.__module__].__file__).parent / cls._esm
         )
-        assert compiler.bundle_path(name) == pathlib.Path(cls._bundle)
+        (bundle,) = [key for key, entries in compiler.MUI_BUNDLES.items() if name in entries]
+        assert compiler.bundle_path(bundle) == pathlib.Path(cls._bundle)
 
 
 def test_the_camera_is_compiled_from_its_module():
@@ -108,7 +111,7 @@ def test_every_bundle_is_current():
 
 
 def test_a_missing_or_outdated_bundle_is_stale(package):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\nexport default {{}}\n")
     assert compiler.stale() == []
 
@@ -117,37 +120,53 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
     source = compiler.source_path("AssetBrowser")
     source.write_text(source.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
 
-    assert compiler.stale() == ["AssetBrowser", "Tile", "DashboardCamera"]
+    assert compiler.stale() == ["AppComponents", "Tile", "DashboardCamera"]
 
 
 def test_a_shared_module_makes_the_bundles_importing_it_stale(package):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\nexport default {{}}\n")
     shared = package / "ui" / "material_parts.jsx"
     shared.write_text(shared.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
 
-    assert compiler.stale() == ["IconActions", "MetaLine", "PanelHeader"]
+    assert compiler.stale() == ["AppComponents"]
 
 
 def test_line_endings_do_not_make_a_bundle_stale(package):
     source = compiler.source_path("Tile")
     compiler.bundle_path("Tile").write_text(f"{compiler.header('Tile')}\n")
-    source.write_bytes(source.read_bytes().replace(b"\n", b"\r\n"))
+    source.write_bytes(source.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 
     assert "Tile" not in compiler.stale()
 
 
 def test_new_externals_make_every_mui_bundle_stale(package, monkeypatch):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\n")
     externals = compiler.externals()
     monkeypatch.setattr(compiler, "externals", lambda: [*externals, "react-new"])
 
-    assert compiler.stale() == MUI_COMPONENTS
+    assert compiler.stale() == list(compiler.MUI_BUNDLES)
+
+
+@pytest.mark.parametrize(
+    ("source", "consumers"),
+    [
+        ("_mui.jsx", {"AppComponents", "Tile"}),
+        (
+            "_dom.js",
+            {"AppComponents", "DashboardCamera", "Code", "Editor", "Explore", "Report", "Shell"},
+        ),
+    ],
+)
+def test_shared_inputs_invalidate_their_consumers(package, source, consumers):
+    with (package / "ui" / source).open("a") as f:
+        f.write("\n// changed\n")
+    assert set(compiler.stale()) == consumers
 
 
 def test_an_importmap_change_makes_the_camera_bundle_stale(package):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\n")
     module = package / compiler.JS_COMPONENTS["DashboardCamera"]
     module.write_text(
@@ -213,6 +232,16 @@ def test_script_fingerprint_covers_all_imports(name, tmp_path):
     assert inputs == set(compiler.SCRIPT_INPUTS[name])
 
 
+def test_build_removes_retired_bundles(package):
+    obsolete = package / "dist/Retired.bundle.js"
+    sheet = package / "dist/css/admin-kit.css"
+    sheet.touch()
+    obsolete.touch()
+    compiler.main()
+    assert not obsolete.exists()
+    assert not sheet.exists()
+
+
 def test_script_bundle_uses_lf(package, monkeypatch):
     result = SimpleNamespace(stdout=b"export default {};\r\n")
     monkeypatch.setattr(compiler.subprocess, "run", lambda *args, **kwargs: result)
@@ -221,23 +250,65 @@ def test_script_bundle_uses_lf(package, monkeypatch):
 
 
 def test_every_referenced_stylesheet_is_in_the_manifest():
-    reference = re.compile(r"""\b(?:AssetSheet|stylesheet)\(\s*["']([^"']+)["']\s*\)""")
+    known = set().union(*compiler.STYLESHEETS.values())
     for source in compiler.PACKAGE.rglob("*.py"):
-        names = reference.findall(source.read_text(encoding="utf-8"))
-        missing = {f"{name}.css" for name in names}.difference(compiler.STYLESHEETS)
-        assert not missing, f"{source}: {missing}"
+        tree = ast.parse(source.read_bytes())
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call) or not isinstance(
+                call.func, (ast.Name, ast.Attribute)
+            ):
+                continue
+            helper = call.func.id if isinstance(call.func, ast.Name) else call.func.attr
+            if helper not in {"AssetSheet", "stylesheet", "sheet_params", "add_sheet"}:
+                continue
+            for arg in call.args[1:] if helper == "add_sheet" else call.args:
+                if not isinstance(arg, ast.Constant):
+                    if helper == "stylesheet" and source != compiler.PACKAGE / "ui/compiled.py":
+                        pytest.fail(f"{source}:{call.lineno}: use a literal name or sheet_params")
+                    continue
+                assert arg.value in known, f"{source}:{call.lineno}: {arg.value}"
+                if helper == "stylesheet":
+                    # A URL alone can't opt a host into scoped rules.
+                    assert arg.value not in compiled._SCOPED_SHEETS, f"{source}:{call.lineno}"
+
+
+def test_scoping_keeps_keyframes_outside_the_host_rule(package):
+    first = '@keyframes pulse { 50% { content: "}"; /* } */ opacity: .5; } }'
+    second = "@keyframes fade {\n  from { opacity: 0; }\n  to { opacity: 1; }\n}"
+    comment = "/* :host and @keyframes ignored {} */"
+    rule = ":host::before { content: ':host @keyframes {}'; }"
+    explicit = "&:host(.active) { animation: pulse 1s; }"
+    (package / "css/admin-center.css").write_text(
+        f"{comment}\n{rule}\n{first}\n{explicit}\n{second}\n", encoding="utf-8"
+    )
+
+    css = compiler.css_source("admin.css")
+    frames, scoped = css.split(":where(:host(.fd-css-admin-center))")
+    assert frames.strip() == f"{first}\n{second}"
+    assert comment in scoped
+    assert f"&{rule}" in scoped
+    assert explicit in scoped and "&&:host" not in scoped
+
+
+def test_unclosed_keyframes_identify_the_sheet(package):
+    (package / "css/admin-kit.css").write_text("@keyframes pulse { 50% { opacity: .5; }")
+    with pytest.raises(ValueError, match=r"Unclosed @keyframes in admin-kit\.css"):
+        compiler.css_source("admin.css")
 
 
 def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):
     sheet = package / "css" / "admin-kit.css"
-    out = package / compiler.DIST / "css" / sheet.name
-    assert sorted(p.name for p in sheet.parent.glob("*.css")) == sorted(compiler.STYLESHEETS)
+    out = package / compiler.DIST / "css/admin.css"
+    sources = [stem for group in compiler.STYLESHEETS.values() for stem in group]
+    assert sorted(p.stem for p in sheet.parent.glob("*.css")) == sorted(sources)
     before = compiler.manifest()
-    sheet.write_bytes(out.read_bytes().replace(b"\n", b"\r\n"))
+    sheet.write_bytes(sheet.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     assert compiler.stale() == []
     sheet.write_bytes(b".k { color: red; }\r\n")
     assert compiler.main() == [out]
-    assert out.read_bytes() == b".k { color: red; }\n"
+    assert b":where(:host(.fd-css-admin-kit)){.k{color:red}}" in out.read_bytes()
+    assert b"\r" not in out.read_bytes()
+    assert compiler.stale() == []
     assert compiler.manifest() != before
     assert not compiler.missing()
 
@@ -258,7 +329,7 @@ def test_missing_detects_each_required_asset(package):
 @pytest.mark.parametrize(
     ("target", "version"), [("wheel", "standard"), ("wheel", "editable"), ("sdist", "standard")]
 )
-@pytest.mark.parametrize("asset", ["css/tile.css", "Tile.bundle.js", "manifest.json"])
+@pytest.mark.parametrize("asset", ["css/dashboard.css", "Tile.bundle.js", "manifest.json"])
 def test_skip_compile_requires_all_assets(package, monkeypatch, target, version, asset):
     (package / compiler.DIST / asset).unlink()
     hatch_build, hook = _hook(target)
@@ -304,6 +375,7 @@ def test_sdist_can_build_a_wheel_offline(tmp_path, monkeypatch):
             *compiler.assets(),
             compiler.PACKAGE / compiler.DIST / "manifest.json",
             compiler.PACKAGE / "js.json",
+            compiler.PACKAGE / "css.json",
         ]:
             name = path.relative_to(compiler.PACKAGE.parent).as_posix()
             assert (

@@ -47,7 +47,7 @@ def test_admin_cells_load_one_external_sheet_after_navigation(page):
     # The browser can already be on a deeper route when it receives the first cell.
     page.evaluate("history.pushState({}, '', '/dash/asset/abc')")
     with page.expect_response(
-        re.compile(r"/dash/static/extensions/panel-flowdash/css/admin-kit\.css\?v=[0-9a-f]+$")
+        re.compile(r"/dash/static/extensions/panel-flowdash/css/admin\.css\?v=[0-9a-f]+$")
     ) as response:
         page.get_by_role("button", name="Show cells").click()
     assert response.value.ok

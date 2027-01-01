@@ -92,7 +92,8 @@ from panel_flowdash.ui.chat_turn import turn_column_styles, unavailable_turn_vie
 from panel_flowdash.ui.compiled import (
     AssetSheet,
     CompiledJSComponent,
-    stylesheet,
+    add_sheet,
+    sheet_params,
 )
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.inspector_slot import InspectorAction, InspectorSlot
@@ -373,7 +374,7 @@ class _FeedChat(AnswerChat):
     def _make_cell(self, artifact):
         cell = super()._make_cell(artifact)
         layout = cell.__panel__()
-        layout.stylesheets = [*layout.stylesheets, stylesheet("artifact-cell")]
+        add_sheet(layout, "artifact-cell")
         if _answer_value(artifact.value):
             # panel-agents has no option to hide a cell's header, so it is found by its class.
             for row in layout.objects:
@@ -542,8 +543,7 @@ class ExploreFeed(Viewer):
             sizing_mode="stretch_both",
             margin=0,
             min_width=0,
-            css_classes=["flowdash-explore"],
-            stylesheets=[stylesheet("explore-feed")],
+            **sheet_params("explore-feed", css_classes=["flowdash-explore"]),
         )
         # The index of the first entry shown; None shows the latest page at the next sync.
         self._first: int | None = None
@@ -797,8 +797,7 @@ class ExploreFeed(Viewer):
                 min_size=(420, 300),
                 sizing_mode="stretch_both",
                 margin=0,
-                css_classes=["fd-chat-split"],
-                stylesheets=[stylesheet("split-gutter"), stylesheet("chat-split")],
+                **sheet_params("split-gutter", "chat-split", css_classes=["fd-chat-split"]),
             )
             self._on_inspector_open = on_open
             self._on_inspector_close = on_close
@@ -977,7 +976,7 @@ class ExploreFeed(Viewer):
             chat.notices.source = self._notice_stack
             self._follow_model(chat)
             widget = chat.feed.active_widget
-            widget.stylesheets = [*widget.stylesheets, stylesheet("composer")]
+            add_sheet(widget, "composer")
             if chat.pending_dock is not None:
                 # The dock decides as the person this session asks for, whatever the browser session says.
                 chat.pending_dock.user = self.editor.user
@@ -2292,8 +2291,7 @@ class ExploreFeed(Viewer):
                     "borderBottom": "1px solid",
                     "borderColor": "divider",
                 },
-                css_classes=["explore-dock-header"],
-                stylesheets=[stylesheet("dock-find")],
+                **sheet_params("dock-find", css_classes=["explore-dock-header"]),
             )
         self._dock_title.object = text_typography(f"Ask about {title}").object
         return self._dock_bar

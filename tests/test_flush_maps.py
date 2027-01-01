@@ -50,12 +50,14 @@ def test_tile_follows_map_replacements():
     view.objects = [pn.pane.DeckGL({"layers": []})]
     assert FLUSH_MAP_CLASS in tile.css_classes
     assert FLUSH_MAP_CLASS in root.css_classes
+    assert "fd-css-tile" in root.css_classes
     tile.set_style(framed=True, titled=True)
     tile.set_filters([("f", "Region")])
     assert FLUSH_MAP_CLASS in tile.css_classes
     view.objects = [pn.pane.HoloViews(hv.Curve([1, 2]))]
     assert FLUSH_MAP_CLASS not in tile.css_classes
     assert FLUSH_MAP_CLASS not in root.css_classes
+    assert "fd-css-tile" in root.css_classes
 
 
 def test_point_map_pane_is_drawn_flush():
@@ -77,8 +79,9 @@ def test_mercator_axes_identify_projected_points():
 
     pane = pn.pane.HoloViews(hv.Points([(1, 2)]).opts(hooks=[project]))
     tile = Tile(pane, title="", label="Map")
-    tile.get_root()
+    root = tile.get_root()
     assert FLUSH_MAP_CLASS in tile.css_classes
+    assert "fd-css-tile" in root.css_classes
     assert pane.sizing_mode == "stretch_both"
 
 

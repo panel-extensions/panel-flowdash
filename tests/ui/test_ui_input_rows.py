@@ -59,7 +59,7 @@ def test_a_connected_row_selects_its_source_and_its_connection(page):
     # The row is data. Count the two shared imports separately from the component,
     # its data model and Panel's own sheets.
     count, sheets = page.evaluate(_ROWS_MODELS)
-    assert sorted(sheets) == ["column-icon.css", "input-rows.css"]
+    assert sorted(sheets) == ["editor.css", "shell.css"]
     assert count <= 5
 
     row.get_by_role("button", name="Inspect this connection").click()

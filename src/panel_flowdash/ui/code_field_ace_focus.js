@@ -1,12 +1,4 @@
-function editorsUnder(root, found = []) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.classList.contains("ace_editor") && el.env && el.env.editor) {
-      found.push([root.host, el.env.editor])
-    }
-    if (el.shadowRoot) editorsUnder(el.shadowRoot, found)
-  }
-  return found
-}
+import {editorsUnder} from "./code_field_ace_tools.js"
 
 function focus(model, tries = 0) {
   const target = editorsUnder(document).find(

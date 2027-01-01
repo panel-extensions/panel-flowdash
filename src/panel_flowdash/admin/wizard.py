@@ -67,7 +67,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.text import escape_markdown, text_alert, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
 from panel_flowdash.value_text import error_text
@@ -1065,16 +1065,14 @@ class SetupWizard(Viewer):
             non_linear=True,
             sizing_mode="stretch_width",
             margin=(0, 0, 0, 0),
-            stylesheets=[stylesheet("hide-below-md")],
-            css_classes=["flowdash-wizard-stepper"],
+            **sheet_params("hide-below-md", css_classes=["flowdash-wizard-stepper"]),
         )
         self._compact = pn.ui.Typography(
             "",
             variant="body2",
             sx={"color": "text.secondary", "fontWeight": 500},
             margin=0,
-            stylesheets=[stylesheet("hide-above-md")],
-            css_classes=["flowdash-wizard-compact"],
+            **sheet_params("hide-above-md", css_classes=["flowdash-wizard-compact"]),
         )
         self._stepper.param.watch(self._on_stepper, "active")
         self._heading = pn.ui.Typography(

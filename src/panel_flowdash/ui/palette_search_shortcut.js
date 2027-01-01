@@ -1,19 +1,4 @@
-function findInput(root) {
-  if (!root) {
-    return null
-  }
-  const input = root.querySelector("input")
-  if (input) {
-    return input
-  }
-  for (const node of root.querySelectorAll("*")) {
-    const found = node.shadowRoot && findInput(node.shadowRoot)
-    if (found) {
-      return found
-    }
-  }
-  return null
-}
+import {deepFind} from "./_dom.js"
 
 function editable(target) {
   const tag = target?.tagName
@@ -25,7 +10,7 @@ export function render({model, el}) {
   el.append(child)
   const onKey = (event) => {
     const target = event.composedPath()[0]
-    const input = findInput(child.shadowRoot || child)
+    const input = deepFind(child.shadowRoot || child, "input")
     if (event.key === "Escape" && input && target === input) {
       // Cleared like typing would, so the empty value follows the keystrokes
       // still on their way to the server instead of racing them.

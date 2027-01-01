@@ -1,3 +1,5 @@
+import {deepFindAll, walk} from "./_dom.js"
+
 const TILE_KEY_PREFIX = "flowdash-tile-key-"
 // Pixels the pointer moves before a press on a handle counts as a drag.
 const THRESHOLD = 4
@@ -10,14 +12,6 @@ const EMPTY_SIDE = 88
 // target then too and a drop near a tile's edge should land on the grid.
 const EMPTY_TOP_SLIM = 20
 const EMPTY_SIDE_SLIM = 24
-
-function collect(root, test, found = []) {
-  for (const el of root.querySelectorAll("*")) {
-    if (test(el)) { found.push(el) }
-    if (el.shadowRoot) { collect(el.shadowRoot, test, found) }
-  }
-  return found
-}
 
 function hasClass(cls) { return el => el.classList?.contains(cls) }
 
@@ -83,7 +77,7 @@ export function render({model}) {
   function findTargets() {
     const areaClasses = Object.fromEntries(model.areas.map(a => [`fd-area-${a}-${model.uid}`, a]))
     const found = {grid: null, areas: Object.fromEntries(model.areas.map(a => [a, []]))}
-    collect(document, el => {
+    walk(document, el => {
       if (!el.classList?.length) { return false }
       if (el.classList.contains(model.grid) && shown(el)) { found.grid ??= el }
       for (const cls of el.classList) {
@@ -95,14 +89,14 @@ export function render({model}) {
     found.controls = new Map()
     for (const els of Object.values(found.areas)) {
       for (const el of els) {
-        found.controls.set(el, collect(el.shadowRoot ?? el, hasClass(`fd-control-${model.uid}`))
+        found.controls.set(el, deepFindAll(el.shadowRoot ?? el, hasClass(`fd-control-${model.uid}`))
           .map(c => ({el: c, id: model.controls[keyOf(c, "fd-key-")]?.id}))
           .filter(c => c.id && c.id !== drag.id))
       }
     }
     found.tiles = []
     if (found.grid) {
-      for (const item of collect(found.grid.shadowRoot ?? found.grid, hasClass("muuri-grid-item"))) {
+      for (const item of deepFindAll(found.grid.shadowRoot ?? found.grid, hasClass("muuri-grid-item"))) {
         const tile = item.querySelector(`[class*="${TILE_KEY_PREFIX}"]`)
         const id = tile ? model.tiles[keyOf(tile, TILE_KEY_PREFIX)]?.id : null
         if (id) { found.tiles.push({el: tile, id}) }

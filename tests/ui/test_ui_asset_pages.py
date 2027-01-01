@@ -22,7 +22,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.turns import AssetTurn
 from tests._helpers.ui.shell import _model
 
-from .util import goto_path, serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, goto_path, serve_component
 
 pytestmark = [
     pytest.mark.ui,
@@ -73,6 +73,9 @@ def _serve(page, store, width, path="/?view=browse"):
     serve_component(page, routes)
     if path != "/":
         goto_path(page, path)
+    expect(_header(page).get_by_role("heading", level=1)).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
 
 
 def _header(page):

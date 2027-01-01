@@ -1,16 +1,6 @@
-function find(root, selector) {
-  const found = root.querySelector(selector)
-  if (found) { return found }
-  for (const el of root.querySelectorAll("*")) {
-    if (el.shadowRoot) {
-      const inner = find(el.shadowRoot, selector)
-      if (inner) { return inner }
-    }
-  }
-  return null
-}
+import {deepFind} from "./_dom.js"
 
-function anchor(key) { return find(document, `.fd-report-anchor-${key}`) }
+function anchor(key) { return deepFind(document, `.fd-report-anchor-${key}`) }
 
 export function render({ model, el }) {
   const root = document.createElement("nav")

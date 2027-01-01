@@ -1,50 +1,13 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react"
 import {
-  Box, Divider, Drawer, Icon, IconButton, InputBase, ListItemButton, ListItemIcon, ListItemText, Popover,
+  Box, Divider, Drawer, IconButton, InputBase, ListItemButton, ListItemIcon, ListItemText, Popover,
   Typography,
 } from "@mui/material"
 
-// Spelled out, as the shadow root of a compiled component lacks the
-// stylesheet that defines the material-icons class.
-const ICON_FONT = {
-  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
-  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
-  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
-}
-
-function MIcon({sx, children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: "1.25rem", ...sx}}>{children}</Icon>
-}
+import {deepActive, deepFind, withinShadow} from "./_dom.js"
+import {MIcon} from "./_mui.jsx"
 
 const TRIGGER = "button, [role=button], a[href]"
-
-function deepActive() {
-  let el = document.activeElement
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) {
-    el = el.shadowRoot.activeElement
-  }
-  return el
-}
-
-function within(node, ancestor) {
-  for (; node; node = node.parentNode || node.host) {
-    if (node === ancestor) { return true }
-  }
-  return false
-}
-
-function deepFind(root, selector) {
-  if (root == null) { return null }
-  const found = root.querySelector(selector)
-  if (found) { return found }
-  for (const el of root.querySelectorAll("*")) {
-    if (el.shadowRoot) {
-      const inner = deepFind(el.shadowRoot, selector)
-      if (inner) { return inner }
-    }
-  }
-  return null
-}
 
 // The button that opened the picker: the one holding the focus inside an
 // ancestor view (crossing any zero-size overlay wrapper), which a click on it
@@ -54,7 +17,7 @@ function findTrigger(view) {
   const active = deepActive()
   if (active && active !== document.body) {
     for (let parent = view.parent; parent; parent = parent.parent) {
-      if (parent.el && within(active, parent.el)) {
+      if (parent.el && withinShadow(active, parent.el)) {
         return active.closest(TRIGGER) ?? active
       }
     }

@@ -1,4 +1,5 @@
-import { find, orderedBlocks } from "./report_blocks.js"
+import {deepFind} from "./_dom.js"
+import {orderedBlocks} from "./report_blocks.js"
 
 export function render({ model }) {
   const blocks = () => orderedBlocks(model.list_class, model.block_class)
@@ -8,7 +9,7 @@ export function render({ model }) {
   const blockOf = (handle) => {
     const all = blocks()
     return all.findIndex((block) => block === handle || block.shadowRoot?.contains(handle) ||
-      find(block.shadowRoot ?? block, `.${model.handle_class}`) === handle)
+      deepFind(block.shadowRoot ?? block, `.${model.handle_class}`) === handle)
   }
   const line = document.createElement("div")
   line.className = "fd-report-drop-line"
@@ -44,10 +45,10 @@ export function render({ model }) {
   // DOM shows it, so a second quick press moves it on from there. Once the
   // DOM shows it there, the DOM is right again, as an undo can move it on.
   let focusAfter = null
-  const handleButton = (block) => find(block.shadowRoot ?? block, `.${model.handle_class}`)
+  const handleButton = (block) => deepFind(block.shadowRoot ?? block, `.${model.handle_class}`)
     ?.shadowRoot?.querySelector("button")
   const owns = (block, handle) => block === handle || block.shadowRoot?.contains(handle) ||
-    find(block.shadowRoot ?? block, `.${model.handle_class}`) === handle
+    deepFind(block.shadowRoot ?? block, `.${model.handle_class}`) === handle
   let refocusing = false
   const refocus = (started = performance.now()) => {
     if (focusAfter === null) { refocusing = false; return }

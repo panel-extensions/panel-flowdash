@@ -19,7 +19,7 @@ from panel_flowdash.sidebar import (
 )
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
-from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, sheet_params
 from panel_flowdash.ui.dashboards import (
     DASHBOARD_ICON,
     DASHBOARDS_ROUTE,
@@ -229,7 +229,7 @@ class AppShell:
 
         self.rail = pn.ui.NavigationRail(
             items=[],
-            stylesheets=[stylesheet("off-phone"), stylesheet("rail-align")],
+            **sheet_params("off-phone", "rail-align"),
             on_click=self._on_rail_click,
         )
         self._section_visible_cache: dict[str, bool] = {}
@@ -241,9 +241,8 @@ class AppShell:
             items=[],
             dense=False,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("drawer-align")],
+            **sheet_params("drawer-align", css_classes=[NAV_LIST_CLASS]),
             # Marks its rows as destinations for the navigation progress.
-            css_classes=[NAV_LIST_CLASS],
             on_click=self._on_nav_list_click,
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
@@ -252,7 +251,7 @@ class AppShell:
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[stylesheet("phone-only")],
+            **sheet_params("phone-only"),
         )
         self._url_opener = UrlOpener()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")

@@ -159,7 +159,7 @@ class MetaLine(CompiledComponent):
 
     size = param.Selector(default="sm", objects=["sm", "md"], doc="Caption or body text.")
 
-    _bundle = DIST_PATH / "MetaLine.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("meta_line.jsx")
 
@@ -190,7 +190,7 @@ class IconActions(_Actionable, CompiledComponent):
 
     menu_label = param.String(default="More actions", doc="The overflow menu button's label.")
 
-    _bundle = DIST_PATH / "IconActions.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("icon_actions.jsx")
 
@@ -282,7 +282,7 @@ class PanelHeader(_Actionable, CompiledComponent):
         default=[], doc="Which extras are visible; kept in step with them."
     )
 
-    _bundle = DIST_PATH / "PanelHeader.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("panel_header.jsx")
 
