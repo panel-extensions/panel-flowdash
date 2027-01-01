@@ -128,16 +128,12 @@ STYLESHEETS = (
     "input-rows.css",
     "inspect-reserve.css",
     "inspect-table.css",
-    "inspector-avatar.css",
     "inspector-badge.css",
     "inspector-chart.css",
-    "inspector-bar.css",
-    "inspector-header.css",
     "inspector-slot.css",
     "inspector-markdown.css",
     "inspector-spec.css",
     "inspector-table.css",
-    "inspector-tooltip.css",
     "kpi.css",
     "launcher-card.css",
     "launcher-grid.css",
@@ -175,7 +171,6 @@ STYLESHEETS = (
     "report-handle.css",
     "report-icon.css",
     "report-layout.css",
-    "report-meta.css",
     "report-name.css",
     "report-no-scroll-button.css",
     "report-page-break.css",
@@ -216,10 +211,19 @@ COMPONENTS = {
     "AddToPicker": "ui/add_to_picker.jsx",
     "AssetBrowser": "ui/asset_browser.jsx",
     "GalleryBrowser": "ui/gallery_browser.jsx",
+    "IconActions": "ui/icon_actions.jsx",
     "InputRows": "ui/input_rows.jsx",
     "IssueList": "ui/issue_list.jsx",
+    "MetaLine": "ui/meta_line.jsx",
+    "PanelHeader": "ui/panel_header.jsx",
     "Tile": "ui/tile.jsx",
     "DashboardCamera": "agent/camera.js",
+}
+
+#: The helper modules a compiled component imports as ``./<key>``, its ``_esm_shared``.
+SHARED = {
+    name: {"material_parts": "ui/material_parts.jsx"}
+    for name in ("IconActions", "MetaLine", "PanelHeader")
 }
 
 # The camera needs Panel's npm build. The other JSComponents have no
@@ -378,7 +382,9 @@ def stand_in(name: str):
     # Panel resolves ``_esm`` against the module's directory, so only that matters.
     module.__file__ = str(source.parent / "__init__.py")
     sys.modules[module.__name__] = module
-    return type(name, (MaterialUIComponent,), {"__module__": module.__name__, "_esm": source.name})
+    shared = {key: PACKAGE / path for key, path in SHARED.get(name, {}).items()}
+    attrs = {"__module__": module.__name__, "_esm": source.name, "_esm_shared": shared}
+    return type(name, (MaterialUIComponent,), attrs)
 
 
 def esbuild() -> list[str]:
