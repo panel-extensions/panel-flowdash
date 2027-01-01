@@ -239,7 +239,7 @@ _EDIT_TABS = {
     ":material/grid_view: Layout": "dashboard",
 }
 
-# The views shown in place of the workspace on phones, picked in the overflow menu.
+# The views shown in place of the canvas on phones, picked in the overflow menu.
 _SURFACES = ("explore", "report")
 
 
@@ -1126,7 +1126,7 @@ class DashboardBar(Viewer):
         elif action == "embedded_report" and self.on_embedded_report is not None:
             self.on_embedded_report()
         elif action == "back_to_dashboard":
-            self.editor.surface = "workspace"
+            self.editor.surface = "canvas"
 
     # ------------------------------------------------------------------
     # State
@@ -1243,7 +1243,7 @@ class DashboardBar(Viewer):
         editor = self.editor
         if editor.surface == "report":
             return "dashboard"
-        return editor.mode if editor.surface == "workspace" else None
+        return editor.mode if editor.surface == "canvas" else None
 
     def _sync_switchers(self, *_events):
         """Show the open tab in the tabs and whether Ask is open."""
@@ -1487,7 +1487,7 @@ class DashboardBar(Viewer):
         """Open or close the host's assistant, first leaving the Explore view, which keeps it closed."""
         editor = self.editor
         if show and editor.surface == "explore":
-            editor.surface = "workspace"
+            editor.surface = "canvas"
         editor.ask = show
 
     def enter_edit(self):
@@ -1499,7 +1499,7 @@ class DashboardBar(Viewer):
             self._edit_when_ready = True
             return
         if editor.surface == "explore":
-            editor.surface = "workspace"
+            editor.surface = "canvas"
         self.request_mode("edit")
 
     def _choose_view(self, view: str):
@@ -1509,7 +1509,7 @@ class DashboardBar(Viewer):
         elif view in _SURFACES:
             self.editor.surface = view
         else:
-            self.editor.surface = "workspace"
+            self.editor.surface = "canvas"
 
     def _on_tab(self, event):
         if not self._syncing and event.new is not None:
@@ -1524,7 +1524,7 @@ class DashboardBar(Viewer):
         if tab == "dashboard" and editor.is_report:
             editor.surface = "report"
         else:
-            editor.param.update(mode=tab, surface="workspace")
+            editor.param.update(mode=tab, surface="canvas")
         editor._remember_edit_view()
 
     def request_mode(self, mode: str):

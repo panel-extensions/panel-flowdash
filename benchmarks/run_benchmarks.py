@@ -1914,7 +1914,7 @@ def _run_mode_and_surface_switch(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str
         t2 = time.perf_counter()
         editor.surface = "report"
         editor.surface = "explore"
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         t3 = time.perf_counter()
         editor.editable = False
         t4 = time.perf_counter()
@@ -1929,7 +1929,7 @@ def _run_mode_and_surface_switch(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str
     return None, metrics
 
 
-_VIEW_STATE = {"editable": False, "mode": "dashboard", "split": False, "surface": "workspace"}
+_VIEW_STATE = {"editable": False, "mode": "dashboard", "split": False, "surface": "canvas"}
 
 
 def _setup_mode_and_surface_switch(quick: bool) -> dict[str, t.Any]:
@@ -1952,7 +1952,7 @@ def _setup_node_selection(quick: bool) -> dict[str, t.Any]:
     editor: FlowDash = ctx["editor"]
     doc: Document = ctx["doc"]
     with set_curdoc(doc):
-        editor.param.update(editable=True, mode="dashboard", split=True, surface="workspace")
+        editor.param.update(editable=True, mode="dashboard", split=True, surface="canvas")
         editor._inspector.fold(False)
         # Pick 10 diverse nodes across source, control, transform, chart spec, table, kpi, note.
         preferred = [
@@ -2621,7 +2621,7 @@ def build_benchmark_cases() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             name="editor_mode_and_surface_switch",
-            description="Toggle view/edit, Layout/Dataflow/beside, workspace/report/explore on Document",
+            description="Toggle view/edit, Layout/Dataflow/beside, canvas/report/explore on Document",
             setup=_setup_mode_and_surface_switch,
             run=_run_mode_and_surface_switch,
             cleanup_iter=_cleanup_mode_surface,

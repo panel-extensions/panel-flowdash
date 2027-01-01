@@ -77,7 +77,7 @@ class TestPreferences:
 class TestSplitTab:
     async def test_shows_canvas_and_grid_in_a_splitter(self, filtered_editor):
         filtered_editor.param.update(mode="dashboard", split=True)
-        split = filtered_editor._workspace_area[0]
+        split = filtered_editor._canvas_area[0]
         assert isinstance(split, HSplit)
         left, right = split.objects
         assert list(left) == [filtered_editor._flow, filtered_editor._split_view.events]
@@ -116,7 +116,7 @@ class TestSplitTab:
     async def test_view_mode_shows_only_the_grid(self, filtered_editor):
         filtered_editor.param.update(mode="dashboard", split=True)
         filtered_editor.editable = False
-        assert filtered_editor._workspace_area[1] is filtered_editor._tile_grid
+        assert filtered_editor._canvas_area[1] is filtered_editor._tile_grid
         assert not filtered_editor._side_panel.visible
         assert not filtered_editor._split_view.events.active
 
@@ -390,7 +390,7 @@ class TestSplitAcrossSurfaces:
         filtered_editor.split = True
         assert filtered_editor._is_split
         assert filtered_editor._ask_row[1] is filtered_editor._editor_row
-        split = filtered_editor._workspace_area[0]
+        split = filtered_editor._canvas_area[0]
         assert isinstance(split, HSplit)
         left, right = split.objects
         assert list(left) == [filtered_editor._flow, filtered_editor._split_view.events]
@@ -410,7 +410,7 @@ class TestSplitAcrossSurfaces:
         assert filtered_editor.split and filtered_editor._is_split
         assert list(filtered_editor._split_view.right) == [filtered_editor.report_view.__panel__()]
         assert filtered_editor.report_view.shown
-        filtered_editor.surface = "workspace"
+        filtered_editor.surface = "canvas"
         assert filtered_editor.split and filtered_editor._is_split
         assert filtered_editor._tile_grid in list(filtered_editor._split_view.right)
         assert not filtered_editor.report_view.shown
@@ -431,11 +431,11 @@ class TestSplitAcrossSurfaces:
         assert list(filtered_editor._split_view.right) == [filtered_editor.report_view.__panel__()]
         filtered_editor._split_view.split.param.update(collapsed=1, sizes=(100.0, 0.0))
         assert (filtered_editor.surface, filtered_editor.mode, filtered_editor.split) == (
-            "workspace",
+            "canvas",
             "wiring",
             False,
         )
-        assert filtered_editor._workspace_area[0] is filtered_editor._flow
+        assert filtered_editor._canvas_area[0] is filtered_editor._flow
 
     async def test_view_mode_and_phone_exit_report_split(self, filtered_editor):
         filtered_editor.add_component(MAP)
@@ -507,7 +507,7 @@ class TestSplitAcrossSurfaces:
         # Without split, "Select on canvas" switches to Dataflow.
         filtered_editor.split = False
         report_view._select_on_canvas(map_id)
-        assert (filtered_editor.surface, filtered_editor.mode) == ("workspace", "wiring")
+        assert (filtered_editor.surface, filtered_editor.mode) == ("canvas", "wiring")
 
     async def test_report_selection_inactive_outside_split(self, filtered_editor):
         map_id = filtered_editor.add_component(MAP)
@@ -659,7 +659,7 @@ class TestSplitAcrossSurfaces:
         assert filtered_editor._split_view.preferences.sizes == DEFAULT_SIZES
 
         # Switching to Layout while split restores the auto-folded palette and default sizes.
-        filtered_editor.param.update(surface="workspace", mode="dashboard")
+        filtered_editor.param.update(surface="canvas", mode="dashboard")
         assert filtered_editor._is_split
         assert filtered_editor._palette_drawer.open
         assert filtered_editor._split_view.split.sizes == DEFAULT_SIZES

@@ -253,7 +253,7 @@ def test_a_report_not_loaded_after_all_lets_the_view_show_the_dashboard_held():
         assert not view._loading
         view.sync()
         assert not set(map(id, view._blocks.objects)) & set(map(id, loading))
-        assert editor.surface == "workspace"
+        assert editor.surface == "canvas"
     editor.dispose()
 
 
@@ -263,10 +263,10 @@ def test_a_dashboard_opened_while_a_report_loaded_opens_on_its_grid():
     with set_curdoc(doc):
         editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
         editor.drop_loading_view()
-        assert editor.surface == "workspace"
+        assert editor.surface == "canvas"
         assert editor.show_loading_view(other)
         editor.load_model(other)
-        assert editor.surface == "workspace"
+        assert editor.surface == "canvas"
         assert editor._grid_ids
     editor.dispose()
 

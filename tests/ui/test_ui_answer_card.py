@@ -260,7 +260,7 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     _shot(page, f"docked-{scheme}")
     page.mouse.move(5, 5)
     expect(slot).to_have_count(0)
-    # The editor rebuilding its workspace keeps the slot below the tiles.
+    # The editor rebuilding its canvas keeps the slot below the tiles.
     editor = apps[0]._editor
     editor.preview = not editor.preview
     editor.preview = not editor.preview

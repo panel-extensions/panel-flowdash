@@ -634,7 +634,7 @@ def _pair_fields(layout: pn.Column) -> None:
 
 
 class Inspector(Viewer):
-    """The selected node's editor, docked beside or below the workspace.
+    """The selected node's editor, docked beside or below the canvas.
 
     On phones the same tabs are shown in a sheet. The editor's
     :class:`~panel_flowdash.ui.sidecar.SidecarFold` decides when to fold it.

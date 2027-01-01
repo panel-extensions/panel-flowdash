@@ -5,7 +5,7 @@ own report, or the one derived from its groups and tile layout. The
 dashboard's controls sit in a bar above a centred column of blocks, with a
 list of contents beside it on wide screens. A node block shows the view
 object the node's tile shows, so the Report view, the Explore view and the
-workspace are never on screen together (see ``FlowDash.surface``). Text
+canvas are never on screen together (see ``FlowDash.surface``). Text
 blocks fill their ``{{ node.port }}`` placeholders from the current outputs
 and follow them as they change.
 
@@ -2509,7 +2509,7 @@ class ReportView(Viewer):
             with param.parameterized.batch_call_watchers(editor):
                 if editor.mode == "dashboard":
                     editor.mode = "wiring"
-                editor.surface = "workspace"
+                editor.surface = "canvas"
 
     def _move(self, index: int, to: int):
         if not self._editing() or self._ask_running:

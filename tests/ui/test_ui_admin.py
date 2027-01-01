@@ -132,14 +132,14 @@ def test_settings_set_in_code_are_locked(page, tmp_path):
     expect(row.locator("input")).to_have_value("Wind")
 
 
-def test_locked_edit_workspace_shows_split(page, tmp_path):
+def test_locked_edit_canvas_shows_split(page, tmp_path):
     _serve(
         page,
         tmp_path,
         editor_options={"mode": "dashboard", "split": True},
         settings_sources={"editor_options": "__init__.py"},
     )
-    row = page.locator(".flowdash-setting-edit_workspace")
+    row = page.locator(".flowdash-setting-edit_canvas")
     expect(row).to_contain_text("editor_options in __init__.py")
     split = row.get_by_role("button", name="Split", exact=True)
     expect(split).to_be_disabled()

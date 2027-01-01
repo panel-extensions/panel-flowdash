@@ -107,6 +107,10 @@ For names that no longer work, see [Removed between release candidates](#removed
 | `/dash/<id>` links | `/asset/<id>` | `FutureWarning` |
 | The `/admin/dashboards` route, and `dashboards` in `admin_hidden_sections` and `admin_section_redirects` | `/admin/assets`, `assets` | `FutureWarning` |
 | `flowdash serve` opening a project's `dashboards.db` when it has no `assets.db` | Rename the file to `assets.db`, or pass `--db-path dashboards.db` | `FutureWarning` |
+| `FlowDash(surface="workspace")`, and setting `surface` to `"workspace"` | `surface="canvas"` | `DeprecationWarning` |
+| `general.edit_workspace` in the project file (**Edit workspace** in Admin) | `general.edit_canvas` (**Edit view** in Admin) | `FutureWarning` |
+
+The editor's surface showing the dataflow canvas or the tile grid is called `canvas`, freeing *workspace* for a project served under `/w/<key>/`. Saving the General settings in Admin writes `edit_canvas` in place of `edit_workspace`.
 
 Rename a project's `dashboards.db` before upgrading to 0.2.0, which would start an empty `assets.db` beside it. Embedders serving their own route dict can drop `"/dash/[^/]+"` from it in 0.2.0.
 

@@ -44,6 +44,7 @@ from panel_agents import RunState
 from panel_tiles import TileGrid
 
 from panel_flowdash import auto_layout, freshness
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
@@ -692,7 +693,18 @@ RESTRICTED_COMPONENT_ID = "flowdash:restricted"
 _RESTRICTED_ITEM_FIELDS = ("instance_id", "x", "y", "origin", "collapsed")
 
 # What an editor can show: the canvas or the tile grid, the Explore view or the Report view.
-SURFACES = ("workspace", "explore", "report")
+SURFACES = ("canvas", "explore", "report")
+
+
+class _Surface(param.Selector):
+    """`FlowDash.surface`, still accepting 'workspace', the old name of 'canvas', with a warning."""
+
+    def __set__(self, obj, val):
+        if val == "workspace":
+            warn_deprecated("FlowDash surface 'workspace'", "'canvas'")
+            val = "canvas"
+        super().__set__(obj, val)
+
 
 # Space between a group's nodes and its frame, in px.
 _GROUP_PADDING = space(6)
@@ -1480,7 +1492,7 @@ class FlowDash(Viewer):
         Whether the editor lays out the session's page dialog, the one
         `open_dialog` and `confirm` use. Set it to False when the surrounding
         page already places `page_dialog()` itself, as `FlowDashApp` does; the
-        dialog must appear in only one layout. Read when the workspace is built,
+        dialog must appear in only one layout. Read when the canvas is built,
         so it needs a served session to take effect.""",
     )
 
@@ -1581,7 +1593,7 @@ class FlowDash(Viewer):
         default="wiring",
         objects=["wiring", "dashboard"],
         doc="""
-        Which workspace is shown: 'wiring' for the ReactFlow canvas or
+        What the canvas shows: 'wiring' for the ReactFlow canvas or
         'dashboard' for the tile grid. Only meaningful while `editable`.""",
     )
 
@@ -1590,16 +1602,16 @@ class FlowDash(Viewer):
         doc="""
         Whether the dataflow canvas is docked beside the open view (Layout,
         Report or Explore) while `editable` on a wide screen. Inactive while
-        viewing Dataflow itself (`mode == 'wiring'` on the workspace surface),
+        viewing Dataflow itself (`mode == 'wiring'` on the canvas surface),
         on phones and in view mode.""",
     )
 
-    surface = param.Selector(
-        default="workspace",
+    surface = _Surface(
+        default="canvas",
         objects=list(SURFACES),
         doc="""
-        What the editor shows, in view and in edit mode: 'workspace' for the
-        canvas or the tile grid (as `mode` and `editable` say), 'explore' for
+        What the editor shows, in view and in edit mode: 'canvas' for the
+        dataflow canvas or the tile grid (as `mode` and `editable` say), 'explore' for
         the Explore view, the dashboard's turns as a feed with the outputs
         each made (see :mod:`panel_flowdash.explore`), or 'report' for the
         Report view, the dashboard read as a document (see
@@ -1610,9 +1622,9 @@ class FlowDash(Viewer):
     explore = param.Boolean(
         default=False,
         doc="""
-        Whether the Explore view is shown in place of the workspace: the same
+        Whether the Explore view is shown in place of the canvas: the same
         as ``surface == 'explore'``. Setting it to False returns to the
-        workspace. Ask (`ask`) docks the same feed beside it instead.""",
+        canvas. Ask (`ask`) docks the same feed beside it instead.""",
     )
 
     ask = param.Boolean(
@@ -1842,7 +1854,7 @@ class FlowDash(Viewer):
     toolbar = param.Boolean(
         default=True,
         doc="""
-        Whether to render the dashboard bar above the workspace. In view mode
+        Whether to render the dashboard bar above the canvas. In view mode
         it holds the title, Refresh and the View/Edit control; in edit mode
         the Dataflow/Layout tabs and the Settings, Discard, Save and Done
         actions. The component palette is shown regardless.""",
@@ -2199,7 +2211,7 @@ class FlowDash(Viewer):
         # As with `fullscreen`, `explore=True` or a surface given here is applied by hand.
         if self.explore and self.surface != "explore":
             self.surface = "explore"
-        elif self.surface != "workspace":
+        elif self.surface != "canvas":
             self._show_surface()
 
         # Without a session, Panel would register the callback for every future
@@ -3821,7 +3833,7 @@ class FlowDash(Viewer):
         published versions) while :attr:`agent_state` holds the run's steps,
         and what the turn records otherwise, followed by the turns that
         changed the node later. While the sidecar is on screen (editing the
-        workspace, or split beside Report or Explore) it opens the node's
+        canvas, or split beside Report or Explore) it opens the node's
         History tab there; otherwise it opens the side sheet. Requests are
         redacted as :meth:`run_redacted` decides, and when the node's
         component is one the person may not use.
@@ -3887,9 +3899,9 @@ class FlowDash(Viewer):
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
             return
-        # When the sidecar is on screen (workspace edit, or split beside Report/Explore),
+        # When the sidecar is on screen (canvas edit, or split beside Report/Explore),
         # show history there; otherwise use the side sheet.
-        if self._inspector.visible and (self.surface == "workspace" or self._is_split):
+        if self._inspector.visible and (self.surface == "canvas" or self._is_split):
             self._close_inspection_dialog()
             self._show_in_sidecar(instance_id, HISTORY, turn_id)
             return
@@ -3904,13 +3916,13 @@ class FlowDash(Viewer):
 
     @param.depends("editable", watch=True)
     def _close_sheet_on_view_mode(self):
-        # Leaving edit mode on the workspace closes the sheet; entering edit mode hands
+        # Leaving edit mode on the canvas closes the sheet; entering edit mode hands
         # over from _apply_mode_state once _inspector.visible is set.
-        if not self.editable and self.surface == "workspace":
+        if not self.editable and self.surface == "canvas":
             self._close_inspection_dialog()
 
     def _close_sheet_for_mode(self):
-        # On the workspace surface, edit mode's dashboard bar holds Save and Done under
+        # On the canvas surface, edit mode's dashboard bar holds Save and Done under
         # the sheet's edge, so the sidecar takes over what it showed. Report and Explore
         # keep using the sheet unless split docks the canvas and sidecar beside them;
         # both callers only get here once the sidecar is on screen.
@@ -4972,7 +4984,7 @@ class FlowDash(Viewer):
         self._empty_hint = self._start_card.__panel__()
         # No minimum inferred from its children, so wide content does not push the
         # inspector off screen or keep the dashboard wider than a phone.
-        self._workspace_area = pn.Column(
+        self._canvas_area = pn.Column(
             sizing_mode="stretch_both",
             scroll="y-auto",
             min_width=0,
@@ -5015,9 +5027,9 @@ class FlowDash(Viewer):
         self._code_panel: CodePanel | None = None
         self._code_panel_was_allowed = self._code_panel_allowed()
 
-        # Change direction in place so docking never remounts the workspace or its tabs.
-        self._workspace_row = pn.ui.Row(
-            self._workspace_area,
+        # Change direction in place so docking never remounts the canvas or its tabs.
+        self._canvas_row = pn.ui.Row(
+            self._canvas_area,
             self._inspector,
             sizing_mode="stretch_both",
             min_width=0,
@@ -5031,7 +5043,7 @@ class FlowDash(Viewer):
         self._stamp_refresh()
         self._editor_row = pn.Row(
             self._side_panel,
-            self._workspace_row,
+            self._canvas_row,
             sizing_mode="stretch_both",
             stylesheets=[stylesheet("side-panel")],
         )
@@ -5148,8 +5160,8 @@ class FlowDash(Viewer):
         frame = pn.panel(self._inspector)
         if phone:
             self._palette_drawer.detach()
-            if frame in self._workspace_row:
-                self._workspace_row.remove(frame)
+            if frame in self._canvas_row:
+                self._canvas_row.remove(frame)
             self._palette_sheet_body[:] = [self._palette_section]
             self._layout_sheet_body[:] = [self._layout_panel]
             self._inspector_sheet.body.objects = [self._inspector]
@@ -5160,8 +5172,8 @@ class FlowDash(Viewer):
             self._layout_sheet_body[:] = []
             self._palette_sheet_body[:] = []
             self._palette_drawer.attach()
-            if frame not in self._workspace_row:
-                self._workspace_row.append(frame)
+            if frame not in self._canvas_row:
+                self._canvas_row.append(frame)
             # A sheet dismissed on the phone is not a fold of the column.
             self._sidecar.left_phone()
         self._sync_min_width()
@@ -5172,7 +5184,7 @@ class FlowDash(Viewer):
             pn.state.execute(self._fit_canvas, schedule=True)
 
     def _sync_phone_panels(self, showing_canvas: bool, layout: bool):
-        """Show the side panels beside the workspace, or on a phone the buttons opening their sheets."""
+        """Show the side panels beside the canvas, or on a phone the buttons opening their sheets."""
         phone = self._phone
         self._side_panel.visible = showing_canvas and not phone
         if self._add_button is None:
@@ -5331,7 +5343,7 @@ class FlowDash(Viewer):
         """
         if (
             self.is_report
-            and self.surface == "workspace"
+            and self.surface == "canvas"
             and not (self.editable and self.mode == "wiring")
         ):
             self.surface = "report"
@@ -5341,24 +5353,24 @@ class FlowDash(Viewer):
         if self.explore:
             self.surface = "explore"
         elif self.surface == "explore":
-            self.surface = "workspace"
+            self.surface = "canvas"
 
     @pn.io.hold()
     @param.depends("surface", watch=True)
     def _show_surface(self):
-        """Show the Explore view, the Report view or the workspace; one at a time, as they share the tiles' views."""
+        """Show the Explore view, the Report view or the canvas; one at a time, as they share the tiles' views."""
         surface = self.surface
         if self.explore != (surface == "explore"):
             self.explore = surface == "explore"
         self._sync_min_width()
-        if surface != "workspace":
+        if surface != "canvas":
             self.fullscreen = False
-        if surface == "workspace" and self._inspector.visible and self._inspect_dialog.opened:
+        if surface == "canvas" and self._inspector.visible and self._inspect_dialog.opened:
             self._close_sheet_for_mode()
         self._place_output()
-        if surface == "workspace" or self._is_split:
+        if surface == "canvas" or self._is_split:
             self._status_bar.visible = self.editable
-            if surface == "workspace":
+            if surface == "canvas":
                 self._sync_tile_drag()
         else:
             self._status_bar.visible = False
@@ -5392,7 +5404,7 @@ class FlowDash(Viewer):
             self.surface = "explore"
         else:
             self.fullscreen = False
-            self.surface = "workspace" if self.surface == "explore" else self.surface
+            self.surface = "canvas" if self.surface == "explore" else self.surface
             self.ask = True
 
     @property
@@ -5456,11 +5468,11 @@ class FlowDash(Viewer):
         """Whether `show_loading_view` shows *model* loading, once in view mode.
 
         A report needs saved blocks, as one read from the grid has nothing to
-        show until loaded; a dashboard needs the workspace, where its grid is.
+        show until loaded; a dashboard needs the canvas, where its grid is.
         """
         if model.kind == REPORT_KIND:
             return bool((model.report or {}).get("blocks"))
-        return model.kind != CHAT_KIND and self.surface == "workspace"
+        return model.kind != CHAT_KIND and self.surface == "canvas"
 
     @pn.io.hold()
     def show_loading_view(self, model: AssetModel) -> bool:
@@ -5721,9 +5733,7 @@ class FlowDash(Viewer):
     @param.depends("editable", "split", watch=True)
     def _sync_min_width(self):
         """Let the feed, the report and the dashboard narrow to the window; only the canvas and its panels need the room."""
-        canvas = (
-            self.editable and (self.surface == "workspace" or self._is_split) and not self._phone
-        )
+        canvas = self.editable and (self.surface == "canvas" or self._is_split) and not self._phone
         self._view.min_width = None if canvas else 0
         self._ask_row.min_width = self._view.min_width
         self._fullscreen.min_width = self._view.min_width
@@ -6088,7 +6098,7 @@ class FlowDash(Viewer):
     @property
     def _canvas_shown(self) -> bool:
         """Whether the canvas is on the page, where it reports selections itself."""
-        return self._canvas_host is not None and (self.surface == "workspace" or self._is_split)
+        return self._canvas_host is not None and (self.surface == "canvas" or self._is_split)
 
     def _clear_selection(self) -> bool:
         """Clear the selection on the canvas and the tile grid; return whether there was one.
@@ -6370,7 +6380,7 @@ class FlowDash(Viewer):
     @property
     def _can_split(self) -> bool:
         """Whether the open view can dock the dataflow canvas beside it."""
-        return self.surface != "workspace" or self.mode != "wiring"
+        return self.surface != "canvas" or self.mode != "wiring"
 
     @property
     def _is_split(self) -> bool:
@@ -6408,12 +6418,12 @@ class FlowDash(Viewer):
         watch=True,
     )
     def _apply_mode_state(self):
-        """Reconcile the dashboard bar, side panel and workspace with the display params."""
+        """Reconcile the dashboard bar, side panel and canvas with the display params."""
         if self.editable:
             self._dataflow_graph.start_outputs()
         was_split = self._split_shown
         split = self._is_split
-        showing_grid = self.surface == "workspace" and (
+        showing_grid = self.surface == "canvas" and (
             split or self.mode == "dashboard" or not self.editable
         )
         # TileGrid installs its drag handlers only when mounted editable.
@@ -6424,7 +6434,7 @@ class FlowDash(Viewer):
             self.editable and not self.preview and not self._layout_panel.split_preview.value
         )
         showing_canvas = split or (
-            self.editable and self.surface == "workspace" and self.mode == "wiring"
+            self.editable and self.surface == "canvas" and self.mode == "wiring"
         )
         self._sync_bar_visible()
         self._dashboard_bar.sync()
@@ -6434,12 +6444,12 @@ class FlowDash(Viewer):
             self._close_sheet_for_mode()
         self._layout_panel.visible = interactive and showing_grid
         self._sync_phone_panels(showing_canvas, self._layout_panel.visible)
-        self._status_bar.visible = self.editable and (self.surface == "workspace" or split)
+        self._status_bar.visible = self.editable and (self.surface == "canvas" or split)
         self._split_view.events.active = split or (
             showing_canvas and self._flow.viewport is not None
         )
         self._view_controls.param.update(
-            beside_canvas=split and self.surface == "workspace",
+            beside_canvas=split and self.surface == "canvas",
             editing=interactive and showing_grid,
         )
         self._split_shown = split
@@ -6453,12 +6463,12 @@ class FlowDash(Viewer):
         self._canvas_host = canvas_host
         if split:
             if (
-                self.surface != "workspace"
+                self.surface != "canvas"
                 and self._ask_row[1] is not self._editor_row
                 and self._loading_shown is None
             ):
                 self._ask_row[1] = self._editor_row
-            if self.surface == "workspace":
+            if self.surface == "canvas":
                 right, scroll = self._view_controls.layout(self._tile_grid), "both-auto"
                 if self._show_split_bar:
                     right.insert(0, self._layout_panel.split_bar)
@@ -6470,15 +6480,15 @@ class FlowDash(Viewer):
                 right, scroll = [self.explore_feed.__panel__()], False
             self._split_view.show([self._flow], right, scroll=scroll)
             target = [self._split_view]
-            if list(self._workspace_area) != target:
-                self._workspace_area[:] = target
-            if self.surface == "workspace":
+            if list(self._canvas_area) != target:
+                self._canvas_area[:] = target
+            if self.surface == "canvas":
                 self._rebuild_tile_grid()
             else:
                 self._rebuild_sidebar()
         elif showing_grid:
             self._split_view.clear()
-            self._workspace_area[:] = self._view_controls.layout(self._tile_grid)
+            self._canvas_area[:] = self._view_controls.layout(self._tile_grid)
             self._rebuild_tile_grid()
         elif showing_canvas:
             self._split_view.clear()
@@ -6489,13 +6499,13 @@ class FlowDash(Viewer):
             canvas = [self._flow]
             if self._split_view.events.active:
                 canvas.append(self._split_view.events)
-            self._workspace_area[:] = canvas
+            self._canvas_area[:] = canvas
             self._rebuild_sidebar()
         else:
             self._split_view.clear()
             self._stash_tile_layout()
-            self._workspace_area[:] = []
-        if split != was_split and self.surface != "workspace":
+            self._canvas_area[:] = []
+        if split != was_split and self.surface != "canvas":
             self._place_output()
         self._bump_canvas_mounts()
         if showing_canvas:
@@ -6521,7 +6531,7 @@ class FlowDash(Viewer):
 
     @property
     def _show_split_bar(self) -> bool:
-        return self._is_split and self.surface == "workspace" and not self.preview
+        return self._is_split and self.surface == "canvas" and not self.preview
 
     def _on_split_preview(self, _event):
         if self._show_split_bar:
@@ -6577,7 +6587,7 @@ class FlowDash(Viewer):
 
     @property
     def _grid_on_screen(self) -> bool:
-        return self.surface == "workspace" and (self.mode == "dashboard" or not self.editable)
+        return self.surface == "canvas" and (self.mode == "dashboard" or not self.editable)
 
     def _on_split_collapsed(self, pane: int):
         """Fall back to the pane left over, keeping the split's sizes for next time."""
@@ -6585,7 +6595,7 @@ class FlowDash(Viewer):
             with param.parameterized.batch_call_watchers(self):
                 self.split = False
                 if pane == 1:
-                    self.surface = "workspace"
+                    self.surface = "canvas"
                     self.mode = "wiring"
             self._remember_edit_view()
         self._split_view.restore()
@@ -6626,7 +6636,7 @@ class FlowDash(Viewer):
         dataflow = view == "dataflow"
         self.param.update(
             mode="wiring" if dataflow else "dashboard",
-            surface="report" if self.is_report and not dataflow else "workspace",
+            surface="report" if self.is_report and not dataflow else "canvas",
             split=view == "split",
         )
 
@@ -6753,7 +6763,7 @@ class FlowDash(Viewer):
             field = self._primary_spec_field(instance_id)
         if not self._code_panel_allowed() or not self.code_panel.can_edit(instance_id, field):
             return False
-        if self.surface != "workspace" and not self._is_split:
+        if self.surface != "canvas" and not self._is_split:
             self.split = True
         self.code_panel.open(instance_id, field, focus=focus)
         tab = SPEC if self._spec_to_edit(instance_id) else DATA
@@ -6774,7 +6784,7 @@ class FlowDash(Viewer):
             self._code_panel.release()
 
     def edit_spec(self, instance_id: str, field: str | None = None) -> bool:
-        """Open the node's Spec tab without changing the workspace view."""
+        """Open the node's Spec tab without changing the canvas view."""
         return self.open_code_panel(instance_id, field)
 
     def _follow_selection(self, selection: dict | None):
@@ -6795,7 +6805,7 @@ class FlowDash(Viewer):
         inspector = self._inspector
         self._split_view.preferences.code_dock = inspector.dock
         bottom = inspector.bottom and inspector.visible
-        self._workspace_row.sx = {"flexDirection": "column" if bottom else "row"}
+        self._canvas_row.sx = {"flexDirection": "column" if bottom else "row"}
         if self._code_panel is not None:
             self._code_panel.sync_split()
         self._sidecar.sync()
@@ -6805,8 +6815,8 @@ class FlowDash(Viewer):
             self._view,
             self._ask_row,
             self._editor_row,
-            self._workspace_row,
-            self._workspace_area,
+            self._canvas_row,
+            self._canvas_area,
             self._split_view.left,
             self._split_view.split,
         ):
@@ -6958,7 +6968,7 @@ class FlowDash(Viewer):
             self._rebuild_sidebar()
 
     def _stash_tile_layout(self):
-        """Remember the grid's layout before the grid leaves the workspace."""
+        """Remember the grid's layout before the grid leaves the canvas."""
         if not self._grid_populated:
             return
         self._pending_tile_layout = self.layout
@@ -7006,8 +7016,8 @@ class FlowDash(Viewer):
             return
         controls = self._view_controls
         placed = (controls.__panel__(), controls._left_row, self._tile_grid)
-        rest = [o for o in self._workspace_area if not any(o is p for p in placed)]
-        self._workspace_area[:] = [*controls.layout(self._tile_grid), *rest]
+        rest = [o for o in self._canvas_area if not any(o is p for p in placed)]
+        self._canvas_area[:] = [*controls.layout(self._tile_grid), *rest]
 
     @contextmanager
     def _holding_controls(self):

@@ -1157,7 +1157,7 @@ class AgentSession:
         pn.state.execute(run)
         return cancel
 
-    def hand_over(self, name: str, surface: str = "workspace", saved: str | None = None):
+    def hand_over(self, name: str, surface: str = "canvas", saved: str | None = None):
         """Hand the dashboard node *name*, just added from Ask in view mode, to the assistant; see `AddHandover.hand_over`."""
         self.handover.hand_over(name, surface, saved)
 
@@ -1171,7 +1171,7 @@ class AgentSession:
             return
         if editor.editable and editor.mode == "wiring":
             editor.mode = "dashboard"
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         self.highlighter.show({name: "add"})
 
     def _note_run(self, event):

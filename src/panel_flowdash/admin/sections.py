@@ -68,7 +68,7 @@ def _admin_entry(name: str, app: t.Any) -> str:
     return namespaced_entry(name, signed_in=bool(identity and identity.oauth_user))
 
 
-def _edit_workspace(mode: str) -> str | None:
+def _edit_canvas(mode: str) -> str | None:
     if mode == "dashboard":
         app = current_app()
         return "split" if app is not None and app.editor_options.get("split") else "layout"
@@ -152,14 +152,14 @@ GENERAL_GROUPS = (
         "Dashboards",
         (
             Setting(
-                "edit_workspace",
-                "Edit workspace",
+                "edit_canvas",
+                "Edit view",
                 "Where Edit lands: the wiring canvas, the tile layout or both.",
                 kind="choice",
                 options={"Dataflow": "dataflow", "Layout": "layout", "Split": "split"},
                 default="dataflow",
                 target="editor_options.mode",
-                from_target=_edit_workspace,
+                from_target=_edit_canvas,
             ),
             Setting(
                 "home_dashboard",
@@ -480,7 +480,7 @@ def _font_stack(name: str) -> str:
 
 # How a setting's value becomes its target parameter's value; others are used as they are.
 CONVERT: dict[str, Callable[[t.Any], t.Any]] = {
-    "edit_workspace": {"dataflow": "wiring", "layout": "dashboard", "split": "dashboard"}.get,
+    "edit_canvas": {"dataflow": "wiring", "layout": "dashboard", "split": "dashboard"}.get,
     "live_values": lambda value: "none" if value == "off" else value,
     "history_max_mb": lambda value: None if value is None else int(value * _MB),
     "explore": lambda value: False if value == "read_only" else None,
@@ -519,11 +519,7 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
                 value = resolve_image(value, _project_directory(project))
                 if value is None:
                     continue
-            if (
-                key == "edit_workspace"
-                and value == "split"
-                and not in_code("editor_options.split")
-            ):
+            if key == "edit_canvas" and value == "split" and not in_code("editor_options.split"):
                 overrides["editor_options.split"] = True
             overrides[setting.target] = CONVERT.get(key, lambda v: v)(value)
     return overrides
@@ -978,9 +974,12 @@ def theme_settings(project: Project, editable: bool) -> SettingsForm:
     return form
 
 
+# Old keys of the ``general`` section, read as their new key until _deprecated.REMOVAL_VERSION.
+OLD_GENERAL_KEYS = {"edit_workspace": "edit_canvas"}
+
 GENERAL = ProjectSection(
     "general",
-    settings_loader(GENERAL_GROUPS),
+    settings_loader(GENERAL_GROUPS, renamed=OLD_GENERAL_KEYS),
     title="General",
     icon="tune",
     description=(
@@ -989,7 +988,7 @@ GENERAL = ProjectSection(
     ),
     settings_view=general_settings,
     group="App",
-    schema=settings_schema(GENERAL_GROUPS),
+    schema=settings_schema(GENERAL_GROUPS, renamed=OLD_GENERAL_KEYS),
 )
 
 THEME = ProjectSection(

@@ -339,7 +339,7 @@ def _is_kiosk(search: str | None) -> bool:
 
 
 def _edit_view(search: str | None) -> str | None:
-    """Return the workspace named by an edit link, if any."""
+    """Return the edit view named by an edit link, if any."""
     view = parse_qs((search or "").lstrip("?")).get("view", [None])[0]
     return view if view in EDIT_VIEWS else None
 
@@ -4302,8 +4302,8 @@ class FlowDashApp(Viewer):
         else:
             if self._chat_opened:
                 self._editor.explore = False
-            if self._editor.surface != "workspace":
-                self._editor.surface = "workspace"
+            if self._editor.surface != "canvas":
+                self._editor.surface = "canvas"
         self._chat_opened = dashboard.kind == CHAT_KIND
         if edit:
             view = _edit_view(search)
@@ -4864,7 +4864,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.agent.starters import StarterContext, data_tables
 
         # A new dashboard shows its canvas, and the drawer its chat, whatever was open before.
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         session.drawer.tab = "chat"
         # A drawer that covers the canvas, as on a phone, holds the questions until it is
         # opened. The editor learns it is on a phone once shown, the drawer the window's width
