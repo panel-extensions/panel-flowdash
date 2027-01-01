@@ -174,10 +174,13 @@ import importlib, json, os, pathlib, sys, traceback
 import panel_flowdash
 
 # Third-party imports don't take part in FlowDash's cycles; loading them once here
-# keeps each child to FlowDash's own modules. pandas and pyarrow start threads on
-# import, so the children load those themselves: the parent must stay single-threaded
-# to fork safely.
-for lib in ("panel_agents", "panel_reactflow", "panel_tiles", "shapely"):
+# keeps each child to FlowDash's own modules, which saves each of them about half a
+# second of pandas and pyarrow. The parent must stay single-threaded to fork safely:
+# the test turns off the background thread pyarrow's jemalloc starts on import.
+for lib in (
+    "panel_agents", "panel_reactflow", "panel_tiles", "shapely",
+    "numpy", "pandas", "pyarrow", "markdown_it", "ruamel.yaml", "dateutil",
+):
     try:
         importlib.import_module(lib)
     except ImportError:
@@ -226,8 +229,13 @@ _BLAS_THREAD_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="forks a child per module")
 def test_every_module_can_be_imported_first():
     """No circular import depends on which FlowDash module a process imports first."""
-    # One BLAS thread keeps the parent single-threaded, so forking it is safe.
-    env = {**os.environ, **dict.fromkeys(_BLAS_THREAD_VARS, "1")}
+    # One BLAS thread and no jemalloc background thread keep the parent single-threaded,
+    # so forking it is safe.
+    env = {
+        **os.environ,
+        **dict.fromkeys(_BLAS_THREAD_VARS, "1"),
+        "JE_ARROW_MALLOC_CONF": "background_thread:false",
+    }
     result = subprocess.run(
         [sys.executable, "-c", _IMPORT_EACH_FIRST],
         capture_output=True,
