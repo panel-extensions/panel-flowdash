@@ -15,7 +15,9 @@ from openai import BadRequestError
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import UserError
 
+from panel_flowdash._ollama import OllamaTransport
 from panel_flowdash.agent import create_agent
+from panel_flowdash.model_node import ModelService
 
 
 @pytest.fixture(autouse=True)
@@ -38,6 +40,35 @@ def test_ollama_host(monkeypatch, host, expected):
     assert ai.model_object(ai.ModelEntry("ollama:qwen"), None).base_url.rstrip("/") == expected
 
 
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("OLLAMA_BASE_URL", "http://localhost:11434/v1", "http://localhost:11434/v1"),
+        ("OLLAMA_HOST", "localhost", "http://localhost:11434/v1"),
+        ("OLLAMA_HOST", "[::1]", "http://[::1]:11434/v1"),
+    ],
+)
+def test_ollama_default_port_accepts_loopback(monkeypatch, key, value, expected):
+    monkeypatch.setenv(key, value)
+    assert create_agent("ollama:qwen").model.base_url.rstrip("/") == expected
+
+
+def test_ollama_requires_a_model_name():
+    with pytest.raises(SecretError, match="model name"):
+        create_agent("ollama:")
+
+
+def test_unlisted_ollama_model_uses_the_same_server_and_checks(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "gpu")
+    service = ModelService()
+    model = service.model("ollama:qwen:7b")
+    assert model.model_name == "qwen:7b"
+    assert model.base_url.rstrip("/") == "http://gpu:11434/v1"
+    monkeypatch.setenv("OLLAMA_HOST", "localhost:8000")
+    with pytest.raises(SecretError):
+        service.model("ollama:qwen:7b")
+
+
 def test_ollama_endpoint_precedence(monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "gpu")
     entry = ai.ModelEntry("ollama:qwen")
@@ -54,6 +85,8 @@ def test_ollama_endpoint_precedence(monkeypatch):
     [
         ("OLLAMA_HOST", "10.1.1.1"),
         ("OLLAMA_BASE_URL", "http://127.0.0.1:8000"),
+        ("OLLAMA_BASE_URL", "http://localhost:8000"),
+        ("OLLAMA_HOST", "[::1]:8000"),
         ("OLLAMA_HOST", "gpu:bad"),
         ("OLLAMA_BASE_URL", "file:///tmp/ollama"),
     ],
@@ -159,6 +192,35 @@ async def test_unknown_context_does_not_prevent_a_reply(monkeypatch, loaded):
     assert (await agent.run("Hello")).output == "ok"
 
 
+async def test_context_request_propagates_a_blocked_endpoint(monkeypatch):
+    def respond(request):
+        if request.url.path.endswith("/api/ps"):
+            raise netguard.EndpointBlocked("context endpoint blocked")
+        return _answer()
+
+    with pytest.raises(netguard.EndpointBlocked, match="context endpoint blocked"):
+        await Agent(_model(monkeypatch, respond)).run("Hello")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not JSON",
+        b"[]",
+        b'{"tools":[{"function":{"name":"describe"}}]}',
+        b'{"model":"qwen","tools":[{"function":{"parameters":{}}}]}',
+        b'{"model":"qwen","tools":[null]}',
+    ],
+)
+async def test_unrecognized_requests_preserve_the_server_error(body):
+    error = httpx.Response(400, text="bad request")
+    transport = OllamaTransport(httpx.MockTransport(lambda request: error))
+    async with httpx.AsyncClient(transport=transport) as client:
+        response = await client.post("http://localhost:11434/v1/chat/completions", content=body)
+    assert response.status_code == 400
+    assert response.text == "bad request"
+
+
 @pytest.mark.parametrize("status,stream", [(200, True), (400, True), (400, False)])
 async def test_malformed_tool_arguments_go_back_to_the_model(monkeypatch, status, stream):
     bodies = []
@@ -209,7 +271,7 @@ async def test_streamed_repair_follows_previous_calls_across_chunks(monkeypatch)
             yield f"a: {json.dumps(error)}\r\n\r\n".encode()
 
     def respond(request):
-        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Chunks())
+        return httpx.Response(200, headers={"content-type": "Text/Event-Stream"}, stream=Chunks())
 
     model = _model(monkeypatch, respond)
     tool = {"name": "describe", "parameters": {"properties": {"table": {}}}}

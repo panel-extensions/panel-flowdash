@@ -128,22 +128,25 @@ class OllamaTransport(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         response = await self.transport.handle_async_request(request)
-        streaming = "text/event-stream" in response.headers.get("content-type", "")
+        streaming = "text/event-stream" in response.headers.get("content-type", "").lower()
         if (
             (not response.is_error and not streaming)
             or request.method != "POST"
             or not request.url.path.endswith("/chat/completions")
         ):
             return response
-        body = json.loads(request.content)
-        tools = {
-            f["name"]: set((f.get("parameters") or {}).get("properties") or ())
-            for tool in body.get("tools") or []
-            if (f := tool.get("function"))
-        }
+        try:
+            body = json.loads(request.content)
+            model = body["model"]
+            tools = {
+                f["name"]: set((f.get("parameters") or {}).get("properties") or ())
+                for tool in body.get("tools") or []
+                if (f := tool.get("function"))
+            }
+        except (ValueError, KeyError, TypeError, AttributeError, httpx.RequestNotRead):
+            return response
         if not tools:
             return response
-        model = body["model"]
         if response.is_error:
             await response.aread()
             try:
@@ -196,7 +199,7 @@ class LocalModel(OllamaModel):
         try:
             response = await self._http.get(self._ps_url, timeout=5)
             data = response.json() if response.is_success else None
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             logger.debug("Ollama did not report a context length (%s)", type(exc).__name__)
             return
         loaded = data.get("models") if isinstance(data, dict) else None

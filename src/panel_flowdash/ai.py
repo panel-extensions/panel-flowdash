@@ -173,8 +173,9 @@ def _guarded(name: str, base_url: str | None) -> bool:
     parts, default = urlsplit(base_url), urlsplit(OLLAMA_URL)
     return not (
         name == "ollama"
-        and (parts.scheme, parts.hostname, parts.port)
-        == (default.scheme, default.hostname, default.port)
+        and parts.scheme == default.scheme
+        and parts.hostname in (default.hostname, "localhost", "::1")
+        and parts.port == default.port
     )
 
 
@@ -661,6 +662,8 @@ def model_base_url(name: str | None, base_url: str | None) -> str | None:
 
 def ollama_model(name: str, *, base_url: str | None = None, api_key: str | None = None) -> t.Any:
     """Build a local chat model with tool-call retries and a loaded-context check."""
+    if not name.strip():
+        raise SecretError("Ollama requires a model name after 'ollama:'.")
     base = ollama_endpoint(base_url)
     if problem := _base_url_problem("ollama", base):
         raise SecretError(f"Invalid Ollama {problem}")

@@ -1023,8 +1023,9 @@ def test_decision_identity_excludes_credentials_and_normalizes_hosts(scheme):
     assert identity == first
 
 
-def test_ollama_decisions_follow_the_server_in_the_environment(monkeypatch):
-    service = ModelService()
+@pytest.mark.parametrize("config", [{}, {"base_url": "   "}])
+def test_ollama_decisions_follow_the_server_in_the_environment(monkeypatch, config):
+    service = ModelService(ai={"providers": {"ollama": config}})
     monkeypatch.setenv("OLLAMA_BASE_URL", "https://first.example/v1")
     first = decisions.decision_identity(service, "ollama:llama3")
     monkeypatch.setenv("OLLAMA_BASE_URL", "https://second.example/v1")

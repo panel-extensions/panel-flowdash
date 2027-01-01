@@ -56,9 +56,10 @@ def local_server():
             self.send_header("Content-Type", "application/json")
             for name, value in state["headers"].items():
                 self.send_header(name, value)
-            self.send_header("Content-Length", str(len(state["body"])))
+            body = state.get("routes", {}).get(self.path, state["body"])
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(state["body"])
+            self.wfile.write(body)
 
         do_GET = do_POST = _answer
 
@@ -410,6 +411,35 @@ async def test_ai_requests_to_a_configured_url_are_guarded(dns, local_server, mo
     local_server.state["body"] = b'{"models": [{"name": "llama4"}]}'
     assert (await list_models("ollama", base_url=base)).ids == ("ollama:llama4",)
     assert local_server.seen == [("/api/tags", f"llm.example:{local_server.server_address[1]}")]
+
+
+async def test_ollama_chat_and_context_use_the_guarded_client(dns, local_server, monkeypatch):
+    pydantic_ai = pytest.importorskip("pydantic_ai")
+    pytest.importorskip("openai")
+    from panel_flowdash import ai
+
+    dns["llm.example"] = ["127.0.0.1"]
+    host = f"llm.example:{local_server.server_address[1]}"
+    config = {"providers": {"ollama": {"base_url": f"http://{host}"}}}
+    model = ai.model_object(ai.ModelEntry("ollama:qwen"), config)
+    with pytest.raises(EndpointBlocked):
+        await model.client.with_options(max_retries=0).chat.completions.create(
+            model="qwen", messages=[]
+        )
+    assert local_server.seen == []
+
+    monkeypatch.setenv(ALLOW_ENV, "llm.example")
+    local_server.state["routes"] = {
+        "/v1/chat/completions": (
+            b'{"id":"x","model":"qwen","created":0,"object":"chat.completion",'
+            b'"choices":[{"index":0,"finish_reason":"stop",'
+            b'"message":{"role":"assistant","content":"ok"}}]}'
+        ),
+        "/api/ps": b'{"models":[{"name":"qwen:latest","context_length":32768}]}',
+    }
+    assert (await pydantic_ai.Agent(model).run("Hello")).output == "ok"
+    assert model.context_window == 32768
+    assert local_server.seen == [("/v1/chat/completions", host), ("/api/ps", host)]
 
 
 async def test_ai_model_requests_go_through_the_guarded_client(dns, local_server, monkeypatch):

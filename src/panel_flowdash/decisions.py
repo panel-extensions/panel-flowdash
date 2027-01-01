@@ -337,7 +337,7 @@ def provider_label(provider: t.Any) -> str:
 
 def _configured_url(service: ModelService, name: str | None) -> str | None:
     url = provider_config(service.ai, name).get("base_url")
-    return model_base_url(name, str(url).strip() if url else None)
+    return model_base_url(name, str(url or "").strip() or None)
 
 
 def _model_endpoint(
