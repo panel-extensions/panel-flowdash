@@ -17,6 +17,7 @@ from panel.io.state import set_curdoc
 from panel_flowdash import ai as ai_module, util as util_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.ai import provider_status
 from panel_flowdash.admin.form import using_app
 from panel_flowdash.ai import (
     KEY_CHECKS,
@@ -258,6 +259,21 @@ class TestKeysNeverReachTheBrowserOrTheFile:
         model = model_object(entry, ai)
         assert model is not None and model.model_name == "gpt-6"
         assert SECRET not in os.environ.values()
+
+    def test_ollama_status_shows_the_active_server(self, monkeypatch):
+        monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+        monkeypatch.setenv("OLLAMA_HOST", "gpu")
+        assert "<code>http://gpu:11434</code>" in provider_status({}, "ollama").detail
+        monkeypatch.setenv("OLLAMA_BASE_URL", "https://proxy.example/ollama/v1/")
+        assert "<code>https://proxy.example/ollama</code>" in provider_status({}, "ollama").detail
+        ai = {"providers": {"ollama": {"base_url": "https://project.example/v1"}}}
+        assert "<code>https://project.example</code>" in provider_status(ai, "ollama").detail
+
+    def test_ollama_status_hides_invalid_environment_credentials(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_BASE_URL", "https://user:password@gpu.example/v1")
+        status = provider_status({}, "ollama")
+        assert not status.usable
+        assert "password" not in status.detail
 
     async def test_key_check_uses_the_url_being_typed(self, sections, tmp_path, monkeypatch):
         async def check(name, key, url):

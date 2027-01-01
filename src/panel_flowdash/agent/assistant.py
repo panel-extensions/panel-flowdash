@@ -12,6 +12,7 @@ from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import AbstractCapability, Capability
 from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
 
+from panel_flowdash.ai import ollama_model
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.home import scope_instructions
 
@@ -700,6 +701,8 @@ def create_agent(
     model = model if model is not None else default_model()
     if model is None:
         raise ValueError(NO_MODEL)
+    if isinstance(model, str) and model.startswith("ollama:"):
+        model = ollama_model(model.removeprefix("ollama:"))
     if catalogue not in _CATALOGUES:
         raise ValueError(f"catalogue must be one of {', '.join(_CATALOGUES)}, not {catalogue!r}.")
     configured = None if tools is None else set(tools)
