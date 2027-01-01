@@ -1556,6 +1556,28 @@ class TestTileLayoutKeys:
             _spec(2, 30, visible=False),
         ]
 
+    async def test_importing_an_export_with_an_untagged_layout_keeps_it(self, editor):
+        """Exports from before tiles were keyed by instance id keep their layout on import."""
+        model = _layout_model(
+            [("k1", SHOUTER), ("k2", SHOUTER), ("k3", SHOUTER)],
+            [_spec(0, 60), _spec(1, 40), _spec(2, 30, visible=False)],
+            responsive_layouts={"sm": [_spec(0, 100), _spec(1, 100), _spec(2, 100)]},
+        )
+        editor.import_dashboard(model.to_dict())
+
+        assert editor.layout == [
+            {**_spec(0, 60), "instance_id": "k1"},
+            {**_spec(1, 40), "instance_id": "k2"},
+            {**_spec(2, 30, visible=False), "instance_id": "k3"},
+        ]
+        assert editor.to_model().responsive_layouts == {
+            "sm": [
+                {**_spec(0, 100), "instance_id": "k1"},
+                {**_spec(1, 100), "instance_id": "k2"},
+                {**_spec(2, 100), "instance_id": "k3"},
+            ]
+        }
+
     async def test_tiles_without_an_entry_get_an_empty_one(self, editor):
         model = _layout_model(
             [("k1", SHOUTER), ("k2", SHOUTER), ("k3", SHOUTER)],
