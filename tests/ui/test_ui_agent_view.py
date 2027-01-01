@@ -113,6 +113,7 @@ def test_a_tile_is_pictured_on_its_own(page):
     ask_agent(page, "Look at the note")
 
     wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)
+    page.get_by_text("I looked at it.").wait_for(timeout=AGENT_RUN_TIMEOUT)
     caption, image = returned[0]
     assert caption.startswith("A picture of tile 'n1'")
     tile = Image.open(io.BytesIO(image.data))
@@ -145,6 +146,7 @@ def test_the_camera_takes_pictures_offline(page):
     ask_agent(page, "Look at the note")
 
     wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)
+    page.get_by_text("I looked at it.").wait_for(timeout=AGENT_RUN_TIMEOUT)
     assert requested == []
     caption, image = returned[0]
     assert caption.startswith("A picture of tile 'n1'")
