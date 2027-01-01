@@ -12,6 +12,7 @@ import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
 from panel.viewable import Viewer
@@ -29,12 +30,14 @@ from panel_flowdash.queryable import (
     Predicate,
     Queryable,
     _duckdb_lock,
+    _is_na,
     _unwrap_scalar,
     apply_predicates,
     lazy_method,
     queryable_frame,
     queryable_span,
     try_as_queryable,
+    vectorisable,
 )
 from panel_flowdash.registry import register
 from panel_flowdash.report import PlaceholderHint
@@ -104,14 +107,10 @@ def _column_values(series: nw.Series[t.Any]) -> list[t.Any]:
     """Return *series* as a list of JSON-safe Python values with dtype-specialized fast paths."""
     dtype = series.dtype
     raw = series.to_list()
-    if dtype == nw.Boolean or dtype.is_integer() or dtype == nw.String:
-        return raw
-    if isinstance(dtype, (nw.Categorical, nw.Enum)) or dtype in (nw.Categorical, nw.Enum):
-        return [
-            None if (v is None or (isinstance(v, float) and math.isnan(v))) else v for v in raw
-        ]
+    if dtype.is_integer() or dtype in (nw.Boolean, nw.String, nw.Categorical, nw.Enum):
+        return [None if _is_na(v) else v for v in raw] if series.null_count() else raw
     if dtype.is_float():
-        return [None if (v is None or not math.isfinite(v)) else v for v in raw]
+        return [None if _is_na(v) or not math.isfinite(v) else v for v in raw]
     if isinstance(dtype, nw.Datetime) or dtype == nw.Datetime or dtype == nw.Date:
         out: list[t.Any] = []
         for v in raw:
@@ -119,6 +118,32 @@ def _column_values(series: nw.Series[t.Any]) -> list[t.Any]:
             out.append(None if u is None else _format_temporal(u))
         return out
     return [_clean_cell(v) for v in raw]
+
+
+def frame_to_columns(frame: nw.DataFrame[t.Any]) -> dict[str, t.Any]:
+    """Keep dense numbers in arrays and preserve the JSON cell semantics of chart records."""
+    columns = {}
+    for series in frame.iter_columns():
+        name = str(series.name)
+        if name in columns:
+            raise ValueError("DataFrame has duplicate column names.")
+        dtype = series.dtype
+        if vectorisable(dtype) or dtype == nw.Boolean:
+            values = series.to_numpy()
+            if values.dtype.kind in "biu" or (
+                values.dtype.kind == "f" and np.isfinite(values).all()
+            ):
+                columns[name] = values
+                continue
+        elif (
+            isinstance(dtype, nw.Datetime) and dtype.time_zone is None and not series.null_count()
+        ):
+            values = series.to_numpy()
+            if values.dtype.kind == "M":
+                columns[name] = np.datetime_as_string(values, unit="ms").tolist()
+                continue
+        columns[name] = _column_values(series)
+    return columns
 
 
 def frame_to_records(frame: nw.DataFrame[t.Any]) -> list[dict[str, t.Any]]:

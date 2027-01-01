@@ -151,16 +151,16 @@ class TestDeckGLView:
             assert view._error == ""
             assert isinstance(view._pane, pn.pane.DeckGL)
             assert any(isinstance(obj, WebGLGuard) for obj in view._rendered.objects)
-            rows = view._pane.object["layers"][0]["data"]
-            assert len(rows) == 4
-            assert set(rows[0]) == {"lon", "lat", "capacity"}
+            (source,) = view._pane.get_root().data_sources
+            assert len(source.data["lon"]) == 4
+            assert set(source.data) == {"lon", "lat", "capacity"}
             assert view._pane.object["mapStyle"] in BASEMAPS.values()
 
         spy = SpyQueryable(nw.from_native(pdf))
         view = DeckGL(data=spy, spec=spec, row_limit=2)
         assert ("select", ("lon", "lat", "capacity")) in spy.log
         assert ("to_frame", 3) in spy.log
-        assert len(view._pane.object["layers"][0]["data"]) == 2
+        assert len(view._pane.get_root().data_sources[0].data["lon"]) == 2
 
     def test_deckgl_geojson_layer_without_geometry_errors_cleanly(self):
         spec = {
@@ -178,7 +178,7 @@ class TestDeckGLView:
         spec = {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]}
         pdf = pd.concat([_geo_points_df()] * 3, ignore_index=True)
         view = DeckGL(data=pdf, spec=spec, row_limit=5)
-        assert len(view._pane.object["layers"][0]["data"]) == 5
+        assert len(view._pane.get_root().data_sources[0].data["lon"]) == 5
         assert view.truncation_note is not None
         assert (
             view.__flowdash_preview__()
@@ -227,6 +227,17 @@ class TestDeckGLView:
         assert data["type"] == "FeatureCollection" and len(data["features"]) == 2
         assert "unused" not in data["features"][0]["properties"]
 
+    def test_map_layers_share_one_source_across_theme_changes(self):
+        layer = {"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}
+        view = DeckGL(data=_geo_points_df(), spec={"layers": [layer, dict(layer, id="second")]})
+        model = view._pane.get_root()
+        (source,) = model.data_sources
+        assert [layer["data"] for layer in model.layers] == [0, 0]
+        np.testing.assert_array_equal(source.data["lon"], _geo_points_df().lon)
+        view._follow_theme(not view._drawn_dark)
+        assert model.data_sources == [source]
+        assert [layer["data"] for layer in model.layers] == [0, 0]
+
     def test_deckgl_global_filters_and_selection(self):
         spy = SpyQueryable(nw.from_native(_geo_points_df()))
 
@@ -241,7 +252,7 @@ class TestDeckGLView:
         map_inst = editor._component_instances[ops._instance("map")]
 
         editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
-        assert len(map_inst._pane.object["layers"][0]["data"]) == 2
+        assert len(map_inst._pane.get_root().data_sources[0].data["lon"]) == 2
 
         assert map_inst._last_frame.columns == ["lon", "lat"]
         map_inst.__flowdash_apply_selections__(
@@ -255,7 +266,7 @@ class TestDeckGLView:
         )
         assert map_inst._pane is pane
         assert not spy.log
-        assert len(pane.object["layers"][0]["data"]) == 2
+        assert len(pane.get_root().data_sources[0].data["lon"]) == 2
         predicate = Predicate("capacity", "ge", 150).to_dict()
         assert pane.tags == [predicate]
         map_inst.filter_selections = True
@@ -1008,6 +1019,18 @@ class TestGridView:
         stream.event(bounds=None)
         assert not view._region.visible
         assert view.selection.empty
+
+    @pytest.mark.parametrize("kind", ["image", "quadmesh", "line"])
+    def test_grid_mask_reads_the_glyph_source(self, kind):
+        hv = pytest.importorskip("holoviews")
+        view = Grid(
+            data=_sample_dataset(), spec={"variable": "temp", "kind": kind, "x": "x", "y": "y"}
+        )
+        plot = hv.renderer("bokeh").get_plot(view._hv_obj)
+        (mask,) = view._masks
+        (update,) = mask.js_property_callbacks["change:tags"]
+        assert update.args["source"] is plot.handles["source"]
+        assert "values" not in update.args
 
     def test_grid_renders_do_not_share_range_callbacks(self):
         hv = pytest.importorskip("holoviews")

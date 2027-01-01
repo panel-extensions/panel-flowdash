@@ -152,6 +152,36 @@ def test_lasso_alone_dims_the_full_line_behind_the_selected_segment(page):
     _check_lasso_toggle(page, check)
 
 
+@pytest.mark.parametrize("kind", ["image", "quadmesh", "line"])
+def test_vega_pick_filters_grid_by_cell_value(page, kind):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    from panel_flowdash.views import Grid, VegaLite
+
+    chart = VegaLite(
+        data=pl.DataFrame({"z": [2, 5]}),
+        spec={
+            "mark": "bar",
+            "params": [{"name": "pick", "select": {"type": "point", "fields": ["z"]}}],
+            "encoding": {"x": {"field": "z", "type": "ordinal"}},
+        },
+    )
+    chart._node_id = "pick"
+    ds = xr.Dataset(
+        {"z": (("y", "x"), np.arange(6, dtype=float).reshape(2, 3))},
+        coords={"x": [2, 1, 0], "y": [0, 1]},
+    )
+    grid = Grid(data=ds, spec={"kind": kind, "x": "x", "y": "y"}, filter_selections=True)
+    chart.param.watch(lambda e: grid.__flowdash_apply_selections__([e.new]), "selection")
+    serve_component(page, pn.ui.Row(chart, grid, height=350, width=900))
+    page.locator(".vega-embed svg .mark-rect.role-mark path").first.click()
+    wait_until(lambda: not chart.selection.empty, page)
+    page.wait_for_function("""() => {
+      const plot = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('Figure'))
+      return plot?.x_range.start === -0.5 && plot.x_range.end === 0.5
+    }""")
+
+
 @pytest.mark.parametrize("filtered", [False, True])
 def test_brush_updates_resident_map_and_grid_without_resending_data(page, filtered):
     xr = pytest.importorskip("xarray")
@@ -670,7 +700,8 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     wait_until(
         lambda: page.locator("canvas").evaluate_all(deck_canvases) >= 2, page, timeout=20000
     )
-    assert len(map_inst._pane.object["layers"][0]["data"]) == 1
+    model, _ = next(iter(map_inst._pane._models.values()))
+    assert len(model.data_sources[0].data["lon"]) == 1
     wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["light"], page)
     page.get_by_role("button", name="Toggle theme").filter(visible=True).first.click()
     wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["dark"], page)

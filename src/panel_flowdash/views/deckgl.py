@@ -23,6 +23,7 @@ import numpy as np
 import panel as pn
 import param
 from bokeh.events import DocumentReady
+from bokeh.models import ColumnDataSource
 
 from panel_flowdash.projection import Projection
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar, vectorisable
@@ -43,7 +44,7 @@ from panel_flowdash.views._geo import (
 from panel_flowdash.views._resident import highlight_rows, prepare_highlights, selection_callback
 from panel_flowdash.views.base import (
     ChartView,
-    frame_to_records,
+    frame_to_columns,
     register_view,
     spec_param,
 )
@@ -905,6 +906,16 @@ class _DeckGLPane(AssetStylesheets, pn.pane.DeckGL):
     # Tile actions and MapLibre controls live in different shadow roots.
     _asset_stylesheets = (AssetSheet("deckgl-controls"),)
 
+    _columns = None
+
+    def _update_sources(self, json_data, sources):
+        if self._columns is None:
+            return super()._update_sources(json_data, sources)
+        if not sources:
+            sources.append(ColumnDataSource(data=self._columns))
+        for layer in json_data["layers"]:
+            layer["data"] = 0
+
     def _get_model(self, doc, *args, **kwargs):
         model = super()._get_model(doc, *args, **kwargs)
         update = selection_callback(doc, control=model)
@@ -1051,7 +1062,7 @@ class DeckGL(ChartView):
                 "Either supply a GeoDataFrame with a geometry column, or use a Vega-Lite "
                 "choropleth for named regions."
             )
-        return frame_to_records(frame)
+        return None
 
     def _build_pane(
         self,
@@ -1077,8 +1088,9 @@ class DeckGL(ChartView):
             for prop in COLOR_PROPS.get(kind, ()):
                 layer.setdefault(prop, color)
         data = self._layer_data(frame, layers)
-        for layer in layers:
-            layer["data"] = data
+        if data is not None:
+            for layer in layers:
+                layer["data"] = data
 
         pane = _DeckGLPane(
             rendered_spec,
@@ -1087,6 +1099,8 @@ class DeckGL(ChartView):
             margin=0,
             **self._style(bool(self._drawn_dark)),
         )
+        if data is None:
+            pane._columns = frame_to_columns(frame)
         self._pane = pane
         guard = WebGLGuard(margin=0)
         wrapper = pn.ui.Column(guard, pane, sizing_mode="stretch_both", margin=0)
