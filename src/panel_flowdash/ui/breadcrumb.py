@@ -16,7 +16,7 @@ from functools import partial
 import panel as pn
 import param
 
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import sheet_params
 from panel_flowdash.ui.menus import menu_stylesheets
 
 from .tokens import BREAKPOINTS
@@ -216,10 +216,7 @@ class Breadcrumb(pn.viewable.Viewer):
             min_width=0,
             align="center",
             sx=_BREADCRUMB_SX,
-            stylesheets=[
-                stylesheet("breadcrumb-stretch" if self.stretch else "breadcrumb-shrink"),
-                *menu_stylesheets(),
-            ],
+            **self._sheet_params(),
             visible=False,
         )
         self._widget.on_click(self._on_click)
@@ -264,11 +261,13 @@ class Breadcrumb(pn.viewable.Viewer):
         finally:
             self._syncing_widget = False
 
+    def _sheet_params(self):
+        return sheet_params(
+            "breadcrumb-stretch" if self.stretch else "breadcrumb-shrink",
+            stylesheets=menu_stylesheets(),
+        )
+
     def _sync_options(self, *_events):
-        sheet = [
-            stylesheet("breadcrumb-stretch" if self.stretch else "breadcrumb-shrink"),
-            *menu_stylesheets(),
-        ]
         visible = self.visible and bool(self._widget.items)
         with pn.io.hold():
             updates: dict[str, t.Any] = {
@@ -276,8 +275,9 @@ class Breadcrumb(pn.viewable.Viewer):
                 "compact_below": self.narrow_width,
                 "visible": visible,
             }
-            if list(self._widget.stylesheets) != sheet:
-                updates["stylesheets"] = sheet
+            for key, value in self._sheet_params().items():
+                if list(getattr(self._widget, key)) != value:
+                    updates[key] = value
             self._widget.param.update(**updates)
 
     def _on_click(self, item: t.Any):

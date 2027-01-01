@@ -343,10 +343,45 @@ class TestSummaryViews:
         assert not note.visible
 
 
+@register(component=True, page=False, provides=[{"key": "data", "type": "DataFrame"}])
+class MaybeFleet(Viewer):
+    """A source whose rows may not have arrived yet."""
+
+    data = param.DataFrame(default=FLEET, allow_None=True)
+
+    def __panel__(self):
+        return pn.ui.Str("fleet")
+
+
 class TestLocalFilters:
     def test_global_and_local_filters_combine(self, ops):
         ops.editor.set_filters([{"column": "state", "value": ["TX"]}])
         assert rows(ops, "latest") == [3.0]
+
+    def test_a_shared_filter_node_chip_counts_views_whose_data_arrived_later(self):
+        editor = FlowDash({**COMPONENTS, "T/MaybeFleet": MaybeFleet}, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/MaybeFleet", {}, name="fleet")
+        ops.add_node("T/Recent", {}, name="recent")
+        ops.add_node("T/Table", {}, name="first")
+        ops.add_node("T/Table", {}, name="second")
+        ops.connect("fleet.data", "recent.data")
+        ops.connect("recent.filtered", "first.table")
+        ops.connect("recent.filtered", "second.table")
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        filters = editor._global_filters
+        chip = (ops._instance("recent"), editor._instance_title(ops._instance("recent")))
+        assert filters.shared == [chip]
+        instance(ops, "fleet").data = None
+        filters.apply()
+        assert filters.shared == []
+        instance(ops, "fleet").data = FLEET
+        filters.apply(only={ops._instance("first")})
+        assert filters.shared == [chip]
+        editor.remove_component(ops._instance("second"))
+        filters.apply(only={ops._instance("first")})
+        assert filters.shared == []
+        editor.dispose()
 
     def test_filter_nodes_are_chips_on_the_views_they_feed(self, ops):
         chips, _, _ = notes(ops, "latest")
@@ -394,6 +429,26 @@ def instance(ops, name):
     return ops.editor._component_instances[ops._instance(name)]
 
 
+@register(
+    component=True,
+    page=False,
+    config=["columns"],
+    provides=[{"key": "spec", "type": "dict"}],
+)
+class ColumnSpec(Viewer):
+    """A source whose config names the columns of the query it hands on."""
+
+    columns = param.List(default=[])
+
+    @param.output(param.Dict)
+    @param.depends("columns")
+    def spec(self):
+        return {"columns": list(self.columns)}
+
+    def __panel__(self):
+        return pn.ui.Str("columns")
+
+
 class TestLateColumns:
     def test_a_new_query_at_an_input_reads_the_columns_again(self, late):
         query = instance(late, "late")
@@ -403,6 +458,37 @@ class TestLateColumns:
         assert query.received[-1] == {"state": Predicate("state", "in", ("TX",))}
         assert notes(late, "late")[1] == ""
         assert "year" in late.editor._global_filters.available_columns()
+
+    def test_a_config_edit_reapplies_the_filters_downstream_only(self, monkeypatch):
+        editor = FlowDash({**COMPONENTS, "T/ColumnSpec": ColumnSpec}, notifications=False)
+        ops = DashboardOps(editor)
+        for source, view in (("spec", "late"), ("other_spec", "other")):
+            ops.add_node("T/ColumnSpec", {}, name=source)
+            ops.add_node("T/LateQuery", {}, name=view)
+            ops.connect(f"{source}.spec", f"{view}.spec")
+        editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
+        filters = editor._global_filters
+        updated = []
+        update = filters._update
+        monkeypatch.setattr(
+            filters,
+            "_update",
+            lambda iid, *args, **kw: updated.append(iid) or update(iid, *args, **kw),
+        )
+        ops.set_config("spec", {"columns": ["state"]})
+        assert instance(ops, "late").received[-1] == {"state": Predicate("state", "in", ("TX",))}
+        assert notes(ops, "late")[1] == ""
+        assert ops._instance("other") not in updated
+        updated.clear()
+        editor.set_node_description(ops._instance("late"), "Late rows")
+        assert updated == []
+        ops.disconnect("other_spec.spec", "other.spec")
+        assert ops._instance("other") in updated
+        updated.clear()
+        editor.set_input_value(ops._instance("other"), "spec", {"columns": ["state"]})
+        assert ops._instance("other") in updated
+        assert ops._instance("late") not in updated
+        editor.dispose()
 
     def test_request_filters_hands_the_filters_over_again(self, late):
         query = instance(late, "late")
@@ -524,6 +610,20 @@ class TestColumnTypes:
             "state": ":material/text_fields@color=fdmuted: state",
             "year": ":material/numbers@color=fdmuted: year",
         }
+
+    def test_leaving_edit_mode_keeps_the_add_menu_rendered(self, typed):
+        from bokeh.document import Document
+
+        bar = FilterBar(filters=typed.editor._global_filters, editable=True)
+        root = bar.__panel__().get_root(Document())
+        menu = bar._add._models[root.ref["id"]][0]
+
+        bar.editable = False
+        assert not bar._add.visible and not bar.has_content
+        bar.editable = True
+
+        assert bar._add.visible and bar.has_content
+        assert bar._add._models[root.ref["id"]][0] is menu
 
     def test_a_filter_on_a_typed_column_shows_its_icon(self, typed, served_stylesheets):
         from panel_flowdash.ui.global_filters import FilterBar
@@ -1075,6 +1175,60 @@ class TestBatching:
         )
         assert filters.span("year") == (2001, 2021)
         assert len(span_calls) == 1
+        editor.dispose()
+
+    def test_shared_adapter_applies_single_pass_predicates(self, ops):
+        q = ops.editor._global_filters.queryable_for(FLEET)
+        predicates = (Predicate("state", "eq", state) for state in ["TX"])
+        filtered, skipped = q.apply_filters(predicates)
+        assert not skipped
+        assert filtered.to_frame()["mw"].to_list() == [1.0, 3.0]
+
+    def test_view_releases_shared_adapter_without_editor(self, ops, monkeypatch):
+        ops.add_node(TABLE_ID, {}, name="table")
+        ops.connect("fleet.data", "table.data")
+        table = instance(ops, "table")
+        assert table._input_adapter is not None
+        monkeypatch.setattr(table, "_editor", None)
+        assert table._input_queryable() is not None
+        assert table._input_adapter is None
+
+    def test_spec_views_share_filter_scans_with_input_filtered_views(self, monkeypatch):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for name in ("a", "b"):
+            ops.add_node(TABLE_ID, {}, name=name)
+            ops.connect("fleet.data", f"{name}.data")
+        ops.add_node("T/Table", {}, name="c")
+        ops.connect("fleet.data", "c.table")
+        filters = editor._global_filters
+        a, b = (editor._component_instances[name] for name in ("a", "b"))
+        calls = []
+
+        def count(method):
+            def counted(*args, **kwargs):
+                calls.append(method.__name__)
+                return method(*args, **kwargs)
+
+            return counted
+
+        for method in ("distinct_values", "column_span", "apply_filters"):
+            monkeypatch.setattr(
+                NarwhalsQueryable, method, count(getattr(NarwhalsQueryable, method))
+            )
+        for _ in range(2):
+            assert filters.options("state") == sorted(FLEET.state.unique())
+            assert filters.span("year") == (2001, 2021)
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert calls.count("distinct_values") == calls.count("column_span") == 1
+        assert calls.count("apply_filters") == 1
+        assert a._last_queryable is b._last_queryable
+        assert a._last_frame["mw"].to_list() == [1.0, 3.0]
+
+        editor._component_instances["fleet"].data = FLEET.iloc[:1].copy()
+        assert filters.options("state") == ["TX"]
+        assert a._last_frame["mw"].to_list() == [1.0]
         editor.dispose()
 
     def test_deduplicated_span_preserves_view_majority_kind(self):

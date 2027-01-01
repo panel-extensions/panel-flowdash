@@ -11,7 +11,7 @@ from panel.ui.base import MaterialWidget
 from panel.viewable import Viewer
 
 from panel_flowdash.auto_layout import TILE_GUTTER
-from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, add_sheet, sheet_params, stylesheet
 from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_EDGE, m, px, space
 
 # Controls in the row are about this wide, the width of the sidebar.
@@ -150,10 +150,8 @@ def compact_inputs(view):
     """
     if not hasattr(view, "select"):
         return
-    sheet = stylesheet("control-input")
     for widget in view.select(MaterialWidget):
-        if sheet not in widget.stylesheets:
-            widget.stylesheets = [*widget.stylesheets, sheet]
+        add_sheet(widget, "control-input")
         # Selects keep the number of visible rows in `size` and the MUI size in `visual_size`.
         for name in ("visual_size", "size"):
             size = widget.param[name] if name in widget.param else None
@@ -277,7 +275,9 @@ class ControlsBar(Viewer):
         self.keys: dict[str, str] = {}
         self._uid = f"fd{id(self):x}"
         self._key_count = 0
-        self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
+        self._controls = pn.ui.FlexBox(
+            margin=0, sx={"display": "contents"}, **sheet_params("controls-inline")
+        )
         from panel_flowdash.ui.global_filters import FilterBar
 
         # The dashboard's global filters, first in the row.
@@ -473,17 +473,16 @@ class ControlsBar(Viewer):
                 margin=_NOTE_MARGIN, visible=False, css_classes=["fd-control-provenance"]
             )
             self._provenance[instance_id] = ((None, None), note)
-            sheets = [stylesheet("control-row")]
+            sheets = ["control-row"]
             if not getattr(view, "height", None):
-                sheets.insert(0, stylesheet("control-fit"))
+                sheets.insert(0, "control-fit")
             wrapper = pn.Column(
                 self._handle(key),
                 note,
                 view,
                 margin=0,
                 styles={"max-width": "100%", "position": "relative"},
-                stylesheets=sheets,
-                css_classes=[f"fd-control-{self._uid}", f"fd-key-{key}"],
+                **sheet_params(*sheets, css_classes=[f"fd-control-{self._uid}", f"fd-key-{key}"]),
             )
         wrapper[0].visible = self.editing
         self._sync_note(instance_id)
@@ -620,7 +619,7 @@ class ControlsBar(Viewer):
             self._holds -= 1
 
     def layout(self, grid) -> list:
-        """Return the workspace items placing the areas around *grid*."""
+        """Return the canvas items placing the areas around *grid*."""
         if not self._holds:
             self._placed_side = self._side
         if self._placed_side:

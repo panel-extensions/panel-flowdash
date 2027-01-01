@@ -65,9 +65,9 @@ def test_canvas_cards_and_tiles_load_stylesheets_in_their_own_roots(page):
     expect(page.locator(".fd-card")).to_have_count(2)
     expect(page.locator(".fd-pv-chart")).to_have_css("display", "flex")
     expect(page.locator(".fd-tile")).to_have_css("display", "flex")
-    assert sheets(".react-flow__pane") == [["canvas.css"]]
-    assert sheets(".fd-card") == [["node-card.css", "chart-preview.css"]] * 2
-    assert sheets(".fd-tile") == [["tile.css"]]
+    assert sheets(".react-flow__pane") == [["editor.css"]]
+    assert sheets(".fd-card") == [["editor.css"]] * 2
+    assert sheets(".fd-tile") == [["dashboard.css"]]
 
 
 def _selected(editor):

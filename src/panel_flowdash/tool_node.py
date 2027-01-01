@@ -75,7 +75,7 @@ from panel_flowdash.model_node import (
 from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.registry import register
 from panel_flowdash.ui.choice_widgets import ARGUMENTS_WIDGET
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.util import ResultCache, is_failure
 
@@ -1793,8 +1793,7 @@ class Tool(_AutoRefresh, Viewer):
             self._stale_button,
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-tool-stale"],
-            stylesheets=[stylesheet("tool-result")],
+            **sheet_params("tool-result", css_classes=["fd-tool-stale"]),
         )
         self._approval_holder = pn.Column(margin=0, sizing_mode="stretch_width", visible=False)
         self._progress = pn.ui.LinearProgress(
@@ -1842,8 +1841,7 @@ class Tool(_AutoRefresh, Viewer):
             self._shown,
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-tool-node"],
-            stylesheets=[stylesheet("tool-result")],
+            **sheet_params("tool-result", css_classes=["fd-tool-node"]),
         )
         self._shown_value = None
         self._update_view()

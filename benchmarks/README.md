@@ -9,7 +9,7 @@ Reproducible latency, memory and work-count benchmarks for `panel-flowdash`, run
 3. `hydrate_medium_dashboard`: Hydrating a 12-node dashboard with 6 laid-out views (sources, global filter, transforms, Vega-Lite charts, Tabulator tables, KPIs) in view mode, building its Bokeh `Document`, and serializing JSON.
 4. `hydrate_large_dashboard`: Hydrating a 54-node multi-fanout DAG dashboard with 22 laid-out views in view mode, building its Bokeh `Document`, and serializing JSON.
 5. `global_filter_propagate`: Propagating a categorical and a date range global filter across a multi-view dashboard mounted in view mode on a live Bokeh `Document`, to both pandas and `NarwhalsQueryable` inputs.
-6. `editor_mode_and_surface_switch`: Toggling `view` and `edit` modes, switching between Layout, Dataflow and Dataflow beside (`split`), and switching `workspace` / `report` / `explore` surfaces on an attached `Document`.
+6. `editor_mode_and_surface_switch`: Toggling `view` and `edit` modes, switching between Layout, Dataflow and Dataflow beside (`split`), and switching `canvas` / `report` / `explore` surfaces on an attached `Document`.
 7. `editor_node_selection`: Selecting 10 distinct nodes sequentially in edit mode (measuring inspector and `SpecEditor` / code panel rebuild cost and memory retention).
 8. `authoring_ops_and_history`: Executing `LiveDashboardOps` (`add_node`, `connect`, `set_config`, `place_tile`) with uncoalesced history snapshots and YAML model diffing on a 40-node dashboard, opened in a fresh store and app session before every run.
 9. `report_render_20_blocks`: Hydrating and rendering a 20-block report (live `{{...}}` Markdown templates plus KPI, chart, and table blocks) in view and edit modes.

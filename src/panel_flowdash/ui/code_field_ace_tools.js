@@ -1,11 +1,8 @@
-function editorsUnder(root, found = []) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.classList.contains("ace_editor") && el.env && el.env.editor) {
-      found.push([root.host, el.env.editor, el])
-    }
-    if (el.shadowRoot) editorsUnder(el.shadowRoot, found)
-  }
-  return found
+import {deepFindAll} from "./_dom.js"
+
+export function editorsUnder(root) {
+  return deepFindAll(root, el => el.classList.contains("ace_editor") && el.env?.editor)
+    .map(el => [el.getRootNode().host, el.env.editor, el])
 }
 
 // The undo history of an editor that is rendered again elsewhere on the page, e.g. the

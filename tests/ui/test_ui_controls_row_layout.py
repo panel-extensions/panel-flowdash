@@ -8,13 +8,14 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import AssetItem, MemoryAssetStore, register
+from panel_flowdash import AssetItem, FlowDash, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.widgets import DateRange, MultiChoice, Select, Toggle
+from panel_flowdash.ui.compiled import sheet_params
+from panel_flowdash.widgets import DateRange, MultiChoice, Select, Slider, Toggle
 
-from .util import serve_component, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -95,6 +96,37 @@ def _serve(page, width, header_layout, copies=1, **params):
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 
 
+def test_widgets_sharing_a_bundle_keep_opposite_breakpoints(page):
+    def app():
+        return pn.ui.Row(
+            pn.ui.Button(label="Phone", **sheet_params("phone-only")),
+            pn.ui.Button(label="Desktop", **sheet_params("off-phone")),
+        )
+
+    serve_component(page, app)
+    for width, shown, hidden in [(390, "Phone", "Desktop"), (1200, "Desktop", "Phone")]:
+        page.set_viewport_size({"width": width, "height": 800})
+        expect(page.get_by_text(shown, exact=True)).to_be_visible()
+        expect(page.get_by_text(hidden, exact=True)).to_be_hidden()
+
+
+def test_loading_controls_align_with_taller_kpis(page):
+    controls = FlowDash(COMPONENTS, notifications=False)._view_controls
+    controls.show_loading(top=[None, "kpi"], side=[])
+    serve_component(page, controls)
+
+    placeholders = page.locator(".fd-controls-bar .fd-control-full")
+    expect(placeholders).to_have_count(2)
+    control, kpi = stable_boxes([placeholders.nth(0), placeholders.nth(1)], page)
+    assert control["height"] < kpi["height"]
+    control_margin, kpi_margin = placeholders.evaluate_all(
+        "els => els.map(el => parseFloat(getComputedStyle(el).marginBottom))"
+    )
+    control_bottom = control["y"] + control["height"] + control_margin
+    kpi_bottom = kpi["y"] + kpi["height"] + kpi_margin
+    assert abs(control_bottom - kpi_bottom) <= 1
+
+
 def test_the_shell_loads_its_stylesheets_in_their_own_roots(page):
     """Only the tokens belong to the document, before the host's overrides."""
     _serve(page, 1440, "compact", page_options={"raw_css": [":root { --fd-gutter: 30px; }"]})
@@ -107,11 +139,11 @@ def test_the_shell_loads_its_stylesheets_in_their_own_roots(page):
 
     assert sheets("html") == ["tokens.css"]
     expect(page.locator("html")).to_have_css("--fd-gutter", "30px")
-    assert sheets(".fd-nav-progress") == ["navigation-progress.css", "bar-actions.css"]
-    assert sheets(".fd-edit-button button") == ["bar-actions.css"]
-    assert sheets(".fd-more-actions button") == ["menus.css", "bar-actions.css"]
-    assert sheets(".fd-controls-bar .MuiOutlinedInput-root") == ["control-input.css"]
-    assert sheets(".fd-control-handle") == ["controls.css"]
+    assert sheets(".fd-nav-progress") == ["shell.css"]
+    assert sheets(".fd-edit-button button") == ["shell.css"]
+    assert sheets(".fd-more-actions button") == ["shell.css"]
+    assert sheets(".fd-controls-bar .MuiOutlinedInput-root") == ["dashboard.css"]
+    assert sheets(".fd-control-handle") == ["dashboard.css"]
 
 
 @pytest.mark.parametrize("header_layout", ["compact", "full"])
@@ -175,7 +207,9 @@ def _in_sidebar(cls):
     return sidebar
 
 
-BUILTINS = {f"Sidebar/{cls.__name__}": _in_sidebar(cls) for cls in (Select, Toggle, DateRange)}
+BUILTINS = {
+    f"Sidebar/{cls.__name__}": _in_sidebar(cls) for cls in (Select, Toggle, DateRange, Slider)
+}
 
 
 def test_builtin_widgets_are_spaced_centred_and_uncut(page):
@@ -184,7 +218,7 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
     model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
         AssetItem(instance_id=f"{name.lower()}{i}", component_id=f"Sidebar/{name}")
-        for i, name in enumerate(("Select", "Toggle", "DateRange", "Select"))
+        for i, name in enumerate(("Select", "Toggle", "DateRange", "Select", "Slider"))
     ]
     store.save_asset(model)
 
@@ -197,16 +231,28 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     row = page.locator(".fd-controls-bar")
+    row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
-    expect(outlines).to_have_count(3)
-    select, dates, last = (stable_box(outlines.nth(i), page) for i in range(3))
-    switch = stable_box(row.locator(".MuiSwitch-root"), page)
+    expect(outlines).to_have_count(3, timeout=DASHBOARD_LOAD_TIMEOUT)
+    select, dates, last, switch, track = stable_boxes(
+        [
+            outlines.nth(0),
+            outlines.nth(1),
+            outlines.nth(2),
+            row.locator(".MuiSwitch-root"),
+            row.locator(".MuiSlider-rail"),
+        ],
+        page,
+    )
 
     # Each control keeps clear of the next, the switch included.
     assert switch["x"] - (select["x"] + select["width"]) >= 16
     assert dates["x"] - (switch["x"] + switch["width"]) >= 16
     assert last["x"] - (dates["x"] + dates["width"]) >= 16
-    assert abs((switch["y"] + switch["height"] / 2) - (select["y"] + select["height"] / 2)) <= 2
+    for control in (switch, track):
+        assert (
+            abs((control["y"] + control["height"] / 2) - (select["y"] + select["height"] / 2)) <= 2
+        )
     assert abs(select["y"] - dates["y"]) <= 1
 
     field = row.locator(".MuiInputBase-input").nth(1)
@@ -235,7 +281,9 @@ def test_a_phone_gives_each_control_the_whole_row(page):
     serve_component(
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
+    page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
     row = page.locator(".fd-controls-bar")
+    row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(4)
     boxes = [stable_box(outlines.nth(i), page) for i in range(4)]

@@ -175,3 +175,30 @@ def test_what_i_did_says_how_each_approval_was_decided():
     assert approval_text(call) == "Approved by alice"
     state.resolve_approval("c2", False, user="alice", reason="Wrong channel")
     assert approval_text(state.tool_calls["c2"]) == "Denied by alice: “Wrong channel”"
+
+
+class _AskingRunner(_Runner):
+    def __init__(self):
+        super().__init__()
+        self.asked = []
+
+    def run(self, text):
+        self.asked.append(text)
+        _ask(self.state)
+
+
+def test_a_sent_question_does_not_come_back_once_its_approval_is_decided(editor):
+    runner = _AskingRunner()
+    feed = editor.explore_feed
+    feed.attach(runner)
+    feed.shown = True
+    composer = feed.chat.feed.active_widget
+    question = "Post the summary to Slack"
+    composer._process_events({"value_input": question})
+    # Enter as the browser sends it; the browser's own clearing of the input has not arrived yet.
+    composer._handle_msg({"type": "input", "value": question})
+    assert runner.asked == [question]
+    assert feed.chat.pending_dock.deciding == "c1"
+    runner.state.resolve_approval("c1", True)
+    assert feed.chat.pending_dock.deciding is None
+    assert composer.value_input == ""

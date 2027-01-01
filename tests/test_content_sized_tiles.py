@@ -224,6 +224,7 @@ def test_a_view_not_registered_to_fit_its_content_keeps_its_stored_height(view):
     assert editor._tile_grid.layout[0]["height"] == 400
     assert editor._tile_grid.responsive_layouts["sm"][0]["height"] == 300
     select_on_canvas(editor._flow, node_id="p")
+    editor._inspector.open_tab("p", "Tile")
     height = editor._inspector.tile_options.height_select
     assert not height.disabled and height.value == 400
 
@@ -283,9 +284,11 @@ def test_the_layout_tab_offers_no_height_for_a_tile_that_follows_its_content():
     editor = _loaded()
 
     select_on_canvas(editor._flow, node_id="n")
+    editor._inspector.open_tab("n", "Tile")
     height = editor._inspector.tile_options.height_select
     assert height.disabled and height.options == {"Fits its content": "auto"}
     select_on_canvas(editor._flow, node_id="c")
+    editor._inspector.open_tab("c", "Tile")
     height = editor._inspector.tile_options.height_select
     assert not height.disabled and height.value == 400
 

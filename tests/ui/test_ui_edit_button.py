@@ -52,7 +52,7 @@ def test_the_sidecar_header_button_opens_the_spec(page):
     edit = _header(page).get_by_role("button", name="Edit spec")
     expect(edit).to_be_visible(timeout=TIMEOUT)
     # Between the status dot and the menu.
-    status = stable_box(_header(page).locator(".fd-inspector-status"), page)
+    status = stable_box(_header(page).locator(".fd-status-dot"), page)
     menu = stable_box(_header(page).get_by_role("button", name="More actions"), page)
     box = stable_box(edit, page)
     assert status["x"] < box["x"] < menu["x"]

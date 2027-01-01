@@ -278,6 +278,9 @@ def test_embedded_report_promotes_and_no_toggle_on_desktop_or_phone(page, tmp_pa
     assert store._load_any(plant.asset_id).report is None
     wait_until(lambda: f"/asset/{promoted.asset_id}" in page.url, page)
     expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    # The promoted report opens for reading, not in the editor.
+    assert "edit=true" not in page.url
+    expect(page.get_by_role("button", name="Edit report")).to_be_visible()
 
     # At phone width (390 px), there is no toggle in the bar or in the overflow menu.
     page.set_viewport_size({"width": 390, "height": 844})

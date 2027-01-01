@@ -31,6 +31,7 @@ from collections.abc import Mapping
 
 import panel as pn
 import param
+from panel.util import edit_readonly
 from panel_agents import AgentChat, Notice as StackNotice, NoticeStack, StepList
 from panel_agents.artifacts.model import root_run_id
 from panel_agents.components.model_picker import ModelChoice
@@ -58,7 +59,7 @@ from panel_flowdash.ui.chat_turn import (
     style_question_message,
     turn_column_styles,
 )
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import add_sheet
 from panel_flowdash.ui.tokens import m
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
@@ -528,7 +529,20 @@ class WhatIDid:
                 if isinstance(call, ModelCallState):
                     names = ["status", "output_tokens", "ended_at"]
                 self.chat._watch(call, lambda *_: self._sync(), names)
+        same = [id(c) for c in calls] == [id(c) for c in self.calls]
         self.calls = list(calls)
+        run = self._run()
+        watch_run = run is not None and id(run) not in self._watched
+        if watch_run:
+            self._watched.add(id(run))
+            self.chat._watch(
+                run, lambda *_: self._sync(), ["status", "started_at", "ended_at", "notices"]
+            )
+        # The chat regroups every block whenever any item comes in, so in a long chat a
+        # settled block would redraw once per later item. Its own calls and run are
+        # watched, so it only redraws when they change.
+        if same and self.calls and not watch_run and not self._running():
+            return
         self._sync()
 
     def toggle(self):
@@ -728,6 +742,32 @@ def _fold_runs(chat: AgentChat, items: list) -> list[list]:
     return [calls for calls in runs.values() if any(isinstance(c, ToolCallState) for c in calls)]
 
 
+def clear_sent_text(chat: AgentChat) -> None:
+    """Clear the server's copy of *chat*'s input as a message is sent from it.
+
+    The browser clears the input only once the server has taken the message,
+    so until its update arrives the server still holds the sent text. An
+    approval docked meanwhile kept that text as the draft and put it back into
+    the input once decided. The browser clears its own copy, so this one is
+    cleared without echoing it back, which would drop what was typed since.
+    """
+    if chat.readonly or chat.feed.on_submit is None:
+        return
+    submit = chat.feed.on_submit
+
+    def on_submit(event=None, instance=None):
+        dock = chat.pending_dock
+        # Docked, the input holds an approval's reason or a typed answer, which stays.
+        owned = dock is not None and (dock.deciding is not None or dock.answering is not None)
+        widget = chat.feed.active_widget
+        if not owned and event is not None and event.new and widget.value_input == event.new:
+            with param.discard_events(widget), edit_readonly(widget):
+                widget.value_input = ""
+        submit(event, instance)
+
+    chat.feed.on_submit = on_submit
+
+
 def use_what_i_did(chat: AgentChat, on_notices: t.Callable[[], t.Any] | None = None) -> None:
     """Fold each run of *chat* into one :class:`WhatIDid` block, as :class:`AnswerChat` does.
 
@@ -832,6 +872,7 @@ class AnswerChat(AgentChat):
         # The notice of each failed run, by root run id, with what its actions do.
         self._failed: dict[str, tuple[ChatNotice, t.Callable[[NoticeAction, t.Any], None]]] = {}
         super().__init__(state, **params)
+        clear_sent_text(self)
         if self.answer_notices is None:
             self.answer_notices = ChatNotices(self.notices, self.notice_action)
         # The answers rendered while the chat was built raised their notices before it had a stack.
@@ -862,13 +903,8 @@ class AnswerChat(AgentChat):
             for composer in self._feed._input_container.objects:
                 composer.max_width = self.column_width
             if self.column_width:
-                widget.param.update(
-                    max_width=self.column_width,
-                    stylesheets=[
-                        *widget.stylesheets,
-                        stylesheet("queued-question"),
-                    ],
-                )
+                widget.max_width = self.column_width
+                add_sheet(widget, "queued-question")
         self._idle_placeholder = self.placeholder
         if not self.readonly:
             self.param.watch(lambda _event: self._sync_footer(), "footer_lead")
@@ -1175,6 +1211,7 @@ __all__ = [
     "ChatNotices",
     "Notice",
     "WhatIDid",
+    "clear_sent_text",
     "failed_notice",
     "marker_data",
     "notice_data",

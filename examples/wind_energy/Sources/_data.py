@@ -1,9 +1,12 @@
-"""Readers for the files bundled in ``_data/``, cached once per server process."""
+"""Process-local readers for the files bundled in ``_data/``."""
 
+from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
 import panel as pn
+
+from panel_flowdash import cached_output
 
 DATA_DIR = Path(__file__).parents[1] / "_data"
 TURBINES_FILE = DATA_DIR / "turbines.csv.gz"
@@ -20,17 +23,21 @@ _TURBINE_DTYPES = {
 }
 
 
-def _read_turbines() -> pd.DataFrame:
-    return pd.read_csv(TURBINES_FILE, dtype=_TURBINE_DTYPES)
+@cached_output
+def _read_turbines(data: bytes, complete_only: bool) -> pd.DataFrame:
+    df = pd.read_csv(BytesIO(data), compression="gzip", dtype=_TURBINE_DTYPES)
+    if complete_only:
+        return df.dropna(subset=["p_year", "t_cap", "t_manu"])
+    return df
 
 
 def _read_population() -> pd.DataFrame:
     return pd.read_csv(POPULATION_FILE, dtype={"state": "string", "region": "string"})
 
 
-def load_turbines() -> pd.DataFrame:
-    """Return a copy of the US Wind Turbine Database extract."""
-    return pn.state.as_cached("wind_energy_turbines", _read_turbines).copy()
+def load_turbines(complete_only=False) -> pd.DataFrame:
+    """Read the US Wind Turbine Database extract, optionally omitting incomplete rows."""
+    return _read_turbines(TURBINES_FILE.read_bytes(), complete_only)
 
 
 def load_population() -> pd.DataFrame:

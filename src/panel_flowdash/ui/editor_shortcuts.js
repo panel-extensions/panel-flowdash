@@ -1,3 +1,5 @@
+import {deepFind, walk} from "./_dom.js"
+
 const KEY_ROLES = new Set([
   "combobox", "listbox", "option", "menu", "menuitem", "textbox", "spinbutton", "slider",
 ])
@@ -21,30 +23,9 @@ function inCodePanel(path) {
   return path.some((node) => node instanceof Element && node.classList.contains("fd-code-panel"))
 }
 
-function findDeep(selector, root = document) {
-  const hit = root.querySelector(selector)
-  if (hit) { return hit }
-  for (const el of root.querySelectorAll("*")) {
-    if (el.shadowRoot) {
-      const inner = findDeep(selector, el.shadowRoot)
-      if (inner) { return inner }
-    }
-  }
-  return null
-}
-
-function canvasSelection(root = document) {
-  for (const el of root.querySelectorAll(".react-flow__node.selected, .react-flow__edge.selected")) {
-    if (el.getClientRects().length) {
-      return true
-    }
-  }
-  for (const el of root.querySelectorAll("*")) {
-    if (el.shadowRoot && canvasSelection(el.shadowRoot)) {
-      return true
-    }
-  }
-  return false
+function canvasSelection() {
+  const selected = ".react-flow__node.selected, .react-flow__edge.selected"
+  return !!walk(document, el => el.matches(selected) && el.getClientRects().length)
 }
 
 function isFullscreenLabel(el) {
@@ -63,7 +44,7 @@ export function render({model}) {
 
   const runPending = (tries = 10) => {
     if (!pendingEnter) { return }
-    const dlg = findDeep(".pmui-command-palette-dialog")
+    const dlg = deepFind(document, ".pmui-command-palette-dialog")
     const chosen = dlg?.querySelector('.pmui-command-palette-item[aria-selected="true"]')
     if (chosen) {
       pendingEnter = false
@@ -81,7 +62,7 @@ export function render({model}) {
   }
 
   const restoreInert = () => {
-    const inFullscreen = Boolean(findDeep("[data-pmui-fullscreen]"))
+    const inFullscreen = Boolean(deepFind(document, "[data-pmui-fullscreen]"))
     if (inFullscreen) {
       for (const node of clearedInert) {
         node.inert = true
@@ -94,7 +75,7 @@ export function render({model}) {
   // inert, which makes the palette's portaled dialog inside the header
   // unfocusable. Release inert on its ancestors while the dialog is open.
   const releaseInertForDialog = (tries = 20) => {
-    const dlg = findDeep(".pmui-command-palette-dialog")
+    const dlg = deepFind(document, ".pmui-command-palette-dialog")
     if (!dlg) {
       if (model.palette_open && tries > 0) {
         requestAnimationFrame(() => releaseInertForDialog(tries - 1))

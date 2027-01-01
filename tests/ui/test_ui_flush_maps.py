@@ -140,7 +140,7 @@ def test_maps_fill_the_card(page, surface):
         assert _fills(tiles, tiles.locator(".bk-CartesianFrame"))
         credit = tiles.locator(".bk-Panel").filter(has=page.locator("a"))
         expect(credit).to_have_css("translate", "-6px -4px")
-    for sheet in ("deckgl-controls", "map-attribution", "map-toolbar"):
+    for sheet in ("dashboard", "map-attribution", "map-toolbar"):
         assert any(f"/panel-flowdash/css/{sheet}.css?v=" in url for url in requests), sheet
 
 

@@ -1,1 +1,0 @@
-recursive-include panel_flowdash models/*.js

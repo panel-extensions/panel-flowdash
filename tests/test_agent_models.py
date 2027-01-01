@@ -49,7 +49,7 @@ def test_ids_are_offered_once(monkeypatch):
     models, _ = configured_models(["test", {"id": "test", "label": "Again"}, "openai:b"], None)
     assert [c.id for c in models] == ["test", "openai:b"] and models[0].label is None
     monkeypatch.setenv("FLOWDASH_AGENT_MODELS", "a=A,a=B")
-    assert configured_models([], None) == ([ModelChoice("a", label="A")], "a")
+    assert configured_models(None, None) == ([ModelChoice("a", label="A")], "a")
 
 
 def test_the_default_is_the_model_or_the_first_listed(monkeypatch):
@@ -63,13 +63,14 @@ def test_the_default_is_the_model_or_the_first_listed(monkeypatch):
 
     monkeypatch.setenv("FLOWDASH_AGENT_MODELS", "openai:a=A,openai:b")
     monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "openai:b")
-    models, model = configured_models([], None)
+    assert configured_models([], None) == ([], None)
+    models, model = configured_models(None, None)
     assert model == "openai:b" and models == [
         ModelChoice("openai:a", label="A"),
         ModelChoice("openai:b"),
     ]
     monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "openai:c")
-    assert [c.id for c in configured_models([], None)[0]] == ["openai:c", "openai:a", "openai:b"]
+    assert [c.id for c in configured_models(None, None)[0]] == ["openai:c", "openai:a", "openai:b"]
 
 
 pytest.importorskip("pydantic_ai")
@@ -82,6 +83,21 @@ async def test_the_session_offers_the_configured_models(store, monkeypatch):
     assert picker.value == "test" and picker.unavailable == {"bogus:x": "Unknown model: bogus:x"}
     assert picker.remember == "flowdash-agent-model"
     assert app._agent_session.runner.model == "test"
+
+
+async def test_the_picker_can_select_a_local_ollama_model_without_configuration(
+    store, monkeypatch
+):
+    pytest.importorskip("openai")
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    session = _app(store, monkeypatch, agent_models=["ollama:gpt-oss:20b", "test"])._agent_session
+    picker = session.drawer.chat.model_picker
+    assert picker.unavailable == {}
+    assert picker.value == "ollama:gpt-oss:20b"
+    model = session.runner.model
+    assert (model.system, model.model_name) == ("ollama", "gpt-oss:20b")
+    assert model.base_url.rstrip("/") == "http://127.0.0.1:11434/v1"
 
 
 async def test_the_environment_lists_the_models(store, monkeypatch):

@@ -13,7 +13,7 @@ import typing as t
 import panel as pn
 import param
 
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import sheet_params
 
 
 def _label_of(widget: pn.ui.MultiChoice, value: t.Any) -> str:
@@ -48,7 +48,13 @@ class OneLineMultiChoice(pn.ui.MultiChoice):
     chip = param.Boolean(default=False)
 
     def __init__(self, **params):
-        params["stylesheets"] = [*params.get("stylesheets", []), stylesheet("multichoice-oneline")]
+        params.update(
+            sheet_params(
+                "multichoice-oneline",
+                css_classes=params.get("css_classes", []),
+                stylesheets=params.get("stylesheets", []),
+            )
+        )
         super().__init__(**params)
         self._update_one_line()
 
@@ -61,5 +67,11 @@ class ChipsMultiChoice(pn.ui.MultiChoice):
     """A multi-select of chips that scrolls past a couple of rows rather than growing, for forms."""
 
     def __init__(self, **params):
-        params["stylesheets"] = [*params.get("stylesheets", []), stylesheet("multichoice-chips")]
+        params.update(
+            sheet_params(
+                "multichoice-chips",
+                css_classes=params.get("css_classes", []),
+                stylesheets=params.get("stylesheets", []),
+            )
+        )
         super().__init__(**params)

@@ -26,11 +26,11 @@
 .pmui-command-palette-trigger.MuiIconButton-root:hover {
   background-color: var(--mui-palette-action-hover);
 }
-:host(.fd-view-utility), :host(.fd-more-actions) {
+:host(.fd-view-utility) {
   button.MuiButtonBase-root { width: 40px; border-radius: 50%; }
 }
 :host(.fd-view-action:not(.fd-share)), :host(.fd-auto-refresh),
-:host(.fd-view-utility), :host(.fd-more-actions) {
+:host(.fd-view-utility) {
   button.MuiButtonBase-root { height: 40px; }
   button.MuiButtonBase-root:not(.Mui-disabled, .Mui-selected):hover {
     background-color: var(--mui-palette-action-hover);
@@ -38,7 +38,7 @@
   button .material-icons { font-size: 1.25rem !important; }
 }
 :host(.fd-view-action:not(.fd-share, .fd-edit-button)), :host(.fd-auto-refresh),
-:host(.fd-view-utility), :host(.fd-more-actions) {
+:host(.fd-view-utility) {
   button.MuiButtonBase-root:not(.Mui-disabled, .Mui-selected) {
     color: var(--mui-palette-text-secondary);
   }

@@ -117,7 +117,7 @@ class AssetBrowser(CompiledComponent):
 
     thumb_height = param.Integer(default=140, doc="The height of a card's thumbnail in pixels.")
 
-    _bundle = DIST_PATH / "AssetBrowser.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("asset_browser.jsx")
 

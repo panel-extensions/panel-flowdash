@@ -17,7 +17,7 @@ from panel_flowdash.auth import Permission
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.groups import group_node_id
 from panel_flowdash.turns import AssetTurn
-from panel_flowdash.ui import dashboard_bar
+from panel_flowdash.ui import dashboard_actions
 from panel_flowdash.ui.launcher import send_download
 from panel_flowdash.ui.tile_layout import GRID
 from tests._helpers.code_panel import settle
@@ -302,7 +302,7 @@ class TestOverflowActions:
     def test_import_dialog(self, read_only, monkeypatch):
         editor = _editor(read_only=read_only)
         opened = []
-        monkeypatch.setattr(dashboard_bar, "open_dialog", lambda *a, **kw: opened.append(a[0]))
+        monkeypatch.setattr(dashboard_actions, "open_dialog", lambda *a, **kw: opened.append(a[0]))
 
         editor._dashboard_bar.open_import()
 

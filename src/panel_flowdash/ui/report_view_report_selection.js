@@ -1,3 +1,5 @@
+import {closestShadow, deepFind} from "./_dom.js"
+
 const KEY_PREFIX = "fd-report-node-key-"
 const INTERACTIVE = [
   "button",
@@ -12,33 +14,6 @@ const INTERACTIVE = [
   ".fd-report-block-menu",
   ".fd-report-insert",
 ].join(",")
-
-function find(root, selector) {
-  if (root.shadowRoot) {
-    const inside = find(root.shadowRoot, selector)
-    if (inside) { return inside }
-  }
-  const found = root.querySelector(selector)
-  if (found) { return found }
-  for (const el of root.querySelectorAll("*")) {
-    if (el.shadowRoot) {
-      const inner = find(el.shadowRoot, selector)
-      if (inner) { return inner }
-    }
-  }
-  return null
-}
-
-function findScroller(el) {
-  let node = el
-  while (node) {
-    node = node.parentNode instanceof ShadowRoot ? node.parentNode.host : node.parentNode
-    if (node instanceof HTMLElement && node.classList.contains("fd-report-scroll")) {
-      return node
-    }
-  }
-  return null
-}
 
 function keyFromElement(node) {
   if (!node?.classList) { return null }
@@ -70,7 +45,7 @@ export function render({ model, el }) {
   const attach = () => {
     attachFrame = null
     if (!el.isConnected) { return }
-    const found = findScroller(el)
+    const found = closestShadow(el, node => node.classList.contains("fd-report-scroll"))
     if (found === scroller) { return }
     if (scroller) { scroller.removeEventListener("click", onClick) }
     scroller = found
@@ -85,7 +60,7 @@ export function render({ model, el }) {
     attach()
     const root = scroller || document
     const escaped = CSS.escape(key)
-    const target = find(root, `.${escaped}`)
+    const target = deepFind(root, `.${escaped}`)
     if (!target) { return }
     if (scroller) {
       const sRect = scroller.getBoundingClientRect()

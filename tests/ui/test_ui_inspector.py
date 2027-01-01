@@ -9,6 +9,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from tests._helpers.code_panel import make_editor
 from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS, _editor
 from tests.ui.util import SHADOW_ALL, center, serve_component, stable_box
 
@@ -71,6 +72,64 @@ def test_nodes_are_compact_cards_with_labels_beside_their_handles(page):
         assert abs(handle - label) < 1, port
 
 
+def test_switching_to_layout_keeps_the_open_inspector_summary(page):
+    editor, _src, table = _editor()
+    serve_component(page, editor)
+    issue = page.get_by_role("button", name="Table: Needs Rows")
+    expect(issue).to_be_visible()
+    original = issue.element_handle()
+
+    page.get_by_role("button", name="Layout", exact=True).click()
+    expect(page.get_by_role("button", name="Layout", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(_node(page, table)).to_have_count(0)
+    expect(issue).to_be_visible()
+    assert issue.evaluate("(button, original) => button === original", original)
+    issue.click()
+    wait_until(lambda: editor._inspector._shown == ("node", table), page)
+    expect(page.locator(".fd-inspector-header")).to_be_visible()
+
+
+def test_selecting_another_node_keeps_the_header_and_tabs_mounted(page):
+    editor, src, table = _editor()
+    serve_component(page, editor)
+    _node(page, table).click()
+    header = page.locator(".fd-inspector-header")
+    tabs = page.locator(".fd-sidecar-tabs")
+    expect(header).to_contain_text("Table")
+    original_header, original_tabs = header.element_handle(), tabs.element_handle()
+
+    _node(page, src).click()
+    expect(header).to_contain_text("Rows")
+    expect(tabs.get_by_role("tab", name="Settings")).to_be_visible()
+    assert header.evaluate("(el, before) => el === before", original_header)
+    assert tabs.evaluate("(el, before) => el === before", original_tabs)
+    tabs.get_by_role("tab", name="Tile").click()
+    expect(page.get_by_role("combobox", name="Width")).to_be_visible()
+    assert editor._inspector.tile_options.instance_id == src
+
+
+def test_header_edit_action_follows_the_selected_node(page):
+    editor, query = make_editor()
+    defined = editor.add_component("D/defined", position=(640, 0))
+    page.set_viewport_size({"width": 1440, "height": 900})
+    serve_component(page, editor)
+    header = page.locator(".fd-inspector-header")
+    edit = header.get_by_role("button", name="Edit spec")
+    definition = header.get_by_role("button", name="Show definition")
+    _node(page, query).click()
+    expect(edit).to_be_visible()
+    _node(page, defined).click()
+    expect(definition).to_be_visible()
+    expect(edit).not_to_be_visible()
+    _node(page, query).click()
+    expect(definition).not_to_be_visible()
+    edit.click()
+    expect(page.locator(".fd-code-panel-editor")).to_be_visible()
+    assert editor.code_panel.instance_id == query
+
+
 def test_selecting_a_node_shows_its_config_and_editing_it_updates_the_component(page):
     editor, _src, table = _editor()
     serve_component(page, editor)
@@ -82,14 +141,14 @@ def test_selecting_a_node_shows_its_config_and_editing_it_updates_the_component(
     expect(page.get_by_text("Configuration", exact=True)).to_have_count(0)
     # The description and the status show on hover, are named for keyboard and
     # screen reader users, and a status other than up to date is also spelled out.
-    page.locator(".fd-inspector-info").hover()
+    page.locator(".fd-panel-header-info button").hover()
     expect(page.get_by_role("tooltip", name="Shows rows.")).to_be_visible()
-    page.locator(".fd-inspector-status").hover()
+    page.locator(".fd-status-dot").hover()
     expect(page.get_by_role("tooltip", name="Needs Rows")).to_be_visible()
     page.mouse.move(1, 1)
     expect(page.get_by_role("tooltip")).to_have_count(0)
-    info = page.locator(".fd-inspector-info button")
-    page.locator(".fd-inspector-title").click()
+    info = page.locator(".fd-panel-header-info button")
+    page.locator(".fd-inspector-header .fd-panel-header-title").click()
     page.keyboard.press("Tab")
     expect(info).to_be_focused()
     expect(page.get_by_role("tooltip", name="Shows rows.")).to_be_visible()

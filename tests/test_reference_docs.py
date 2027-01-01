@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 
 from panel_flowdash import ai, component_settings, database, mcp, permissions
+from panel_flowdash.agent.yaml_format import dashboard_from_yaml, parse_yaml
 from panel_flowdash.command import build_parser
 from panel_flowdash.registry import register
+from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "generate_reference.py"
 
@@ -111,13 +113,26 @@ def test_section_schemas_list_the_keys_their_loaders_accept():
 
 
 def test_settings_schema_follows_the_settings(reference):
-    from panel_flowdash.admin.sections import GENERAL, GENERAL_SETTINGS, THEME, THEME_SETTINGS
+    from panel_flowdash.admin.sections import (
+        GENERAL,
+        GENERAL_SETTINGS,
+        OLD_GENERAL_KEYS,
+        THEME,
+        THEME_SETTINGS,
+    )
 
-    assert set(GENERAL.schema["properties"]) == set(GENERAL_SETTINGS)
+    assert set(GENERAL.schema["properties"]) == set(GENERAL_SETTINGS) | set(OLD_GENERAL_KEYS)
     assert set(THEME.schema["properties"]) == set(THEME_SETTINGS)
     explore = GENERAL.schema["properties"]["explore"]
     assert explore["default"] == GENERAL_SETTINGS["explore"].default
     assert set(explore["enum"]) == set(GENERAL_SETTINGS["explore"].resolved_options().values())
+    for old, new in OLD_GENERAL_KEYS.items():
+        schema = GENERAL.schema["properties"][old]
+        assert schema["deprecated"] and "default" not in schema
+        assert f"use `{new}`" in schema["description"]
+    page = reference.project_schema_page()
+    assert "| `general.edit_workspace` |" in page or "| `edit_workspace` |" in page
+    assert "Deprecated; use `edit_canvas` instead." in page
 
 
 def test_every_cli_option_has_help():
@@ -146,6 +161,9 @@ def test_generate_writes_every_page(reference, tmp_path):
     hooks = (tmp_path / "hooks.md").read_text(encoding="utf-8")
     assert "### `SourceRegistry`" in hooks
     assert "`__export__(ctx)`" in hooks
+    components = (tmp_path / "components.md").read_text(encoding="utf-8")
+    for component_id in BUILTIN_COMPONENTS:
+        assert f"`component: {component_id}`" in components
 
 
 def test_numpy_sections_become_markdown_lists(reference):
@@ -173,3 +191,76 @@ def test_cli_page_ignores_the_terminal(reference, monkeypatch, env):
     cli = reference.cli_page()
     assert "\x1b" not in cli
     assert cli == plain
+
+
+def test_every_builtin_component_has_an_entry(reference):
+    components = reference.builtin_components()
+    assert set(components) == set(BUILTIN_COMPONENTS)
+    missing = set(BUILTIN_COMPONENTS) - set(reference.COMPONENT_EXAMPLES)
+    assert not missing, f"Built-in components without an example in COMPONENT_EXAMPLES: {missing}"
+    stale = set(reference.COMPONENT_EXAMPLES) - set(BUILTIN_COMPONENTS)
+    assert not stale, f"COMPONENT_EXAMPLES names no built-in component: {stale}"
+    assert not set(reference.COMPONENT_GUIDES) - set(BUILTIN_COMPONENTS)
+    groups = {component_id.split("/", 1)[0] for component_id in BUILTIN_COMPONENTS}
+    assert groups <= set(reference.COMPONENT_GROUPS)
+
+
+def test_every_builtin_port_and_config_field_is_described(reference):
+    missing = []
+    for component_id, (cls, spec) in reference.builtin_components().items():
+        assert spec.description, f"{component_id} has no description."
+        for port in [*spec.inputs, *spec.outputs]:
+            if not reference.port_description(cls, port.name):
+                missing.append(f"{component_id} port {port.name}")
+        for field in spec.config:
+            p = spec.config_state_class.param[field.name]
+            if not reference.is_stored(p) and not (p.doc or "").strip():
+                missing.append(f"{component_id} config {field.name}")
+    assert not missing, f"Undocumented: {missing}"
+
+
+@pytest.mark.parametrize("component_id", sorted(BUILTIN_COMPONENTS))
+def test_component_example_is_valid_dashboard_yaml(reference, component_id):
+    components = reference.builtin_components()
+    text = "flowdash: 1\n" + reference.COMPONENT_EXAMPLES[component_id]
+    dashboard_from_yaml(text)
+    doc = parse_yaml(text)
+    nodes = doc["nodes"]
+    assert component_id in {node["component"] for node in nodes.values()}
+    for name, node in nodes.items():
+        if node["component"] not in components:
+            continue
+        spec = components[node["component"]][1]
+        config = node.get("config") or {}
+        unknown = set(config) - {f.name for f in spec.config}
+        assert not unknown, f"{name}: no such config: {unknown}"
+        if spec.config_state_class is None:
+            continue
+        params = spec.config_state_class.param
+        stored = {key for key in config if reference.is_stored(params[key])}
+        assert not stored, f"{name}: sets config FlowDash writes itself: {stored}"
+        spec.config_state_class(**config)
+    for edge in doc.get("edges") or []:
+        for end, ports in (("from", "outputs"), ("to", "inputs")):
+            node, port = edge[end].split(".", 1)
+            assert node in nodes, edge
+            component = nodes[node]["component"]
+            if component in components:
+                names = {p.name for p in getattr(components[component][1], ports)}
+                assert port in names, f"{component} has no {ports[:-1]} {port!r}"
+
+
+def test_inline_edited_config_is_listed_but_stored_config_is_not(reference):
+    page = reference.components_page()
+    notes = page.split("{#text-notes}", 1)[1].split("\n### ", 1)[0]
+    assert "| `text` |" in notes
+    assert "also stores" not in notes
+    gate = page.split("{#models-gate}", 1)[1].split("\n### ", 1)[0]
+    assert "| `reviews` |" not in gate
+    assert "also stores `reviews`" in gate
+
+
+def test_multiple_input_is_marked(reference):
+    page = reference.components_page()
+    any_of = page.split("{#models-any-of}", 1)[1].split("\n### ", 1)[0]
+    assert "| `values` | list (multiple) |" in any_of

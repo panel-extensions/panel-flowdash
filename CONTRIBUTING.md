@@ -21,6 +21,14 @@ on the PATH, sets the bundles up. A clone from before the bundles left git
 loses them on its next pull, so run `pixi run compile` (or reinstall) once
 after that.
 
+Register new stylesheets in `src/panel_flowdash/css.json`. The compiler nests
+rules under a host class so widgets sharing a bundle only pick up their own
+styles. Use `**sheet_params("name", css_classes=[...])` on ordinary widgets
+or pass `AssetSheet("name")` to a component with `AssetStylesheets`. Both
+attach the class and load the bundle. Reserve `unscoped` for selectors that
+already identify their target. A single-source bundle, such as document
+tokens or a Bokeh toolbar sheet, needs no host class.
+
 An sdist ships the bundles, so building from it needs no esbuild or npm, and
 `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda
 recipe; a build that would package no bundles fails instead.
@@ -31,6 +39,14 @@ Pass `--benchmarks` to pytest to run the benchmark scenarios in
 `tests/test_benchmarks.py`. The checks for the regression thresholds run by default.
 Set `FLOWDASH_ALL_SEEDS=1` to run all 12 layout and 20 history seeds instead of
 three and five. The weekly CI run enables both options.
+
+## CI on pull requests
+
+The organization runs at most 20 CI jobs at once, five of them on macOS, so a
+PR push starts only part of the matrix. Draft PRs test on Linux; ready PRs on
+Linux and Windows. macOS runs on main, in the weekly run, in the merge queue's
+batch PRs and on PRs labelled `full-ci` (add the label, then push or close and
+reopen the PR). Benchmarks and Build only run on PRs that change their inputs.
 
 ## Docs screenshots
 

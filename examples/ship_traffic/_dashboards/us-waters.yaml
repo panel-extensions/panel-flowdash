@@ -76,9 +76,10 @@ nodes:
         params:
           - name: brush
             select: {type: interval, encodings: [x]}
-        mark: {type: bar, tooltip: true}
+        # One bar a day: 80% of a day on the x scale, capped so a few days stay readable; a single day has no span, so 48 px.
+        mark: {type: bar, tooltip: true, width: {expr: "min(48, 0.8 * (scale('x', 86400000) - scale('x', 0))) || 48"}}
         encoding:
-          x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
+          x: {field: date, type: temporal, title: null, scale: {padding: 28}, axis: {format: '%d %b', tickMinStep: 86400000}}
           y: {aggregate: count, type: quantitative, title: Positions}
 edges:
   - {from: ais.positions, to: positions_count.data}

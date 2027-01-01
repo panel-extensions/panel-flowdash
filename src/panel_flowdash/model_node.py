@@ -51,7 +51,14 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.ai import ModelEntry, UsageLedger, check_cost, model_object, select_model
+from panel_flowdash.ai import (
+    ModelEntry,
+    UsageLedger,
+    model_object,
+    plan_model,
+    provider_name,
+    sum_costs,
+)
 from panel_flowdash.decisions import (
     DEFAULT_INSTRUCTIONS,
     KINDS,
@@ -78,7 +85,12 @@ from panel_flowdash.decisions import (
 from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    sheet_params,
+)
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.util import ResultCache, is_failure
 
@@ -437,15 +449,26 @@ def result_cost(result: t.Any) -> float | None:
     """Count known charges across provider retries and validation retries."""
     from pydantic_ai.messages import ModelResponse
 
-    costs = []
-    for message in result.new_messages():
-        if not isinstance(message, ModelResponse):
-            continue
-        for cost in response_costs(message):
-            if cost is not None:
-                check_cost(cost)
-                costs.append(cost)
-    return sum(costs) if costs else None
+    return sum_costs(
+        cost
+        for message in result.new_messages()
+        if isinstance(message, ModelResponse)
+        for cost in response_costs(message)
+    )
+
+
+def result_requests(result: t.Any) -> int:
+    """Count the provider requests a run took, failed attempts attached to an answer included."""
+    from pydantic_ai.messages import ModelResponse
+
+    return (
+        sum(
+            1 + len(getattr(message, "failed_attempts", None) or ())
+            for message in result.new_messages()
+            if isinstance(message, ModelResponse)
+        )
+        or 1
+    )
 
 
 def estimate_cost(model_id: str, input_tokens: int, output_tokens: int) -> float | None:
@@ -593,12 +616,7 @@ class ModelService:
 
     def plan(self, model_id: str) -> tuple[str | None, str | None]:
         """Return the model a request to *model_id* runs on under the limits, and a note on why if another."""
-        if self.ledger is None:
-            return select_model(self.entries, model_id, lambda _m: 0.0)
-        ledger, user = self.ledger, self.user
-        return select_model(
-            self.entries, model_id, ledger.spent, lambda m: ledger.person_spent(m, user)
-        )
+        return plan_model(self.entries, model_id, self.ledger, self.user)
 
     def estimate(self, model_id: str, message: str, instructions: str = "") -> float | None:
         """Return about what asking *model_id* with *message* costs, None when its price is unknown."""
@@ -612,7 +630,9 @@ class ModelService:
         """Return the model object, or id, pydantic-ai is given for *model_id*."""
         entry = self.entries.get(model_id)
         if entry is None:
-            return model_id
+            if provider_name(model_id) != "ollama":
+                return model_id
+            entry = ModelEntry(model_id)
         made = model_object(entry, self.ai)
         return made if made is not None else model_id
 
@@ -622,16 +642,17 @@ class ModelService:
         cost: float | None,
         usage: t.Any = None,
         status: str = "success",
+        requests: int = 1,
         **fields: t.Any,
     ) -> None:
         """Count a request's *cost* against *model_id*'s and the person's spend, and audit it.
 
         *usage* gives the request's ``input_tokens`` and ``output_tokens``,
-        as a mapping or attributes; *fields*, e.g. the ``node``, go to the
-        audit entry.
+        as a mapping or attributes; *requests* the provider requests it took,
+        retries included; *fields*, e.g. the ``node``, go to the audit entry.
         """
         if self.ledger is not None:
-            self.ledger.add(model_id, cost, user=self.user)
+            self.ledger.add(model_id, cost, user=self.user, requests=requests)
         if self.audit is not None:
             self.audit(
                 "model_call",
@@ -666,16 +687,7 @@ class ModelService:
                 return None
             # The provider can't switch to the model's fallback, so it is refused with the reason alone.
             alone = {model: replace(entry, fallback=None)}
-            chosen, note = (
-                select_model(alone, model, lambda _m: 0.0)
-                if self.ledger is None
-                else select_model(
-                    alone,
-                    model,
-                    self.ledger.spent,
-                    lambda m: self.ledger.person_spent(m, self.user),
-                )
-            )
+            chosen, note = plan_model(alone, model, self.ledger, self.user)
             return None if chosen == model else note
 
         return DecisionContext(
@@ -696,7 +708,7 @@ class ModelService:
         Raises :class:`ModelRefused` when every model is over its limits.
         The result's ``key`` is left for the caller to set.
         """
-        chosen, note = self.plan(model_id)
+        chosen, note = await asyncio.to_thread(self.plan, model_id)
         if chosen is None:
             raise ModelRefused(note or "No model is available.")
         try:
@@ -712,11 +724,13 @@ class ModelService:
             result = await agent.run(message, model_settings=settings)
         except BaseException:
             # A failed or cancelled request may still have been billed.
-            self.record(chosen, None, status="failed", node=node)
+            await asyncio.to_thread(self.record, chosen, None, status="failed", node=node)
             raise
         cost = result_cost(result)
         usage = result.usage
-        self.record(chosen, cost, usage=usage, node=node)
+        await asyncio.to_thread(
+            self.record, chosen, cost, usage=usage, requests=result_requests(result), node=node
+        )
         return ModelResult(
             text=str(result.output).strip(),
             key="",
@@ -1587,8 +1601,7 @@ class Model(_AutoRefresh, Viewer):
             self._regenerate_button,
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-model-stale"],
-            stylesheets=[stylesheet("model-result")],
+            **sheet_params("model-result", css_classes=["fd-model-stale"]),
         )
         self._text_pane = markdown_pane(
             "", margin=0, sizing_mode="stretch_width", css_classes=["fd-model-text"]
@@ -1627,8 +1640,7 @@ class Model(_AutoRefresh, Viewer):
             self._shown,
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["fd-model-node"],
-            stylesheets=[stylesheet("model-result")],
+            **sheet_params("model-result", css_classes=["fd-model-node"]),
         )
         self._update_view()
 

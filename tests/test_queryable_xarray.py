@@ -559,6 +559,14 @@ def test_string_and_null_dim_coord_predicates():
     ].to_dataset().v.values.tolist() == [1, 3]
 
 
+def test_datetime_coordinate_matches_the_exact_nanosecond():
+    times = pd.date_range("2025-01-01", periods=2, freq="ns")
+    ds = xr.Dataset({"v": ("time", [10, 20])}, coords={"time": times})
+    filtered, skipped = as_queryable(ds).apply_filters([Predicate("time", "eq", times[1])])
+    assert not skipped
+    assert filtered.to_dataset().v.values.tolist() == [20]
+
+
 def test_datetime_precision_and_timezone_alignment():
     for unit in ("ns", "us", "s", "D"):
         times = np.array(["2024-01-01", "2024-01-02", "2024-01-03"], dtype=f"datetime64[{unit}]")
@@ -1352,3 +1360,11 @@ def test_ordering_predicate_with_none_is_unapplied(column, op):
     assert res is q
     assert res.to_dataset().sizes == {"i": 3}
     assert unapplied == [UnappliedFilter(column, f"{op!r} requires a non-null value")]
+
+
+def test_xarray_queryable_is_listed_and_kept_on_the_queryable_module():
+    import panel_flowdash.queryable as queryable_module
+
+    assert "XarrayQueryable" in dir(queryable_module)
+    assert queryable_module.XarrayQueryable is XarrayQueryable
+    assert vars(queryable_module)["XarrayQueryable"] is XarrayQueryable

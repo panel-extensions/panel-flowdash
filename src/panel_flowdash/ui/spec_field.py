@@ -48,7 +48,13 @@ from panel_flowdash.spec_settings import (
     text_spans,
     unrepresented_paths,
 )
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    sheet_params,
+    stylesheet,
+)
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
@@ -222,8 +228,7 @@ class SpecEditor(CompositeWidget):
             keyboard_accessible=True,
             sizing_mode="stretch_width",
             margin=0,
-            css_classes=["fd-spec-editor"],
-            stylesheets=[stylesheet("ace-theme"), stylesheet("spec-gutter")],
+            **sheet_params("ace-theme", "spec-gutter", css_classes=["fd-spec-editor"]),
             styles={
                 "border": "1px solid var(--mui-palette-divider, #ccc)",
                 "border-radius": "4px",
@@ -332,7 +337,7 @@ class SpecEditor(CompositeWidget):
             "css_classes": ["fd-spec-setting", f"fd-spec-{_css_name(setting.key)}"],
         }
         if setting.widget != "switch":
-            common["stylesheets"] = [stylesheet("spec-hidden-label")]
+            common.update(sheet_params("spec-hidden-label", css_classes=common["css_classes"]))
         if setting.doc:
             common["description"] = setting.doc
         if setting.widget == "switch":
