@@ -1,4 +1,6 @@
 name: Benchmarks
+# The routes job compares both checkouts on one runner, independently of
+# the stored baselines. Only increases repeated in every pair can fail it.
 # The quick suite runs on every PR that touches the code and on every push to
 # main; the full suite runs nightly. Each run compares itself with the latest
 # run on main of the same suite, kept as a workflow artifact, and writes the
@@ -14,6 +16,7 @@ on:
       - "src/**"
       - "benchmarks/**"
       - "examples/climate/**"
+      - "examples/wind_energy/**"
       - "pixi.toml"
       - "pixi.lock"
       - "pyproject.toml"
@@ -26,6 +29,7 @@ on:
       - "src/**"
       - "benchmarks/**"
       - "examples/climate/**"
+      - "examples/wind_energy/**"
       - "pixi.toml"
       - "pixi.lock"
       - "pyproject.toml"
@@ -51,6 +55,94 @@ env:
   PYTHONHASHSEED: "0"
 
 jobs:
+  routes:
+    name: Paired routes
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Cache the shared environment and Chromium
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .pixi/envs/test-ui
+            ~/.cache/ms-playwright
+          key: routes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixi.toml', 'pixi.lock', 'pixi-pyviz-map.json', 'pyproject.toml') }}
+
+      - name: Set up Pixi
+        uses: ./.github/actions/setup-pixi
+        with:
+          environments: test-ui
+
+      - name: Resolve the merge's first parent or the previous main tip
+        id: base
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BEFORE=$(git rev-parse HEAD^1)
+          fi
+          echo "sha=$BEFORE" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: .base
+          persist-credentials: false
+
+      - name: Compile both checkouts and install Chromium
+        run: |
+          pixi run -e test-ui compile
+          pixi run -e test-ui python .base/scripts/compile_components.py
+          pixi run -e test-ui _install-ui
+
+      - name: Read current PR labels on re-runs too
+        id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'any(.labels[]; .name == "benchmark-ok")')
+          echo "acknowledged=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: Compare base and head
+        env:
+          ACKNOWLEDGED: ${{ steps.labels.outputs.acknowledged }}
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            args+=(--report-only)
+          elif [[ "$ACKNOWLEDGED" == true ]]; then
+            args+=(--acknowledge)
+          fi
+          pixi run -e test-ui python benchmarks/route_gate.py .base . "${args[@]}" \
+            --output routes.json --markdown routes.md
+
+      - name: Summarize the comparison
+        if: always() && hashFiles('routes.md') != ''
+        run: cat routes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the individual pairs
+        if: always() && hashFiles('routes.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmarks-routes
+          path: routes.json
+          retention-days: ${{ github.event_name == 'push' && 90 || 14 }}
+
   bench:
     name: ${{ matrix.suite }} suite
     runs-on: ubuntu-latest
