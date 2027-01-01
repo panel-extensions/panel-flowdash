@@ -136,6 +136,30 @@ class TestTableValidationAndOptions:
 
 
 class TestTableView:
+    def test_paging_and_sorting_reuse_the_filtered_count(self, monkeypatch):
+        counts = []
+        length = nw.len
+
+        def counted():
+            counts.append(1)
+            return length()
+
+        monkeypatch.setattr(nw, "len", counted)
+        view = Table(
+            data=duckdb.sql("SELECT i, i%2 AS g FROM range(100) t(i)"), spec={"page_size": 10}
+        )
+        table = view._rendered
+        assert table.count == 100
+        table.page = 3
+        table.sorters = [{"field": "i", "dir": "desc"}]
+        assert table.value.i.tolist() == list(range(99, 89, -1))
+        assert len(counts) == 1
+        table.filters = [{"field": "g", "type": "=", "value": 0}]
+        table.page = 2
+        assert table.count == 50 and len(counts) == 2
+        view.__flowdash_apply_selections__([Selection((Predicate("i", "ge", 80),))])
+        assert table.count == 10 and len(counts) == 3
+
     def test_duckdb_selection_pages_in_sql_and_resets_to_first_page(self):
         rows = duckdb.sql("SELECT i FROM range(1000) t(i)")
         view = Table(data=rows, spec={"page_size": 10})
