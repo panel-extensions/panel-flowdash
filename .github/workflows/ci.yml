@@ -201,8 +201,8 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           overwrite: true
-      # Refresh tests/durations.json, which balances the unit shards, from a CI run
-      # the same way as tests/ui/durations.json, from the unit_durations_Linux_test-314_* artifacts.
+      # tests/durations.json balances the unit shards; scripts/unit_durations.py
+      # refreshes it from a run's unit_durations_Linux_test-314_* artifacts.
       - name: Upload test durations
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
