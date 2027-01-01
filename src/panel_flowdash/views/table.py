@@ -13,6 +13,7 @@ import typing as t
 from collections.abc import Collection, Mapping
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 from panel.io.model import JSCode
 
@@ -430,6 +431,20 @@ def _page_size(size: t.Any, row_limit: int) -> int:
     return min(size, MAX_PAGE_SIZE, row_limit)
 
 
+def _has_live_query(table) -> bool:
+    return bool(table.sorters or table.filters)
+
+
+def _opaque_values(pdf) -> bool:
+    """Whether a column or the index holds values a dtype comparison cannot tell apart.
+
+    Object and extension columns can change type under an unchanged dtype, which breaks
+    a sorter or filter the browser still holds, so those tables are rebuilt.
+    """
+    dtypes = [*pdf.dtypes, pdf.index.dtype]
+    return any(not isinstance(d, np.dtype) or d.kind == "O" for d in dtypes)
+
+
 class _PagedTable(pn.widgets.Tabulator):
     """Tabulator with a server-side count and an already paged value."""
 
@@ -604,7 +619,26 @@ class Table(SpecView):
             opts.pop("pagination", None)
             opts["page_size"] = size
             return _PagedTable(pdf, count, disabled=True, sizing_mode="stretch_both", **opts)
-        return pn.widgets.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
+        # Sorters, header filters and formatters on screen refer to columns by name.
+        layout = (
+            opts,
+            tuple(pdf.columns),
+            tuple(pdf.dtypes),
+            tuple(pdf.index.names),
+            pdf.index.dtype,
+        )
+        shown = self._rendered
+        if (
+            type(shown) is pn.ui.Tabulator
+            and getattr(shown, "_fd_layout", None) == layout
+            and not (_has_live_query(shown) and _opaque_values(pdf))
+        ):
+            # Same schema and options: only the rows change in the table on screen.
+            shown.param.update(value=pdf, page=1)
+            return shown
+        table = pn.ui.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
+        table._fd_layout = layout
+        return table
 
     def _display_frame(
         self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]
