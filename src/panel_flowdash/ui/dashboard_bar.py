@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 import typing as t
+from contextlib import contextmanager
 
 import panel as pn
 import param
@@ -406,6 +407,9 @@ class DashboardBar(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         editor = self.editor
+        # Inside `hold`, how deep, and whether a sync was asked for.
+        self._hold_depth = 0
+        self._sync_held = False
         self._saved_at: str | None = None
         self._related: list[RelatedAsset] = []
         # The asset `_related` was loaded for, and a count of loads, so the report
@@ -1158,9 +1162,24 @@ class DashboardBar(Viewer):
             if widget.sx != sx:
                 widget.sx = sx
 
+    @contextmanager
+    def hold(self):
+        """Sync the bar once as the block ends, if anything inside asked for a sync."""
+        self._hold_depth += 1
+        try:
+            yield
+        finally:
+            self._hold_depth -= 1
+            if not self._hold_depth and self._sync_held:
+                self._sync_held = False
+                self.sync()
+
     @pn.io.hold()
     def sync(self):
         """Reflect the editor's mode, dashboard and save state in the bar."""
+        if self._hold_depth:
+            self._sync_held = True
+            return
         editor = self.editor
         if editor._loading_toolbar:
             return
