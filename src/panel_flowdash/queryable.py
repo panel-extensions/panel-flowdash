@@ -42,6 +42,8 @@ from panel_flowdash.geometry import (
 if t.TYPE_CHECKING:
     import pandas as pd
 
+    from panel_flowdash.queryable_xarray import XarrayQueryable
+
 PredicateOp = t.Literal[
     "eq",
     "ne",
@@ -128,6 +130,14 @@ def _is_na(value: t.Any) -> bool:
     if cls_name in ("NaTType", "NAType"):
         return True
     return False
+
+
+def vectorisable(dtype: t.Any) -> bool:
+    """Whether column reductions handle *dtype* on every backend: integers, float32 or float64.
+
+    Other numeric dtypes, e.g. half floats or decimals, take the per-value path.
+    """
+    return dtype.is_integer() or dtype in (nw.Float32, nw.Float64)
 
 
 def _unwrap_scalar(value: t.Any) -> t.Any:
@@ -1821,9 +1831,30 @@ def shared_key(data: t.Any) -> t.Hashable | None:
     return None
 
 
-from panel_flowdash.queryable_xarray import XarrayQueryable, _xarray_adapter
+def _xarray_adapter(obj: t.Any) -> Queryable | None:
+    # queryable_xarray imports this module, so it is loaded only once xarray is.
+    if "xarray" not in sys.modules:
+        return None
+    from panel_flowdash.queryable_xarray import _xarray_adapter as adapt
+
+    return adapt(obj)
+
 
 register_queryable_adapter(_xarray_adapter)
+
+
+def __getattr__(name: str) -> t.Any:
+    if name == "XarrayQueryable":
+        from panel_flowdash.queryable_xarray import XarrayQueryable
+
+        globals()[name] = XarrayQueryable
+        return XarrayQueryable
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | {"XarrayQueryable"})
+
 
 __all__ = [
     "Box",

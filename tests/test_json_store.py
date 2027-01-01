@@ -355,7 +355,9 @@ class TestIds:
         assert store.create_asset("alice", "Sales").asset_id == "sales-2"
         assert store.load_asset("bob", "sales").title == "Sales"
         assert store.load_asset("alice", "sales-2") is not None
-        assert sorted(p.name for p in tmp_path.iterdir()) == ["sales-2.json", "sales.json"]
+        # On Windows the folder lock is a file in the folder.
+        names = sorted(p.name for p in tmp_path.iterdir() if p.name != _LOCK_FILE)
+        assert names == ["sales-2.json", "sales.json"]
 
     def test_an_empty_file_being_claimed_is_skipped_silently(self, tmp_path, caplog):
         (tmp_path / "claimed.json").touch()

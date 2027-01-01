@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import importlib
 import logging
 import os
@@ -16,8 +17,6 @@ from panel.command.serve import Serve as _PanelServe
 from panel.io.application import build_applications
 
 from panel_flowdash._deprecated import warn_deprecated
-from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
-from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
     DEFAULT_DB_NAME,
     LEGACY_DB_NAME,
@@ -78,6 +77,7 @@ PROJECT_OPTIONS = (
     "home",
     "home_dashboard",
     "include_builtin_components",
+    "load_hold_deadline",
     "mcp_secret_env_vars",
     "mcp_servers",
     "mcp_stdio_commands",
@@ -251,6 +251,8 @@ def _project_options(init_mod, project_dir: Path) -> dict:
     Names in ``PROJECT_OPTIONS`` that the module leaves undefined or sets to
     ``None`` are omitted. A value the parameter rejects exits with an error.
     """
+    from panel_flowdash.app import FlowDashApp
+
     options = {}
     for name in PROJECT_OPTIONS:
         value = getattr(init_mod, name, None)
@@ -436,6 +438,26 @@ class Serve(_PanelServe):
     )
 
     def invoke(self, args: argparse.Namespace):
+        # Startup creates a few hundred thousand long-lived objects (modules, classes,
+        # parameters), and the full collections that triggers find next to nothing:
+        # about a fifth of the start time. Collect nothing until the app is built, then
+        # freeze what startup made so later collections don't scan it again.
+        was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            self._prepare(args)
+            gc.freeze()
+        finally:
+            if was_enabled:
+                gc.enable()
+        super().invoke(args)
+
+    def _prepare(self, args: argparse.Namespace):
+        # The app, its admin view and the editor are imported only to serve, so
+        # `flowdash --help` and the other sub-commands start quickly.
+        from panel_flowdash.admin.access import allow_adding_admins
+        from panel_flowdash.app import FlowDashApp
+
         project_dir = Path(args.directory).resolve()
         if not project_dir.is_dir():
             print(f"ERROR: '{args.directory}' is not a directory.", file=sys.stderr)  # noqa: T201
@@ -618,7 +640,6 @@ class Serve(_PanelServe):
         args.args = None
         # Panel reads the excluded --server, e.g. to check --num-loops.
         args.server = "tornado"
-        super().invoke(args)
 
     def customize_applications(self, args, applications):
         # Served on every path below the root, the app reads its page from the
@@ -627,6 +648,9 @@ class Serve(_PanelServe):
         return super().customize_applications(args, self._apps)
 
     def customize_server(self, server):
+        from panel_flowdash.admin.access import show_admin_link
+        from panel_flowdash.app import FlowDashApp
+
         server = super().customize_server(server)
         if (tornado_app := getattr(server, "_tornado", None)) is not None:
             claim_components_endpoints(tornado_app)

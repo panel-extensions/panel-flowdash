@@ -20,8 +20,10 @@ factory of its admin settings tab.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import copy
+import hashlib
 import importlib.metadata
 import io
 import logging
@@ -173,6 +175,10 @@ class ProjectSection:
     each property with a ``description`` and, where it has one, its
     ``default``; the generated Project File Schema reference is made from it.
     The loader still does the checking.
+    ``applies(app)``, if given, says whether the section's admin page and
+    setup step are offered in the ``FlowDashApp`` *app*: sections are
+    registered for the whole process, which may serve several apps. Its
+    loader still reads the section from every project file.
     """
 
     name: str
@@ -185,6 +191,23 @@ class ProjectSection:
     group: str = "Extensions"
     wizard_view: WizardView | None = None
     schema: Mapping[str, Any] | None = None
+    applies: Callable[[Any], bool] | None = None
+
+    def applies_to(self, app: Any) -> bool:
+        """Whether the section's admin page and setup step are offered in *app*.
+
+        A section with ``applies`` is offered only in an app it returns a
+        true value for, never without an app, and not when it raises.
+        """
+        if self.applies is None:
+            return True
+        if app is None:
+            return False
+        try:
+            return bool(self.applies(app))
+        except Exception:
+            logger.exception("Could not tell whether section %r applies to the app", self.name)
+            return False
 
     @property
     def label(self) -> str:
@@ -710,6 +733,15 @@ def _build(
     return budget.construct(constructor, node)
 
 
+# The project files parsed last, by source and a hash of the text: every access check
+# reads the file again, mostly to find it unchanged, so only its parse is saved.
+_PARSED: collections.OrderedDict[
+    tuple[str | None, bytes], tuple[dict[str, Any], dict[tuple, tuple[int, int]]]
+] = collections.OrderedDict()
+_PARSED_SIZE = 16
+_PARSED_LOCK = threading.Lock()
+
+
 def parse_project_data(
     text: str, source: str | None = None
 ) -> tuple[dict[str, Any], dict[tuple, tuple[int, int]]]:
@@ -719,7 +751,29 @@ def parse_project_data(
     each value's path (see `Project.positions`) to its 1-based line and
     column. ``source`` names the file in problems. Raises ``ProjectError``
     for invalid YAML, a file that is not a mapping or a key given twice.
+
+    The same text was likely parsed before, so the last few parses are kept:
+    the data returned is always a copy the caller may change, and the
+    positions, which no one changes, are shared.
     """
+    key = (source, hashlib.blake2b(text.encode("utf-8", "surrogatepass")).digest())
+    with _PARSED_LOCK:
+        parsed = _PARSED.get(key)
+        if parsed is not None:
+            _PARSED.move_to_end(key)
+    if parsed is None:
+        parsed = _parse_text(text, source)
+        with _PARSED_LOCK:
+            _PARSED[key] = parsed
+            while len(_PARSED) > _PARSED_SIZE:
+                _PARSED.popitem(last=False)
+    data, positions = parsed
+    return copy.deepcopy(data), positions
+
+
+def _parse_text(
+    text: str, source: str | None
+) -> tuple[dict[str, Any], dict[tuple, tuple[int, int]]]:
     yaml = YAML(typ="safe", pure=True)
     positions: dict[tuple, tuple[int, int]] = {}
     problems: list[Problem] = []

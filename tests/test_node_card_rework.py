@@ -578,3 +578,39 @@ async def test_collapsed_handles_too_close_to_tell_apart_share_one_point():
     inputs = {key: meta["top"] for key, meta in handles.items() if key.startswith("in:")}
     assert len(inputs) == 5 and set(inputs.values()) == {22.0}
     assert all(meta["top"] == 22.0 for key, meta in handles.items() if key.startswith("out:"))
+
+
+def test_card_bridge_is_told_whenever_the_canvas_is_shown():
+    """The bridge looks for the canvas only when it is shown, so view mode costs nothing."""
+    editor = FlowDash(COMPONENTS, notifications=False, editable=False)
+    editor.__panel__()
+    bridge = editor._card_bridge
+    assert bridge.canvas_mounts == 0
+
+    editor.param.update(editable=True, mode="dashboard")
+    assert bridge.canvas_mounts == 0
+
+    editor.mode = "wiring"
+    shown = bridge.canvas_mounts
+    assert shown > 0
+
+    editor.mode = "dashboard"
+    editor.mode = "wiring"
+    assert bridge.canvas_mounts > shown
+
+
+def test_card_bridge_is_told_when_the_canvas_comes_back_after_loading():
+    """A canvas hidden behind a loading placeholder is mounted anew once it is shown again."""
+    editor = FlowDash(COMPONENTS, notifications=False, editable=True, mode="wiring")
+    editor.__panel__()
+    bridge = editor._card_bridge
+    shown = bridge.canvas_mounts
+    assert shown > 0
+
+    editor.show_loading(pn.ui.Column())
+    editor.mode = "dashboard"
+    editor.mode = "wiring"
+    assert bridge.canvas_mounts == shown
+
+    editor.hide_loading()
+    assert bridge.canvas_mounts > shown

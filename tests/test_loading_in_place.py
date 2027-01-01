@@ -82,7 +82,10 @@ def test_a_dashboard_shows_its_tiles_loading_in_the_order_and_sizes_it_saved():
     with set_curdoc(doc):
         assert editor.show_loading_view(_model())
         grid = editor._tile_grid
-        assert all(isinstance(tile, Tile) and is_view_loading(tile.view) for tile in grid.objects)
+        assert all(isinstance(tile, Tile) for tile in grid.objects)
+        assert all(is_view_loading(tile.view) for tile in grid.objects[:2])
+        hidden = grid.objects[2]
+        assert not hidden.shown
         assert list(editor._loading_tiles) == ["second", "first", "hidden"]
         assert [(e.get("width"), e.get("visible")) for e in grid.layout] == [
             (40, None),
@@ -92,6 +95,9 @@ def test_a_dashboard_shows_its_tiles_loading_in_the_order_and_sizes_it_saved():
         # The control is not a tile: the row above the grid holds its room.
         assert len(editor._view_controls._controls) == 1
         assert editor._view_controls._row.visible
+        stand_in = hidden.view
+        editor.load_model(_model())
+        assert editor._inspect_tiles["hidden"].view is stand_in
     editor.dispose()
 
 
@@ -827,3 +833,197 @@ async def test_a_held_mounted_load_recomputes_the_model_graph_once(gauge_editor,
         await editor.settle_held_inputs()
         assert recomputes == [1]
         assert not editor._loading_tiles
+
+
+class SlowGauge(Gauge):
+    """A gauge whose component blocks on `SLOW_STATE` when it receives its unit."""
+
+    def _received(self, event):
+        self.received.append((event.new, bool(GAUGE_STATE["editor"]._loading_tiles)))
+        if (started := SLOW_STATE["started"]) is not None:
+            started.set()
+            SLOW_STATE["release"].wait(timeout=30)
+
+
+SLOW_STATE = {"started": None, "release": None}
+
+register(page=False, component=True, title="Slow gauge")(SlowGauge)
+
+
+def _slow_gauge_model(asset_id="s"):
+    """A chart without inputs, a gauge and a slow gauge fed by the unit, in that order."""
+    return AssetModel(
+        asset_id=asset_id,
+        user_id="u",
+        title="Slow gauge",
+        items=[
+            AssetItem("unit", "t/unit"),
+            AssetItem("chart", "t/chart"),
+            AssetItem("gauge", "t/gauge"),
+            AssetItem("slow", "t/slow"),
+        ],
+        edges=[
+            AssetEdge("unit", "picked", "gauge", "unit"),
+            AssetEdge("unit", "picked", "slow", "unit"),
+        ],
+        tile_layout=[
+            {"instance_id": iid, "index": i, "width": 33, "height": 300}
+            for i, iid in enumerate(["chart", "gauge", "slow"])
+        ],
+    )
+
+
+@pytest.fixture
+def slow_editor(monkeypatch):
+    editor = FlowDash(
+        {**COMPONENTS, "t/gauge": Gauge, "t/slow": SlowGauge},
+        include_builtin_components=False,
+        notifications=False,
+        editable=False,
+    )
+    GAUGE_STATE.update(editor=editor, started=None, release=None)
+    SLOW_STATE.update(started=threading.Event(), release=threading.Event())
+    # What each adoption left on its placeholder, in order.
+    editor.adoptions = []
+    adopt = editor._adopt_loading_tiles
+
+    def recording(waiting=None):
+        editor.adoptions.append(None if waiting is None else set(waiting))
+        return adopt(waiting)
+
+    monkeypatch.setattr(editor, "_adopt_loading_tiles", recording)
+    yield editor
+    SLOW_STATE["release"].set()
+    SLOW_STATE.update(started=None, release=None)
+    GAUGE_STATE.update(editor=None, started=None, release=None)
+    editor.dispose()
+
+
+def _load_held(editor, model):
+    assert editor.show_loading_view(model)
+    shown = dict(editor._loading_tiles)
+    with editor.holding_inputs():
+        editor.load_model(model)
+    return shown
+
+
+def _assert_adopted(editor, shown):
+    """Every tile shows its loaded view, in the tile it showed loading."""
+    assert not editor._loading_tiles
+    assert editor._grid_holds == 0 and not editor._held_grid_for_inputs
+    assert list(editor._tile_grid.objects) == list(shown.values())
+    assert all(editor._inspect_tiles[iid] is tile for iid, tile in shown.items())
+
+
+@pytest.mark.parametrize("deadline", ["never", "none"])
+async def test_a_load_settling_before_its_deadline_adopts_its_tiles_once(slow_editor, deadline):
+    editor, doc = slow_editor, _SessionDoc()
+    passed = asyncio.Event()
+    with set_curdoc(doc):
+        shown = _load_held(editor, _slow_gauge_model())
+        SLOW_STATE["release"].set()
+        await editor.settle_held_inputs(None if deadline == "none" else passed.wait())
+        assert editor.adoptions == [None]
+        _assert_adopted(editor, shown)
+
+
+async def test_a_load_holds_until_settled_without_a_deadline(slow_editor):
+    editor, doc = slow_editor, _SessionDoc()
+    with set_curdoc(doc):
+        shown = _load_held(editor, _slow_gauge_model())
+        settling = asyncio.ensure_future(editor.settle_held_inputs())
+        assert await asyncio.to_thread(SLOW_STATE["started"].wait, 30)
+        # The slow component runs, and every tile still shows its placeholder.
+        assert editor.adoptions == []
+        assert editor._loading_tiles == shown
+        SLOW_STATE["release"].set()
+        await settling
+        assert editor.adoptions == [None]
+        _assert_adopted(editor, shown)
+
+
+async def test_past_its_deadline_a_load_adopts_the_ready_tiles_then_the_slow_one(slow_editor):
+    editor, doc = slow_editor, _SessionDoc()
+    passed, flushed = asyncio.Event(), []
+
+    async def flush():
+        flushed.append(set(editor._loading_tiles))
+
+    with set_curdoc(doc):
+        shown = _load_held(editor, _slow_gauge_model())
+        settling = asyncio.ensure_future(editor.settle_held_inputs(passed.wait(), flush=flush))
+        assert await asyncio.to_thread(SLOW_STATE["started"].wait, 30)
+        assert editor.adoptions == []
+        passed.set()
+        while not flushed:
+            await asyncio.sleep(0)
+        # The chart and the gauge show their views in one adoption, the slow gauge its placeholder.
+        assert editor.adoptions == [{"slow"}]
+        assert flushed == [{"slow"}]
+        assert list(editor._tile_grid.objects) == list(shown.values())
+        assert editor._loading_tiles == {"slow": shown["slow"]}
+        assert editor._inspect_tiles["gauge"] is shown["gauge"]
+        assert editor._component_instances["gauge"].received == [("kW", True)]
+        SLOW_STATE["release"].set()
+        await settling
+        assert editor.adoptions == [{"slow"}, set()]
+        assert flushed == [{"slow"}, set()]
+        _assert_adopted(editor, shown)
+
+
+async def test_a_deadline_of_zero_adopts_each_tile_once_ready(slow_editor):
+    editor, doc = slow_editor, _SessionDoc()
+    passed = asyncio.get_running_loop().create_future()
+    passed.set_result(None)
+    started, release = threading.Event(), threading.Event()
+    GAUGE_STATE.update(started=started, release=release)
+    with set_curdoc(doc):
+        shown = _load_held(editor, _slow_gauge_model())
+        SLOW_STATE["release"].set()
+        settling = asyncio.ensure_future(editor.settle_held_inputs(passed))
+        assert await asyncio.to_thread(started.wait, 30)
+        while not editor.adoptions:
+            await asyncio.sleep(0)
+        # The chart at once, with both gauges still to run, then each gauge as it finishes.
+        assert editor.adoptions == [{"gauge", "slow"}]
+        release.set()
+        await settling
+        assert editor.adoptions == [{"gauge", "slow"}, {"slow"}, set()]
+        _assert_adopted(editor, shown)
+
+
+async def test_navigating_away_past_the_deadline_adopts_nothing_into_the_next_load(slow_editor):
+    editor, doc = slow_editor, _SessionDoc()
+    passed = asyncio.Event()
+    with set_curdoc(doc):
+        _load_held(editor, _slow_gauge_model())
+        settling_first = asyncio.ensure_future(editor.settle_held_inputs(passed.wait()))
+        assert await asyncio.to_thread(SLOW_STATE["started"].wait, 30)
+        passed.set()
+        while not editor.adoptions:
+            await asyncio.sleep(0)
+        assert editor.adoptions == [{"slow"}]
+        settling_first.cancel()
+        await asyncio.sleep(0)
+        # The next load holds its tiles while the first one's slow component still runs.
+        shown = _load_held(editor, _slow_gauge_model("t"))
+        SLOW_STATE["release"].set()
+        with pytest.raises(asyncio.CancelledError):
+            await settling_first
+        assert editor.adoptions == [{"slow"}]
+        assert editor._loading_tiles == shown
+        assert list(editor._tile_grid.objects) == list(shown.values())
+        await editor.settle_held_inputs()
+        assert editor.adoptions == [{"slow"}, None]
+        _assert_adopted(editor, shown)
+
+
+@pytest.mark.parametrize(("hold", "held"), [(None, False), (-1, False), (0, True), (2.0, True)])
+async def test_the_load_hold_deadline_setting(hold, held):
+    deadline = FlowDashApp._load_hold_deadline(
+        type("App", (), {"load_hold_deadline": hold})(), started=0.0
+    )
+    assert (deadline is not None) is held
+    if deadline is not None:
+        # Measured from the start of the load, long past here.
+        await asyncio.wait_for(deadline, 1)

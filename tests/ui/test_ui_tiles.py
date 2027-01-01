@@ -8,8 +8,9 @@ from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import register
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.ui import inspect_sheet
+from panel_flowdash.ui import inspect_sheet, tile_layout
 
 from .util import in_session, serve_component
 
@@ -248,6 +249,31 @@ def test_inspect_sheet_covers_the_screen_on_phones(page):
     wait_until(lambda: sheet.bounding_box()["width"] >= 389, page=page)
 
 
+def test_saved_hidden_source_builds_its_view_on_first_show(page, monkeypatch):
+    views = []
+
+    def render(self):
+        views.append(self)
+        return pn.ui.Markdown("Turbines available")
+
+    monkeypatch.setattr(Turbines, "__panel__", render)
+    editor = _editor(editable=False, propagate_failures=True)
+    model = AssetModel(
+        asset_id="fleet",
+        user_id="u",
+        title="Fleet",
+        items=[AssetItem("source", "Test/turbines"), AssetItem("report", "Test/report")],
+        tile_layout=[{"instance_id": "source", "visible": False}, {"instance_id": "report"}],
+    )
+    editor.load_model(model)
+    serve_component(page, editor)
+    expect(page.get_by_text("This tile needs Frame")).to_be_visible()
+    assert not views
+    in_session(page, editor, lambda: tile_layout.update_tile(editor, "source", visible=True))
+    expect(page.get_by_text("Turbines available")).to_be_visible()
+    assert len(views) == 1
+
+
 def test_waiting_tile_says_what_it_needs(page):
     editor = _editor()
     editor.add_component("Test/report")
@@ -316,6 +342,28 @@ def test_failed_tile_explains_in_plain_language(page):
 
     overlay.get_by_role("button", name="Show in editor").click()
     wait_until(lambda: shown == [target], page=page)
+
+
+@pytest.mark.failures
+def test_healthy_tiles_do_not_send_failure_details_to_the_browser(page):
+    editor = _editor(propagate_failures=True)
+    source = editor.add_component("Test/divider")
+    target = editor.add_component("Test/divider")
+    assert editor.connect(source, "ratio", target, "divisor") is True
+    editor.editable = False
+    serve_component(page, editor)
+    expect(page.locator(".flowdash-tile")).to_have_count(2)
+
+    def detail_models():
+        return page.evaluate("""() => [...Bokeh.documents[0].all_models].filter(
+            m => m.css_classes?.includes('flowdash-failure-details')
+        ).length""")
+
+    assert detail_models() == 0
+    editor.graph.get_state(source).divisor = 0
+    page.get_by_role("button", name="Details", exact=True).click()
+    expect(page.locator(".flowdash-failure-details")).to_contain_text("ZeroDivisionError")
+    assert detail_models() == 1
 
 
 @pytest.mark.failures

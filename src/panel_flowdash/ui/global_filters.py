@@ -45,6 +45,7 @@ from panel_flowdash.global_filters import (
     frame_columns,
     hint_detail,
     hint_text,
+    may_select,
     needs_input_filtering,
     plain_value,
     predicate,
@@ -387,7 +388,7 @@ class GlobalFilters(param.Parameterized):
     def _port_values(self, instance_id: str) -> list[tuple[t.Any, t.Any]]:
         """Return each input port of a node with the value arriving at it."""
         editor = self.editor
-        state = editor._dataflow_graph.get_state(instance_id)
+        state = editor._dataflow_graph.get_state(instance_id, outputs=False)
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         if state is None or spec is None:
@@ -440,7 +441,7 @@ class GlobalFilters(param.Parameterized):
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         graph = editor._dataflow_graph
-        state = graph.get_state(instance_id)
+        state = graph.get_state(instance_id, outputs=False)
         if spec is None or state is None:
             return False
         found = False
@@ -550,17 +551,37 @@ class GlobalFilters(param.Parameterized):
         item = self._tile_item(self.editor, iid)
         return item is not None and self.editor._node_role(item["component_id"]) == "view"
 
+    def selection_may_reach(self, iid: str) -> bool:
+        """Whether a selection can reach a shown view, from itself or a linked source.
+
+        Answers True unless every source that could reach it says it cannot select.
+        """
+        editor = self.editor
+        targets = set(self.targets())
+        if editor is None or iid not in targets or not self.can_link(iid):
+            return True
+        instances = editor._component_instances
+        return any(
+            source in targets
+            and self._shares_group(source, iid)
+            and may_select(instances.get(source))
+            for source in self.selection_sources
+        )
+
+    def _shares_group(self, source: str, iid: str) -> bool:
+        """Whether a selection group links *source* to view *iid*, neither excluded."""
+        return any(
+            iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
+            for group in self.selections or [{}]
+        )
+
     def _selections_for(self, iid: str) -> tuple[Selection, ...]:
         if not self._published or iid not in self._targets or not self.can_link(iid):
             return ()
         return tuple(
             sel
             for source, sel in self._published.items()
-            if source in self._targets
-            and any(
-                iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
-                for group in self.selections or [{}]
-            )
+            if source in self._targets and self._shares_group(source, iid)
         )
 
     def _apply_selections(self, iid: str, instance, incoming: tuple[Selection, ...]):
@@ -694,7 +715,7 @@ class GlobalFilters(param.Parameterized):
                 instance_id, force=instance_id in self._applied or instance_id in self._linked
             )
             return
-        state = self.editor._dataflow_graph.get_state(instance_id)
+        state = self.editor._dataflow_graph.get_state(instance_id, outputs=False)
         if state is None:
             return
         if not any(is_queryable(getattr(state, n, None)) for n in names):
@@ -1159,12 +1180,14 @@ class FilterBar(Viewer):
         available = state.available_columns() if self.editable else []
         self._add.items = [self._add_item(column, types.get(column)) for column in available]
         self._add.visible = bool(available)
-        if self._add.visible:
+        # Once rendered, Add filter stays mounted while hidden, e.g. in view mode,
+        # so switching modes does not build its menu again.
+        if self._add.visible or (self._add._models and any(obj is self._add for obj in self._row)):
             objects.append(self._add)
         objects += self._shared_chips(state.shared)
         if list(self._row) != objects:
             self._row[:] = objects
-        self.has_content = bool(objects)
+        self.has_content = any(obj is not self._add or obj.visible for obj in objects)
 
     def _add_item(self, column: str, dtype: t.Any) -> dict:
         """Return the Add filter menu's item for *column*, its type's icon before it."""
