@@ -345,7 +345,10 @@ class SpecView(Viewer):
     def _input_queryable(self) -> Queryable | None:
         if self.data is None or is_failure(self.data):
             return None
-        return try_as_queryable(self.data)
+        if self.editor is None:
+            return try_as_queryable(self.data)
+        self._source = self.editor._global_filters.queryable_for(self.data)
+        return self._source
 
     def __flowdash_columns__(self) -> list[str] | None:
         """Return the columns ``data`` can be filtered on, without materializing lazy inputs.
@@ -559,6 +562,8 @@ class SpecView(Viewer):
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
         raw = self.data
+        if raw is None or is_failure(raw):
+            self._source = None
         self._projected_out.clear()
         self._flag_source = None
         if not from_selections:
@@ -581,7 +586,7 @@ class SpecView(Viewer):
             self._last_frame = None
             self._sync_container()
             return
-        q = try_as_queryable(raw)
+        q = self._input_queryable()
         if q is None:
             self._unapplied_filters = {}
             self._error = (

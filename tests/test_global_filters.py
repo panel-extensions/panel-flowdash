@@ -1091,6 +1091,44 @@ class TestBatching:
         assert len(span_calls) == 1
         editor.dispose()
 
+    def test_spec_views_share_filter_scans_with_input_filtered_views(self, monkeypatch):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for name in ("a", "b"):
+            ops.add_node(TABLE_ID, {}, name=name)
+            ops.connect("fleet.data", f"{name}.data")
+        ops.add_node("T/Table", {}, name="c")
+        ops.connect("fleet.data", "c.table")
+        filters = editor._global_filters
+        a, b = (editor._component_instances[name] for name in ("a", "b"))
+        calls = []
+
+        def count(method):
+            def counted(*args, **kwargs):
+                calls.append(method.__name__)
+                return method(*args, **kwargs)
+
+            return counted
+
+        for method in ("distinct_values", "column_span", "apply_filters"):
+            monkeypatch.setattr(
+                NarwhalsQueryable, method, count(getattr(NarwhalsQueryable, method))
+            )
+        for _ in range(2):
+            assert filters.options("state") == sorted(FLEET.state.unique())
+            assert filters.span("year") == (2001, 2021)
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert calls.count("distinct_values") == calls.count("column_span") == 1
+        assert calls.count("apply_filters") == 1
+        assert a._last_queryable is b._last_queryable
+        assert a._last_frame["mw"].to_list() == [1.0, 3.0]
+
+        editor._component_instances["fleet"].data = FLEET.iloc[:1].copy()
+        assert filters.options("state") == ["TX"]
+        assert a._last_frame["mw"].to_list() == [1.0]
+        editor.dispose()
+
     def test_deduplicated_span_preserves_view_majority_kind(self):
         editor = FlowDash(COMPONENTS, notifications=False)
         ops = DashboardOps(editor)
