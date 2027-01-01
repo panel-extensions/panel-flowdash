@@ -129,35 +129,21 @@ def test_the_page_being_left_hides_at_once_and_the_next_one_shows_loading(page, 
     assert urlparse(page.url).path == "/chats"
 
 
-# Records how long after the next popstate the loading state started.
-_TIME_THE_NEXT_POPSTATE = f"""() => {{
-    const find = {_FIND};
-    const progress = find(".fd-nav-progress");
-    window.__navigation = {{}};
-    window.addEventListener("popstate", () => {{
-        const start = performance.now();
-        new MutationObserver((_records, observer) => {{
-            if (progress.classList.contains("active")) {{
-                window.__navigation.started = performance.now() - start;
-                observer.disconnect();
-            }}
-        }}).observe(progress, {{attributes: true, attributeFilter: ["class"]}});
-    }}, {{once: true}});
-}}"""
-
-
 def test_back_starts_the_loading_state_without_waiting_for_the_server(page, store):
+    socket = HeldSocket(page)
     _serve(page, store)
     _open_chat(page)
 
-    page.evaluate(_TIME_THE_NEXT_POPSTATE)
+    # The server hears of the URL change only once released, so the loading
+    # state it shows meanwhile comes from the browser alone.
+    socket.hold("page")
     page.go_back()
-    wait_until(
-        lambda: page.evaluate("window.__navigation.started") is not None, page, timeout=2000
-    )
-    assert page.evaluate("window.__navigation.started") < 100
+    progress = page.locator(".fd-nav-progress")
+    expect(progress).to_have_class(re.compile(r"\bactive\b"))
+    wait_until(lambda: socket.held("page") > 0, page)
+    socket.release()
     # The server ends it once it handled the URL change.
-    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
+    expect(progress).to_be_hidden(timeout=10000)
 
 
 def test_a_stalled_navigation_says_so_and_retry_loads_its_page_again(page, store, monkeypatch):
@@ -630,18 +616,17 @@ def test_a_click_leaving_the_section_overrides_a_pending_move_within_it(
             document.addEventListener("click", () => {{
                 const start = performance.now();
                 const sample = () => {{
-                    window.__kept.push({{
-                        at: performance.now() - start,
-                        kept: host.hasAttribute("data-fd-keep-section-nav"),
-                    }});
-                    if (performance.now() - start < 1000) requestAnimationFrame(sample);
+                    const at = performance.now() - start;
+                    window.__kept.push({{at, kept: host.hasAttribute("data-fd-keep-section-nav")}});
+                    if (at < 1000) requestAnimationFrame(sample);
+                    else window.__keptDone = true;
                 }};
                 requestAnimationFrame(sample);
             }}, {{once: true}});
         }}"""
     )
     page.locator(".pmui-rail-item").get_by_text("Home", exact=True).click()
-    page.wait_for_timeout(1200)
+    page.wait_for_function("() => window.__keptDone === true")
     # From the frame after the click is seen, which is when the browser knows it.
     samples = [sample for sample in page.evaluate("window.__kept") if sample["at"] > 100]
     assert len(samples) > 5
