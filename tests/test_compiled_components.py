@@ -190,14 +190,6 @@ def test_component_groups_share_one_url():
     )
 
 
-def test_warm_asset_lookup_needs_no_filesystem_access():
-    doc = _Doc()
-    path = AddToPicker._bundle
-    url = compiled.asset_url(path, doc)
-    with patch.object(type(path), "stat", side_effect=AssertionError("unexpected stat")):
-        assert compiled.asset_url(path, doc) == url
-
-
 def test_autoreload_rechecks_an_already_resolved_asset(tmp_path, monkeypatch):
     monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
     path = tmp_path / "test.css"
@@ -211,6 +203,22 @@ def test_autoreload_rechecks_an_already_resolved_asset(tmp_path, monkeypatch):
         path.unlink()
         with pytest.raises(FileNotFoundError, match=r"test\.css"):
             compiled.asset_url(path, None)
+
+
+def test_asset_digest_is_cached_except_under_autoreload(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    manifest = tmp_path / "manifest.json"
+    sheet = tmp_path / "test.css"
+    sheet.touch()
+    manifest.write_text('{"test.css": "first"}', encoding="utf-8")
+    with pn.config.set(autoreload=False):
+        url = compiled.asset_url(sheet, None)
+        assert url.endswith("test.css?v=first")
+        with patch.object(type(sheet), "stat", side_effect=AssertionError("unexpected stat")):
+            assert compiled.asset_url(sheet, None) == url
+    manifest.write_text('{"test.css": "second"}', encoding="utf-8")
+    with pn.config.set(autoreload=True):
+        assert compiled.asset_url(sheet, None).endswith("test.css?v=second")
 
 
 def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):

@@ -161,6 +161,21 @@ def test_leaving_with_unsaved_settings_asks_first(page, tmp_path):
 SECRET = "sk-or-v1-typed-in-the-browser-0123456789"
 
 
+def test_ollama_setup_shows_the_active_server(page, tmp_path, monkeypatch):
+    monkeypatch.setenv("OLLAMA_BASE_URL", "https://gpu.example/ollama/v1/")
+    (tmp_path / PROJECT_FILE).write_text(
+        f"general:\n  admins: [{getpass.getuser()}]\nai:\n  providers:\n    ollama: {{}}\n"
+    )
+    _serve(page, tmp_path, suffix="/admin/ai", admin=False)
+    card = page.locator(".flowdash-admin-provider-ollama")
+    card.wait_for()
+    expect(card).to_contain_text("https://gpu.example/ollama")
+    card.get_by_role("button", name="Set up").click()
+    expect(page.get_by_role("dialog").get_by_label("Server URL")).to_have_value(
+        "https://gpu.example/ollama"
+    )
+
+
 def test_a_key_typed_in_the_dialog_is_stored_encrypted_and_never_sent_back(
     page, tmp_path, monkeypatch, caplog
 ):
@@ -559,7 +574,7 @@ def test_the_kind_filter_lists_chats_and_the_old_route_opens_assets(page, tmp_pa
 def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path):
     store, (dash,) = _dashboards((getpass.getuser(), "Fleet"))
     _serve(page, tmp_path, suffix=f"/dash/{dash.asset_id}", store=store)
-    expect(page).to_have_url(
+    page.wait_for_url(
         f"{urlparse(page.url).scheme}://{urlparse(page.url).netloc}/asset/{dash.asset_id}"
     )
     expect(page.get_by_text("Fleet", exact=True).filter(visible=True).first).to_be_visible()
@@ -777,6 +792,7 @@ def test_switching_sections_swaps_the_section_without_remounting_the_page(
         nav_variant=nav_variant,
     )
     nav = page.locator(".flowdash-admin-nav")
+    nav.wait_for()
     title = page.locator(".flowdash-admin-content h5").first
     expect(title).to_have_text("General")
     # Watch every frame: a remount takes the nav out of the document for a frame or more.
@@ -871,6 +887,7 @@ def test_the_ai_section_lines_up_on_its_content_edges(page, tmp_path, monkeypatc
     _serve(page, tmp_path, suffix="/admin/ai", admin=False)
     section = page.locator(".flowdash-admin-ai")
     cards = section.locator(".flowdash-admin-provider")
+    cards.first.wait_for()
     expect(cards).to_have_count(2)
     table = section.locator(".flowdash-admin-models").bounding_box()
     providers = section.get_by_text("Providers", exact=True)
@@ -944,7 +961,7 @@ def test_admin_cards_and_tables_are_raised_off_the_page_in_dark_mode(page, tmp_p
     _serve(page, tmp_path, suffix="/admin/ai", admin=False, page_options={"dark_theme": True})
     section = page.locator(".flowdash-admin-ai")
     card = section.locator(".flowdash-admin-provider .MuiPaper-root").first
-    expect(card).to_be_visible()
+    card.wait_for()
 
     def background(element):
         return element.evaluate("el => getComputedStyle(el).backgroundColor")
