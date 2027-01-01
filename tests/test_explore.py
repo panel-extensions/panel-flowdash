@@ -873,9 +873,9 @@ def test_the_bar_follows_changes_made_in_one_update(editor):
     editor.param.update(surface="report", ask=True)
     assert bar.ask_button.value
     editor.param.update(assistant=True, read_only=True)
-    assert bar.edit_button not in bar._actions
+    assert bar.edit_button not in bar.shown(bar._actions)
     bar.param.update(layout="full", placement="header")
-    assert bar.ask_button in bar._actions
+    assert bar.ask_button in bar.shown(bar._actions)
 
 
 def test_the_phone_menu_shows_explore_as_ask(editor):

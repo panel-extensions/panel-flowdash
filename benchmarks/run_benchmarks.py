@@ -2688,7 +2688,9 @@ def build_benchmark_cases() -> list[BenchmarkCase]:
             cleanup_iter=_cleanup_browser_load,
             teardown=_teardown_browser_load,
             unavailable=_browser_unavailable,
-            gated=("ws_received_bytes", "ws_sent_bytes"),
+            # ws_sent_bytes is reported but not gated: what the browser sends before the map first draws
+            # depends on timing (main gave 1855 and 2330 bytes with no change in between).
+            gated=("ws_received_bytes",),
             noisy=("median_ms",),
             memory=False,
             counters=False,

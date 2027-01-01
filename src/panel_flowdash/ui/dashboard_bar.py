@@ -253,6 +253,10 @@ def _tab(editor) -> str:
     return editor.surface if editor.surface in _SURFACES else editor.mode
 
 
+def _parked_class(obj) -> str:
+    return f"fd-parkable-{id(obj):x}"
+
+
 class DashboardBar(Viewer):
     """One row of dashboard controls, with a view and an edit section.
 
@@ -741,7 +745,43 @@ class DashboardBar(Viewer):
             self.mode_tabs,
             self.done_button,
         )
-        self.param.watch(lambda *_events: self.sync(), ["layout", "placement", "on_share"])
+        # Items only one mode shows. Leaving that mode keeps them mounted but
+        # hidden, so switching back only shows them again instead of
+        # building their components anew.
+        health = self.health_popover.__panel__()
+        self._mode_lead = (self.description, self.info, health, self.refresh_label)
+        self._lead_order = [
+            self.title,
+            self.save_state,
+            self.description,
+            self.info,
+            health,
+            self.sibling_chip,
+            self.refresh_label,
+        ]
+        # In the order both modes show them; the host's extra actions go after Settings.
+        self._mode_actions = (
+            self.mode_tabs,
+            self.split_button,
+            self.ask_button,
+            self.edit_button,
+            self.refresh_button,
+            self.refresh_period,
+            self.settings_button,
+            self.fullscreen_button,
+            self.overflow,
+            self._divider,
+            self.discard_button,
+            self.save_button,
+            self.done_button,
+        )
+        for obj in (*self._mode_lead, *self._mode_actions):
+            obj.css_classes = [*obj.css_classes, _parked_class(obj)]
+        # Per box, the items kept hidden and the stylesheet hiding them.
+        self._parked: dict[int, tuple[list, str | None]] = {}
+        self.param.watch(lambda *_events: self.sync(), ["layout", "placement"])
+        # Sharing is only an entry of a phone's overflow menu.
+        self.param.watch(lambda _event: self._sync_overflow(), "on_share")
         # In a host header the lead and actions hide with the bar, e.g. in full screen.
         self.param.watch(lambda _event: self._sync_lead(), "visible")
         editor.param.watch(self._on_dashboard_changed, "dashboard")
@@ -1122,6 +1162,8 @@ class DashboardBar(Viewer):
     def sync(self):
         """Reflect the editor's mode, dashboard and save state in the bar."""
         editor = self.editor
+        if editor._loading_toolbar:
+            return
         editing = editor.editable
         # While an asset loads in view mode, the one it shows loading.
         dashboard = editor.shown_asset
@@ -1137,22 +1179,35 @@ class DashboardBar(Viewer):
         self._update_view_meta()
         self._sync_sibling_chip()
         self.health_popover.sync()
+        if editing and self.info_popup.open:
+            # Its button is hidden in edit mode, so it could not be closed.
+            self.info_popup.open = False
         self._sync_lead()
         # The hidden download button rides along with the actions, which are always
         # rendered; a viewer, who may not download, gets none.
         actions = [*(self._edit_actions() if editing else self._view_actions())]
         if not editor.read_only:
             actions.append(self.download_button)
-        if list(self._actions) != actions:
-            self._actions[:] = actions
+        extras_at = self._mode_actions.index(self.settings_button) + 1
+        order = [
+            *self._mode_actions[:extras_at],
+            *editor.toolbar_extra,
+            *self._mode_actions[extras_at:],
+            self.download_button,
+        ]
+        self._place(self._actions, actions, self._mode_actions, order)
         self._sync_overflow()
         self.edit_button.disabled = editor.loading_view
-        self.save_button.disabled = editor.read_only or not (
-            editor.dirty or editor._has_unsent_edits()
-        )
+        self.sync_save_button()
         self.discard_button.disabled = not editor.dirty
         self.settings_button.disabled = editor.read_only
         self._sync_switchers()
+
+    def sync_save_button(self):
+        editor = self.editor
+        self.save_button.disabled = editor.read_only or not (
+            editor.dirty or editor._has_unsent_edits()
+        )
 
     def sync_loading(self):
         """Keep Edit disabled while the asset on screen is still loading or rendering its first view.
@@ -1197,12 +1252,17 @@ class DashboardBar(Viewer):
         # Showing the editor's state is not a choice of the person's.
         self._syncing = True
         try:
-            if self.mode_tabs.value != tab:
-                self.mode_tabs.value = tab
-            disabled = not editor._can_split
-            split_value = editor.split and not disabled
-            if self.split_button.value != split_value or self.split_button.disabled != disabled:
-                self.split_button.param.update(value=split_value, disabled=disabled)
+            # The tabs and Split show in edit mode only; entering it syncs them.
+            if editor.editable:
+                if self.mode_tabs.value != tab:
+                    self.mode_tabs.value = tab
+                disabled = not editor._can_split
+                split_value = editor.split and not disabled
+                if (
+                    self.split_button.value != split_value
+                    or self.split_button.disabled != disabled
+                ):
+                    self.split_button.param.update(value=split_value, disabled=disabled)
             kind = "report" if editor.is_report else "dashboard"
             self.ask_button.description = f"Ask about this {kind}"
             if self.ask_button.value != editor.ask:
@@ -1252,6 +1312,8 @@ class DashboardBar(Viewer):
             self.on_open_asset(self._primary_sibling_id)
 
     def _sync_lead(self):
+        if self.editor._loading_toolbar:
+            return
         row = not self.in_header
         editing = self.editor.editable
         full = self.layout == "full"
@@ -1259,13 +1321,13 @@ class DashboardBar(Viewer):
         self.title.variant = "h5" if full and not editing else "subtitle1"
         if full:
             # The title over a wrapping meta line, the way a page heading reads.
-            if list(self._meta) != sub:
-                self._meta[:] = sub
-            lead, head = [], self._title_block
+            self._place(self._meta, sub, self._mode_lead, self._lead_order)
+            self._place(self._lead, [], (), self._lead_order)
+            head = self._title_block
         else:
             lead, head = ([self.title, *sub] if row else sub), self._lead
-        if list(self._lead) != lead:
-            self._lead[:] = lead
+            self._place(self._lead, lead, self._mode_lead, self._lead_order)
+            self._place(self._meta, [], (), self._lead_order)
         # In header placement the host renders the lead and actions, and a
         # model must not be rendered in two places. Hidden there, the actions
         # still carry the download button.
@@ -1275,6 +1337,40 @@ class DashboardBar(Viewer):
         shown = row or self.visible
         self._lead.visible = shown
         self._actions.visible = shown
+
+    def _place(self, box, shown: list, parkable: tuple, order: list):
+        """Show *shown* in *box*, keeping the *parkable* items it already shows rendered but hidden.
+
+        The items keep the place *order* gives them, which every mode's list
+        follows, so switching modes only changes which are hidden. Only items
+        already rendered are kept, so a session that never enters a mode never
+        builds its items. One stylesheet on *box* hides them, as toggling each
+        item's visibility would lay the bar out again once per item in the browser.
+        """
+        kept = [
+            obj
+            for obj in box
+            if obj._models and any(obj is p for p in parkable) and not any(obj is s for s in shown)
+        ]
+
+        def rank(obj):
+            return next((i for i, o in enumerate(order) if o is obj), len(order))
+
+        objects = sorted([*shown, *kept], key=rank)
+        if list(box) != objects:
+            box[:] = objects
+        _, old_sheet = self._parked.get(id(box), ([], None))
+        hidden = ", ".join(f".{_parked_class(obj)}" for obj in kept)
+        sheet = hidden + " { display: none !important; }" if hidden else None
+        self._parked[id(box)] = (kept, sheet)
+        if sheet != old_sheet:
+            others = [s for s in box.stylesheets if s != old_sheet]
+            box.stylesheets = [*others, sheet] if sheet else others
+
+    def shown(self, box) -> list:
+        """Return the items of *box* the current mode shows, without those kept hidden for the other mode."""
+        kept, _ = self._parked.get(id(box), ([], None))
+        return [obj for obj in box if not any(obj is k for k in kept)]
 
     def _save_state_text(self) -> tuple[str, bool]:
         editor = self.editor
@@ -1321,6 +1417,8 @@ class DashboardBar(Viewer):
         )
 
     def _sync_view_meta(self, *_events):
+        if self.editor._loading_toolbar:
+            return
         if self.editor.editable:
             if _events and _events[0].name == "refresh_period":
                 self._update_view_meta()
@@ -1331,6 +1429,8 @@ class DashboardBar(Viewer):
         self._sync_overflow()
 
     def _on_refresh_enabled(self, _event):
+        if self.editor._loading_toolbar:
+            return
         if self.editor.editable:
             self._update_view_meta()
         else:
@@ -1339,6 +1439,8 @@ class DashboardBar(Viewer):
     def stamp_refresh(self):
         """Record that the dashboard was refreshed now."""
         self._refreshed_at = time.strftime("%H:%M")
+        if self.editor._loading_toolbar:
+            return
         with pn.io.hold():
             self._update_view_meta()
             if not self.editor.editable:
