@@ -21,8 +21,6 @@ from panel_flowdash.database import DATABASE_ENV, database_config, project_sqlit
 from panel_flowdash.project import ProjectError, find_project, load_project
 from panel_flowdash.routing_store import RoutingAssetStore, project_store
 
-HELP = "Manage where a project keeps its assets, usage ledger and audit log."
-
 MIGRATE_HELP = """\
 Copy a project's assets (assets.db, or a JSON folder with --json-folder),
 its usage ledger (.flowdash/usage.json) and its audit log
@@ -35,9 +33,8 @@ copied only into empty tables. The files are not changed.
 """
 
 
-def add_parser(subs) -> None:
-    """Add ``flowdash store`` and its subcommands to *subs*."""
-    parser = subs.add_parser("store", help=HELP, description=HELP)
+def configure_parser(parser: argparse.ArgumentParser) -> None:
+    """Add the store move and migrate commands."""
     commands = parser.add_subparsers(help="Sub-commands")
     move = commands.add_parser(
         "move", help="Move an asset by id to a named store. Stop writers first."
