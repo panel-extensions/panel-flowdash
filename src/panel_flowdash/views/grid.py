@@ -404,6 +404,7 @@ class Grid(ChartView):
                 da = da.isel({x: slice(None, None, stride)})
             x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
 
+            kind = "line"
             values = da.values
             element = hv.Curve((x_vals, values), kdims=[x], vdims=[var])
             stream_type = hv.streams.BoundsX
@@ -415,14 +416,16 @@ class Grid(ChartView):
             fill_alpha=0, line_color="#3785db", line_width=2, visible=False
         )
         region = self._region
-        args = {
-            "x": x,
-            "y": y,
-            "variable": var,
-            "xs": np.asarray(x_vals),
-            "ys": y_vals,
-            "values": values.ravel(),
-        }
+        args = {"x": x, "y": y, "variable": var, "kind": kind}
+        if kind == "contourf":
+            # Contours contain polygons, not the original cell values.
+            args.update(xs=np.asarray(x_vals), ys=y_vals, values=values.ravel())
+        elif kind != "line":
+            # The glyph holds bounds, not cell centers. Follow HoloViews' axis order.
+            args.update(
+                xs=element.dimension_values(0, expanded=False),
+                ys=element.dimension_values(1, expanded=False),
+            )
 
         def overlay(plot, _element):
             fig = plot.state
@@ -436,6 +439,8 @@ class Grid(ChartView):
             update = selection_callback(
                 pn.state.curdoc,
                 control=mask,
+                source=plot.handles["source"],
+                glyph=plot.handles["glyph"],
                 xrange=fig.x_range,
                 yrange=fig.y_range,
                 mapper=plot.handles.get("color_mapper") if spec.get("clim") is None else None,
