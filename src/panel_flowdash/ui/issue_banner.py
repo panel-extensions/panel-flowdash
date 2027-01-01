@@ -33,6 +33,11 @@ class IssueBanner(Viewer):
 
     visible = param.Boolean(default=True, doc="Whether the banner may show at all.")
 
+    active = param.Boolean(
+        default=True,
+        doc="Whether the banner follows the health; while not, it keeps what it last showed.",
+    )
+
     def __init__(self, **params):
         super().__init__(**params)
         self._lead = pn.ui.Typography(variant="body2", margin=0, sx={"fontWeight": 500})
@@ -76,11 +81,13 @@ class IssueBanner(Viewer):
             },
         )
         self.health.param.watch(self.sync, ["failed", "waiting", "tiles"])
-        self.param.watch(self.sync, "visible")
+        self.param.watch(self.sync, ["visible", "active"])
         self.sync()
 
     def sync(self, *_events):
         """Reflect the health in the banner."""
+        if not self.active:
+            return
         lead, rest = self.health.sentence()
         with pn.io.hold():
             self._lead.object = escape_markdown(lead)
