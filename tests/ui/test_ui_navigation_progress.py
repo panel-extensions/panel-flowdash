@@ -129,19 +129,16 @@ def test_the_page_being_left_hides_at_once_and_the_next_one_shows_loading(page, 
     assert urlparse(page.url).path == "/chats"
 
 
-# Records how long after the next popstate the loading state started.
-_TIME_THE_NEXT_POPSTATE = f"""() => {{
+# Records whether the loading state is active once the timer the page queues on popstate has run.
+# A timer queued after it runs after it, with no wait on the server in between.
+_CHECK_THE_NEXT_POPSTATE = f"""() => {{
     const find = {_FIND};
     const progress = find(".fd-nav-progress");
     window.__navigation = {{}};
     window.addEventListener("popstate", () => {{
-        const start = performance.now();
-        new MutationObserver((_records, observer) => {{
-            if (progress.classList.contains("active")) {{
-                window.__navigation.started = performance.now() - start;
-                observer.disconnect();
-            }}
-        }}).observe(progress, {{attributes: true, attributeFilter: ["class"]}});
+        setTimeout(() => {{
+            window.__navigation.started = progress.classList.contains("active");
+        }});
     }}, {{once: true}});
 }}"""
 
@@ -150,12 +147,12 @@ def test_back_starts_the_loading_state_without_waiting_for_the_server(page, stor
     _serve(page, store)
     _open_chat(page)
 
-    page.evaluate(_TIME_THE_NEXT_POPSTATE)
+    page.evaluate(_CHECK_THE_NEXT_POPSTATE)
     page.go_back()
     wait_until(
         lambda: page.evaluate("window.__navigation.started") is not None, page, timeout=2000
     )
-    assert page.evaluate("window.__navigation.started") < 100
+    assert page.evaluate("window.__navigation.started") is True
     # The server ends it once it handled the URL change.
     expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
 
