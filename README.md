@@ -15,7 +15,7 @@ Use Python 3.12 or newer:
 python -m pip install panel-flowdash
 ```
 
-The dashboards below work without a model. For [Ask](https://panel-extensions.github.io/panel-flowdash/how-to/enable-the-agent/), install `panel-flowdash[agent]` and your model provider's client. Other extras cover MCP tools (`mcp`), encrypted keys (`secrets`), report downloads (`export`, `pdf`) and storage (`sql`, `object`, `s3`, `gcs`, `azure`).
+The dashboards below work without a model. For [Ask](https://panel-extensions.github.io/panel-flowdash/how-to/enable-the-agent/), install `panel-flowdash[agent]` and your model provider's client. Other extras cover MCP tools (`mcp`), web tables (`web`), encrypted keys (`secrets`), report downloads (`export`, `pdf`), storage (`sql`, `object`, `s3`, `gcs`, `azure`), large point maps (`points`) and embedding layouts (`umap`, `embeddings`).
 
 ## Run the dashboard above
 
@@ -33,6 +33,8 @@ Run one project at a time with `flowdash serve examples/<directory>` from the re
 
 - [Energy Transition Tracker](https://panel-extensions.github.io/panel-flowdash/examples/energy-transition/) (`energy_transition`): compare countries' emissions and electricity mix, then generate a report.
 - [Wind Energy Explorer](https://panel-extensions.github.io/panel-flowdash/examples/wind-energy/) (`wind_energy`): explore US wind farms by commissioning year, state and project.
+- [City Climate](https://panel-extensions.github.io/panel-flowdash/examples/climate/) (`climate`): compare how summers changed at 60 stations in Europe and the US from NOAA daily observations since 1961, with a report. Install `pyarrow` first.
+- [Ship Traffic](https://panel-extensions.github.io/panel-flowdash/examples/ship-traffic/) (`ship_traffic`): map 232 million AIS positions from US waters in March 2024 and follow the ships that stopped calling at Baltimore after the Key Bridge collapse. Install `panel-flowdash[points]`, `duckdb` and `pyarrow`, and the datashader bundle described on its page.
 - [Complex Dataflow](https://panel-extensions.github.io/panel-flowdash/examples/complex-dataflow/) (`complex_dataflow`): drive a map, chart and table from one filter. Install `pyarrow` first.
 - [Simple Dataflow](https://panel-extensions.github.io/panel-flowdash/examples/simple-dataflow/) (`simple_dataflow`): connect a category selector to a display.
 - [Basic Pages](https://panel-extensions.github.io/panel-flowdash/examples/basic/) (`basic`): serve two Python pages without a dashboard.

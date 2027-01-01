@@ -5,18 +5,6 @@ hide:
 
 # Release Notes
 
-## Unreleased
-
-- Editors and the assistant can [import web tables](how-to/web-tables.md)
-  as snapshots and review changes before refreshing them. Web access is
-  off by default.
-- Inspectors are placed by the room the page has: a column beside the
-  page when it can spare one, a panel over the page with a scrim in a
-  smaller window, and a full-screen sheet with a back arrow on a phone.
-  This applies to the chat's inspector, a tile's **Inspect data** and
-  **How was this made?**, and views opened from a dashboard's Ask panel.
-  `ExploreFeed.open_inspector` takes a `caption` and header `actions`.
-
 ## 0.1.0
 
 This is the first release of FlowDash, a [Panel](https://panel.holoviz.org/)
@@ -41,6 +29,16 @@ to write about its results. The report gets its own copy of the graph, so
 you can change it without changing the dashboard. Insert live numbers into
 paragraphs, export the document or [schedule delivery](how-to/schedule-reports.md).
 
+Editors and the assistant can [import web tables](how-to/web-tables.md) as
+snapshots and review changes before refreshing them. Web access is off by
+default.
+
+Inspectors are placed by the room the page has: a column beside the page
+when it can spare one, a panel over the page with a scrim in a smaller
+window, and a full-screen sheet with a back arrow on a phone. This applies
+to the chat's inspector, a tile's **Inspect data** and **How was this
+made?**, and views opened from a dashboard's Ask panel.
+
 ### Dataflow and components
 
 Follow an edge on the canvas to see which value feeds a chart. Connect typed
@@ -64,8 +62,6 @@ store is SQLite. For a shared deployment, configure sign-in and choose
 [storage](how-to/persist-dashboards.md) for your project, including a database
 server or object storage. See [Deploy for Many Users](how-to/deploy-for-many-users.md)
 for running multiple processes or hosts.
-
-`JSONFolderAssetStore.skipped()` lists the files the last `scan()` left out and the reason for each.
 
 ### Upgrade policy
 
@@ -250,6 +246,11 @@ Custom stores must implement the new methods. For example, overriding `save_dash
 `/dash/<id>` links redirect to `/asset/<id>`, which is also the route layout hooks and section callbacks now see. `dashboards` still names the Assets section in `/admin/dashboards`, `admin_hidden_sections` and `admin_section_redirects`. The Assets section filters by kind with a Kind select, which replaces its Show chats switch.
 
 Stores migrate in place, and the stored model stays at version 4: `AssetStore` renames the `dashboards` and `dashboard_history` tables and their `dashboard_id` columns to `assets`, `asset_history` and `asset_id` in one transaction when it opens an older database; `JSONFolderAssetStore` reads `dashboard_id` or `asset_id` and writes `asset_id` from a file's first write, so read-only folders stay as they are; `.flowdash/usage.json` reads its `dashboards` keys as `assets`. New projects get `assets.db`, while a project folder with a `dashboards.db` keeps using it until 0.2.0. Model version 3 stores and files from 0.1.0rc2 still load. Once migrated, a database cannot be opened by an earlier release.
+
+### Upgrading from 0.1.0rc39
+
+- Requires Panel 1.12.0, panel-material-ui 0.18.0, Param 2.6.0, panel-agents 0.3.1, panel-tiles 0.8.0 and ruamel.yaml 0.19 or newer
+- The unused public names in [Removed unused APIs](#removed-unused-apis) are gone
 
 ### Upgrading from 0.1.0rc13
 
