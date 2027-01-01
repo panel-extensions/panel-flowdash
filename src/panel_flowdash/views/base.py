@@ -418,7 +418,7 @@ class SpecView(Viewer):
             id(self.data),
             copy.deepcopy(self.spec),
             self.row_limit,
-            self._global_filters,
+            dict(self._global_filters),
             self._linked_selections,
         )
 
@@ -432,10 +432,16 @@ class SpecView(Viewer):
         could not apply.
         """
         incoming = dict(filters)
-        if incoming != self._global_filters:
+        requested = _filter_request.get() is self
+        if requested:
+            _filter_request.set(None)
+        if (
+            requested
+            or incoming != self._global_filters
+            or self._last_render != self._render_key()
+        ):
             self._global_filters = incoming
-        elif _filter_request.get() is self or self._last_render != self._render_key():
-            self._refresh()
+            self._refresh(from_filters=True)
         return {k: v for k, v in self._unapplied_filters.items() if k in incoming} or None
 
     def __flowdash_apply_selections__(
@@ -594,8 +600,10 @@ class SpecView(Viewer):
         self.spec = default
         return True
 
-    @param.depends("data", "spec", "row_limit", "_global_filters", watch=True)
-    def _refresh(self, *_events: t.Any, from_selections: bool = False) -> None:
+    @param.depends("data", "spec", "row_limit", watch=True)
+    def _refresh(
+        self, *_events: t.Any, from_selections: bool = False, from_filters: bool = False
+    ) -> None:
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
         self._last_render = None
@@ -662,11 +670,12 @@ class SpecView(Viewer):
             self._last_frame = self._last_spec = self._last_queryable = None
             self._truncated = None
         if (
-            not from_selections
+            not from_filters
+            and not from_selections
             and self._unapplied_filters != prev_unapplied
             and (self._global_filters or self._linked_selections)
         ):
-            # Report the new notes without asking for the same query again.
+            # Filter and selection handovers return their notes directly.
             from panel_flowdash.ui.global_filters import GlobalFilters
 
             GlobalFilters.request(self)

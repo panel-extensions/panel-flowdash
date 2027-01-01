@@ -1296,7 +1296,7 @@ class _LinkedVega(pn.pane.Vega):
             if self.filters == data:
                 return
             self.filters = data
-        elif self._columns is not None:
+        elif name == "data" and self._columns is not None:
             self._columns = data = _compact(data)
         for model, _ in self._models.values():
             model.data_sources[name].data = data

@@ -458,10 +458,34 @@ class TestVegaLiteView:
             assert len(chart._last_frame) == (5 if rejected else 2)
             assert ("rejected by backend" in editor._global_filters.notes(iid)[2]) == rejected
             assert [op for op, _ in spy.log].count("to_frame") == 1
+
+            spy.log.clear()
+            now_rejected = not rejected
+            spy._reject = {"state"} if now_rejected else set()
             assert fd.request_filters(chart)
-            assert [op for op, _ in spy.log].count("to_frame") == 2
+            assert [op for op, _ in spy.log].count("to_frame") == 1
+            assert len(chart._last_frame) == (5 if now_rejected else 2)
+            assert ("rejected by backend" in editor._global_filters.notes(iid)[2]) == now_rejected
         finally:
             editor.dispose()
+
+    def test_filter_handover_detects_in_place_changes(self):
+        spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+        chart = VegaLite(data=_sample_pandas(), spec=spec)
+        filters = {"state": Predicate("state", "eq", "TX")}
+        chart._global_filters.update(filters)
+        chart.__flowdash_apply_filters__(filters)
+        assert chart._last_frame["state"].to_list() == ["TX", "TX"]
+
+    def test_updating_shapes_preserves_rows_for_new_models(self):
+        spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+        rows = _sample_pandas()
+        pane = VegaLite(data=rows, spec=spec)._pane
+        model = pane.get_root()
+        shapes = {"unit": [0], "mask": [rows.state.eq("TX").tolist()], "filterMask": [None]}
+        pane.update_dataset("__flowdash_shapes", shapes)
+        assert model.data_sources["__flowdash_shapes"].data == shapes
+        assert list(pane.get_root().data_sources["data"].data["state"]) == rows.state.tolist()
 
     def test_dashboard_chart_fetches_only_encoded_columns(self):
         spy = SpyQueryable(nw.from_native(_sample_pandas()))

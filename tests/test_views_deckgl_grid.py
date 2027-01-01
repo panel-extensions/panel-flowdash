@@ -34,6 +34,7 @@ from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.export.build import FAILED_TEXT, ExportContext
 from panel_flowdash.export.document import Chart, Placeholder
 from panel_flowdash.projection import EmbedAndProject
+from panel_flowdash.views import _resident
 from panel_flowdash.views.deckgl import (
     BASEMAPS,
     DECKGL_ID,
@@ -236,9 +237,24 @@ class TestDeckGLView:
         (source,) = model.data_sources
         assert [layer["data"] for layer in model.layers] == [0, 0]
         np.testing.assert_array_equal(source.data["lon"], _geo_points_df().lon)
+        data = source.data
         view._follow_theme(not view._drawn_dark)
+        assert source.data is data
         assert model.data_sources == [source]
         assert [layer["data"] for layer in model.layers] == [0, 0]
+
+    def test_map_reuses_source_when_layers_are_cleared_and_restored(self):
+        layer = {"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}
+        pane = DeckGL(data=_geo_points_df(), spec={"layers": [layer]})._pane
+        spec = pane.object
+        model = pane.get_root()
+        (source,) = model.data_sources
+        pane.object = None
+        assert not model.layers
+        pane._columns = {"lon": [1.0], "lat": [2.0]}
+        pane.object = spec
+        assert model.data_sources == [source]
+        assert source.data == pane._columns
 
     def test_deckgl_global_filters_and_selection(self):
         spy = SpyQueryable(nw.from_native(_geo_points_df()))
@@ -364,15 +380,17 @@ class TestDatashaderLayer:
                 reads.append(path.name)
             return read_text(path, *args, **kwargs)
 
+        _resident._script.cache_clear()
         monkeypatch.setattr(Path, "read_text", track)
-        for spec in (
-            point_spec,
-            {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]},
-        ):
-            view = DeckGL(data=_geo_points_df(), spec=spec)
-            view._pane.get_root()
-            view._pane.get_root()
-        assert len(reads) == len(set(reads))
+        with pn.config.set(autoreload=False, inline=True):
+            for spec in (
+                point_spec,
+                {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]},
+            ):
+                view = DeckGL(data=_geo_points_df(), spec=spec)
+                view._pane.get_root()
+                view._pane.get_root()
+        assert sorted(reads) == ["Selection.bundle.js", "_points_pane.js"]
 
     def test_fit_includes_points_between_strides(self, point_spec):
         rows = pd.concat([_geo_points_df()] * 2500, ignore_index=True)

@@ -917,7 +917,14 @@ class _DeckGLPane(AssetStylesheets, pn.pane.DeckGL):
             return super()._update_sources(json_data, sources)
         if not sources:
             sources.append(ColumnDataSource(data=self._columns))
-        for layer in json_data["layers"]:
+        else:
+            # Bokeh wraps the mapping but shares the columns on a theme change.
+            data = sources[0].data
+            if data.keys() != self._columns.keys() or any(
+                data[name] is not values for name, values in self._columns.items()
+            ):
+                sources[0].data = self._columns
+        for layer in json_data.get("layers", ()):
             layer["data"] = 0
 
     def _get_model(self, doc, *args, **kwargs):
