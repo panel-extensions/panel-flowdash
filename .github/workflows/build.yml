@@ -14,6 +14,7 @@ on:
       - "LICENSE.txt"
       - "pixi.toml"
       - "pixi.lock"
+      - "pixi-pyviz-map.json"
       - ".github/workflows/build.yml"
       - ".github/actions/**"
   push:
@@ -31,8 +32,9 @@ concurrency:
 
 jobs:
   build:
-    # A batch PR's run would repeat its push's run.
-    if: ${{ !startsWith(github.head_ref, 'mq-batch-') }}
+    # A batch PR's run would repeat its push's run. A fork's branch named
+    # mq-batch-* has no push run here, so its PR builds.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'mq-batch-')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

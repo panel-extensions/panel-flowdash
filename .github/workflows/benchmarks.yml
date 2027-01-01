@@ -20,6 +20,7 @@ on:
       - "scripts/compile_components.py"
       - "pixi.toml"
       - "pixi.lock"
+      - "pixi-pyviz-map.json"
       - "pyproject.toml"
       - ".github/workflows/benchmarks.yml"
       - ".github/actions/**"
@@ -35,7 +36,7 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref_name, 'mq-batch-') }}
 
 defaults:
   run:
@@ -49,8 +50,9 @@ env:
 jobs:
   bench:
     name: ${{ matrix.suite }} suite
-    # A batch PR's run would repeat its push's run.
-    if: ${{ !startsWith(github.head_ref, 'mq-batch-') }}
+    # A batch PR's run would repeat its push's run. A fork's branch named
+    # mq-batch-* has no push run here, so its PR runs.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'mq-batch-')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -127,15 +129,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          OWNER: ${{ github.repository_owner }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           ARGS=(--compare "baseline/${SUITE}.json" "bench/${SUITE}.json" --markdown bench/summary.md)
           # Only a PR or batch fails: on main the comparison reports what merged.
           if [[ "$GATE" == true ]]; then
             ARGS+=(--fail-on-regression)
-          fi
-          if [[ -n "$PR_NUMBER" ]]; then
-            # The PR's labels now, not when the run started, so a re-run sees a label added since.
-            acknowledged=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq 'any(.labels[]; .name == "benchmark-ok")')
+            # The labels now, not when the run started, so a re-run sees a label added since.
+            # A batch runs on its push, so its labels are those of the open PR for its branch.
+            if [[ -n "$PR_NUMBER" ]]; then
+              acknowledged=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq 'any(.labels[]; .name == "benchmark-ok")')
+            else
+              acknowledged=$(gh api -X GET "repos/${REPO}/pulls" -f "head=${OWNER}:${REF_NAME}" -f state=open --jq 'any(.[].labels[]; .name == "benchmark-ok")')
+            fi
             if [[ "$acknowledged" == true ]]; then
               ARGS+=(--acknowledge)
             fi

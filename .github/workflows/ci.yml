@@ -1,6 +1,7 @@
 name: CI
 # Which jobs a run starts, to stay within the organization's 20 concurrent jobs (5 macOS):
-# - Draft PRs test on Linux only.
+# - Draft PRs test on Linux only, unless they are merge-queue batches or
+#   labelled full-ci, which get the full matrix.
 # - Other PRs test on Linux and Windows. macOS runs on pushes to main, the weekly
 #   schedule, manual runs, the merge queue's batch PRs (head branch mq-batch-*),
 #   and PRs labelled full-ci (the label is read when a run starts, so push or
@@ -83,10 +84,12 @@ jobs:
       - name: Set matrix option
         env:
           GITHUB_EVENT_INPUTS_TARGET: ${{ github.event.inputs.target }}
-          # Draft PRs test on Linux only; run the workflow by hand for the full matrix.
+          # Draft PRs test on Linux only, unless they are merge-queue batches or
+          # labelled full-ci; run the workflow by hand for the full matrix.
           DRAFT: ${{ github.event.pull_request.draft == true }}
-          # Other PRs skip macOS unless they are merge-queue batches or labelled full-ci.
-          PR_MACOS: ${{ startsWith(github.head_ref, 'mq-batch-') || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          # Other PRs skip macOS unless they are merge-queue batches from this
+          # repository or labelled full-ci.
+          PR_MACOS: ${{ github.event_name == 'pull_request' && ((github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'mq-batch-')) || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == 'workflow_dispatch' ]]; then
             OPTION=${GITHUB_EVENT_INPUTS_TARGET}
