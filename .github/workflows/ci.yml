@@ -63,6 +63,7 @@ jobs:
               - 'src/**'
               - 'tests/ui/**'
               - 'tests/conftest.py'
+              - 'scripts/ui_durations.py'
               - 'pyproject.toml'
               - 'pixi.toml'
               - '.github/workflows/ci.yml'
@@ -226,6 +227,7 @@ jobs:
     needs: [setup]
     if: needs.setup.outputs.code_change == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read
       contents: read

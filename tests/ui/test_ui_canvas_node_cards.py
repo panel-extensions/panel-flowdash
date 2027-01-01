@@ -111,7 +111,13 @@ def test_dropped_node_card_renders(page, run):
             page.locator(".react-flow__pane"), target_position={"x": x, "y": 300}
         )
 
-    wait_until(lambda: len(_node_heights(page)) == 4, page, timeout=10000)
-    wait_until(lambda: all(height > 20 for height in _node_heights(page).values()), page)
+    wait_until(
+        lambda: (
+            len(heights := _node_heights(page)) == 4
+            and all(height > 20 for height in heights.values())
+        ),
+        page,
+        timeout=10000,
+    )
     heights = _node_heights(page)
     assert all(height > 20 for height in heights.values()), heights

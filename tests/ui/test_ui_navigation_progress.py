@@ -129,7 +129,6 @@ def test_the_page_being_left_hides_at_once_and_the_next_one_shows_loading(page, 
     assert urlparse(page.url).path == "/chats"
 
 
-# Records how long after the next popstate the loading state started.
 def test_back_starts_the_loading_state_without_waiting_for_the_server(page, store):
     socket = HeldSocket(page)
     _serve(page, store)
@@ -617,18 +616,17 @@ def test_a_click_leaving_the_section_overrides_a_pending_move_within_it(
             document.addEventListener("click", () => {{
                 const start = performance.now();
                 const sample = () => {{
-                    window.__kept.push({{
-                        at: performance.now() - start,
-                        kept: host.hasAttribute("data-fd-keep-section-nav"),
-                    }});
-                    if (performance.now() - start < 1000) requestAnimationFrame(sample);
+                    const at = performance.now() - start;
+                    window.__kept.push({{at, kept: host.hasAttribute("data-fd-keep-section-nav")}});
+                    if (at < 1000) requestAnimationFrame(sample);
+                    else window.__keptDone = true;
                 }};
                 requestAnimationFrame(sample);
             }}, {{once: true}});
         }}"""
     )
     page.locator(".pmui-rail-item").get_by_text("Home", exact=True).click()
-    page.wait_for_function("() => window.__kept.some((sample) => sample.at >= 1000)")
+    page.wait_for_function("() => window.__keptDone === true")
     # From the frame after the click is seen, which is when the browser knows it.
     samples = [sample for sample in page.evaluate("window.__kept") if sample["at"] > 100]
     assert len(samples) > 5

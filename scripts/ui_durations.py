@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import subprocess
 import sys
@@ -28,18 +29,37 @@ ARTIFACT_PREFIX = "ui_durations_"
 DEFAULT_REPO = "panel-extensions/panel-flowdash"
 
 
+def parse_durations(data: object) -> dict[str, float]:
+    """Return the entries of a durations mapping whose times are finite, non-negative numbers.
+
+    Anything that is not such a mapping yields nothing, so one malformed artifact
+    cannot end up in the plan every shard partitions the suite with.
+    """
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(nodeid): float(seconds)
+        for nodeid, seconds in data.items()
+        if isinstance(seconds, (int, float))
+        and not isinstance(seconds, bool)
+        and math.isfinite(seconds)
+        and seconds >= 0
+    }
+
+
+def read_durations(path: Path) -> dict[str, float]:
+    """Return the valid durations in the JSON file at *path*, or none if it can't be read."""
+    try:
+        return parse_durations(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
+
+
 def read_run(directory: Path, os_name: str, prefix: str = ARTIFACT_PREFIX) -> dict[str, float]:
     """Return the durations of one run, merged over the shards of *os_name* under *directory*."""
     merged: dict[str, float] = {}
     for path in sorted(directory.glob(f"{prefix}{os_name}_*/*.json")):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        merged.update(
-            {
-                str(nodeid): float(seconds)
-                for nodeid, seconds in data.items()
-                if isinstance(seconds, (int, float)) and seconds >= 0
-            }
-        )
+        merged.update(read_durations(path))
     return merged
 
 
@@ -90,7 +110,7 @@ def fetch_runs(
 def write(durations: dict[str, float], out: Path) -> None:
     """Write *durations* as the JSON file ``--durations-file`` reads."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(durations, indent=2) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(durations, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -139,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     durations = median_durations(runs)
     if args.fallback and args.fallback.is_file():
-        kept = json.loads(args.fallback.read_text(encoding="utf-8"))
+        kept = read_durations(args.fallback)
         durations = dict(sorted({**kept, **durations}.items()))
     write(durations, args.output)
     print(f"Wrote {len(durations)} tests from {len(runs)} runs to {args.output}")  # noqa: T201
