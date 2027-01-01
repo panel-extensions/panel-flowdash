@@ -611,6 +611,20 @@ class TestColumnTypes:
             "year": ":material/numbers@color=fdmuted: year",
         }
 
+    def test_leaving_edit_mode_keeps_the_add_menu_rendered(self, typed):
+        from bokeh.document import Document
+
+        bar = FilterBar(filters=typed.editor._global_filters, editable=True)
+        root = bar.__panel__().get_root(Document())
+        menu = bar._add._models[root.ref["id"]][0]
+
+        bar.editable = False
+        assert not bar._add.visible and not bar.has_content
+        bar.editable = True
+
+        assert bar._add.visible and bar.has_content
+        assert bar._add._models[root.ref["id"]][0] is menu
+
     def test_a_filter_on_a_typed_column_shows_its_icon(self, typed, served_stylesheets):
         from panel_flowdash.ui.global_filters import FilterBar
 

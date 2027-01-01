@@ -1722,7 +1722,9 @@ class TestDisplayModes:
     async def test_non_editable_always_shows_the_grid(self, editor):
         editor.editable = False
         assert editor._tile_grid in editor._workspace_area.objects
-        assert editor._dashboard_bar.mode_tabs not in editor._dashboard_bar._actions.objects
+        assert editor._dashboard_bar.mode_tabs not in editor._dashboard_bar.shown(
+            editor._dashboard_bar._actions
+        )
         assert not editor._side_panel.visible
 
     async def test_toolbar_can_be_hidden(self):
@@ -1747,11 +1749,11 @@ class TestDisplayModes:
     async def test_toolbar_extra_is_seated_in_the_bar_actions(self):
         button = pn.ui.Button(label="Share")
         editor = FlowDash(COMPONENTS, notifications=False, toolbar_extra=[button])
-        actions = editor._dashboard_bar._actions.objects
+        actions = editor._dashboard_bar.shown(editor._dashboard_bar._actions)
         assert actions.index(editor._settings_button) < actions.index(button)
         editor.settings.refresh_enabled = True
         editor.editable = False
-        actions = editor._dashboard_bar._actions.objects
+        actions = editor._dashboard_bar.shown(editor._dashboard_bar._actions)
         bar = editor._dashboard_bar
         assert actions.index(bar.edit_button) < actions.index(bar.refresh_button)
         assert actions.index(bar.refresh_period) < actions.index(button)
@@ -1760,7 +1762,7 @@ class TestDisplayModes:
     async def test_toolbar_extra_updates_reactively(self, editor):
         button = pn.ui.Button(label="Later")
         editor.toolbar_extra = [button]
-        assert button in editor._dashboard_bar._actions.objects
+        assert button in editor._dashboard_bar.shown(editor._dashboard_bar._actions)
 
     async def test_switching_out_of_dashboard_mode_stashes_layout(self, editor):
         editor.add_component(SELECTOR)
@@ -4263,7 +4265,9 @@ class TestSettingsForm:
         assert editor._settings_dialog.open
 
     async def test_button_is_in_the_toolbar(self, editor):
-        assert editor._settings_button in editor._dashboard_bar._actions.objects
+        assert editor._settings_button in editor._dashboard_bar.shown(
+            editor._dashboard_bar._actions
+        )
 
     async def test_button_is_disabled_when_the_dashboard_cannot_be_saved(self, editor):
         assert not editor._settings_button.disabled
@@ -4277,7 +4281,9 @@ class TestSettingsForm:
 
     async def test_view_mode_offers_settings_in_the_overflow_menu(self, editor):
         editor.editable = False
-        assert editor._settings_button not in editor._dashboard_bar._actions.objects
+        assert editor._settings_button not in editor._dashboard_bar.shown(
+            editor._dashboard_bar._actions
+        )
         _click_overflow(editor, "Settings")
         assert editor._settings_dialog.open
 
@@ -4431,7 +4437,7 @@ class TestRefreshButton:
         editor.settings.refresh_enabled = True
         editor.editable = False
         bar = editor._dashboard_bar
-        assert editor._refresh_button in bar._actions.objects
+        assert editor._refresh_button in bar.shown(bar._actions)
         assert editor._workspace_area.objects[:2] == [
             editor._view_controls.__panel__(),
             editor._tile_grid,
@@ -4440,20 +4446,22 @@ class TestRefreshButton:
     @pytest.mark.parametrize("mode", ["wiring", "dashboard"])
     async def test_edit_mode_has_no_refresh(self, editor, mode):
         editor.mode = mode
-        assert editor._refresh_button not in editor._dashboard_bar._actions.objects
+        assert editor._refresh_button not in editor._dashboard_bar.shown(
+            editor._dashboard_bar._actions
+        )
 
     async def test_view_mode_has_no_refresh_until_the_dashboard_enables_it(self, editor):
         editor.new_dashboard("Plant")
         editor.editable = False
         bar = editor._dashboard_bar
-        assert bar.refresh_button not in bar._actions.objects
-        assert bar.refresh_period not in bar._actions.objects
+        assert bar.refresh_button not in bar.shown(bar._actions)
+        assert bar.refresh_period not in bar.shown(bar._actions)
         editor.settings.refresh_enabled = True
-        assert bar._actions.objects.index(bar.refresh_period) == (
-            bar._actions.objects.index(bar.refresh_button) + 1
+        assert bar.shown(bar._actions).index(bar.refresh_period) == (
+            bar.shown(bar._actions).index(bar.refresh_button) + 1
         )
         editor.settings.refresh_enabled = False
-        assert bar.refresh_button not in bar._actions.objects
+        assert bar.refresh_button not in bar.shown(bar._actions)
 
     async def test_edit_mode_refreshes_from_the_overflow_menu(self, editor):
         fired = []
@@ -4468,7 +4476,12 @@ class TestRefreshButton:
         editor.editable = False
         editor.editable = True
         editor.editable = False
-        assert editor._dashboard_bar._actions.objects.count(editor._refresh_button) == 1
+        assert (
+            editor._dashboard_bar.shown(editor._dashboard_bar._actions).count(
+                editor._refresh_button
+            )
+            == 1
+        )
 
 
 class Subscriber(Viewer):
