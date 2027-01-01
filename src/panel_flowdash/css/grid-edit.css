@@ -51,7 +51,7 @@
 .muuri-grid.muuri-constrained { outline: none; border-radius: 0; }
 
 /* A transform doesn't change scroll dimensions. Reserve just the painted
-   height and keep the unscaled box from widening the workspace. The grid's
+   height and keep the unscaled box from widening the canvas. The grid's
    min_height is an inline style, which only !important overrides. */
 .fd-screen {
   overflow: clip;

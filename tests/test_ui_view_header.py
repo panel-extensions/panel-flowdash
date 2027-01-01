@@ -373,7 +373,7 @@ class TestControlsBar:
         controls = editor._view_controls
         assert controls.controls == editor.sidebar
         assert controls._row.visible
-        assert editor._workspace_area.objects[0] is controls.__panel__()
+        assert editor._canvas_area.objects[0] is controls.__panel__()
 
     async def test_hidden_when_empty(self, editor):
         editor.add_component(SELECTOR)
@@ -504,7 +504,7 @@ class TestControlsPosition:
         assert not controls._row.visible
         assert controls._panel.visible
         assert controls._panel.objects[1:] == list(controls._wrappers.values())
-        row = editor._workspace_area.objects[0]
+        row = editor._canvas_area.objects[0]
         assert row.objects[:2] == [controls._panel, controls._strip]
         assert editor._tile_grid in row.objects[2]
 
@@ -530,7 +530,7 @@ class TestControlsPosition:
         assert editor._view_controls._panel.visible
         assert not editor._view_controls._row.visible
         editor.settings.controls_position = "top"
-        assert editor._workspace_area.objects[0] is editor._view_controls.__panel__()
+        assert editor._canvas_area.objects[0] is editor._view_controls.__panel__()
 
     async def test_saved_with_the_dashboard(self, editor):
         editor.new_dashboard("Plant")

@@ -128,7 +128,8 @@ class TestEditorSurfaces:
         _assert_shown_as_text(pn.Column(*editor._inspector._summary_view()))
         instance_id = editor.add_component("Test/titled", config={"title": PAYLOAD})
         header = editor._inspector._header("widgets", editor._instance_title(instance_id), None)
-        _assert_shown_as_text(header)
+        # PanelHeader renders its title as a React text node, which the browser never parses.
+        assert header.title == PAYLOAD
 
     def test_inspect_sheet_facts_and_column_chips(self):
         _assert_shown_as_text(facts([("Comes from", PAYLOAD)]))

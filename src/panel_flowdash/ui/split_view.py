@@ -95,14 +95,14 @@ class SplitPreferences(param.Parameterized):
     bottom_height = param.Integer(
         default=BOTTOM_HEIGHT,
         bounds=(SIDECAR_MIN_WIDTH, None),
-        doc="The height of the inspector below the workspace.",
+        doc="The height of the inspector below the canvas.",
     )
 
     # Keep the existing browser key for the dock preference.
     code_dock = param.Selector(
         default="sidecar",
         objects=["bottom", "sidecar"],
-        doc="Where the inspector is docked: below the workspace or on its right.",
+        doc="Where the inspector is docked: below the canvas or on its right.",
     )
 
     spec_view = param.Selector(

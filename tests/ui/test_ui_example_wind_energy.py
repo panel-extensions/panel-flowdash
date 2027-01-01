@@ -272,6 +272,8 @@ def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(page
     _tile_by_id(page, editor, "kpi_capacity").click()
     wait_until(lambda: editor._inspector._shown == ("node", "kpi_capacity"), page, timeout=8000)
     move_btn = page.get_by_text("Move to top bar").first
+    # The inspector draws the node's actions after Python shows it, late on a busy machine.
+    expect(move_btn).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
     stable_box(move_btn, page)
     move_btn.click()
     wait_until(lambda: "kpi_capacity" not in editor._grid_ids, page, timeout=20000)
@@ -344,6 +346,8 @@ def test_moving_a_tile_from_the_middle_of_a_row_leaves_no_overlap(page, serve_ex
     _tile_by_id(page, editor, "kpi_checked").click()
     wait_until(lambda: editor._inspector._shown == ("node", "kpi_checked"), page, timeout=8000)
     move_btn = page.get_by_text("Move to top bar").first
+    # The inspector draws the node's actions after Python shows it, late on a busy machine.
+    expect(move_btn).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
     stable_box(move_btn, page)
     move_btn.click()
     wait_until(lambda: "kpi_checked" not in editor._grid_ids, page, timeout=20000)

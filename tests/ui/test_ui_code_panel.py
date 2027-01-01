@@ -254,7 +254,7 @@ def test_the_dragged_split_survives_switching_nodes_and_collapsing(page):
     dragged = _drag_split(page, editor)
     page.locator(".react-flow__controls-fitview").click()
     page.locator(f".react-flow__node[data-id='{other}']").click()
-    expect(page.locator(".fd-inspector-title")).to_contain_text(
+    expect(page.locator(".fd-inspector-header .fd-panel-header-title")).to_contain_text(
         editor.node_name(other), timeout=15000
     )
     wait_until(lambda: abs(code.bounding_box()["width"] - dragged) <= 2, timeout=15000)
@@ -391,6 +391,27 @@ def test_columns_are_completed(page):
     wait_until(
         lambda: editor._component_instances[query].expr == "p_year > 2014 and p_cap", timeout=8000
     )
+
+
+def test_dragging_the_inspector_applies_the_last_move_in_each_frame(page):
+    editor, query = make_editor()
+    _open(page, editor, query)
+    handle = page.get_by_role("separator", name="Resize the bottom panel")
+    expect(handle).to_have_attribute("aria-valuenow", "400")
+    handle.hover()
+    page.mouse.down()
+    during = handle.evaluate("""bar => {
+      const {top, height} = bar.getBoundingClientRect()
+      const y = top + height / 2
+      for (let i = 1; i <= 24; i++) {
+        bar.dispatchEvent(new PointerEvent("pointermove", {clientY: y - i}))
+      }
+      return bar.getAttribute("aria-valuenow")
+    }""")
+    expect(handle).to_have_attribute("aria-valuenow", "424")
+    page.mouse.up()
+    wait_until(lambda: editor._inspector.height == 424, page)
+    assert during == "400"
 
 
 def test_resize_and_fold_the_whole_inspector(page):

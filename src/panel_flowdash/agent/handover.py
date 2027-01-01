@@ -88,7 +88,7 @@ class AddHandover:
         return self.session.app._editor
 
     @pn.io.hold()
-    def hand_over(self, name: str, surface: str = "workspace", saved: str | None = None):
+    def hand_over(self, name: str, surface: str = "canvas", saved: str | None = None):
         """Show the dashboard node *name*, just added in view mode, and hand it to the assistant.
 
         *surface* is the one the add came from, shown again when edit mode
@@ -102,7 +102,7 @@ class AddHandover:
         if not editor.is_report:
             self._scroll.scroll_to(TILE_CLASSES["add"], highlight=False, block="nearest")
         self.name, self._saved = name, saved
-        self._surface = surface if surface != "workspace" else None
+        self._surface = surface if surface != "canvas" else None
         self._mention(name)
         # A phone has room for the name and the actions only.
         self._title = (
@@ -255,5 +255,5 @@ class AddHandover:
             return
         surface, self._surface = self._surface, None
         self._end()
-        if surface is not None and self._editor.surface == "workspace":
+        if surface is not None and self._editor.surface == "canvas":
             self._editor.surface = surface

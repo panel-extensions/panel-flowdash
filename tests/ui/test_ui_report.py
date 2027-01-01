@@ -44,7 +44,7 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
         report.locator(".fd-report-controls .noUi-target, .fd-report-controls .MuiSlider-root")
     ).to_have_count(1)
 
-    in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
+    in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
     expect(_report(page)).to_have_count(0)
     editor._component_instances["level"].value = 55
     expect(page.get_by_text("55 MW")).to_be_visible()
@@ -55,7 +55,7 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
     ask_button(page).click()
     expect(page.locator(".flowdash-explore")).to_be_visible()
     expect(_report(page).get_by_text("55 MW")).to_be_visible()
-    in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
+    in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
     expect(_report(page)).to_have_count(0)
     expect(page.locator(".flowdash-explore")).to_be_visible()
     editor._component_instances["level"].value = 60
@@ -76,7 +76,7 @@ def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
         )
         in_session(page, editor, lambda: setattr(editor, "surface", "report"))
         expect(_report(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-        in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
+        in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
         expect(_report(page)).to_have_count(0)
         expect(page.get_by_text("40 MW")).to_be_visible()
 
@@ -122,7 +122,18 @@ def test_live_values_follow_a_control(page):
     editor._component_instances["level"].value = 75
     expect(value).to_have_text("75")
     expect(report.get_by_text("75 MW")).to_be_visible()
-    expect(report.locator(".fd-report-meta")).to_contain_text("Level: 75")
+    expect(report.locator(".fd-report-meta .fd-meta-line")).to_contain_text("Level: 75")
+
+
+def test_a_control_label_in_the_meta_line_is_shown_as_text(page):
+    label = '<img class="fd-injected" src=x> <b>Level</b>'
+    editor = FlowDash({}, notifications=False, editable=False)
+    editor.import_dashboard(DOC.replace("label: Level", f"label: '{label}'") + REPORT)
+    editor.surface = "report"
+    serve_component(page, editor)
+    meta = _report(page).locator(".fd-report-meta .fd-meta-line")
+    expect(meta).to_contain_text(f"{label}: 40")
+    expect(meta.locator(".fd-injected, b")).to_have_count(0)
 
 
 _NOTE = (
@@ -852,7 +863,7 @@ def test_select_on_canvas_from_the_block_menu(page):
     serve_component(page, editor)
     _open_report(page)
     _pick(page, 0, "Select on canvas")
-    wait_until(lambda: editor.surface == "workspace" and editor.mode in ("wiring", "split"), page)
+    wait_until(lambda: editor.surface == "canvas" and editor.mode in ("wiring", "split"), page)
     wait_until(lambda: (editor._flow.selection or {}).get("nodes") == ["output"], page)
     expect(page.locator(".react-flow__node.selected")).to_have_count(1)
     reported = []

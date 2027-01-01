@@ -85,6 +85,21 @@ async def test_the_session_offers_the_configured_models(store, monkeypatch):
     assert app._agent_session.runner.model == "test"
 
 
+async def test_the_picker_can_select_a_local_ollama_model_without_configuration(
+    store, monkeypatch
+):
+    pytest.importorskip("openai")
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    session = _app(store, monkeypatch, agent_models=["ollama:gpt-oss:20b", "test"])._agent_session
+    picker = session.drawer.chat.model_picker
+    assert picker.unavailable == {}
+    assert picker.value == "ollama:gpt-oss:20b"
+    model = session.runner.model
+    assert (model.system, model.model_name) == ("ollama", "gpt-oss:20b")
+    assert model.base_url.rstrip("/") == "http://127.0.0.1:11434/v1"
+
+
 async def test_the_environment_lists_the_models(store, monkeypatch):
     monkeypatch.setenv("FLOWDASH_AGENT_MODELS", "bogus:x=X,test=Test")
     session = _app(store, monkeypatch)._agent_session

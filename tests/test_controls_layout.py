@@ -50,7 +50,7 @@ class TestControlsInTheSplit:
         editor.param.update(mode="dashboard", split=True)
         editor.split = False
         controls = editor._view_controls
-        assert editor._workspace_area.objects[0] is controls._left_row
+        assert editor._canvas_area.objects[0] is controls._left_row
         assert controls._panel.visible and not controls._row.visible
         assert editor._layout_panel.arrange_section in controls.__panel__()
         assert editor._tile_grid in controls._grid_slot
@@ -59,12 +59,12 @@ class TestControlsInTheSplit:
         editor = _editor(mode="dashboard")
         controls = editor._view_controls
         editor.settings.controls_position = "left"
-        assert editor._workspace_area.objects[0] is controls._left_row
+        assert editor._canvas_area.objects[0] is controls._left_row
         assert controls.__panel__() in controls._grid_slot
-        assert controls.__panel__() not in editor._workspace_area
+        assert controls.__panel__() not in editor._canvas_area
         editor.settings.controls_position = "top"
-        assert editor._workspace_area.objects[0] is controls.__panel__()
-        assert editor._workspace_area.objects.count(controls.__panel__()) == 1
+        assert editor._canvas_area.objects[0] is controls.__panel__()
+        assert editor._canvas_area.objects.count(controls.__panel__()) == 1
 
 
 @pytest.mark.parametrize("position", ["top", "left"])
@@ -118,14 +118,14 @@ class TestHoldingTheControls:
     def test_the_grid_stays_put_while_held_and_is_placed_once_after(self):
         editor = _editor(mode="dashboard", controls_position="left")
         controls = editor._view_controls
-        assert editor._workspace_area.objects[0] is controls._left_row
+        assert editor._canvas_area.objects[0] is controls._left_row
         with editor._holding_controls():
             editor.settings.controls_position = "top"
             assert not controls.grid_placed
             assert editor._tile_grid in controls._grid_slot
-            assert editor._workspace_area.objects[0] is controls._left_row
+            assert editor._canvas_area.objects[0] is controls._left_row
         assert controls.grid_placed
-        assert editor._workspace_area.objects[0] is controls.__panel__()
+        assert editor._canvas_area.objects[0] is controls.__panel__()
         assert len(controls._grid_slot) == 0
 
     def test_a_sidebar_refilled_while_held_leaves_the_grid_where_it_was(self):
@@ -135,7 +135,7 @@ class TestHoldingTheControls:
             editor.settings.controls_position = "top"
             editor.settings.controls_position = "left"
         assert controls.grid_placed
-        assert editor._workspace_area.objects[0] is controls._left_row
+        assert editor._canvas_area.objects[0] is controls._left_row
         assert editor._tile_grid in controls._grid_slot
 
     def test_nested_holds_place_the_grid_only_after_the_outermost(self):
@@ -145,8 +145,8 @@ class TestHoldingTheControls:
             with editor._holding_controls():
                 editor.settings.controls_position = "top"
             assert not controls.grid_placed
-            assert editor._workspace_area.objects[0] is controls._left_row
-        assert editor._workspace_area.objects[0] is controls.__panel__()
+            assert editor._canvas_area.objects[0] is controls._left_row
+        assert editor._canvas_area.objects[0] is controls.__panel__()
 
     def test_the_grid_is_placed_even_when_the_held_edits_raise(self):
         editor = _editor(mode="dashboard", controls_position="left")
@@ -155,10 +155,10 @@ class TestHoldingTheControls:
             editor.settings.controls_position = "top"
             raise RuntimeError
         assert controls.grid_placed
-        assert editor._workspace_area.objects[0] is controls.__panel__()
+        assert editor._canvas_area.objects[0] is controls.__panel__()
 
 
-def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
+def test_a_viewer_of_a_split_canvas_gets_a_sidebar_added_after_the_grid():
     editor = FlowDash(
         COMPONENTS,
         notifications=False,
@@ -170,9 +170,9 @@ def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
     for component in (MAP, CHART):
         editor.add_component(component)
     controls = editor._view_controls
-    assert editor._workspace_area.objects[0] is not controls._left_row
+    assert editor._canvas_area.objects[0] is not controls._left_row
     editor.add_component(FILTER)
-    assert editor._workspace_area.objects[0] is controls._left_row
+    assert editor._canvas_area.objects[0] is controls._left_row
     assert editor._tile_grid in controls._grid_slot
 
 

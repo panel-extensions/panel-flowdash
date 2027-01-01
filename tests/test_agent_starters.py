@@ -27,6 +27,7 @@ from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.web_tables.source import WebTable
 from tests._helpers.agent import _app, scripted
+from tests._helpers.chat_approval import _ask
 
 
 @register(
@@ -251,7 +252,7 @@ async def test_a_new_dashboard_from_the_explore_view_opens_the_assistant(store, 
     app._load_dashboard_sync(model.asset_id)
     app._editor.surface = "explore"
     assert app._create_new_dashboard("Fresh")
-    assert app._editor.surface == "workspace" and not app._editor.explore
+    assert app._editor.surface == "canvas" and not app._editor.explore
     assert app._agent_session.drawer.open and app._agent_session.starters.view.visible
 
 
@@ -740,6 +741,28 @@ async def test_a_draft_does_not_hide_another_dashboards_starters(store, monkeypa
     app._load_dashboard_sync(first)
     assert composer.value_input == "Half a question"
     assert not session.starters.shown
+
+
+async def test_a_question_sent_before_an_approval_is_not_kept_as_the_draft(store, monkeypatch):
+    app = _session_app(store, monkeypatch)
+    session = app._agent_session
+    assert app._create_new_dashboard("First")
+    first = app._current_dashboard.asset_id
+    composer = session.drawer.chat.feed.active_widget
+    composer._process_events({"value_input": "Make a report"})
+    with monkeypatch.context() as m:
+        # The run is not started: the approval below stands in for the one it would ask.
+        m.setattr(pn.state, "execute", lambda callback, **_: None)
+        # Enter as the browser sends it; the browser's own clearing of the input has not arrived yet.
+        composer._handle_msg({"type": "input", "value": "Make a report"})
+    _ask(session.runner.state)
+    assert session.drawer.chat.pending_dock.deciding == "c1"
+    session.runner.state.resolve_approval("c1", True)
+    assert composer.value_input == ""
+
+    assert app._create_new_dashboard("Second")
+    app._load_dashboard_sync(first)
+    assert composer.value_input == ""
 
 
 async def test_the_context_is_made_once(store, monkeypatch):

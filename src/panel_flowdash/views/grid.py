@@ -20,7 +20,7 @@ import param
 from bokeh.events import DocumentReady
 from bokeh.models import BoxAnnotation, ColumnDataSource
 
-from panel_flowdash.queryable import ColumnMeta, Queryable, queryable_dataset
+from panel_flowdash.queryable import ColumnMeta, queryable_dataset
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.value_text import is_finite_number
@@ -333,22 +333,19 @@ class Grid(ChartView):
     spec_fields = staticmethod(grid_fields)
     default_spec = staticmethod(grid_default)
 
-    def _resolve_view(
-        self,
-        checked_spec: dict[str, t.Any],
-        filtered_q: Queryable,
-        schema: Mapping[str, ColumnMeta],
-    ) -> t.Any:
-        ds = queryable_dataset(filtered_q)
-        if ds is None:
-            raise ValueError(
-                "Views/Grid requires a gridded input (xarray Dataset, DataArray, or a Queryable "
-                "implementing to_dataset())."
-            )
-        self._last_dataset = ds
-        self._last_spec = checked_spec
-        self._last_frame = None
-        return self._build_grid_pane(checked_spec, ds)
+    def _plan_view(self, spec, source, schema):
+        def build(q, ds):
+            if ds is None:
+                raise ValueError(
+                    "Views/Grid requires a gridded input (xarray Dataset, DataArray, or a Queryable "
+                    "implementing to_dataset())."
+                )
+            self._last_dataset = ds
+            self._last_spec = spec
+            self._last_frame = None
+            return self._build_grid_pane(spec, ds)
+
+        return queryable_dataset, build
 
     def _build_grid_pane(self, spec: dict[str, t.Any], ds: t.Any) -> pn.pane.HoloViews:
         try:
@@ -404,6 +401,7 @@ class Grid(ChartView):
                 da = da.isel({x: slice(None, None, stride)})
             x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
 
+            kind = "line"
             values = da.values
             element = hv.Curve((x_vals, values), kdims=[x], vdims=[var])
             stream_type = hv.streams.BoundsX
@@ -415,14 +413,16 @@ class Grid(ChartView):
             fill_alpha=0, line_color="#3785db", line_width=2, visible=False
         )
         region = self._region
-        args = {
-            "x": x,
-            "y": y,
-            "variable": var,
-            "xs": np.asarray(x_vals),
-            "ys": y_vals,
-            "values": values.ravel(),
-        }
+        args = {"x": x, "y": y, "variable": var, "kind": kind}
+        if kind == "contourf":
+            # Contours contain polygons, not the original cell values.
+            args.update(xs=np.asarray(x_vals), ys=y_vals, values=values.ravel())
+        elif kind != "line":
+            # The glyph holds bounds, not cell centers. Follow HoloViews' axis order.
+            args.update(
+                xs=element.dimension_values(0, expanded=False),
+                ys=element.dimension_values(1, expanded=False),
+            )
 
         def overlay(plot, _element):
             fig = plot.state
@@ -436,6 +436,8 @@ class Grid(ChartView):
             update = selection_callback(
                 pn.state.curdoc,
                 control=mask,
+                source=plot.handles["source"],
+                glyph=plot.handles["glyph"],
                 xrange=fig.x_range,
                 yrange=fig.y_range,
                 mapper=plot.handles.get("color_mapper") if spec.get("clim") is None else None,

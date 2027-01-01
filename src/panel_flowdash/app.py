@@ -11,6 +11,7 @@ import inspect
 import logging
 import os
 import pathlib
+import time
 import traceback
 import typing as t
 import weakref
@@ -348,6 +349,38 @@ def _served() -> bool:
 _WRITE_TIMEOUT = 2.0
 
 
+async def _send_pending_writes():
+    """Send the changes the callback holding the Document lock made so far, in order.
+
+    Bokeh writes them only once that callback returns. Sending them early, in
+    the same order, lets a load show tiles while it still holds the lock.
+    Private Bokeh API, checked against Bokeh 3.10; without it the changes wait
+    for the callback as before.
+    """
+    context = getattr(pn.state.curdoc, "session_context", None)
+    session = getattr(context, "session", None)
+    pending = getattr(session, "_pending_writes", None)
+    send = getattr(session, "_send_pending_patches", None)
+    if not pending or send is None:
+        return
+    session._pending_writes = []
+    # The Document already holds these changes, so once taken they are sent even
+    # if the load is cancelled meanwhile, as Bokeh does when it sends them itself.
+    sending = asyncio.ensure_future(send(pending))
+    cancelled = None
+    while True:
+        try:
+            await asyncio.shield(sending)
+        except asyncio.CancelledError as exc:
+            if sending.done():
+                raise
+            cancelled = exc
+        else:
+            break
+    if cancelled is not None:
+        raise cancelled
+
+
 async def _written():
     """Wait until the messages this session started writing are on its socket.
 
@@ -372,7 +405,7 @@ def _is_kiosk(search: str | None) -> bool:
 
 
 def _edit_view(search: str | None) -> str | None:
-    """Return the workspace named by an edit link, if any."""
+    """Return the edit view named by an edit link, if any."""
     view = parse_qs((search or "").lstrip("?")).get("view", [None])[0]
     return view if view in EDIT_VIEWS else None
 
@@ -1153,6 +1186,18 @@ class FlowDashApp(Viewer):
         Carry a failing output or edge transform downstream instead of leaving
         the connected inputs on their last value. Passed to the embedded
         editor, see `FlowDash.propagate_failures`.""",
+    )
+
+    load_hold_deadline = param.Number(
+        default=2.0,
+        allow_None=True,
+        doc="""
+        Seconds, from the start of loading a dashboard opened in view mode,
+        that its tiles keep their placeholders while its components run, so
+        they all show their views at once. Past it, the tiles whose views are
+        ready show them, then each other tile as its component finishes. 0
+        shows each tile as soon as it is ready; a negative value or None holds
+        every placeholder until all components have run.""",
     )
 
     sections = param.List(
@@ -4181,6 +4226,7 @@ class FlowDashApp(Viewer):
         """Load a dashboard into the page, unless navigation *generation* was superseded."""
         if generation is None:
             generation = self._nav_generation
+        started = time.monotonic()
         dashboard = self.store.load_for_access(
             self._identity, asset_id, default_allow=self._default_allow()
         )
@@ -4222,13 +4268,24 @@ class FlowDashApp(Viewer):
             self._drop_loading_view(asset_id)
             return
         try:
-            await self._editor.settle_held_inputs()
+            await self._editor.settle_held_inputs(
+                self._load_hold_deadline(started), flush=_send_pending_writes
+            )
         finally:
-            self._editor.drop_held_inputs()
+            # A newer navigation owns whatever is held by now.
+            if self._is_current_navigation(generation):
+                self._editor.drop_held_inputs()
         if not self._is_current_navigation(generation):
             return
         with pn.io.hold():
             self._show_dashboard(*opened)
+
+    def _load_hold_deadline(self, started: float) -> t.Awaitable | None:
+        """Return what ends the hold of a load *started* at that `time.monotonic`, see `load_hold_deadline`."""
+        hold = self.load_hold_deadline
+        if hold is None or hold < 0:
+            return None
+        return asyncio.sleep(max(0.0, started + hold - time.monotonic()))
 
     async def _show_asset_loading(self, model: AssetModel, edit: bool = False):
         """Show a placeholder shaped like *model* in the browser before its components run.
@@ -4262,6 +4319,16 @@ class FlowDashApp(Viewer):
         if self._shell is not None:
             self._shell.refresh()
 
+    def _set_page_main(self, items: list):
+        """Set ``self._page.main`` unless it already holds the same resolved views."""
+        current = self._page.main
+        if len(current) == len(items) and all(
+            a is (b.__panel__() if isinstance(b, Viewer) else b)
+            for a, b in zip(current, items, strict=True)
+        ):
+            return
+        self._page.main = items
+
     def _show_asset_skeleton(self, model: AssetModel):
         """Show the placeholder of the whole of *model*'s page, see `asset_skeleton`."""
         # A view an earlier navigation showed loading is not loaded now.
@@ -4271,13 +4338,15 @@ class FlowDashApp(Viewer):
             # In place of the open dashboard, so the editor around it is not rendered again.
             self._editor.show_loading(skeleton)
         else:
-            self._page.main = [
-                self._nav_content(skeleton),
-                self._dialog,
-                self._unsaved_dialog,
-                *self._page_dialogs,
-                self._overlay,
-            ]
+            self._set_page_main(
+                [
+                    self._nav_content(skeleton),
+                    self._dialog,
+                    self._unsaved_dialog,
+                    *self._page_dialogs,
+                    self._overlay,
+                ]
+            )
 
     def _show_loading_view(self, model: AssetModel) -> bool:
         """Show the page *model* opens in, its outputs placeholders while it loads, see `FlowDash.show_loading_view`."""
@@ -4300,13 +4369,15 @@ class FlowDashApp(Viewer):
             # The top bar seats the dashboard bar, with the breadcrumb titled for *model*.
             self._sync_menu_active(route)
             self._apply_layout_config(self._editor, route)
-            self._page.main = [
-                self._nav_content(self._editor),
-                self._dialog,
-                self._unsaved_dialog,
-                *self._page_dialogs,
-                self._overlay,
-            ]
+            self._set_page_main(
+                [
+                    self._nav_content(self._editor),
+                    self._dialog,
+                    self._unsaved_dialog,
+                    *self._page_dialogs,
+                    self._overlay,
+                ]
+            )
         return True
 
     def _load_dashboard_sync(
@@ -4384,8 +4455,8 @@ class FlowDashApp(Viewer):
         else:
             if self._chat_opened:
                 self._editor.explore = False
-            if self._editor.surface != "workspace":
-                self._editor.surface = "workspace"
+            if self._editor.surface != "canvas":
+                self._editor.surface = "canvas"
         self._chat_opened = dashboard.kind == CHAT_KIND
         if edit:
             view = _edit_view(search)
@@ -4398,13 +4469,15 @@ class FlowDashApp(Viewer):
             self._editor.fullscreen = True
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{asset_id}")
         self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{asset_id}")
-        self._page.main = [
-            self._nav_content(self._editor),
-            self._dialog,
-            self._unsaved_dialog,
-            *self._page_dialogs,
-            self._overlay,
-        ]
+        self._set_page_main(
+            [
+                self._nav_content(self._editor),
+                self._dialog,
+                self._unsaved_dialog,
+                *self._page_dialogs,
+                self._overlay,
+            ]
+        )
         self._note_opened(asset_id)
         self._ask_pending_question(asset_id)
         fresh, self._fresh_dashboard = self._fresh_dashboard, None
@@ -4648,10 +4721,12 @@ class FlowDashApp(Viewer):
         save_source: t.Callable[[AssetModel], AssetModel] | None = None,
         restored_report: dict | None = None,
         owner: str | None = None,
+        edit: bool = True,
     ) -> AssetModel | None:
         """Create, persist, navigate to and offer Undo for a newly copied asset.
 
-        The new asset belongs to *owner*, or to the current user when None.
+        The new asset belongs to *owner*, or to the current user when None,
+        and opens in edit mode unless *edit* is False.
         """
         try:
             created = self.store.create_asset(owner or self._user_id, title, kind=kind)
@@ -4679,7 +4754,9 @@ class FlowDashApp(Viewer):
         self._editor._dashboard_bar.refresh_related()
         if pending_edit_mode is not None:
             self._pending_edit_mode = (model.asset_id, pending_edit_mode)
-        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true")
+        self._request_navigation(
+            f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true" if edit else ""
+        )
         self._snackbar.show(
             f'Created "{model.title}" from {source.title}',
             actions=[
@@ -4855,6 +4932,8 @@ class FlowDashApp(Viewer):
             save_source=_clear_embedded,
             restored_report=original_report,
             owner=owner,
+            # The editor asked to read the dashboard's report, so it opens as viewers see it.
+            edit=False,
         )
 
     def _duplicate_current_asset(self) -> AssetModel | None:
@@ -4940,7 +5019,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.agent.starters import StarterContext, data_tables
 
         # A new dashboard shows its canvas, and the drawer its chat, whatever was open before.
-        editor.surface = "workspace"
+        editor.surface = "canvas"
         session.drawer.tab = "chat"
         # A drawer that covers the canvas, as on a phone, holds the questions until it is
         # opened. The editor learns it is on a phone once shown, the drawer the window's width

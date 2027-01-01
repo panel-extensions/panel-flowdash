@@ -70,6 +70,9 @@ _HEAVY = ("pandas", "panel_agents", "panel_flowdash.editor", "panel_flowdash.app
     [
         "panel_flowdash",
         "panel_flowdash.command",
+        "panel_flowdash.global_filters",
+        "panel_flowdash.geometry",
+        "panel_flowdash.mcp",
         "panel_flowdash.asset_store",
         "panel_flowdash.routing_store",
         "panel_flowdash.json_store",
@@ -86,6 +89,57 @@ def test_importing_a_light_module_does_not_load_the_editor_or_pandas(module):
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
+
+
+def test_filters_and_public_outputs_only_load_pandas_when_needed():
+    code = """
+import datetime as dt
+import sys
+import polars as pl
+from panel_flowdash._output_cache import cached_output, is_cached_frame
+from panel_flowdash.global_filters import column_options, comparable_span, plain_value
+
+assert not is_cached_frame(object())
+assert plain_value("x") == "x"
+assert column_options([pl.DataFrame({"city": ["B", "A", "B"]})], "city") == ["A", "B"]
+assert comparable_span([(dt.date(2025, 1, 1), dt.date(2025, 1, 2))]) == (
+    dt.datetime(2025, 1, 1), dt.datetime(2025, 1, 2)
+)
+assert cached_output(bytes.decode)(b"x") == "x"
+assert "pandas" not in sys.modules
+
+@cached_output
+def load(data):
+    import pandas as pd
+    return pd.DataFrame({"city": [data.decode()]})
+
+assert is_cached_frame(load(b"A"))
+
+import numpy as np
+import pandas as pd
+stamp = pd.Timestamp("2025-01-02T03:04:05")
+assert plain_value(np.datetime64(stamp, "ns")) == "2025-01-02T03:04:05"
+assert all(type(bound) is dt.datetime for bound in comparable_span([(stamp, stamp)]))
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.parametrize("args", [[], ["store"], ["project"], ["serve"]])
+def test_help_only_imports_the_selected_command(args):
+    code = f"""
+import sys
+from panel_flowdash.command import main
+try:
+    main({args!r} + ["--help"])
+except SystemExit as exc:
+    assert exc.code == 0
+else:
+    raise AssertionError("--help did not exit")
+for command in ("serve", "project", "store"):
+    if command not in {args!r}:
+        assert "panel_flowdash.command." + command not in sys.modules, command
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_every_public_name_resolves():
@@ -120,10 +174,13 @@ import importlib, json, os, pathlib, sys, traceback
 import panel_flowdash
 
 # Third-party imports don't take part in FlowDash's cycles; loading them once here
-# keeps each child to FlowDash's own modules. pandas and pyarrow start threads on
-# import, so the children load those themselves: the parent must stay single-threaded
-# to fork safely.
-for lib in ("panel_agents", "panel_reactflow", "panel_tiles", "shapely"):
+# keeps each child to FlowDash's own modules, which saves each of them about half a
+# second of pandas and pyarrow. The parent must stay single-threaded to fork safely:
+# the test turns off the background thread pyarrow's jemalloc starts on import.
+for lib in (
+    "panel_agents", "panel_reactflow", "panel_tiles", "shapely",
+    "numpy", "pandas", "pyarrow", "markdown_it", "ruamel.yaml", "dateutil",
+):
     try:
         importlib.import_module(lib)
     except ImportError:
@@ -172,8 +229,13 @@ _BLAS_THREAD_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="forks a child per module")
 def test_every_module_can_be_imported_first():
     """No circular import depends on which FlowDash module a process imports first."""
-    # One BLAS thread keeps the parent single-threaded, so forking it is safe.
-    env = {**os.environ, **dict.fromkeys(_BLAS_THREAD_VARS, "1")}
+    # One BLAS thread and no jemalloc background thread keep the parent single-threaded,
+    # so forking it is safe.
+    env = {
+        **os.environ,
+        **dict.fromkeys(_BLAS_THREAD_VARS, "1"),
+        "JE_ARROW_MALLOC_CONF": "background_thread:false",
+    }
     result = subprocess.run(
         [sys.executable, "-c", _IMPORT_EACH_FIRST],
         capture_output=True,
