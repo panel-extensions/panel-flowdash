@@ -1,11 +1,12 @@
-"""The chat page's chrome: the chat bar, the "In this chat" outline and the composer's scope chip.
+"""The chat page's chrome: the chat bar, the "In this chat" outline, find and the composer's scope chip.
 
 A chat is read, not edited like a dashboard, so it has none of a dashboard's
 chrome (Edit, Refresh, full screen). Its bar holds the
 editable title, how many answers it has and when it was last asked, Make a
 dashboard and an overflow menu; on a phone it is a back button, the title and
 the menu. The outline lists the chat's answers to the right of the reading
-column at desktop width and marks the one in view. The scope chip in the
+column at desktop width and marks the one in view. Find and the turn rail help
+move around a long chat, in the page and in Ask's drawer. The scope chip in the
 composer is the one place to see and change the data the chat reads.
 """
 
@@ -17,11 +18,11 @@ from datetime import UTC, datetime
 import panel as pn
 import param
 from panel.custom import Child
-from panel.viewable import Viewer
+from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
-from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
@@ -96,6 +97,7 @@ class ChatBar(Viewer):
         on_rename: t.Callable[[str], t.Any] | None = None,
         on_menu: t.Callable[[dict], t.Any] | None = None,
         on_back: t.Callable[[], t.Any] | None = None,
+        find: Viewable | None = None,
         **params,
     ):
         super().__init__(**params)
@@ -210,6 +212,7 @@ class ChatBar(Viewer):
             self.note,
             self.privacy_badge,
             pn.ui.HSpacer(),
+            *([find] if find is not None else []),
             self.make,
             self.menu,
             margin=0,
@@ -271,7 +274,9 @@ class ChatOutline(Viewer):
         super().__init__(**params)
         self._on_pick = on_pick
         self.list = pn.ui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
-        self.list.param.watch(self._picked, "active")
+        # A click rather than a change of the active item, as the answer marked
+        # in view may only partly show or the feed may have scrolled since.
+        self.list.on_click(self._picked)
         self._layout = pn.Column(
             pn.ui.Typography(
                 "In this chat",
@@ -286,32 +291,21 @@ class ChatOutline(Viewer):
             css_classes=["fd-chat-outline"],
             stylesheets=[stylesheet("hide-below-lg")],
         )
-        self._syncing = False
         self._sync()
 
     @param.depends("items", "active", "folded", watch=True)
     def _sync(self):
-        self._syncing = True
-        try:
-            items = [
-                {"label": i["label"], "icon": i.get("icon") or "insights"} for i in self.items
-            ]
-            if self.list.items != items:
-                self.list.items = items
-            active = (
-                (self.active,) if self.active is not None and self.active < len(items) else None
-            )
-            if self.list.active != active:
-                self.list.active = active
-        finally:
-            self._syncing = False
+        items = [{"label": i["label"], "icon": i.get("icon") or "insights"} for i in self.items]
+        if self.list.items != items:
+            self.list.items = items
+        active = (self.active,) if self.active is not None and self.active < len(items) else None
+        if self.list.active != active:
+            self.list.active = active
         self._layout.visible = not self.folded and len(self.items) > 1
 
-    def _picked(self, event):
-        if self._syncing or event.new is None:
-            return
-        index = event.new[0] if isinstance(event.new, (list, tuple)) else event.new
-        if not isinstance(index, int) or not 0 <= index < len(self.items):
+    def _picked(self, item):
+        index = next((i for i, it in enumerate(self.list.items) if it is item), None)
+        if index is None or index >= len(self.items):
             return
         self.active = index
         if self._on_pick is not None:
@@ -320,6 +314,130 @@ class ChatOutline(Viewer):
     def __panel__(self):
         """Render it."""
         return self._layout
+
+
+class ChatNavigator(CompiledJSComponent):
+    """Find in the conversation, and the rail of its turns beside the feed.
+
+    It sits in the chat's header as a search button that opens into a find
+    field. Ctrl/Cmd+F opens it while focus is in the conversation, or anywhere
+    when the feed is the main view; pressed again in the field it is the
+    browser's own find. The rail shows a mark per turn once there are enough
+    turns and room for it. Both read the feed from the page, so finding and
+    stepping through hits never wait for the server; only requests paged out
+    above the feed are counted and paged in by the server.
+    """
+
+    field = Child(doc="The find field.")
+
+    toggle = Child(doc="The search button that opens the find field.")
+
+    prev = Child(doc="Steps to the previous hit.")
+
+    next = Child(doc="Steps to the next hit.")
+
+    close = Child(doc="Closes the find field.")
+
+    older = Child(
+        doc="Pages in the latest earlier request that matches, when only later ones are shown."
+    )
+
+    main_view = param.Boolean(
+        default=False,
+        doc="Whether the feed is the page's main view, so Ctrl/Cmd+F finds in it from anywhere.",
+    )
+
+    earlier = param.Integer(
+        default=0,
+        bounds=(0, None),
+        doc="How many earlier questions are paged out above the feed, so the rail counts them.",
+    )
+
+    older_hits = param.Integer(
+        default=0,
+        bounds=(0, None),
+        doc="How many paged-out requests match the query in older_query.",
+    )
+
+    older_query = param.String(default="", doc="The query older_hits counts matches of.")
+
+    _asset_stylesheets = (AssetSheet("chat-navigator"),)
+
+    def __init__(
+        self,
+        on_jump: t.Callable[[str], t.Any] | None = None,
+        on_find_older: t.Callable[[str], int] | None = None,
+        on_show_older: t.Callable[[str], int | None] | None = None,
+        **params,
+    ):
+        button = {"size": "small", "margin": 0}
+        super().__init__(
+            field=pn.ui.TextInput(
+                placeholder="Find in chat",
+                size="small",
+                margin=0,
+                sizing_mode="stretch_width",
+                min_width=96,
+                css_classes=["fd-find-field"],
+            ),
+            toggle=pn.ui.IconButton(icon="search", description="Find in chat (Ctrl+F)", **button),
+            prev=pn.ui.IconButton(
+                icon="keyboard_arrow_up", description="Previous match", **button
+            ),
+            next=pn.ui.IconButton(icon="keyboard_arrow_down", description="Next match", **button),
+            close=pn.ui.IconButton(icon="close", description="Close find", **button),
+            older=pn.ui.Button(
+                label="Earlier",
+                icon="expand_less",
+                variant="text",
+                description="Show the latest earlier request that matches",
+                sx={"textTransform": "none", "whiteSpace": "nowrap"},
+                **button,
+            ),
+            margin=(0, 4),
+            align="center",
+            css_classes=["fd-chat-find"],
+            **params,
+        )
+        self._on_jump = on_jump
+        self._on_find_older = on_find_older
+        self._on_show_older = on_show_older
+
+    def _handle_msg(self, msg):
+        if not isinstance(msg, dict):
+            return
+        # The feed follows its latest entry until it is scrolled by hand or by
+        # the server, so a jump to an earlier turn goes through the server.
+        if isinstance(msg.get("jump"), str) and self._on_jump is not None:
+            self._on_jump(msg["jump"])
+        # Requests paged out above the feed are not on the page, so the
+        # server counts their matches and pages in the latest one.
+        query = msg.get("find_older")
+        if isinstance(query, str) and self._on_find_older is not None:
+            hits = self._on_find_older(query) if query.strip() else 0
+            self.param.update(older_hits=hits, older_query=query)
+        query = msg.get("show_older")
+        if isinstance(query, str) and None not in (self._on_show_older, self._on_find_older):
+            before = self.earlier
+            ahead = self._on_show_older(query)
+            self.param.update(older_hits=self._on_find_older(query), older_query=query)
+            # How many questions came in, so the browser knows when they are all on the page.
+            self._send_msg(
+                {
+                    "paged": query,
+                    "id": msg.get("id"),
+                    "added": max(0, before - self.earlier),
+                    "ahead": ahead if isinstance(ahead, int) else 0,
+                }
+            )
+
+    def scrolled(self, entry_ids: t.Iterable[str]):
+        """Say the feed was scrolled to the entry rendered as *entry_ids*, e.g. from the outline.
+
+        The turn rail and Alt+arrows then go on from that entry's turn, not
+        from one a jump or find went to before.
+        """
+        self._send_msg({"scrolled": list(entry_ids)})
 
 
 class ComposerAction(CompiledJSComponent):
