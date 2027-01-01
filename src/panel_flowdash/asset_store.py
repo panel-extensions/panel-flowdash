@@ -1639,6 +1639,28 @@ _INHERITED: list[sqlite3.Connection] = []
 BUSY_TIMEOUT = 30.0
 
 
+def _begin_immediate(conn: sqlite3.Connection) -> None:
+    """Start a write transaction, waiting out connections that make SQLite refuse it at once.
+
+    SQLite waits out another connection's write lock for the busy timeout, but
+    not always: where waiting could deadlock it refuses at once with "database
+    is locked", as it did to the schema transaction of processes opening a new
+    database together on Windows. So, as in `_enable_wal`, the transaction is
+    retried with jittered backoff for up to ``BUSY_TIMEOUT``.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT
+    delay = 0.002
+    while True:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            return
+        except sqlite3.OperationalError as e:
+            if not _is_busy(e) or time.monotonic() >= deadline:
+                raise
+        time.sleep(delay * (1 + random.random()))
+        delay = min(delay * 2, 0.1)
+
+
 def _enable_wal(conn: sqlite3.Connection, path: str) -> None:
     """Switch the database to WAL mode, waiting out other connections that hold it.
 
@@ -1685,7 +1707,7 @@ def _rename_dashboard_tables(conn: sqlite3.Connection) -> None:
 
     if not {"dashboards", "dashboard_history"} & tables():
         return
-    conn.execute("BEGIN IMMEDIATE")
+    _begin_immediate(conn)
     try:
         found = tables()
         renames = (("dashboards", "assets"), ("dashboard_history", "asset_history"))
@@ -2011,7 +2033,7 @@ class AssetStore(BaseAssetStore):
         with self._get_conn() as conn:
             # One write transaction, so processes opening a new database together
             # create and migrate the schema one after another.
-            conn.execute("BEGIN IMMEDIATE")
+            _begin_immediate(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS assets (
                     asset_id TEXT PRIMARY KEY,
@@ -2082,7 +2104,7 @@ class AssetStore(BaseAssetStore):
         with self._get_conn() as conn:
             if not conn.in_transaction:
                 # Taken before reading, so no other process writes in between.
-                conn.execute("BEGIN IMMEDIATE")
+                _begin_immediate(conn)
             if (
                 conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
                 is None
@@ -2153,7 +2175,7 @@ class AssetStore(BaseAssetStore):
         with self._get_conn() as conn:
             if not conn.in_transaction:
                 # Taken before reading, so no other connection appends in between.
-                conn.execute("BEGIN IMMEDIATE")
+                _begin_immediate(conn)
             if (
                 conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
                 is None
@@ -2359,7 +2381,7 @@ class AssetStore(BaseAssetStore):
     ) -> bool:
         with self._get_conn() as conn:
             if not conn.in_transaction:
-                conn.execute("BEGIN IMMEDIATE")
+                _begin_immediate(conn)
             row = conn.execute(
                 "SELECT document_json FROM asset_comments WHERE asset_id = ?", (asset_id,)
             ).fetchone()
