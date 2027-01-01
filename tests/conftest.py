@@ -155,8 +155,8 @@ def pytest_addoption(parser):
         metavar="PATH",
         help=(
             "Write fresh per-test durations (setup + call + teardown) to PATH as JSON. "
-            "To refresh tests/ui/durations.json from CI, download and merge the "
-            "ui_durations_Linux_* artifacts."
+            "To refresh tests/ui/durations.json from CI, run "
+            "`python scripts/ui_durations.py fetch -o tests/ui/durations.json`."
         ),
     )
 
@@ -242,6 +242,10 @@ def _partition_shards(items, count: int, durations: dict[str, float] | None = No
 def _select_shard(config, items):
     shard = config.getoption("--shard")
     if not shard:
+        # A single shard: the whole UI suite, heaviest groups first, so a long
+        # group does not start last and hold up the end of the run.
+        if config.getoption("--ui") and (durations := _load_durations(config)):
+            items[:] = _partition_shards(items, 1, durations)[0]
         return
     try:
         index, count = (int(part) for part in shard.split("/"))
