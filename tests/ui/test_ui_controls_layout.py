@@ -8,7 +8,7 @@ from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui._material import Reveal
 
-from .util import serve_component, stable_box
+from .util import serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -80,7 +80,7 @@ def test_left_panel_stacks_its_controls(page):
 
     editor.fullscreen = True
     expect(page.locator("[data-pmui-fullscreen]")).to_be_visible()
-    page.wait_for_timeout(500)
+    stable_boxes(page.get_by_role("combobox").all(), page)
     wait_until(lambda: 0 <= _control_gap(page) < 80, page, timeout=8000)
 
 

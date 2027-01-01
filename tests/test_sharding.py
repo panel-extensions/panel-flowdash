@@ -146,6 +146,39 @@ def test_select_shard_rejects_bad_spec():
         _select_shard(_Config("0/3"), [])
 
 
+def _options(**options):
+    return SimpleNamespace(getoption=lambda name, default=None: options.get(name, default))
+
+
+def test_the_whole_ui_suite_runs_its_heaviest_groups_first(tmp_path):
+    durations = tmp_path / "durations.json"
+    durations.write_text(
+        json.dumps({"a::fast": 1, "b::grouped1": 20, "b::grouped2": 20, "c::slow": 30})
+    )
+    items = [
+        _item("a::fast"),
+        _item("b::grouped1", group="b"),
+        _item("c::slow"),
+        _item("b::grouped2", group="b"),
+    ]
+    config = _options(**{"--shard": None, "--ui": True, "--durations-file": str(durations)})
+
+    _select_shard(config, items)
+
+    assert [item.nodeid for item in items] == ["b::grouped1", "b::grouped2", "c::slow", "a::fast"]
+
+
+def test_the_unit_suite_keeps_its_collection_order(tmp_path):
+    durations = tmp_path / "durations.json"
+    durations.write_text(json.dumps({"a::fast": 1, "c::slow": 30}))
+    items = [_item("a::fast"), _item("c::slow")]
+    config = _options(**{"--shard": None, "--ui": False, "--durations-file": str(durations)})
+
+    _select_shard(config, items)
+
+    assert [item.nodeid for item in items] == ["a::fast", "c::slow"]
+
+
 @pytest.mark.parametrize("suffix", ["", "@header_narrow", "@tests.ui.test_ui_asset_pages"])
 def test_duration_recorder_uses_the_collected_nodeid(tmp_path, suffix):
     """Keep @ in parameter IDs but drop any group that xdist appends after collection."""
