@@ -86,10 +86,13 @@ from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
     Predicate,
+    Queryable,
     UnappliedFilter,
     _implements_queryable,
     _is_number,
+    _parse_datetime,
     apply_predicates,
+    lazy_method,
     queryable_dataset,
     queryable_span,
     try_as_queryable,
@@ -140,6 +143,82 @@ class FilterTarget(t.Protocol):
 
         Returns the filters the component could not apply, as ``{column: reason}``, or None.
         """
+
+
+class QueryableFilterTarget:
+    """Implement :class:`FilterTarget` over a Queryable input.
+
+    Implement ``_input_queryable()`` to return the unfiltered source. Display
+    ``filtered_queryable`` after each filter change. Call :func:`request_filters`
+    when the source changes, even if the filters did not.
+    """
+
+    _last_queryable: Queryable | None = None
+
+    @property
+    def filtered_queryable(self) -> Queryable | None:
+        """The filtered source, or None before the first filter hand-over."""
+        return self._last_queryable
+
+    def _input_queryable(self) -> Queryable | None:
+        raise NotImplementedError
+
+    def __flowdash_columns__(self) -> list[str] | None:
+        """Return the columns the input can be filtered on, without materializing lazy inputs.
+
+        Those of its schema, or the ones an input offering ``filterable_columns()``
+        names, e.g. a query that also filters the rows it aggregates.
+        """
+        q = self._input_queryable()
+        if q is None:
+            return None
+        declared = lazy_method(q, "filterable_columns")
+        if declared is not None:
+            columns = declared()
+            return None if columns is None else [str(c) for c in columns]
+        return [str(c) for c in q.schema()]
+
+    def __flowdash_column_values__(self, column: str) -> t.Any:
+        """Return distinct values or numeric/temporal span for *column*.
+
+        An input offering ``filter_values(column)`` answers for itself, e.g. for
+        a column it filters on but does not return.
+        """
+        q = self._input_queryable()
+        if q is None:
+            return None
+        declared = lazy_method(q, "filter_values")
+        if declared is not None:
+            return declared(column)
+        schema = q.schema()
+        meta = schema.get(column)
+        if meta is None:
+            return None
+        if meta.kind in ("integer", "number", "datetime", "date"):
+            return queryable_span(q, column)
+        return q.distinct_values(column, limit=MAX_OPTIONS)
+
+    def __flowdash_apply_filters__(
+        self, filters: Mapping[str, Predicate]
+    ) -> Mapping[str, str] | None:
+        """Push predicates down and report the columns the input could not filter."""
+        errors = self._refresh_filters(dict(filters))
+        return {k: v for k, v in errors.items() if k in filters} or None
+
+    def _refresh_filters(self, filters: dict[str, Predicate]) -> Mapping[str, str]:
+        q = self._input_queryable()
+        if q is None:
+            self._last_queryable = None
+            return {}
+        self._last_queryable, errors = self._apply_effective_filters(q, list(filters.values()))
+        return errors
+
+    @staticmethod
+    def _apply_effective_filters(q: Queryable, filters) -> tuple[Queryable, dict[str, str]]:
+        if not filters:
+            return q, {}
+        filtered, unapplied = apply_predicates(q, filters)
+        return filtered, {u.column: u.reason for u in unapplied}
 
 
 class SelectionTarget(FilterTarget, t.Protocol):
@@ -455,7 +534,7 @@ def widget_for(entry: Mapping, sample: t.Any = None) -> str:
 def _bound(value: t.Any) -> t.Any:
     if isinstance(value, str):
         try:
-            return dt.datetime.fromisoformat(value)
+            return _parse_datetime(value)
         except ValueError:
             return value
     return value

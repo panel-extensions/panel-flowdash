@@ -671,25 +671,18 @@ _PointPane._data_model = DeckGL._data_model
 class PointMap:
     """One channel and one column cache for the lifetime of a map pane."""
 
-    def __init__(self, view, spec, queryable, schema):
+    @staticmethod
+    def reader(view, spec, queryable, schema):
         from panel_flowdash.views.base import ChartView
-        from panel_flowdash.views.deckgl import (
-            BASEMAPS,
-            WORLD_VIEW,
-            WebGLGuard,
-            _fit_positions,
-            deckgl_fields,
-            position_columns,
-        )
+        from panel_flowdash.views.deckgl import deckgl_fields, position_columns
 
-        module = _layer_module(os.environ.get("FLOWDASH_DATASHADER_BUNDLE", ""))
         layer = spec["layers"][0]
         fields = deckgl_fields(spec)
         position = position_columns(spec)
         meta = schema.get(position[0])
         projection = meta.attrs.get("projection") if meta else None
-        self.projected = isinstance(projection, Projection) and projection.position == position
-        if self.projected:
+        projected = isinstance(projection, Projection) and projection.position == position
+        if projected:
             if "key" in layer and layer["key"] != projection.key:
                 raise ValueError(f"Use the projection's row key {projection.key!r} or omit key.")
             layer = dict(layer, coordinates="cartesian", key=projection.key)
@@ -727,7 +720,7 @@ class PointMap:
         declared = lazy.collect_schema() if isinstance(lazy, nw.LazyFrame) else {}
         enums = {c: d.categories for c, d in declared.items() if isinstance(d, nw.Enum)}
 
-        def build(reserve):
+        def build(queryable, reserve):
             fetch = limit + 1
             if isinstance(queryable, NarwhalsQueryable) and queryable.is_lazy:
                 # A LIMIT keeps DuckDB from reading in parallel: 4.3 rather than 0.5 seconds
@@ -746,10 +739,27 @@ class PointMap:
             )
 
         key = _share_key(view, columns, position, layer, schema, enums)
-        if key is None:
-            points = build(lambda nbytes: None)
-        else:
-            points = _store.get(key, build, budget)
+
+        def read(source):
+            if key is None:
+                points = build(source, lambda nbytes: None)
+            else:
+                points = _store.get(key, lambda reserve: build(source, reserve), budget)
+            return points, position, layer, projection if projected else None
+
+        return read
+
+    def __init__(self, view, spec, result):
+        from panel_flowdash.views.deckgl import (
+            BASEMAPS,
+            WORLD_VIEW,
+            WebGLGuard,
+            _fit_positions,
+        )
+
+        module = _layer_module(os.environ.get("FLOWDASH_DATASHADER_BUNDLE", ""))
+        points, position, layer, projection = result
+        self.projected = projection is not None
         self.view = view
         self.data = PointData(points=points)
         self.ready = False
