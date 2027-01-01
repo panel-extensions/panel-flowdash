@@ -873,9 +873,9 @@ def test_the_bar_follows_changes_made_in_one_update(editor):
     editor.param.update(surface="report", ask=True)
     assert bar.ask_button.value
     editor.param.update(assistant=True, read_only=True)
-    assert bar.edit_button not in bar._actions
+    assert bar.edit_button not in bar.shown(bar._actions)
     bar.param.update(layout="full", placement="header")
-    assert bar.ask_button in bar._actions
+    assert bar.ask_button in bar.shown(bar._actions)
 
 
 def test_the_phone_menu_shows_explore_as_ask(editor):
@@ -988,6 +988,94 @@ def test_the_feed_shows_the_latest_page_and_earlier_pages_on_request(editor):
     assert len(feed.state.runs) == 8 and not feed._earlier.visible
     editor.new_dashboard("Other")
     assert not feed._earlier.visible
+
+
+def test_find_counts_and_pages_in_requests_paged_out_above_the_feed(editor):
+    words = ["alpha", "bravo", "charlie", "delta", "echo"]
+    for i, word in enumerate(words):
+        editor.end_turn()
+        with agent_edits(run=f"run-f{i}", question=f"Note {word}"):
+            editor.add_component("T/number", instance_id=f"f{i}")
+    feed = editor.explore_feed
+    feed.page_size = 1
+    feed.shown = True
+    navigator = feed.navigator
+
+    def asked():
+        return [
+            i.content
+            for i in feed.state.items
+            if str(getattr(i, "content", "")).startswith("Note")
+        ]
+
+    assert asked() == ["Note echo"]
+    hidden = navigator.earlier
+    assert hidden == 5, "the fixture's request and four of the five notes"
+    # Only the paged-out requests are counted; the shown one is the browser's to find.
+    navigator._handle_msg({"find_older": "BRAVO"})
+    assert (navigator.older_hits, navigator.older_query) == (1, "BRAVO")
+    navigator._handle_msg({"find_older": "echo"})
+    assert navigator.older_hits == 0
+    navigator._handle_msg({"find_older": "note"})
+    assert navigator.older_hits == 4
+
+    # Paging in the latest match shows it and those after it, not the older ones.
+    navigator._handle_msg({"show_older": "bravo"})
+    assert asked() == ["Note bravo", "Note charlie", "Note delta", "Note echo"]
+    assert (navigator.older_hits, navigator.earlier) == (0, hidden - 3)
+    navigator._handle_msg({"find_older": "alpha"})
+    assert navigator.older_hits == 1
+
+
+def test_find_in_older_requests_joins_a_streamed_message_but_not_separate_ones(editor):
+    from panel_agents import events as ev
+
+    def delta(message_id, text):
+        return ev.TextMessageContent(message_id=message_id, delta=text, run_id="r", timestamp=0.0)
+
+    feed = editor.explore_feed
+    feed._older = [
+        [
+            ev.RunStarted(run_id="r", agent_name="Ask", timestamp=0.0),
+            delta("r-q", "Where is the"),
+            delta("r-a", "The har"),
+            delta("r-a", "bour is busy."),
+        ]
+    ]
+    feed._older_titles = {"r": ["Ships by"]}
+    assert feed._older_matches("harbour") == [0]
+    assert feed._older_matches("the the") == [], "a question and its answer are not one text"
+    assert feed._older_matches("by the") == [], "a title and a message are not one text"
+    assert feed._older_matches("ships by") == [0]
+
+
+@pytest.mark.parametrize(
+    ("text", "query", "found"),
+    [
+        ("Straße", "strasse", False),
+        ("Straße", "STRAßE", True),
+        ("İzmir", "izmir", False),
+        ("İzmir", "İZMIR", True),
+        ("Σοφία", "ΣΟΦΊΑ", True),
+    ],
+)
+def test_find_in_older_requests_folds_case_as_find_on_the_page_does(editor, text, query, found):
+    from panel_agents import events as ev
+
+    from panel_flowdash.explore import fold
+
+    feed = editor.explore_feed
+    feed._older = [
+        [
+            ev.RunStarted(run_id="r", agent_name="Ask", timestamp=0.0),
+            ev.TextMessageContent(
+                message_id="q", delta=f"Ships in {text}", run_id="r", timestamp=0.0
+            ),
+        ]
+    ]
+    assert (feed._older_matches(query) == [0]) is found
+    # One character for one, so offsets into the original text hold.
+    assert len(fold(text)) == len(text)
 
 
 def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor, monkeypatch):

@@ -579,12 +579,17 @@ async def test_the_run_button_asks_the_assistant_as_the_questions_request(monkey
     turn = editor.ask_in_report("What is twice the base?")
     editor.run_pending(turn)
     assert session.drawer.open
-    await _wait_for(lambda: not session.runner.state.running and editor.node_origin("twice"))
+    await _wait_for(
+        lambda: (
+            not session.runner.state.running
+            and editor.node_origin("twice")
+            and not editor.running_pending
+        )
+    )
     answered = next(t for t in editor.turns if t.id == turn)
     assert (answered.status, answered.actor) == (None, "agent")
     assert answered.run == session.runner.run_id
     assert editor.node_origin("twice") == turn
-    assert editor.running_pending == []
     with pytest.raises(ValueError, match="not a question waiting"):
         session.run_pending(turn)
     editor.read_only = True

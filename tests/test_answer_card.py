@@ -5,6 +5,7 @@ import datetime as dt
 
 import pandas as pd
 import pytest
+from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash.ui.answer_card import (
@@ -39,6 +40,7 @@ from .answer_components import (
     TABLE_CALLS,
     TABLE_VIEW_CALLS,
     TOP_TABLE_CALLS,
+    by_question,
 )
 
 
@@ -231,7 +233,8 @@ def test_a_table_views_titles_label_its_columns():
 
 
 def _agent(calls):
-    return Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+    model = by_question(calls) if isinstance(calls, dict) else scripted(*calls)
+    return Agent(model, deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
 
 
 async def _asked(store, monkeypatch, calls=CHART_CALLS, kind=CHAT_KIND, question=None):
@@ -718,6 +721,54 @@ async def test_the_docked_slot_stays_below_the_tiles_when_the_canvas_is_rebuilt(
     assert feed._slot in editor._canvas_area.objects
     feed.docked = False
     assert feed._slot not in editor._canvas_area.objects
+
+
+async def test_find_sits_in_the_header_of_each_placement_and_jumps_through_the_server(
+    store, monkeypatch
+):
+    _app, feed, _card, _run = await _asked(store, monkeypatch, kind="dashboard")
+    navigator = feed.navigator
+    assert navigator in feed._chat_bar._layout.objects
+    feed.sync()
+    assert feed._find_bar in feed._layout.objects and navigator.main_view
+    feed.docked = True
+    feed.sync()
+    assert feed._dock_header() in feed._layout.objects
+    assert navigator in feed._dock_header().objects and not navigator.main_view
+
+    # The browser names the entry by its rendered model; the feed scrolls to its index.
+    log = feed.chat.feed._chat_log
+    jumps = []
+    monkeypatch.setattr(log, "scroll_to", jumps.append)
+    entry = feed.chat.feed.objects[1]
+    model = entry.get_root(Document())
+    navigator._handle_msg({"jump": model.ref["id"]})
+    assert jumps == [1]
+    navigator._handle_msg({"jump": "unknown"})
+    navigator._handle_msg("jump")
+    assert jumps == [1]
+
+
+async def test_find_in_earlier_requests_searches_the_card_titles_shown(store, monkeypatch):
+    app, feed, card, run = await _asked(
+        store, monkeypatch, {"capacity": CHART_CALLS, "": ()}, kind=CHAT_KIND
+    )
+    title = "New capacity by year online"
+    assert card.title == title
+    await app._agent_session.explore_runner.run("Anything else to note?")
+    feed.page_size = 1
+    feed._first = None
+    feed.sync()
+    navigator = feed.navigator
+    assert navigator.earlier == 1
+    # The card's title, not its node's name, is what an earlier request is found by.
+    navigator._handle_msg({"find_older": "BY YEAR online"})
+    assert navigator.older_hits == 1
+    navigator._handle_msg({"find_older": "capacity_chart"})
+    assert navigator.older_hits == 0
+    navigator._handle_msg({"show_older": "by year online"})
+    assert navigator.earlier == 0
+    assert feed.answer_card(run, "capacity_chart").title == title
 
 
 async def test_the_docked_slot_is_only_offered_on_the_canvas(store, monkeypatch):

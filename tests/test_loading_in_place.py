@@ -80,7 +80,10 @@ def test_a_dashboard_shows_its_tiles_loading_in_the_order_and_sizes_it_saved():
     with set_curdoc(doc):
         assert editor.show_loading_view(_model())
         grid = editor._tile_grid
-        assert all(isinstance(tile, Tile) and is_view_loading(tile.view) for tile in grid.objects)
+        assert all(isinstance(tile, Tile) for tile in grid.objects)
+        assert all(is_view_loading(tile.view) for tile in grid.objects[:2])
+        hidden = grid.objects[2]
+        assert not hidden.shown
         assert list(editor._loading_tiles) == ["second", "first", "hidden"]
         assert [(e.get("width"), e.get("visible")) for e in grid.layout] == [
             (40, None),
@@ -90,6 +93,9 @@ def test_a_dashboard_shows_its_tiles_loading_in_the_order_and_sizes_it_saved():
         # The control is not a tile: the row above the grid holds its room.
         assert len(editor._view_controls._controls) == 1
         assert editor._view_controls._row.visible
+        stand_in = hidden.view
+        editor.load_model(_model())
+        assert editor._inspect_tiles["hidden"].view is stand_in
     editor.dispose()
 
 

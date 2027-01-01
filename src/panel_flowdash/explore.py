@@ -81,6 +81,7 @@ from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDial
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
     ChatBar,
+    ChatNavigator,
     ChatOutline,
     ComposerAction,
     ScopeChip,
@@ -381,6 +382,24 @@ class _FeedChat(AnswerChat):
         return cell
 
 
+def fold(text: str) -> str:
+    """Return *text* lower-cased one character at a time, as find in chat_navigator.js does.
+
+    A character whose lower case is longer, e.g. "İ", or leaves the Basic
+    Multilingual Plane, stays as it is, so the text keeps its length and a
+    match's offsets are those of the original on both sides. "ß" thus does
+    not match "ss", nor "i" match "İ", whether the request is on the page or
+    paged out above it.
+    """
+    out = []
+    for char in text:
+        lower = char.lower()
+        if len(lower) == 1 and (ord(lower) > 0xFFFF) == (ord(char) > 0xFFFF):
+            char = lower
+        out.append(char)
+    return "".join(out)
+
+
 class ExploreFeed(Viewer):
     """The Explore view of a :class:`~panel_flowdash.editor.FlowDash` editor.
 
@@ -529,6 +548,9 @@ class ExploreFeed(Viewer):
         # The index of the first entry shown; None shows the latest page at the next sync.
         self._first: int | None = None
         self._hidden = 0
+        # The entries paged out above the feed, and the card titles of their runs, which find searches.
+        self._older: list[list[ev.Event]] = []
+        self._older_titles: dict[str, list[str]] = {}
         self._earlier = pn.ui.Button(
             label="Show earlier requests",
             icon="expand_less",
@@ -563,8 +585,19 @@ class ExploreFeed(Viewer):
         self._offered_chips: list | None = None
         # What the chat page asks of the app: rename, delete, back, a new chat, the data chips.
         self.page_actions: dict[str, t.Callable] = {}
+        # Find and the turn rail, in the chat's bar, Ask's header or above the Explore view.
+        self.navigator = ChatNavigator(
+            on_jump=self._scroll_to_entry,
+            on_find_older=self._find_older,
+            on_show_older=self._show_older_match,
+        )
+        self._find_bar: pn.ui.Row | None = None
         self._chat_bar = ChatBar(
-            self._make, on_rename=self._rename_chat, on_menu=self._on_chat_menu, on_back=self._back
+            self._make,
+            on_rename=self._rename_chat,
+            on_menu=self._on_chat_menu,
+            on_back=self._back,
+            find=self.navigator,
         )
         self.inspector: InspectorSlot | None = None
         self._composer_action: Viewable | None = None
@@ -646,15 +679,18 @@ class ExploreFeed(Viewer):
             follow_up=follow_up,
         )
 
-    def show_earlier(self):
-        """Add the next page of older entries above those shown.
+    def show_earlier(self, to: int | None = None):
+        """Add the next page of older entries above those shown, or those from entry *to* on.
 
         The entries shown stay as they are and the older ones go in before
         them, so the feed keeps the reader at the same entry.
         """
         if not self._first or not self.shown:
             return
-        self._first = max(0, self._first - self.page_size)
+        first = self._first - self.page_size
+        if to is not None:
+            first = min(first, to)
+        self._first = max(0, first)
         timeline, cells = self.project()
         applied = self._applied
         added = len(timeline) - len(applied)
@@ -1368,6 +1404,17 @@ class ExploreFeed(Viewer):
             self._first = max(0, len(entries) - self.page_size)
         self._first = min(self._first, max(0, len(entries) - 1))
         self._hidden = self._first
+        self._older = [events for _, events in entries[: self._first]]
+        older_runs = {
+            e.run_id for events in self._older for e in events if isinstance(e, ev.RunStarted)
+        }
+        self._older_titles = {}
+        for event in cells.values():
+            value = event.value or {}
+            if event.run_id in older_runs and "exploration" in value:
+                title = self._card_title(exploration, value["exploration"], value.get("node"))
+                if title:
+                    self._older_titles.setdefault(event.run_id, []).append(title)
         entries = pinned + entries[self._first :]
         shown = {
             event.run_id
@@ -1478,6 +1525,59 @@ class ExploreFeed(Viewer):
             runs[run_id] = events
         return runs
 
+    def _older_matches(self, query: str) -> list[int]:
+        """Return the indices of the paged-out entries whose messages or card titles contain *query*.
+
+        Only what the feed would show once the entries are paged in is
+        searched, i.e. the same projection, and it never leaves the server.
+        It matches as find does on the page, see :func:`fold`.
+        """
+        query = fold(query.strip())
+        if not query:
+            return []
+        found = []
+        for i, events in enumerate(self._older):
+            texts: dict[str, str] = {}
+            for event in events:
+                if isinstance(event, ev.TextMessageContent):
+                    texts[event.message_id] = texts.get(event.message_id, "") + event.delta
+            parts = list(texts.values())
+            for event in events:
+                if isinstance(event, ev.RunStarted):
+                    parts += self._older_titles.get(event.run_id, ())
+            if any(query in fold(part) for part in parts):
+                found.append(i)
+        return found
+
+    def _older_questions(self) -> int:
+        """Return how many of the paged-out entries ask a question."""
+        return sum(
+            any(isinstance(e, ev.TextMessageStart) and e.role == "user" for e in events)
+            for events in self._older
+        )
+
+    def _find_older(self, query: str) -> int:
+        """Return how many paged-out entries match *query*."""
+        return len(self._older_matches(query))
+
+    def _show_older_match(self, query: str) -> int:
+        """Page in the entries from the latest paged-out one matching *query* on.
+
+        Returns how many questions came in ahead of the matching entry, as
+        the page also holds the entries before it when it is wider than that.
+        """
+        found = self._older_matches(query)
+        if not found:
+            return 0
+        target = found[-1]
+        start = max(0, min(self._first - self.page_size, target))
+        ahead = sum(
+            any(isinstance(e, ev.TextMessageStart) and e.role == "user" for e in events)
+            for events in self._older[start:target]
+        )
+        self.show_earlier(to=target)
+        return ahead
+
     def _earlier_run(self, earlier: list[str]) -> list[ev.Event]:
         count = len(earlier)
         text = (
@@ -1585,6 +1685,7 @@ class ExploreFeed(Viewer):
         if isinstance(self._chat, AnswerChat):
             self._chat.reconcile_answer_notices()
         hidden = self._hidden
+        self.navigator.earlier = self._older_questions()
         self._earlier.param.update(
             visible=bool(hidden),
             label=f"Show earlier requests ({hidden} more)" if hidden else "Show earlier requests",
@@ -1615,8 +1716,11 @@ class ExploreFeed(Viewer):
                 content = [self._mode_bar, *content]
             if self.docked:
                 content = [self._dock_header(), *content]
+            else:
+                content = [self._explore_find_bar(), *content]
             if self.inspector is not None and self.inspector.anchor in ("dock", "page"):
                 content.append(self.inspector)
+        self.navigator.main_view = not self.docked
         content.append(self._trace)
         if self._mount_snackbar:
             content.append(self.snackbar)
@@ -1734,6 +1838,28 @@ class ExploreFeed(Viewer):
         """Return the card shown for the answer *node* of run *run_id*, e.g. to show its SQL tab."""
         return self._cards.get((run_id, node))
 
+    def _card_title(
+        self, exploration, run_id: str, node: str | None, names: dict[str, str] | None = None
+    ) -> str | None:
+        """Return the title the card of the answer *node* of run *run_id* shows, or None without a card."""
+        items = exploration._items() if exploration is not None else {}
+        if node not in items:
+            return None
+        editor = exploration.editor
+        item = items[node]
+        component = item["component_id"]
+        entry = editor._component_entries.get(component)
+        record = self.explorations.answer(self._dashboard_id(), run_id, node)
+        question = record.question if record is not None else None
+        names = self._names(editor) if names is None else names
+        runs = exploration.runs()
+        return answer_title(
+            item.get("config"),
+            question,
+            names.get(node, node),
+            follow_up=bool(runs) and run_id != runs[0],
+        ) or (entry.title if entry is not None else component)
+
     def _answer_card(self, exploration, run_id: str, node: str) -> AnswerCard:
         editor = exploration.editor
         items = exploration._items()
@@ -1779,16 +1905,7 @@ class ExploreFeed(Viewer):
                 )
                 if p
             )
-        runs = exploration.runs()
-        title = (
-            answer_title(
-                item.get("config"),
-                question,
-                names.get(node, node),
-                follow_up=bool(runs) and run_id != runs[0],
-            )
-            or entry_title
-        )
+        title = self._card_title(exploration, run_id, node, names=names)
         builds_on = self._builds_on(question, node, title)
         answer = (run_id, node)
         may_add = self._answer_placement(answer) is not None
@@ -2115,6 +2232,19 @@ class ExploreFeed(Viewer):
         self._after_copy()
         self.snackbar.show(f"Took it back off {model.title}.")
 
+    def _explore_find_bar(self) -> Viewable:
+        """Return the row holding find above a dashboard's Explore view, which has no header of its own."""
+        if self._find_bar is None:
+            self._find_bar = pn.ui.Row(
+                pn.ui.HSpacer(),
+                self.navigator,
+                margin=0,
+                sizing_mode="stretch_width",
+                sx={"alignItems": "center", "px": 1, "pt": 0.5},
+                css_classes=["explore-find-bar"],
+            )
+        return self._find_bar
+
     def _dock_header(self) -> Viewable:
         """Return the docked feed's header: what it asks about, and the button closing it."""
         dashboard = self.editor.dashboard
@@ -2151,6 +2281,7 @@ class ExploreFeed(Viewer):
                 ),
                 self._dock_title,
                 pn.layout.HSpacer(),
+                self.navigator,
                 close,
                 margin=0,
                 sizing_mode="stretch_width",
@@ -2162,6 +2293,7 @@ class ExploreFeed(Viewer):
                     "borderColor": "divider",
                 },
                 css_classes=["explore-dock-header"],
+                stylesheets=[stylesheet("dock-find")],
             )
         self._dock_title.object = text_typography(f"Ask about {title}").object
         return self._dock_bar
@@ -2311,7 +2443,7 @@ class ExploreFeed(Viewer):
             caption.param.update(**_escaped_note(describe()))
             self._notes[f"docked:{id(caption)}"] = (caption, describe)
             return caption
-        view = editor._tile_objects[index] if index < len(editor._tile_objects) else None
+        view = editor._tile_object(index)
         if view is None:
             return self._caption("This output has nothing to show yet.")
         if editor._node_role(item["component_id"]) == "widget":
@@ -2852,6 +2984,16 @@ class ExploreFeed(Viewer):
         if event is not None and event.run_id:
             self._scroll_to_run(event.run_id)
 
+    def _scroll_to_entry(self, entry_id: str):
+        """Scroll the feed to the entry whose rendered model has the id *entry_id*."""
+        if self._chat is None:
+            return
+        feed = self.chat.feed
+        for i, obj in enumerate(list(feed.objects)):
+            if any(model.ref["id"] == entry_id for model, _ in obj._models.values()):
+                feed._chat_log.scroll_to(i)
+                return
+
     def _scroll_to_run(self, run_id: str):
         if self._chat is None:
             return
@@ -2861,6 +3003,7 @@ class ExploreFeed(Viewer):
         for i, obj in enumerate(objects):
             if row is not None and obj is row.message:
                 feed._chat_log.scroll_to(i)
+                self.navigator.scrolled(model.ref["id"] for model, _ in obj._models.values())
                 return
 
     def _show_on_dashboard(self, name: str) -> str:

@@ -736,7 +736,7 @@ class TestApp:
         assert promoted.report["blocks"] == fleet.report["blocks"]
         assert app.store._load_any(fleet.asset_id).report is None
         assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{promoted.asset_id}"
-        assert pn.state.location.search == "?edit=true"
+        assert pn.state.location.search == ""
         # Undo restores the embedded report on the dashboard and removes the promoted report.
         _undo_copy(app)
         assert app.store._load_any(promoted.asset_id) is None

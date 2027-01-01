@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from panel_flowdash.admin import transfer
+from panel_flowdash.admin import kit, transfer
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
@@ -36,7 +36,8 @@ def app(monkeypatch):
     app._code_auth_config = AuthConfig()
     app._auth_code_fields.return_value = {}
     app._still_admin.return_value = True
-    monkeypatch.setattr(transfer, "current_app", lambda: app)
+    app.still_admin = app._still_admin
+    monkeypatch.setattr(kit, "current_app", lambda: app)
     return app
 
 

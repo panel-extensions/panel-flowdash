@@ -34,6 +34,7 @@ from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 from panel_flowdash.ui.tokens import TYPE, m, px
 from panel_flowdash.value_text import is_finite_number
+from panel_flowdash.views._resident import view_script
 
 try:
     import datashader_rs as ds
@@ -126,9 +127,7 @@ def _layer_module(bundle: str) -> str:
         source = Path(bundle).read_bytes()
     except OSError:
         raise ValueError("FLOWDASH_DATASHADER_BUNDLE could not be read.") from None
-    url = _module_url(source)
-    adapter = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
-    return _module_url(adapter.replace("datashader-js/deckgl", url).encode())
+    return _module_url(source)
 
 
 def _mercator(lon, lat, chunk=1 << 22):
@@ -660,7 +659,7 @@ class _PointPane(DeckGL):
 
     def _get_properties(self, doc):
         props = super()._get_properties(doc)
-        source = Path(__file__).with_name("_points_pane.js").read_text(encoding="utf-8")
+        source = view_script(Path(__file__).with_name("_points_pane.js"))
         props.update(esm=source, bundle=None, css_bundle=None, importmap={})
         return props
 
@@ -672,25 +671,18 @@ _PointPane._data_model = DeckGL._data_model
 class PointMap:
     """One channel and one column cache for the lifetime of a map pane."""
 
-    def __init__(self, view, spec, queryable, schema):
+    @staticmethod
+    def reader(view, spec, queryable, schema):
         from panel_flowdash.views.base import ChartView
-        from panel_flowdash.views.deckgl import (
-            BASEMAPS,
-            WORLD_VIEW,
-            WebGLGuard,
-            deckgl_fields,
-            fit_view_state,
-            position_columns,
-        )
+        from panel_flowdash.views.deckgl import deckgl_fields, position_columns
 
-        module = _layer_module(os.environ.get("FLOWDASH_DATASHADER_BUNDLE", ""))
         layer = spec["layers"][0]
         fields = deckgl_fields(spec)
         position = position_columns(spec)
         meta = schema.get(position[0])
         projection = meta.attrs.get("projection") if meta else None
-        self.projected = isinstance(projection, Projection) and projection.position == position
-        if self.projected:
+        projected = isinstance(projection, Projection) and projection.position == position
+        if projected:
             if "key" in layer and layer["key"] != projection.key:
                 raise ValueError(f"Use the projection's row key {projection.key!r} or omit key.")
             layer = dict(layer, coordinates="cartesian", key=projection.key)
@@ -728,7 +720,7 @@ class PointMap:
         declared = lazy.collect_schema() if isinstance(lazy, nw.LazyFrame) else {}
         enums = {c: d.categories for c, d in declared.items() if isinstance(d, nw.Enum)}
 
-        def build(reserve):
+        def build(queryable, reserve):
             fetch = limit + 1
             if isinstance(queryable, NarwhalsQueryable) and queryable.is_lazy:
                 # A LIMIT keeps DuckDB from reading in parallel: 4.3 rather than 0.5 seconds
@@ -747,10 +739,27 @@ class PointMap:
             )
 
         key = _share_key(view, columns, position, layer, schema, enums)
-        if key is None:
-            points = build(lambda nbytes: None)
-        else:
-            points = _store.get(key, build, budget)
+
+        def read(source):
+            if key is None:
+                points = build(source, lambda nbytes: None)
+            else:
+                points = _store.get(key, lambda reserve: build(source, reserve), budget)
+            return points, position, layer, projection if projected else None
+
+        return read
+
+    def __init__(self, view, spec, result):
+        from panel_flowdash.views.deckgl import (
+            BASEMAPS,
+            WORLD_VIEW,
+            WebGLGuard,
+            _fit_positions,
+        )
+
+        module = _layer_module(os.environ.get("FLOWDASH_DATASHADER_BUNDLE", ""))
+        points, position, layer, projection = result
+        self.projected = projection is not None
         self.view = view
         self.data = PointData(points=points)
         self.ready = False
@@ -802,10 +811,7 @@ class PointMap:
             )
             state = _cartesian_state(*(self.data.columns[c] for c in position))
         elif not state:
-            # The ordinary fit helper converts every coordinate to a Python scalar.
-            step = max(1, self.data.length // 5000)
-            sample = pd.DataFrame({c: self.data.columns[c][::step] for c in position})
-            state = fit_view_state(spec, sample) or dict(WORLD_VIEW)
+            state = _fit_positions(*(self.data.columns[c] for c in position)) or dict(WORLD_VIEW)
         rendered = {
             "@@type": "DatashaderLayer",
             "id": "points",
@@ -829,7 +835,10 @@ class PointMap:
                 "mapStyle": spec.get("mapStyle", BASEMAPS["dark"]),
                 "initialViewState": state,
             },
-            layer_modules={"points": module},
+            layer_modules={
+                "points": module,
+                "adapter": _module_url(view_script(Path(__file__).with_suffix(".js")).encode()),
+            },
             tooltips=False,
             css_classes=["fd-point-map"],
             margin=0,

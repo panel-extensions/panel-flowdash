@@ -9,8 +9,6 @@ fields their ``Problem.keys`` name.
 
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import html
 import re
 import typing as t
@@ -22,7 +20,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash._deprecated import warn_deprecated
-from panel_flowdash.admin.kit import EDGE_INSET, _text, clear_text, toolbar
+from panel_flowdash.admin.kit import EDGE_INSET, _text, clear_text, current_app, toolbar, using_app
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -36,35 +34,21 @@ from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
 
-if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
-
 NOT_ADMIN = "You are no longer an admin of this project, so this was not saved."
 
-__all__ = ["Group", "Setting", "SettingsForm", "current_app", "settings_loader", "settings_schema"]
+__all__ = [
+    "Group",
+    "Setting",
+    "SettingsForm",
+    "current_app",
+    "settings_loader",
+    "settings_schema",
+    "using_app",
+]
 
 KINDS = ("switch", "choice", "select", "number", "text", "color", "slider", "numbers", "names")
 
 _HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
-
-_APP: contextvars.ContextVar[FlowDashApp | None] = contextvars.ContextVar(
-    "panel_flowdash_admin_app", default=None
-)
-
-
-def current_app() -> FlowDashApp | None:
-    """Return the app whose admin view is building a section's settings view, if any."""
-    return _APP.get()
-
-
-@contextlib.contextmanager
-def using_app(app: FlowDashApp | None):
-    """Make *app* the `current_app` while a settings view is built."""
-    token = _APP.set(app)
-    try:
-        yield
-    finally:
-        _APP.reset(token)
 
 
 @dataclass(frozen=True)

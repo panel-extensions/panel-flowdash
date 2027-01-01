@@ -77,7 +77,13 @@ function highlightLayers(plot, tests) {
   plot.setv({layers}, {sync: false})
 }
 
-function maskGrid({control, x, y, variable, xs, ys, values, xrange, yrange, mapper}, tests) {
+function maskGrid({control, x, y, variable, kind, source, glyph, xs, ys, values, xrange, yrange, mapper}, tests) {
+  if (kind === 'image') values = source.data.image[0]
+  else if (kind === 'quadmesh') values = source.data[glyph.fill_color.field]
+  else if (kind === 'line') {
+    xs = source.data[glyph.x.field]
+    values = source.data[glyph.y.field]
+  }
   // Cover each contiguous run of unselected cells once. All computations and
   // the resulting quads stay local, including when a brush covers no cells.
   const mask = {left: [], right: [], bottom: [], top: [], alpha: []}
@@ -98,7 +104,8 @@ function maskGrid({control, x, y, variable, xs, ys, values, xrange, yrange, mapp
       let start = 0, alpha = 0
       for (let i = 0; i <= xs.length; ++i) {
         row[x] = xs[i]
-        row[variable] = values[j*xs.length+i]
+        // QuadMesh flattens each column in turn; Image flattens rows.
+        row[variable] = values[kind === 'quadmesh' ? i*ys.length+j : j*xs.length+i]
         const keep = i < xs.length && filters.every(test => test(row))
         if (filters.length && keep) {
           xmin = Math.min(xmin, i)
@@ -167,6 +174,6 @@ function maskVega({control, rows}, tests) {
 export default function highlight(args) {
   const tests = args.control.tags.map(predicate)
   if (args.rows) maskVega(args, tests)
-  else if (args.xs) maskGrid(args, tests)
+  else if (args.source) maskGrid(args, tests)
   else highlightLayers(args.control, tests)
 }

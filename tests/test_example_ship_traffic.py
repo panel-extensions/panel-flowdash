@@ -358,3 +358,27 @@ def test_sources_read_downloaded_days_and_paths_with_quotes(project, tmp_path, m
     harbour = harbour.order("vessel_id").fetchdf()
     assert harbour.vessel_id.tolist() == [1, 2]
     assert harbour.period.tolist() == ["Before", "After"]
+
+
+@pytest.mark.parametrize("days", [1, 3])
+@pytest.mark.parametrize(("name", "node"), [("us-waters", "days"), ("baltimore", "harbour_days")])
+def test_daily_bars_are_visible_for_any_number_of_days(name, node, days):
+    vlc = pytest.importorskip("vl_convert")
+    import re
+
+    import yaml
+
+    dashboard = yaml.safe_load(
+        (EXAMPLE / "_dashboards" / f"{name}.yaml").read_text(encoding="utf-8")
+    )
+    dates = [f"2025-03-{26 + day}" for day in range(days)]
+    spec = {
+        **dashboard["nodes"][node]["config"]["spec"],
+        "data": {"values": [{"date": date} for date in dates for _ in range(5)]},
+        "width": 400,
+        "height": 140,
+    }
+    svg = vlc.vegalite_to_svg(spec)
+    bars = re.findall(r'aria-roledescription="bar" d="M[\d.\-]+,[\d.\-]+h([\d.]+)v', svg)
+    assert len(bars) == days
+    assert all(8 <= float(width) <= 48 for width in bars), bars

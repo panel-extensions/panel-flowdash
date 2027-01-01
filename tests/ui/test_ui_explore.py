@@ -275,10 +275,12 @@ def test_charts_and_selection_links_survive_moving_between_explore_and_the_grid(
     for explore in (True, False, True, False, True):
         editor.explore = explore
     expect(page.locator(".flowdash-explore .vega-embed").first).to_be_visible(timeout=15000)
-    page.wait_for_timeout(500)
-    plot = page.locator(
-        ".flowdash-explore .vega-embed canvas, .flowdash-explore .vega-embed svg"
-    ).first.bounding_box()
+    plot = stable_box(
+        page.locator(
+            ".flowdash-explore .vega-embed canvas, .flowdash-explore .vega-embed svg"
+        ).first,
+        page,
+    )
     _drag(page, plot, 0.05, 0.45)
     wait_until(lambda: not chart.selection.empty, page, timeout=8000)
     selected = FRAME[FRAME.category.isin(chart.selection.predicates[0].values)]
@@ -291,9 +293,7 @@ def test_charts_and_selection_links_survive_moving_between_explore_and_the_grid(
     editor.explore = False
     expect(page.locator(".flowdash-explore")).to_have_count(0)
     canvas = page.locator(".vega-embed canvas, .vega-embed svg").first
-    canvas.wait_for(state="visible", timeout=15000)
-    page.wait_for_timeout(500)
-    left, y = _drag(page, canvas.bounding_box(), 0.05, 0.25)
+    left, y = _drag(page, stable_box(canvas, page, timeout=15000), 0.05, 0.25)
     page.mouse.click(left + 300 * 0.9, y)
     wait_until(lambda: kpi.value == FRAME.price.sum(), page, timeout=8000)
     assert errors == []

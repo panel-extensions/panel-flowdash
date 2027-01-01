@@ -33,13 +33,12 @@ export function render({ el, model }) {
     if (model.reserve != null) return Math.max(model.min_size, Math.floor(room - model.reserve))
     return Math.round(Math.min(room * model.max_ratio, model.max_size == null ? Infinity : model.max_size))
   }
-  function clamp(size, target) {
-    return Math.round(Math.max(model.min_size, Math.min(size, highest(target))))
+  function clamp(size, maximum) {
+    return Math.round(Math.max(model.min_size, Math.min(size, maximum)))
   }
-  function describe(size) {
-    const target = dock()
+  function describe(size, maximum) {
     bar.setAttribute("aria-valuemin", String(model.min_size))
-    if (target) bar.setAttribute("aria-valuemax", String(highest(target)))
+    bar.setAttribute("aria-valuemax", String(maximum))
     if (size != null) bar.setAttribute("aria-valuenow", String(Math.round(size)))
   }
   function label(target) {
@@ -49,11 +48,14 @@ export function render({ el, model }) {
     // An id cannot reach out of the bar's shadow root, but the layout holding it can be referenced as an element.
     if ("ariaControlsElements" in bar) bar.ariaControlsElements = [target]
   }
+  let start = null
+  let pending = null
   // Hidden, the layout measures nothing: it is described once shown.
   function measure() {
+    if (start) return
     const target = dock()
     const size = target ? extent(target.getBoundingClientRect()) : 0
-    if (size > 0) describe(size)
+    if (size > 0) describe(size, highest(target))
     label(target)
   }
   const observer = new ResizeObserver(measure)
@@ -69,11 +71,12 @@ export function render({ el, model }) {
   window.addEventListener("resize", measure)
   model.on("remove", () => {
     cancelAnimationFrame(frame)
+    if (pending != null) cancelAnimationFrame(pending)
     observer.disconnect()
     window.removeEventListener("resize", measure)
   })
-  function resize(target, size) {
-    describe(size)
+  function resize(target, size, maximum) {
+    describe(size, maximum)
     if (model.reserve != null) {
       // CSS caps the preferred size on reload and when the canvas shrinks.
       target.style[vertical ? "width" : "height"] = `${size}px`
@@ -86,13 +89,13 @@ export function render({ el, model }) {
       target.style.height = `${size}px`
     }
   }
-  let start = null
   bar.addEventListener("pointerdown", (event) => {
     const target = dock()
-    if (!target) return
+    if (!target || start) return
     start = {
       at: vertical ? event.clientX : event.clientY,
       size: extent(target.getBoundingClientRect()),
+      maximum: highest(target),
       target,
     }
     bar.setPointerCapture(event.pointerId)
@@ -102,12 +105,19 @@ export function render({ el, model }) {
   bar.addEventListener("pointermove", (event) => {
     if (!start) return
     const at = vertical ? event.clientX : event.clientY
-    const size = clamp(start.size + grow * (at - start.at), start.target)
-    resize(start.target, size)
-    start.last = size
+    start.last = clamp(start.size + grow * (at - start.at), start.maximum)
+    if (pending == null) pending = requestAnimationFrame(applyMove)
   })
+  function applyMove() {
+    pending = null
+    resize(start.target, start.last, start.maximum)
+  }
   function end() {
     if (!start) return
+    if (pending != null) {
+      cancelAnimationFrame(pending)
+      applyMove()
+    }
     bar.classList.remove("dragging")
     if (start.last != null) model.size = start.last
     start = null
@@ -121,17 +131,18 @@ export function render({ el, model }) {
     const step = keys[event.key]
     const target = dock()
     if (!target) return
+    const maximum = highest(target)
     let size
     if (step) {
       // A server round trip can still be applying an earlier key repeat to the layout.
       const current = model.reserve != null && model.size != null
-        ? clamp(model.size, target) : extent(target.getBoundingClientRect())
-      size = clamp(current + step, target)
+        ? clamp(model.size, maximum) : extent(target.getBoundingClientRect())
+      size = clamp(current + step, maximum)
     } else if (model.reserve != null && event.key === "Home") size = model.min_size
-    else if (model.reserve != null && event.key === "End") size = highest(target)
+    else if (model.reserve != null && event.key === "End") size = maximum
     else return
     event.preventDefault()
-    resize(target, size)
+    resize(target, size, maximum)
     model.size = size
   })
 }
