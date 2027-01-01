@@ -306,9 +306,10 @@ from panel_flowdash.value_text import (
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, TEXT_COMPONENTS
 
 try:
-    from panel_reactflow.base import _validate_data as _validate_node_data
+    from jsonschema.exceptions import best_match as _best_match
+    from jsonschema.validators import validator_for as _validator_for
 except ImportError:
-    _validate_node_data = None
+    _validator_for = None
 
 try:
     # Panel's private guard that lets only the outermost layout update run preprocessing hooks.
@@ -342,8 +343,7 @@ def _freeze_doc_models(doc):
 @cache
 def _warn_validation_unavailable():
     logger.warning(
-        "panel_reactflow no longer provides _validate_data, so node data added "
-        "while loading a dashboard is not validated against its schema."
+        "jsonschema is not installed, so node data is not validated against its schema."
     )
 
 
@@ -356,6 +356,19 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger("panel_flowdash")
 
 PlacementReason = t.Literal["new", "load", "restore"]
+
+#: Edits that change neither the graph, a node's outputs nor which views are shown,
+#: so what the global filters reach stays as it was.
+_FILTER_NEUTRAL_OPS = frozenset(
+    {
+        "set_description",
+        "set_title",
+        "preview_output",
+        "rename_group",
+        "collapse_group",
+        "arrange_canvas",
+    }
+)
 
 #: The component class method that adjusts a copy's config to the copy's new node names.
 RENAMED_HOOK = "__flowdash_renamed__"
@@ -2009,6 +2022,8 @@ class FlowDash(Viewer):
         self._download_format = "json"
         self._muted = False
         self._canvas_batch: tuple[list[dict], list[dict]] | None = None
+        # Per node type, the schema a validator was built for and the validator.
+        self._node_validators: dict[str, tuple[dict, t.Any]] = {}
         self._grid_populated = False
         self._edge_count = 0
         self._edge_id_map: dict[str, tuple[str, str, str, str]] = {}
@@ -2765,6 +2780,8 @@ class FlowDash(Viewer):
             editable=True,
             editor_mode="side",
             enable_connect=True,
+            # _place checks each node's data once, with a validator kept per node type.
+            validate_on_add=False,
             # Fitting the view uses the whole pane, so a corner minimap would cover
             # the nodes there; the status bar offers it for large graphs instead.
             show_minimap=False,
@@ -2996,17 +3013,22 @@ class FlowDash(Viewer):
             return
         for key, default in _NODE_DEFAULTS.items():
             node.setdefault(key, dict(default) if isinstance(default, dict) else default)
-        self._check_node_data(node["type"], node["data"])
         self._canvas_batch[0].append(node)
 
     def _check_node_data(self, node_type: str, data: dict):
         """Raise ValueError if *data* does not match the schema of *node_type* on the canvas."""
-        if not self._flow.validate_on_add:
+        schema = (self._flow.node_types.get(node_type) or {}).get("schema")
+        if schema is None:
             return
-        if _validate_node_data is None:
+        if _validator_for is None:
             _warn_validation_unavailable()
             return
-        _validate_node_data(data, (self._flow.node_types.get(node_type) or {}).get("schema"))
+        cached = self._node_validators.get(node_type)
+        if cached is None or cached[0] is not schema:
+            cached = self._node_validators[node_type] = (schema, _validator_for(schema)(schema))
+        if (error := _best_match(cached[1].iter_errors(data))) is not None:
+            path = ".".join(str(p) for p in error.absolute_path) or "(root)"
+            raise ValueError(f"Validation failed at {path}: {error.message}")
 
     def _add_canvas_edge(self, edge: dict):
         if self._canvas_batch is None:
@@ -3037,6 +3059,9 @@ class FlowDash(Viewer):
                 _add_all(flow.add_edges, flow.add_edge, edges)
             self._sync_card_bridge()
             self._lay_out_canvas()
+            # Loading and restoring sync the toolbar once they are done.
+            if nodes and not self._hydrating:
+                self._sync_toolbar_state()
 
     def _forget_node(self, node_id: str):
         """Drop a node from the graph, the tile bookkeeping and the edge map.
@@ -3086,7 +3111,13 @@ class FlowDash(Viewer):
         self._unresolved_edges = [
             u for u in self._unresolved_edges if node_id not in (u.edge.source, u.edge.target)
         ]
-        self._sync_toolbar_state()
+        self._origins.pop(node_id, None)
+        if self._tile_signatures is not None:
+            self._tile_signatures.pop(node_id, None)
+        if (inspector := getattr(self, "_inspector", None)) is not None:
+            inspector.forget(node_id)
+        if not self._hydrating:
+            self._sync_toolbar_state()
 
     def _forget_layout(self, node_id: str):
         self._grid_ids = [None if i == node_id else i for i in self._grid_ids]
@@ -4581,6 +4612,7 @@ class FlowDash(Viewer):
         self._record_edit(
             label,
             op="set_config" if applied else "set_input",
+            configured=[node_id],
             args={
                 "name": name,
                 "keys": sorted(applied) + [f"inputs.{p}" for p in sorted(changed)],
@@ -6483,6 +6515,15 @@ class FlowDash(Viewer):
     )
     def _apply_mode_state(self):
         """Reconcile the dashboard bar, side panel and canvas with the display params."""
+        with self._holding_bar():
+            self._reconcile_mode_state()
+
+    def _holding_bar(self):
+        """Sync the dashboard bar once, as the block ends, however often the block asks."""
+        bar = getattr(self, "_dashboard_bar", None)
+        return bar.hold() if bar is not None else nullcontext()
+
+    def _reconcile_mode_state(self):
         if self.editable:
             self._dataflow_graph.start_outputs()
         was_split = self._split_shown
@@ -8874,13 +8915,16 @@ class FlowDash(Viewer):
         op: str = "edit",
         args: dict[str, t.Any] | None = None,
         created: t.Iterable[str] = (),
+        configured: t.Collection[str] = (),
     ) -> AssetTurn | None:
         """Mark the canvas changed, note the change in its turn and record it in the history.
 
         *op* and *args* name the edit in its history version (see
         :mod:`panel_flowdash.history`), and the turn becomes the origin of
-        the nodes in *created*. Returns the turn. While a dashboard is being
-        loaded nothing is noted, and None is returned.
+        the nodes in *created*. An edit that only changed the config or
+        inputs of the nodes in *configured* reapplies the global filters to
+        them and the nodes downstream only. Returns the turn. While a
+        dashboard is being loaded nothing is noted, and None is returned.
         """
         if not self._hydrating:
             self._prune_parameters()
@@ -8897,9 +8941,9 @@ class FlowDash(Viewer):
         if turn is not None:
             self._history.record(op, args or {}, label_for(labels), turn)
             self.param.trigger("edited")
-        if not self._hydrating:
+        if not self._hydrating and op not in _FILTER_NEUTRAL_OPS:
             # A new connection can put a view behind a Filter node, or give it other columns.
-            self._global_filters.apply()
+            self._global_filters.apply(self._downstream(configured) if configured else None)
         return turn
 
     def _note_turn(self, *labels: str) -> AssetTurn:
@@ -9103,7 +9147,10 @@ class FlowDash(Viewer):
             return
         name = self.node_name(instance_id)
         self._record_edit(
-            f"Changed the config of {name}", op="set_config", args={"name": name, "keys": keys}
+            f"Changed the config of {name}",
+            op="set_config",
+            args={"name": name, "keys": keys},
+            configured=[instance_id],
         )
 
     def add_component(
@@ -9599,7 +9646,9 @@ class FlowDash(Viewer):
             self._component_wiring.setdefault(instance_id, []).append(
                 partial(failures.param.unwatch, watcher)
             )
-        self._sync_toolbar_state()
+        # A load and a batch sync the toolbar once they end.
+        if not self._hydrating and self._canvas_batch is None:
+            self._sync_toolbar_state()
         return instance_id
 
     def _set_item_identity(
@@ -10821,6 +10870,7 @@ class FlowDash(Viewer):
                 nullcontext() if defer_grid else self._freeze_mounted_doc(),
                 self._holding_toolbar(),
                 self._holding_controls(),
+                self._holding_bar(),
                 self._global_filters.hold(),
                 self._inputs_applied_once(),
                 grid,
@@ -11097,16 +11147,7 @@ class FlowDash(Viewer):
         # new values, and before these are placed, so they see this dashboard's.
         self._apply_settings(model.settings)
         self.dashboard = model
-        legacy_ids = self._legacy_layout_ids(model)
-        layout = _key_saved_layout(model.tile_layout, legacy_ids)
-        config = {
-            "breakpoints": list(model.breakpoints or []),
-            "responsive_layouts": {
-                band: _key_saved_layout(band_layout, legacy_ids)
-                for band, band_layout in (model.responsive_layouts or {}).items()
-            },
-            "reference_width": model.reference_width,
-        }
+        layout, config = self._saved_layout(model)
         entries = {entry["instance_id"]: entry for entry in layout}
         edges = model.all_edges()
         sources = {edge.source for edge in edges}
@@ -11118,22 +11159,13 @@ class FlowDash(Viewer):
                 if placeholder is None:
                     spec = self._component_specs[component_id]
                     try:
-                        self._place(
+                        self._place_item(
+                            item,
                             component_id,
-                            item.instance_id,
-                            {spec.resolve_name(key): value for key, value in item.config.items()},
-                            {"x": item.x, "y": item.y},
-                            preview_output=item.preview_output,
-                            collapsed=item.collapsed,
-                            description=item.description,
-                            output_schema=item.output_schema,
-                            uid=item.uid,
-                            copied_from=item.copied_from,
-                            defer=self._defer_tile(
+                            self._defer_tile(
                                 model, item.instance_id, component_id, entries, config, sources
                             ),
                         )
-                        self._set_inputs(item.instance_id, item.inputs)
                         self._sync_card_connections(item.instance_id)
                         continue
                     except Exception:
@@ -11147,33 +11179,11 @@ class FlowDash(Viewer):
                         )
                 self._place_placeholder(item, placeholder)
             placeholders = self._placeholders()
-            if any(edge.target_port == "filter_selection" for edge in edges):
-                targets = {item["instance_id"]: self._tile_spec(item) for item in self._tile_items}
-                edges = [
-                    edge
-                    for edge in edges
-                    if not legacy_selection_edge(
-                        targets.get(edge.target), edge.source_port, edge.target_port
-                    )
-                ]
-                model.replace_nodes(nodes, edges)
-            for edge in edges:
+            for edge in self._saved_edges(model):
                 if edge.source in placeholders or edge.target in placeholders:
                     result = "One of its components could not be restored."
                 else:
-                    # The edge is checked against its source's outputs as they are now.
-                    self._dataflow_graph.flush_pending_lists(edge.source)
-                    self._apply_deferred_inputs(before=edge.source)
-                    target_port = self._resolve_port_name(edge.target, edge.target_port)
-                    result = self.connect(
-                        edge.source,
-                        self._resolve_port_name(edge.source, edge.source_port),
-                        edge.target,
-                        target_port,
-                        self._form_transform(
-                            edge.source, edge.source_port, edge.target, target_port, edge.transform
-                        ),
-                    )
+                    result = self._connect_saved(edge)
                 if result is not True:
                     logger.warning(
                         "Keeping unresolved saved edge %s.%s -> %s.%s: %s",
@@ -11193,15 +11203,88 @@ class FlowDash(Viewer):
         self._global_filters.selections = model.selections
         self._global_filters.load(model.filters)
 
-        self._grid_populated = False
-        self._pending_tile_layout = layout
-        self._pending_grid_config = config
+        self._stage_layout(layout, config)
         self.dirty = False
         self._stamp_refresh()
         self._layout_panel.band = None
         self._apply_mode_state()
+        self._sync_toolbar_state()
         self._notify_unresolved()
         self._notify_turned_off()
+
+    def _place_item(self, item: AssetItem, component_id: str, defer: str | None = None):
+        """Place a saved item as *component_id*, its current id, with its saved inputs."""
+        spec = self._component_specs[component_id]
+        self._place(
+            component_id,
+            item.instance_id,
+            {spec.resolve_name(key): value for key, value in item.config.items()},
+            {"x": item.x, "y": item.y},
+            preview_output=item.preview_output,
+            collapsed=item.collapsed,
+            description=item.description,
+            output_schema=item.output_schema,
+            uid=item.uid,
+            copied_from=item.copied_from,
+            defer=defer,
+        )
+        self._set_inputs(item.instance_id, item.inputs)
+
+    def _saved_edges(self, model: AssetModel) -> list[AssetEdge]:
+        """Return *model*'s edges without the view links the default selection group now supplies.
+
+        Called once its nodes are placed, and drops those edges from *model* too.
+        """
+        edges = model.all_edges()
+        if not any(edge.target_port == "filter_selection" for edge in edges):
+            return edges
+        targets = {item["instance_id"]: self._tile_spec(item) for item in self._tile_items}
+        kept = [
+            edge
+            for edge in edges
+            if not legacy_selection_edge(
+                targets.get(edge.target), edge.source_port, edge.target_port
+            )
+        ]
+        if len(kept) != len(edges):
+            model.replace_nodes(model.nodes(), kept)
+        return kept
+
+    def _connect_saved(self, edge: AssetEdge) -> bool | str:
+        """Connect a saved edge, which may name a former port or output form, and return the result."""
+        # The edge is checked against its source's outputs as they are now.
+        self._dataflow_graph.flush_pending_lists(edge.source)
+        self._apply_deferred_inputs(before=edge.source)
+        target_port = self._resolve_port_name(edge.target, edge.target_port)
+        return self.connect(
+            edge.source,
+            self._resolve_port_name(edge.source, edge.source_port),
+            edge.target,
+            target_port,
+            self._form_transform(
+                edge.source, edge.source_port, edge.target, target_port, edge.transform
+            ),
+        )
+
+    def _saved_layout(self, model: AssetModel) -> tuple[list[dict], dict]:
+        """Return *model*'s tile layout and grid configuration, keyed by current instance ids."""
+        legacy_ids = self._legacy_layout_ids(model)
+        layout = _key_saved_layout(model.tile_layout, legacy_ids)
+        config = {
+            "breakpoints": list(model.breakpoints or []),
+            "responsive_layouts": {
+                band: _key_saved_layout(band_layout, legacy_ids)
+                for band, band_layout in (model.responsive_layouts or {}).items()
+            },
+            "reference_width": model.reference_width,
+        }
+        return layout, config
+
+    def _stage_layout(self, layout: list[dict], config: dict):
+        """Hold a saved layout for the grid to apply when it is next populated."""
+        self._grid_populated = False
+        self._pending_tile_layout = layout
+        self._pending_grid_config = config
 
     def _instance_for_conversion(self, instance_id: str) -> t.Any:
         return self._component_instances.get(instance_id)
@@ -11295,7 +11378,8 @@ class FlowDash(Viewer):
             placeholder_item["copied_from"] = copy.deepcopy(item.copied_from)
         self._tile_items.append(placeholder_item)
         self._tile_objects.append(view)
-        self._sync_toolbar_state()
+        if not self._hydrating:
+            self._sync_toolbar_state()
         return item.instance_id
 
     def _placeholders(self) -> dict[str, Placeholder]:
@@ -11947,9 +12031,6 @@ class FlowDash(Viewer):
         self._turn_log.reset(model.turns, keep_open=True)
         self._parameters = copy.deepcopy(model.parameters)
         known = {turn.id for turn in model.turns}
-        self._origins = {
-            item.instance_id: item.origin for item in model.nodes() if item.origin in known
-        }
         # Nodes move back to the top level, at the positions the model gives,
         # and the model's groups are drawn around them at the end.
         self._erase_canvas_groups()
@@ -11969,23 +12050,12 @@ class FlowDash(Viewer):
                         self.disconnect(*key)
             for iid in [*removed, *replaced]:
                 self._unplace(iid)
+            # After unplacing, which forgets the origins of the nodes it removes.
+            self._origins = {
+                item.instance_id: item.origin for item in model.nodes() if item.origin in known
+            }
             for iid in [*replaced, *added]:
-                item = after[iid]
-                component_id = resolved(item)
-                spec = self._component_specs[component_id]
-                self._place(
-                    component_id,
-                    iid,
-                    {spec.resolve_name(k): v for k, v in item.config.items()},
-                    {"x": item.x, "y": item.y},
-                    preview_output=item.preview_output,
-                    collapsed=item.collapsed,
-                    description=item.description,
-                    output_schema=item.output_schema,
-                    uid=item.uid,
-                    copied_from=item.copied_from,
-                )
-                self._set_inputs(iid, item.inputs)
+                self._place_item(after[iid], resolved(after[iid]))
             for iid in kept:
                 tile = next(i for i in self._tile_items if i["instance_id"] == iid)
                 tile["description"] = after[iid].description
@@ -12005,11 +12075,12 @@ class FlowDash(Viewer):
                     if (card := self._find_node_card(iid)) is not None:
                         card.preview_output = after[iid].preview_output
             fresh = set(replaced) | set(added)
-            for key, edge in new_edges.items():
+            for edge in self._saved_edges(model):
+                key = edge_key(edge)
                 old = old_edges.get(key)
                 endpoints_new = edge.source in fresh or edge.target in fresh
                 if old is None or endpoints_new:
-                    result = self.connect(*key, edge.transform)
+                    result = self._connect_saved(edge)
                 elif old.transform != edge.transform:
                     result = self.set_edge_transform(*key, edge.transform or [])
                 else:
@@ -12051,17 +12122,7 @@ class FlowDash(Viewer):
             or removed
             or replaced
         ):
-            legacy_ids = self._legacy_layout_ids(model)
-            self._grid_populated = False
-            self._pending_tile_layout = _key_saved_layout(model.tile_layout, legacy_ids)
-            self._pending_grid_config = {
-                "breakpoints": list(model.breakpoints or []),
-                "responsive_layouts": {
-                    band: _key_saved_layout(entries, legacy_ids)
-                    for band, entries in (model.responsive_layouts or {}).items()
-                },
-                "reference_width": model.reference_width,
-            }
+            self._stage_layout(*self._saved_layout(model))
             self._apply_mode_state()
         self._draw_groups(model.groups)
         # Kept nodes moved without _move_nodes, and cards may have grown in the batch.
@@ -12203,6 +12264,7 @@ class FlowDash(Viewer):
             f"{'Cleared' if cleared else 'Set'} {labels} of {name}",
             op="set_input",
             args={"name": name, "keys": sorted(changed)},
+            configured=[instance_id],
         )
 
     def _set_input_values(self, instance_id: str, values: t.Mapping[str, t.Any]) -> dict[str, str]:
