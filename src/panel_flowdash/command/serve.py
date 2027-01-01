@@ -25,6 +25,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
 )
 from panel_flowdash.auth import AuthConfig, wrap_auth_provider
+from panel_flowdash.command import _SERVE_HELP
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import (
     DATABASE_ENV,
@@ -304,7 +305,7 @@ class Serve(_PanelServe):
     _current_auth_config: Callable[..., AuthConfig] | None = None
 
     name = "serve"
-    help = "Launch the FlowDash dashboard server from a project directory."
+    help = _SERVE_HELP
 
     args = (
         (
