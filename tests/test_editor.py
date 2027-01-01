@@ -13,6 +13,7 @@ import logging
 import re
 import weakref
 from typing import ClassVar
+from unittest.mock import Mock
 
 import pandas as pd
 import panel as pn
@@ -1290,11 +1291,66 @@ class TestModelRoundTrip:
         assert "n1" not in editor.graph.node_ids
         assert "n1" not in editor._component_instances
 
+    @pytest.mark.parametrize("count", [2, 12])
+    async def test_load_model_syncs_the_toolbar_and_bar_a_fixed_number_of_times(
+        self, editor, monkeypatch, count
+    ):
+        bar = editor._dashboard_bar
+        synced = []
+        sync = type(bar).sync
+        monkeypatch.setattr(
+            type(bar),
+            "sync",
+            lambda self: synced.append(not getattr(self, "_hold_depth", 0)) or sync(self),
+        )
+        toolbar = []
+        toolbar_sync = FlowDash._sync_toolbar_state
+        monkeypatch.setattr(
+            FlowDash, "_sync_toolbar_state", lambda self: toolbar.append(1) or toolbar_sync(self)
+        )
+        model = AssetModel(
+            asset_id="d1",
+            user_id="alice",
+            title="Many",
+            items=[AssetItem(instance_id=f"n{i}", component_id=SELECTOR) for i in range(count)],
+        )
+        editor.load_model(model)
+        assert len(editor._tile_items) == count
+        assert len(toolbar) <= 5
+        assert synced.count(True) <= 2
+
+    async def test_node_data_is_validated_once_with_a_validator_per_node_type(
+        self, editor, monkeypatch
+    ):
+        pytest.importorskip("jsonschema")
+        import panel_flowdash.editor as editor_module
+
+        built = Mock(wraps=editor_module._validator_for)
+        monkeypatch.setattr(editor_module, "_validator_for", built)
+        editor._flow.node_types = {
+            "Demo__selector": {"type": "Demo__selector", "schema": {"type": "object"}}
+        }
+        checked = Mock(wraps=editor._check_node_data)
+        monkeypatch.setattr(editor, "_check_node_data", checked)
+        model = AssetModel(
+            asset_id="d1",
+            user_id="alice",
+            title="Many",
+            items=[AssetItem(instance_id=f"n{i}", component_id=SELECTOR) for i in range(4)],
+        )
+        editor.load_model(model)
+        assert not editor._flow.validate_on_add
+        assert checked.call_count == 4
+        assert built.call_count == 1
+
     async def test_load_model_warns_once_without_node_validator(self, editor, monkeypatch, caplog):
         import panel_flowdash.editor as editor_module
 
-        monkeypatch.setattr(editor_module, "_validate_node_data", None)
+        monkeypatch.setattr(editor_module, "_validator_for", None)
         editor_module._warn_validation_unavailable.cache_clear()
+        editor._flow.node_types = {
+            "Demo__selector": {"type": "Demo__selector", "schema": {"type": "object"}}
+        }
         model = AssetModel(
             asset_id="d1",
             user_id="alice",
@@ -1308,7 +1364,7 @@ class TestModelRoundTrip:
             editor.load_model(model)
             editor.load_model(model)
         editor_module._warn_validation_unavailable.cache_clear()
-        warnings = [r for r in caplog.records if "_validate_data" in r.getMessage()]
+        warnings = [r for r in caplog.records if "not validated" in r.getMessage()]
         assert len(warnings) == 1
         assert [n["id"] for n in editor._flow.nodes] == ["n1", "n2"]
 
