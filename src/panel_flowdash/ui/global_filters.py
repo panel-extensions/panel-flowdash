@@ -184,6 +184,11 @@ class GlobalFilters(param.Parameterized):
         self._active: dict[str, Predicate] = {}
         self._targets: set[str] = set()
         self._chips: dict[str, list[tuple[str, str]]] = {}
+        # The views _sync_chips last looked at, those of them with columns,
+        # and those whose inputs changed since, so their columns are read again.
+        self._chip_views: frozenset[str] = frozenset()
+        self._data_views: set[str] = set()
+        self._chip_stale: set[str] = set()
         self._hold_depth = 0
         self._held_revision = False
         self._held_chips = False
@@ -781,6 +786,7 @@ class GlobalFilters(param.Parameterized):
         A view applying filters itself is asked for its columns again, since
         any input, e.g. a query, can change them.
         """
+        self._chip_stale.add(instance_id)
         if not self.filters and instance_id not in self._linked:
             return
         instance = self.editor._component_instances.get(instance_id)
@@ -866,8 +872,13 @@ class GlobalFilters(param.Parameterized):
                 self._replaying.discard(instance_id)
         return True
 
-    def apply(self):
-        """Hand every view the predicates that reach it now, and update the notes on its tile."""
+    def apply(self, only: t.Collection[str] | None = None):
+        """Hand every view the predicates that reach it now, and update the notes on its tile.
+
+        With *only*, just the views among those nodes, for an edit that cannot
+        change what reaches any other view, such as one changing the config
+        of *only*'s upstream nodes.
+        """
         editor = self.editor
         if editor is None:
             return
@@ -881,7 +892,8 @@ class GlobalFilters(param.Parameterized):
             self._targets = set(shown)
             targets = self._targets if self.filters else set()
             for iid, instance in list(editor._component_instances.items()):
-                self._update(iid, instance, self._reaching(iid, instance, targets))
+                if only is None or iid in only:
+                    self._update(iid, instance, self._reaching(iid, instance, targets))
             for kept in (self._applied, self._reported, self._declared):
                 for iid in [i for i in kept if i not in editor._component_instances]:
                     del kept[iid]
@@ -889,9 +901,11 @@ class GlobalFilters(param.Parameterized):
                 self._held_chips = True
                 self._held_notes.update(set(self._notes) | self._targets)
             else:
-                self._sync_chips(shown)
+                chips = self._chips
+                self._sync_chips(shown, only)
                 for iid in set(self._notes) | self._targets:
-                    self._sync_notes(iid)
+                    if only is None or iid in only or chips.get(iid) != self._chips.get(iid):
+                        self._sync_notes(iid)
         finally:
             if owns_cache:
                 self._batch_filter_cache = None
@@ -982,6 +996,9 @@ class GlobalFilters(param.Parameterized):
         self._reported.pop(instance_id, None)
         self._declared.pop(instance_id, None)
         self._chips.pop(instance_id, None)
+        self._data_views.discard(instance_id)
+        self._chip_stale.discard(instance_id)
+        self._chip_views = frozenset()
 
     # ------------------------------------------------------------------
     # Notes on tiles
@@ -1018,18 +1035,32 @@ class GlobalFilters(param.Parameterized):
                 found.append(iid)
         return found
 
-    def _sync_chips(self, shown: list[str]):
+    def _sync_chips(self, shown: list[str], only: t.Collection[str] | None = None):
         """Work out the Filter nodes of each view, and those every view with data shares.
 
         A Filter node feeding every view would put the same chip on each
-        tile, so the filter bar shows it once instead.
+        tile, so the filter bar shows it once instead. With *only*, the
+        columns of the other views are taken to be as they were last time,
+        unless their inputs changed since.
         """
         editor = self.editor
         sources = self._sources()
         chips = {}
         for iid in shown:
             chips[iid] = [(n, editor._instance_title(n)) for n in self.local_filters(iid, sources)]
-        data_views = [iid for iid in shown if self.columns(iid) is not None]
+        views = frozenset(shown)
+        if only is None or views != self._chip_views:
+            only = views
+        else:
+            only = {*only, *self._chip_stale}
+        known = self._data_views
+        data_views = [
+            iid
+            for iid in shown
+            if (self.columns(iid) is not None if iid in only else iid in known)
+        ]
+        self._chip_views, self._data_views = views, set(data_views)
+        self._chip_stale.clear()
         shared: list[tuple[str, str]] = []
         if len(data_views) > 1:
             first = chips[data_views[0]]

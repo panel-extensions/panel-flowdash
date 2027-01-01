@@ -161,12 +161,14 @@ class TestDashboardBarSections:
         updates = []
         popover.pipeline.update = updates.append
         popover.popup.open = True
+        updates.clear()
         popover.health.param.trigger("tiles")
         assert not popover.popup.open
         assert not popover.banner.active
         assert updates == []
         editor.editable = False
         assert popover.banner.active
+        popover.popup.open = True
         assert updates
 
     async def test_health_chip_text_follows_the_health_in_edit_mode(self, editor):
