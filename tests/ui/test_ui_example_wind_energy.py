@@ -54,7 +54,7 @@ def _wind_server(tmp_path_factory):
 
         wind_data = importlib.import_module(f"{project.__name__}.Sources._data")
 
-        turbines_df = wind_data._read_turbines()
+        wind_data.load_turbines()
         population_df = wind_data._read_population()
         owner = resolve_identity().user
         apps: list[FlowDashApp] = []
@@ -62,7 +62,6 @@ def _wind_server(tmp_path_factory):
         def factory():
             # Re-register extensions and warm cached CSVs after per-test cleanup fixtures.
             pn.extension("tabulator", "vega", "deckgl")
-            pn.state.cache["wind_energy_turbines"] = turbines_df
             pn.state.cache["wind_energy_population"] = population_df
             args = pn.state.session_args
             asset_id = args.get("asset", [b"wind-overview"])[0].decode()

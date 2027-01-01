@@ -1,1 +1,7 @@
 :host { border-bottom: 1px solid var(--mui-palette-divider); box-sizing: border-box; }
+/* On a phone the open find field takes over the bar; each item of the bar sits in a .child-wrapper. */
+@media (max-width: 599.95px) {
+  .child-wrapper:has(> .fd-chat-find[data-open]) ~ *, *:has(~ .child-wrapper > .fd-chat-find[data-open]) { display: none !important; }
+  .child-wrapper:has(> .fd-chat-find[data-open]) { flex: 1 1 auto; min-width: 0; }
+  .fd-chat-find[data-open] { max-width: none; }
+}

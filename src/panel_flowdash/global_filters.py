@@ -75,11 +75,13 @@ import datetime as dt
 import math
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
+from contextvars import ContextVar
 
 import narwhals as nw
 import numpy as np
 import pandas as pd
 
+from panel_flowdash._output_cache import cached_output, is_cached_frame
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
@@ -185,6 +187,9 @@ def selection_predicates(selections: Iterable[Selection]) -> tuple[Predicate, ..
     )
 
 
+_filter_request: ContextVar[t.Any] = ContextVar("filter_request", default=None)
+
+
 def request_filters(component: t.Any) -> bool:
     """Have the dashboards showing *component* read its columns again and hand it its filters anew.
 
@@ -194,7 +199,12 @@ def request_filters(component: t.Any) -> bool:
     """
     from panel_flowdash.ui.global_filters import GlobalFilters
 
-    return GlobalFilters.request(component)
+    # An explicit request can signal a change inside an otherwise identical data source.
+    token = _filter_request.set(component)
+    try:
+        return GlobalFilters.request(component)
+    finally:
+        _filter_request.reset(token)
 
 
 def skipped_selections(
@@ -556,6 +566,11 @@ def plain_value(value: t.Any) -> t.Any:
     return value.item() if hasattr(value, "item") else value
 
 
+@cached_output
+def _distinct(frame: pd.DataFrame, column: str, limit: int) -> list[t.Any]:
+    return NarwhalsQueryable(frame).distinct_values(column, limit=limit)
+
+
 def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
     """Return the distinct values of *column* across *frames* / Queryables, sorted, as plain values."""
     values: dict[t.Any, None] = {}
@@ -563,7 +578,11 @@ def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
         q = try_as_queryable(frame)
         if q is None or column not in q.schema():
             continue
-        for value in q.distinct_values(column, limit=MAX_OPTIONS):
+        if type(q) is NarwhalsQueryable and is_cached_frame(frame_data := q.to_native()):
+            options = _distinct(frame_data, column, MAX_OPTIONS)
+        else:
+            options = q.distinct_values(column, limit=MAX_OPTIONS)
+        for value in options:
             values[plain_value(value)] = None
             if len(values) >= MAX_OPTIONS:
                 break

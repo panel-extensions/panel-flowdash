@@ -26,7 +26,7 @@ nodes:
     component: Widgets/KPI
     group: harbour
     position: [400, 300]
-    config: {label: Change, caption: Daily cargo ships and tankers, column: percent, aggregation: first, format: +.0f, suffix: ' %', delta: none}
+    config: {label: Change, caption: Daily cargo ships and tankers, column: percent, aggregation: first, format: +.0f, suffix: '%', delta: none}
   map:
     component: Views/DeckGL
     group: harbour
@@ -50,9 +50,10 @@ nodes:
         params:
           - name: brush
             select: {type: interval, encodings: [x]}
-        mark: {type: bar, tooltip: true}
+        # One bar a day: 80% of a day on the x scale, capped so a few days stay readable; a single day has no span, so 48 px.
+        mark: {type: bar, tooltip: true, width: {expr: "min(48, 0.8 * (scale('x', 86400000) - scale('x', 0))) || 48"}}
         encoding:
-          x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
+          x: {field: date, type: temporal, title: null, scale: {padding: 28}, axis: {format: '%d %b', tickMinStep: 86400000}}
           y: {aggregate: count, type: quantitative, title: Positions}
   calls:
     component: Views/VegaLite
@@ -73,7 +74,7 @@ nodes:
                 field: port
                 type: nominal
                 scale: {domain: [Baltimore, Norfolk, New York and New Jersey, Philadelphia], range: ['#D43C4F', '#286B84', '#E0A43A', '#7A8B99']}
-                legend: {title: null, orient: bottom, direction: horizontal}
+                legend: {title: null, orient: bottom, columns: 2, columnPadding: 24, labelLimit: 0}
           - mark: {type: rule, strokeDash: [4, 4], color: '#888'}
             encoding:
               x: {datum: {year: 2024, month: 3, date: 26}, type: temporal}
@@ -141,7 +142,7 @@ report:
         NOAA's Marine Cadastre logged **{{ ais.summary.positions:,.0f }} AIS positions** in US waters over the {{ ais.summary.days }} days from 11 March to 9 April 2024, about {{ ais.summary.vessels_per_day:,.0f }} vessels a day. On 26 March at 01:28 the container ship *Dali* lost power and struck the Francis Scott Key Bridge. The bridge fell into the Fort McHenry Channel, the only deep-water route into the Port of Baltimore.
     - heading: Baltimore
     - text: |
-        Before the collapse, **{{ ais.summary.baltimore_before:.0f }} cargo ships and tankers** were in Baltimore's port window on an average day. Afterwards there were {{ ais.summary.baltimore_after:.0f }}, a change of **{{ ais.summary.baltimore_percent:+.0f }} %**. {{ ais.summary.baltimore_upstream:.0% }} of their reports after the collapse came from above the bridge, from ships held at their berths until the first temporary channels opened in early April.
+        Before the collapse, **{{ ais.summary.baltimore_before:.0f }} cargo ships and tankers** were in Baltimore's port window on an average day. Afterwards there were {{ ais.summary.baltimore_after:.0f }}, a change of **{{ ais.summary.baltimore_percent:+.0f }}%**. {{ ais.summary.baltimore_upstream:.0% }} of their reports after the collapse came from above the bridge, from ships held at their berths until the first temporary channels opened in early April.
     - node: map
       caption: Positions in the harbour before (blue) and after (orange) 26 March.
     - node: calls

@@ -10,7 +10,6 @@ listed with the built-in ones, which cannot be removed.
 from __future__ import annotations
 
 import copy
-import datetime as dt
 import typing as t
 
 import panel as pn
@@ -42,6 +41,7 @@ from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.value_text import ago
 
 if t.TYPE_CHECKING:
     from panel_flowdash.registry import RegistryEntry
@@ -122,24 +122,7 @@ def _remove(title: str, disabled: bool = False) -> dict[str, t.Any]:
 
 
 def _seen(value: str | None) -> str:
-    if not value:
-        return "never"
-    try:
-        when = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return value
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=dt.UTC)
-    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
-    if seconds < 120:
-        return "now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
-    if seconds < 2 * 86400:
-        return "yesterday"
-    return f"{int(seconds // 86400)} days ago"
+    return ago(value, just_now="now", recent=120, days=None) if value else "never"
 
 
 def _clean(value: dict[str, t.Any]) -> dict[str, t.Any]:

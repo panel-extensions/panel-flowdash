@@ -45,6 +45,7 @@ is under.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import dataclasses
 import datetime as dt
@@ -57,7 +58,7 @@ import secrets
 import threading
 import typing as t
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -525,7 +526,8 @@ class UserDirectory:
                 subject=subject,
                 login=login,
                 last_seen_at=now,
-            )
+            ),
+            retry_unique=True,
         )
 
     def add_member(
@@ -562,7 +564,7 @@ class UserDirectory:
                     )
                 )
 
-        self.db.run(work)
+        self.db.run(work, retry_unique=True)
 
     def _update_member(self, email: str, **values: t.Any) -> bool:
         import sqlalchemy as sa
@@ -583,7 +585,7 @@ class UserDirectory:
             )
             return result.rowcount > 0
 
-        return bool(self.db.run(work))
+        return bool(self.db.run(work, retry_unique=True))
 
     def set_role(self, email: str, role: str, *, keep_admins: int = 0) -> bool:
         """Give the member *email* *role*; False if they are not a member.
@@ -612,7 +614,7 @@ class UserDirectory:
             )
             return result.rowcount > 0
 
-        return bool(self.db.run(work))
+        return bool(self.db.run(work, retry_unique=True))
 
     def _keep_admins(self, conn, email: str, keep: int) -> None:
         """Raise `LastAdmin` if taking *email*'s admin role away leaves fewer than *keep* admins.
@@ -731,7 +733,7 @@ class UserDirectory:
                 )
             return True
 
-        return bool(self.db.run(work))
+        return bool(self.db.run(work, retry_unique=True))
 
     def set_groups(self, email: str, groups: Iterable[str]) -> bool:
         """Give the member *email* *groups* in place of theirs; False if they are not a member."""
@@ -776,7 +778,7 @@ class UserDirectory:
             self._withdraw_invites(conn, email)
             return True
 
-        return bool(self.db.run(work))
+        return bool(self.db.run(work, retry_unique=True))
 
     # -- invites -----------------------------------------------------------
 
@@ -837,7 +839,7 @@ class UserDirectory:
                 made.append(values)
             return made
 
-        rows = self.db.run(work)
+        rows = self.db.run(work, retry_unique=True)
         return [
             Invite(
                 id=row["id"],
@@ -916,7 +918,7 @@ class UserDirectory:
             )
             return self._invite(row) if done.rowcount else None
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
     def consume(self, email: str, *, name: str | None = None) -> Invite | None:
         """Use up the open invite of *email*: make them a member with its role and groups.
@@ -991,7 +993,7 @@ class UserDirectory:
                 )
             return self._invite(row)
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
     def retire_invites(self, email: str) -> int:
         """Use up the open invites of *email* if their membership is active; return how many.
@@ -1031,7 +1033,7 @@ class UserDirectory:
             )
             return done.rowcount
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
     def note_refusal(self, account: str, day: str) -> bool:
         """Note that *account* was refused on *day*; False if a process noted it already."""
@@ -1116,7 +1118,7 @@ class UserDirectory:
                 )
             return data
 
-        return self.db.run(work)
+        return self.db.run(work, retry_unique=True)
 
 
 def saved_access(data: t.Any) -> dict[str, t.Any]:
@@ -1509,6 +1511,12 @@ def record(
     return True
 
 
+# The directories each gate opened in the current `AccessGate.one_check`, by gate and ``create``.
+_CHECK_DIRECTORIES: contextvars.ContextVar[dict[tuple[t.Any, bool], t.Any] | None] = (
+    contextvars.ContextVar("flowdash_check_directories", default=None)
+)
+
+
 class AccessGate:
     """Lets the signed-in people the access settings allow in, and sends the rest away.
 
@@ -1552,14 +1560,36 @@ class AccessGate:
         """The server's prefix: ``url_prefix`` without the mount."""
         return self.url_prefix[: len(self.url_prefix) - len(self.mount)]
 
+    @contextlib.contextmanager
+    def one_check(self) -> Iterator[None]:
+        """Open the directory once for everything the block asks, e.g. one session's access check.
+
+        Only what is opened is kept, for the block in this thread or task:
+        what the directory holds is read on every call as before.
+        """
+        token = _CHECK_DIRECTORIES.set({})
+        try:
+            yield
+        finally:
+            _CHECK_DIRECTORIES.reset(token)
+
     def directory(self, create: bool = False) -> UserDirectory | None:
         """Return the user directory; raises `DirectoryUnavailable` when it can't be opened."""
+        opened = _CHECK_DIRECTORIES.get()
+        if opened is not None and (self, create) in opened:
+            return opened[(self, create)]
         try:
-            return self._directory(create=create)
+            directory = self._directory(create=create)
         except DirectoryUnavailable:
             raise
         except Exception as exc:
             raise DirectoryUnavailable(f"The user directory can't be opened: {exc}") from exc
+        if opened is not None:
+            opened[(self, create)] = directory
+            if create and directory is not None:
+                # Made now, so it is also what a read without `create` finds.
+                opened[(self, False)] = directory
+        return directory
 
     def audit_trail(self) -> AuditTrail | None:
         """Return the audit log, or None when it can't be opened, so logging never stops a refusal."""

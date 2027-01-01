@@ -15,10 +15,8 @@ and ``FlowDashApp.admin_section_redirects`` to hide/redirect ``/admin/mcp``).
 from __future__ import annotations
 
 import copy
-import datetime as dt
 import logging
 import shlex
-import types
 import typing as t
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
@@ -26,24 +24,23 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import panel as pn
-import param
-from panel.viewable import Viewer
 
-from panel_flowdash.admin.access import has_sign_in, session_is_local
-from panel_flowdash.admin.form import current_app
+from panel_flowdash.admin.access import session_is_local
 from panel_flowdash.admin.kit import (
     CAPTION_SX,
-    DRAWER_SX,
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
+    AdminSection,
     _text,
     caption,
     cell,
     chip,
     clear_text,
+    edit_drawer,
     esc,
     heading,
+    redact_log,
     toolbar,
 )
 from panel_flowdash.admin.permission_editor import PermissionEditor
@@ -111,7 +108,7 @@ from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m
-from panel_flowdash.value_text import error_text, redact_secrets
+from panel_flowdash.value_text import ago, error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -119,21 +116,6 @@ NOT_ADMIN = "You are no longer an admin of this project, so this was not done."
 
 
 _TRANSPORT_COLORS = {"http": "#0072B5", "stdio": "#455a64"}
-
-
-def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
-    type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
-
-
-def _ago(when: dt.datetime) -> str:
-    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
-    return f"{when.day} {when:%b}"
 
 
 def _positive_float(text: str, label: str, default: float) -> tuple[float | None, str | None]:
@@ -217,11 +199,18 @@ def server_status(
     if check is None:
         return ServerStatus("Not tested", "", "")
     if check.ok:
-        return ServerStatus("Connected", "success", f"{check.message}, {_ago(check.when)}")
-    return ServerStatus("Unreachable", "error", f"{check.message}, {_ago(check.when)}", error=True)
+        return ServerStatus(
+            "Connected", "success", f"{check.message}, {ago(check.when, days=0, year=False)}"
+        )
+    return ServerStatus(
+        "Unreachable",
+        "error",
+        f"{check.message}, {ago(check.when, days=0, year=False)}",
+        error=True,
+    )
 
 
-class MCPSettings(Viewer):
+class MCPSettings(AdminSection):
     """MCP server configuration cards, discovered tools and admin edit drawer.
 
     Parameters
@@ -259,8 +248,6 @@ class MCPSettings(Viewer):
         toggled or removed.
     """
 
-    editable = param.Boolean(default=True)
-
     def __init__(
         self,
         project: Project,
@@ -277,9 +264,7 @@ class MCPSettings(Viewer):
         identity: t.Any = None,
         **params,
     ):
-        super().__init__(editable=editable, **params)
-        self.project = project
-        self._app = app if app is not None else current_app()
+        super().__init__(project, editable, app=app, identity=identity, **params)
         self._server_filter = server_filter
         self._tool_filter = tool_filter
         self._server_extra = server_extra
@@ -287,15 +272,7 @@ class MCPSettings(Viewer):
         self._show_add = show_add
         self._on_change = on_change
         self._explicit_oauth_manager = oauth_manager
-        self._explicit_identity = identity
-
-        self._alert = pn.ui.Alert(
-            object="",
-            severity="error",
-            visible=False,
-            sizing_mode="stretch_width",
-            margin=(0, 0, 8, 0),
-        )
+        self._alert.margin = (0, 0, 8, 0)
         self._add_button = pn.ui.Button(
             label="Add server",
             icon="add",
@@ -370,23 +347,6 @@ class MCPSettings(Viewer):
             return Path(self._app.project_dir)
         return None
 
-    def _still_admin(self) -> bool:
-        if not self.editable:
-            return False
-        if self._app is None:
-            return True
-        if hasattr(self._app, "still_admin"):
-            return bool(self._app.still_admin())
-        return bool(self._app._still_admin())
-
-    def _identity(self):
-        if self._explicit_identity is not None:
-            return self._explicit_identity
-        return getattr(self._app, "_identity", None) if self._app is not None else None
-
-    def _signed_in(self) -> bool:
-        return has_sign_in(self._identity())
-
     def _oauth_manager(self) -> OAuthTokenManager | None:
         if self._explicit_oauth_manager is not None:
             return self._explicit_oauth_manager
@@ -402,7 +362,7 @@ class MCPSettings(Viewer):
     def _oauth_storage_blocked(self) -> str | None:
         trusted = getattr(self._app, "trusted_proxies", ()) if self._app is not None else ()
         is_local = session_is_local(pn.state.curdoc, trusted)
-        return oauth_storage_blocked(signed_in=self._signed_in(), is_local=is_local)
+        return oauth_storage_blocked(signed_in=self.signed_in(), is_local=is_local)
 
     def _oauth_connect_url(self, server_name: str) -> str:
         prefix = url_prefix()
@@ -413,7 +373,7 @@ class MCPSettings(Viewer):
 
     def _check(self, server: MCPServerConfig) -> MCPServerCheck | None:
         """Return the last check of *server*: the person's own for an OAuth server."""
-        user = check_user(server, self._identity())
+        user = check_user(server, self.identity)
         if server.is_oauth and user is None:
             return None
         return get_mcp_check(server.name, project=self.project, user=user)
@@ -422,7 +382,7 @@ class MCPSettings(Viewer):
         if not server.is_oauth:
             return None
         manager = self._oauth_manager()
-        user_key = oauth_user_key(self._identity())
+        user_key = oauth_user_key(self.identity)
         if manager is None or user_key is None:
             return None
         try:
@@ -437,13 +397,13 @@ class MCPSettings(Viewer):
 
     def _is_admin(self) -> bool:
         if self._app is None:
-            return bool(self.editable)
+            return False
         if hasattr(self._app, "_authorize_admin"):
             return bool(self._app._authorize_admin(fresh=True))
         return bool(getattr(self._app, "is_admin", False))
 
     def _access_lockout_reason(self, permission: Permission) -> str | None:
-        identity = self._identity()
+        identity = self.identity
         if identity is None:
             return None
         return permission_lockout_reason(permission, identity, is_admin=True)
@@ -453,7 +413,7 @@ class MCPSettings(Viewer):
         try:
             return copy.deepcopy(dict(current_section(self.project, MCP_SECTION) or {}))
         except ProjectError as exc:
-            self._show_problems(exc.problems)
+            self.show_problems(exc.problems)
             return {}
 
     def servers(self) -> list[MCPServerConfig]:
@@ -466,7 +426,7 @@ class MCPSettings(Viewer):
             return [s for s in all_servers if self._server_filter(s)]
         if self.editable:
             return all_servers
-        identity = self._identity()
+        identity = self.identity
         is_admin = self._is_admin()
         return [
             s
@@ -481,7 +441,7 @@ class MCPSettings(Viewer):
             return [tool for tool in tools if self._tool_filter(server.name, tool.name)]
         if self.editable:
             return list(tools)
-        identity = self._identity()
+        identity = self.identity
         is_admin = self._is_admin()
         result: list[MCPToolInfo] = []
         for tool in tools:
@@ -495,32 +455,22 @@ class MCPSettings(Viewer):
 
     def write(self, data: dict[str, t.Any]) -> bool:
         """Write *data* as the project file's ``mcp`` section after re-checking admin rights."""
-        if not self._still_admin():
-            self._show_problems([Problem(NOT_ADMIN)])
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             return False
         try:
             self.project.set(MCP_SECTION, dump_mcp(data))
         except ProjectError as exc:
-            self._show_problems(exc.problems)
+            self.show_problems(exc.problems)
             return False
         except OSError as exc:
-            self._show_problems([Problem(f"Could not write the project file: {error_text(exc)}")])
+            self.show_problems([Problem(f"Could not write the project file: {error_text(exc)}")])
             return False
         self._alert.visible = False
         self.refresh()
         if self._on_change is not None:
             self._on_change()
         return True
-
-    def _show_problems(self, problems: t.Sequence[Problem]) -> None:
-        self._alert.param.update(
-            object=escape_markdown("\n\n".join(p.message for p in problems)),
-            visible=bool(problems),
-        )
-
-    def _notify(self, severity: str, message: str) -> None:
-        if self._app is not None and hasattr(self._app, "_notify"):
-            self._app._notify(severity, message, duration=5000)
 
     # ------------------------------------------------------------------
     # Rendering cards
@@ -777,8 +727,8 @@ class MCPSettings(Viewer):
 
     def toggle_server(self, name: str, enabled: bool) -> bool:
         """Enable or disable file-configured server *name*."""
-        if not self._still_admin():
-            self._show_problems([Problem(NOT_ADMIN)])
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             self.refresh()
             return False
         with _FILE_LOCK:
@@ -802,20 +752,20 @@ class MCPSettings(Viewer):
         if server is None or not server.is_oauth:
             return False
         manager = self._oauth_manager()
-        user_key = oauth_user_key(self._identity())
+        user_key = oauth_user_key(self.identity)
         if manager is None or user_key is None:
             return False
         removed = await manager.disconnect(server.name, user_key)
         clear_mcp_check(server.name, project=self.project, user=user_key)
         self.refresh()
         if removed:
-            self._notify("info", f"Disconnected {name}.")
+            self.notify("info", f"Disconnected {name}.")
         return removed
 
     async def test_server(self, name: str) -> MCPServerCheck:
         """Test connection to server *name*, cache its tools and refresh the card."""
-        if not self._still_admin():
-            self._notify("error", NOT_ADMIN)
+        if not self.allowed():
+            self.notify("error", NOT_ADMIN)
             return MCPServerCheck(False, NOT_ADMIN)
         server = next((s for s in self.servers() if s.name == name), None)
         if server is None:
@@ -828,11 +778,11 @@ class MCPSettings(Viewer):
             "project": self.project,
         }
         if server.is_oauth:
-            check_kwargs["identity"] = self._identity()
+            check_kwargs["identity"] = self.identity
             check_kwargs["oauth_manager"] = self._oauth_manager()
         result = await check_mcp_server(server, **check_kwargs)
         self.refresh()
-        self._notify("success" if result.ok else "error", f"{name}: {result.message}")
+        self.notify("success" if result.ok else "error", f"{name}: {result.message}")
         return result
 
     # ------------------------------------------------------------------
@@ -937,7 +887,7 @@ class MCPSettings(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._token_secret._log = types.MethodType(_redacted_log, self._token_secret)
+        redact_log(self._token_secret)
 
         def _mark_token_reentered(event) -> None:
             if self._loading_drawer:
@@ -974,7 +924,7 @@ class MCPSettings(Viewer):
         self._header_secret = pn.ui.PasswordInput(
             label="Secret value", sizing_mode="stretch_width", margin=0
         )
-        self._header_secret._log = types.MethodType(_redacted_log, self._header_secret)
+        redact_log(self._header_secret)
         self._add_header_btn = pn.ui.Button(
             label="Add header", icon="add", variant="text", size="small", margin=0
         )
@@ -1055,7 +1005,7 @@ class MCPSettings(Viewer):
         self._env_secret = pn.ui.PasswordInput(
             label="Secret value", sizing_mode="stretch_width", margin=0
         )
-        self._env_secret._log = types.MethodType(_redacted_log, self._env_secret)
+        redact_log(self._env_secret)
         self._add_env_btn = pn.ui.Button(
             label="Add env var", icon="add", variant="text", size="small", margin=0
         )
@@ -1175,105 +1125,60 @@ class MCPSettings(Viewer):
                 margin=(8, 0, 0, 0),
             )
 
-        head = pn.Row(
-            pn.Column(
-                self._drawer_title,
-                self._drawer_subtitle,
-                margin=0,
-                sizing_mode="stretch_width",
-            ),
-            close,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "align-items": "flex-start",
-                "padding": "24px 24px 12px 24px",
-                "box-sizing": "border-box",
-                "flex": "0 0 auto",
-            },
-        )
-        fields = pn.Column(
-            self._drawer_alert,
-            self._name_input,
-            self._transport,
-            self._description,
-            toolbar(
-                self._enabled,
-                pn.layout.HSpacer(),
-                self._offered,
-                styles={"gap": "8px"},
-            ),
-            section_label("Connection"),
-            self._storage_note,
-            self._http_box,
-            self._stdio_box,
-            section_label("Timeouts"),
-            pn.Row(
-                self._init_timeout,
-                self._timeout,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "12px"},
-            ),
-            section_label("Approvals"),
-            pn.ui.Alert(
-                object=(
-                    "MCP tools require user approval before running by default. "
-                    "Only tools matching the list below run without asking."
+        self._drawer = edit_drawer(
+            [
+                pn.ui.Column(
+                    self._drawer_title,
+                    self._drawer_subtitle,
+                    margin=0,
+                    sizing_mode="stretch_width",
                 ),
-                severity="info",
-                sizing_mode="stretch_width",
-                margin=0,
-            ),
-            self._auto_approve,
-            toolbar(
-                self._auto_pattern,
-                self._add_auto_btn,
-                styles={"flex-wrap": "nowrap", "gap": "8px"},
-            ),
-            self._access_box,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "gap": "12px",
-                "padding": "4px 24px 24px 24px",
-                "overflow-y": "auto",
-                "flex": "1 1 auto",
-                "min-height": "0",
-                "box-sizing": "border-box",
-            },
-        )
-        foot = pn.Row(
-            self._remove_btn,
-            pn.layout.HSpacer(),
-            cancel,
-            self._save_btn,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "gap": "8px",
-                "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 24px",
-                "box-sizing": "border-box",
-                "flex": "0 0 auto",
-            },
-        )
-        body = pn.Column(
-            head,
-            fields,
-            foot,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "height": "100vh",
-                "display": "flex",
-                "flex-direction": "column",
-                "box-sizing": "border-box",
-            },
-            css_classes=["flowdash-admin-mcp-drawer"],
-        )
-        self._drawer = pn.ui.Drawer(
-            body, anchor="right", variant="temporary", size=480, open=False, sx=DRAWER_SX
+                close,
+            ],
+            [
+                self._drawer_alert,
+                self._name_input,
+                self._transport,
+                self._description,
+                toolbar(
+                    self._enabled,
+                    pn.ui.HSpacer(),
+                    self._offered,
+                    styles={"gap": "8px"},
+                ),
+                section_label("Connection"),
+                self._storage_note,
+                self._http_box,
+                self._stdio_box,
+                section_label("Timeouts"),
+                pn.ui.Row(
+                    self._init_timeout,
+                    self._timeout,
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    styles={"gap": "12px"},
+                ),
+                section_label("Approvals"),
+                pn.ui.Alert(
+                    object=(
+                        "MCP tools require user approval before running by default. "
+                        "Only tools matching the list below run without asking."
+                    ),
+                    severity="info",
+                    sizing_mode="stretch_width",
+                    margin=0,
+                ),
+                self._auto_approve,
+                toolbar(
+                    self._auto_pattern,
+                    self._add_auto_btn,
+                    styles={"flex-wrap": "nowrap", "gap": "8px"},
+                ),
+                self._access_box,
+            ],
+            [self._remove_btn, pn.ui.HSpacer(), cancel, self._save_btn],
+            css_class="flowdash-admin-mcp-drawer",
+            size=480,
         )
         self._drawer.param.watch(self._on_drawer_open, "open")
 
@@ -1306,7 +1211,7 @@ class MCPSettings(Viewer):
         if self._origin_changed() and (has_unreentered_token or has_unreentered_headers):
             fix = (
                 "; switch them to environment variables before saving."
-                if storage_blocked(self._signed_in())
+                if storage_blocked(self.signed_in())
                 else " unless you re-enter them before saving."
             )
             self._url_origin_warn.param.update(
@@ -1350,43 +1255,43 @@ class MCPSettings(Viewer):
         self._render_secret_entries(kind)
 
     def _add_secret_entry(self, kind: str) -> None:
-        if self._editing_locked or not self._still_admin():
+        if self._editing_locked or not self.allowed():
             return
         if kind == "headers":
             key = _text(self._header_name)
-            use_env = self._header_use_env.value or bool(storage_blocked(self._signed_in()))
+            use_env = self._header_use_env.value or bool(storage_blocked(self.signed_in()))
             var_name = _text(self._header_env)
             raw_secret = _text(self._header_secret)
             target = self._existing_headers
         else:
             key = _text(self._env_name)
-            use_env = self._env_use_ref.value or bool(storage_blocked(self._signed_in()))
+            use_env = self._env_use_ref.value or bool(storage_blocked(self.signed_in()))
             var_name = _text(self._env_ref)
             raw_secret = _text(self._env_secret)
             target = self._existing_env
         if not key:
-            self._drawer_alert.param.update(
-                object=f"Enter a {'header' if kind == 'headers' else 'variable'} name first.",
-                visible=True,
+            self.show_problems(
+                f"Enter a {'header' if kind == 'headers' else 'variable'} name first.",
+                self._drawer_alert,
             )
             return
         if kind == "env":
             env_err = check_stdio_env([key], self._allowed_stdio_env())
             if env_err:
-                self._drawer_alert.param.update(object=escape_markdown(env_err), visible=True)
+                self.show_problems(env_err, self._drawer_alert)
                 return
         try:
             stored: t.Any = (
                 env_reference(var_name)
                 if use_env
-                else encrypt_secret(raw_secret, signed_in=self._signed_in())
+                else encrypt_secret(raw_secret, signed_in=self.signed_in())
             )
         except SecretError as exc:
-            self._drawer_alert.param.update(object=escape_markdown(str(exc)), visible=True)
+            self.show_problems(str(exc), self._drawer_alert)
             return
         ref_err = check_mcp_secret_ref(stored, f"{kind}.{key}", self._allowed_secret_env_vars())
         if ref_err:
-            self._drawer_alert.param.update(object=escape_markdown(ref_err), visible=True)
+            self.show_problems(ref_err, self._drawer_alert)
             return
         self._drawer_alert.visible = False
         target[key] = stored
@@ -1413,7 +1318,7 @@ class MCPSettings(Viewer):
 
     def _sync_token_options(self) -> str | None:
         """Offer an encrypted token only where it may be stored; return why it may not."""
-        blocked = storage_blocked(self._signed_in())
+        blocked = storage_blocked(self.signed_in())
         # A token stored before storing was blocked stays offered, so saving keeps it.
         options = {"None": "none", "Environment var": "env"}
         if blocked is None or isinstance(self._existing_token, Mapping):
@@ -1684,7 +1589,7 @@ class MCPSettings(Viewer):
                 typed = _text(self._token_secret)
                 if typed:
                     try:
-                        entry["token"] = encrypt_secret(typed, signed_in=self._signed_in())
+                        entry["token"] = encrypt_secret(typed, signed_in=self.signed_in())
                     except SecretError as exc:
                         problems.append(str(exc))
                 elif origin_changed:
@@ -1784,22 +1689,19 @@ class MCPSettings(Viewer):
         """Validate and save the drawer's MCP server to ``flowdash.yaml``."""
         if not self.editable or self._editing_locked:
             return False
-        if not self._still_admin():
-            self._drawer_alert.param.update(object=NOT_ADMIN, visible=True)
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN, self._drawer_alert)
             return False
         name, entry, problems = self._drawer_payload()
         if name is None or entry is None:
-            self._drawer_alert.param.update(
-                object=escape_markdown("\n\n".join(problems)), visible=True
-            )
+            self.show_problems(problems, self._drawer_alert)
             return False
         with _FILE_LOCK:
             data = self.mcp_data()
             servers = dict(data.get("servers") or {})
             if self._editing is None and name in {s.name for s in self.servers()}:
-                self._drawer_alert.param.update(
-                    object=escape_markdown(f"An MCP server named {name!r} already exists."),
-                    visible=True,
+                self.show_problems(
+                    f"An MCP server named {name!r} already exists.", self._drawer_alert
                 )
                 return False
             kept = servers.get(name) if self._editing is not None else None
@@ -1811,10 +1713,10 @@ class MCPSettings(Viewer):
             servers[name] = entry
             data["servers"] = servers
             if not self.write(data):
-                self._drawer_alert.param.update(object=self._alert.object, visible=True)
+                self.show_problems(self._problems, alert=self._drawer_alert)
                 self._alert.visible = False
                 return False
-        user = self._app._identity.user if self._app is not None else "someone"
+        user = self.user or "someone"
         logger.info("Admin: %s saved MCP server %r (%s).", user, name, entry["transport"])
         clear_mcp_check(name, project=self.project)
         self.close_server()
@@ -1824,8 +1726,8 @@ class MCPSettings(Viewer):
         """Remove file-configured MCP server *name* from ``flowdash.yaml``."""
         if not self.editable or not name:
             return False
-        if not self._still_admin():
-            self._drawer_alert.param.update(object=NOT_ADMIN, visible=True)
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN, self._drawer_alert)
             return False
         with _FILE_LOCK:
             data = self.mcp_data()
@@ -1836,7 +1738,7 @@ class MCPSettings(Viewer):
             data["servers"] = servers
             ok = self.write(data)
         if ok:
-            user = self._app._identity.user if self._app is not None else "someone"
+            user = self.user or "someone"
             logger.info("Admin: %s removed MCP server %r.", user, name)
             clear_mcp_check(name, project=self.project)
             self.close_server()

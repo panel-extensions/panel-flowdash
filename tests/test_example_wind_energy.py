@@ -11,6 +11,7 @@ import param
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash._output_cache import is_cached_frame
 from panel_flowdash.namespaces import forget_directory, import_directory
 from panel_flowdash.registry import build_registry
 from tests._helpers.tiles import tile_view as tile
@@ -116,6 +117,65 @@ def test_overview_summarizes_projects_once_per_selection(editor, project):
         editor.graph.get_state("years").years = (2005, 2015)
         assert summarize.call_count == 2
         assert editor.graph.get_state("projects").projects["year"].min() >= 2005
+
+
+def test_wind_filter_skips_snapshots_for_no_op_and_slider_changes(project):
+    source = importlib.import_module(f"{project.__name__}.Sources.turbines")
+    filters = importlib.import_module(f"{project.__name__}.Transforms.filter_turbines")
+    rows = source.app().turbines()
+    view = filters.app(turbines=rows)
+    for state in (None, "", "All"):
+        view.state = state
+        assert view.filtered() is rows
+    view.years = (2005, 2015)
+    selected = view.filtered()
+    pd.testing.assert_frame_equal(selected, rows[rows.p_year.between(2005, 2015)])
+    assert not is_cached_frame(selected)
+    view.state = "TX"
+    count = (selected.t_state == "TX").sum()
+    assert view._summary(rows, view.state, view.years) == (
+        f"**{count:,}** of {len(rows):,} turbines (TX, 2005 to 2015)"
+    )
+
+
+def test_project_summary_reuses_only_unchanged_public_inputs(project):
+    source = importlib.import_module(f"{project.__name__}.Sources.turbines")
+    filters = importlib.import_module(f"{project.__name__}.Transforms.filter_turbines")
+    summary = importlib.import_module(f"{project.__name__}.Transforms.project_summary")
+
+    def projects(state, complete=False):
+        data = source.app(complete_only=complete).turbines()
+        rows = filters.app(turbines=data, state=state).filtered()
+        return summary.app(turbines=rows).projects()
+
+    with patch.object(summary, "_capacity_mw", wraps=summary._capacity_mw) as compute:
+        first = projects("TX")
+        expected = first.copy()
+        first.iloc[0, 0] = "session edit"
+        pd.testing.assert_frame_equal(projects("TX"), expected)
+        assert compute.call_count == 1
+        assert projects("CA")["state"].unique().tolist() == ["CA"]
+        projects("TX", complete=True)
+        assert compute.call_count == 3
+
+
+def test_warm_overview_does_not_bypass_source_permissions(editor, project):
+    editor.load("wind-overview")
+    assert not editor.graph.get_state("projects").projects.empty
+    restricted = FlowDash(
+        str(EXAMPLE),
+        user="bob",
+        authorize_component=lambda entry: entry.app_id != "Sources/turbines",
+        settings_class=project.settings_class,
+        propagate_failures=project.propagate_failures,
+        **project.editor_options,
+    )
+    try:
+        restricted.load_model(editor.to_model())
+        assert "turbines" in restricted._placeholders()
+        assert not isinstance(restricted.graph.get_state("projects").projects, pd.DataFrame)
+    finally:
+        restricted.dispose()
 
 
 def test_project_modes_ignore_missing_values_and_break_ties_alphabetically(project):

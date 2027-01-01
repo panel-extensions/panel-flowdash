@@ -91,6 +91,22 @@ async def test_ollama_lists_the_models_on_its_server():
     assert result.ids == ("ollama:qwen3:14b",)
 
 
+async def test_ollama_discovery_and_checks_follow_the_environment(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "gpu.example")
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+
+    async def check_server(url):
+        seen = []
+        fetch = _fetcher({url: (200, {"models": [{"name": "qwen"}]})}, seen)
+        assert (await ai.check_key("ollama", fetch=fetch)).ok
+        assert (await list_models("ollama", fetch=fetch)).ids == ("ollama:qwen",)
+        assert [request for request, _ in seen] == [url, url]
+
+    await check_server("http://gpu.example:11434/api/tags")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "https://other.example/proxy/v1/")
+    await check_server("https://other.example/proxy/api/tags")
+
+
 async def test_a_refused_or_unreadable_list_says_so_without_the_key():
     url = "https://api.openai.com/v1/models"
     refused = await list_models("openai", KEY, fetch=_fetcher({url: (401, "")}))
