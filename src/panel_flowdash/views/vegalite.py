@@ -1224,6 +1224,21 @@ def _restore_brush(spec, previous):
     return restored
 
 
+def _records_only(spec: t.Any) -> bool:
+    """Whether *spec* holds its rows as plain records under ``data.values`` and nowhere else."""
+    if not isinstance(spec, dict) or "datasets" in spec:
+        return False
+    data = spec.get("data")
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"values"}
+        or not isinstance(data["values"], list)
+    ):
+        return False
+    first = data["values"][0] if data["values"] else None
+    return not (isinstance(first, dict) and "geometry" in first)
+
+
 _COMPACT_INTS = tuple(np.iinfo(d) for d in (np.int8, np.uint8, np.int16, np.uint16, np.int32))
 
 
@@ -1577,9 +1592,53 @@ class VegaLite(ChartView):
         pane_theme = None if theme_name == "light" else theme_name
         encoded = _apply_dark_text_default(encoded, pane_theme)
         restored = _restore_brush(encoded, self._pane)
+        filters = brushes = None
+        if self._truncated and self.highlight_fallback:
+            # The source can filter on columns that the marks don't use.
+            self._projected_out.clear()
+        elif self._bins is None and self._layered:
+            filters, _ = _selection_tuple([], False)
+            if not self.highlight_fallback:
+                brushes, _ = _selection_tuple([], False)
+        self._filtered = False
+        # A brush the new spec cannot restore is dropped by building the chart again.
+        dropped = not restored and self._link is not None and not self._link.value.empty
+        if not dropped and self._updates_in_place(
+            encoded, columns, pane_theme, filters, brushes, restored
+        ):
+            # Only the rows changed: Panel pushes them into the Vega view on
+            # screen, which keeps its compiled spec and its selections.
+            pane = self._pane
+            # Panel clears the selection of a new object, while the brush stays on screen.
+            with param.parameterized.discard_events(pane.selection):
+                if columns is None:
+                    pane.object = encoded
+                else:
+                    pane.update_dataset("data", columns)
+                pane.selection.param.update(restored)
+            if filters is not None:
+                pane.update_dataset(_FILTERS, filters)
+                pane.shapes = ()
+                for model, _ in pane._models.values():
+                    model.data_sources[_SHAPES].tags = []
+            if brushes is not None:
+                pane.update_dataset(_BRUSHES, brushes)
+        else:
+            pane = self._new_pane(encoded, columns, pane_theme, restored, filters, brushes)
+        self._link = link_selection(
+            self,
+            pane,
+            debounce=self.debounce,
+            link=self._link,
+            spec=self.spec,
+            source=self.node_id,
+        )
+        return pane
+
+    def _new_pane(self, encoded, columns, theme, restored, filters, brushes) -> _LinkedVega:
         pane = _LinkedVega(
             encoded,
-            theme=pane_theme,
+            theme=theme,
             sizing_mode="stretch_both",
             debounce=self.debounce,
             margin=0,
@@ -1592,24 +1651,46 @@ class VegaLite(ChartView):
             pane.selection.param.update(restored)
         elif self._link is not None and not self._link.value.empty:
             self._link.clear()
-        self._filtered = False
-        if self._truncated and self.highlight_fallback:
-            # The source can filter on columns that the marks don't use.
-            self._projected_out.clear()
-        elif self._bins is None and self._layered:
-            pane.filters, _ = _selection_tuple([], False)
-            if not self.highlight_fallback:
-                pane.brushes, _ = _selection_tuple([], False)
+        pane.filters, pane.brushes = filters, brushes
         self._pane = pane
-        self._link = link_selection(
-            self,
-            pane,
-            debounce=self.debounce,
-            link=self._link,
-            spec=self.spec,
-            source=self.node_id,
-        )
         return pane
+
+    def _updates_in_place(self, encoded, columns, theme, filters, brushes, restored) -> bool:
+        """Whether the chart on screen can take *encoded* by replacing only its rows.
+
+        Only a chart this view built and still shows, whose spec apart from its
+        inline records, theme and linked-selection datasets are unchanged, and
+        whose every brush carries over.
+        """
+        pane = self._pane
+        if (
+            pane is None
+            or self._rendered is not pane
+            # Shape and mask predicates are evaluated per row in the browser and
+            # only recomputed when they change, so new rows need a new chart.
+            or pane.shapes
+            or pane.theme != theme
+            or (pane.filters is None) != (filters is None)
+            or (pane.brushes is None) != (brushes is None)
+        ):
+            return False
+        selection = pane.selection
+        if selection is not None and any(
+            getattr(selection, name) and name not in restored
+            for name in selection.param
+            if name != "name"
+        ):
+            return False
+        old = pane.object
+        if columns is not None:
+            if pane._columns is None or old.get("data") != {"name": "data"}:
+                return False
+            return old == encoded
+        if pane._columns is not None or not (_records_only(old) and _records_only(encoded)):
+            return False
+        return {k: v for k, v in old.items() if k != "data"} == {
+            k: v for k, v in encoded.items() if k != "data"
+        }
 
     @param.depends("debounce", watch=True)
     def _update_debounce(self) -> None:

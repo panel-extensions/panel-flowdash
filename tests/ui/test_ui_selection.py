@@ -98,9 +98,7 @@ class SelectionSink(Viewer):
 
 def _plot_box(page):
     canvas = page.locator(".vega-embed canvas, .vega-embed svg").first
-    canvas.wait_for(state="visible", timeout=15000)
-    page.wait_for_timeout(500)
-    return canvas.bounding_box()
+    return stable_box(canvas, page, timeout=15000)
 
 
 def _open(page, chart=SelectionChart, sink=SelectionSink):

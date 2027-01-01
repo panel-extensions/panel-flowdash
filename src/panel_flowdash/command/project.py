@@ -160,12 +160,8 @@ def import_command(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-def add_parser(subs) -> None:
-    """Add ``flowdash project`` and its ``export`` and ``import`` commands to *subs*."""
-    project = subs.add_parser(
-        "project",
-        help="Export a project to an archive, or import one, e.g. to promote dev to prod.",
-    )
+def configure_parser(project: argparse.ArgumentParser) -> None:
+    """Add the project export and import commands."""
     commands = project.add_subparsers(dest="project_command")
 
     def common(parser):

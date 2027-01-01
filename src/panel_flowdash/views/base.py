@@ -729,9 +729,20 @@ class SpecView(QueryableFilterTarget, Viewer):
         if note:
             from panel_flowdash.ui.text import alert_pane
 
-            objects.append(
-                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0)
-            )
+            current = self._container.objects
+            kept = current[1] if len(current) == 2 and current[0] is body else None
+            if kept is not None and getattr(kept, "object", None) == note:
+                # The pane was updated in place; the same note needs no new model.
+                objects.append(kept)
+            else:
+                objects.append(
+                    alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0)
+                )
+        current = self._container.objects
+        if len(current) == len(objects) and all(
+            a is b for a, b in zip(current, objects, strict=True)
+        ):
+            return
         self._container.objects = objects
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
