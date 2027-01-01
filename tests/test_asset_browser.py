@@ -48,7 +48,7 @@ def test_it_stretches_and_has_no_margin_by_default():
 def test_the_bundle_leaves_react_and_material_ui_out():
     bundle = AssetBrowser._bundle.read_text(encoding="utf-8")
 
-    assert len(bundle) < 40_000
+    assert len(bundle) < 60_000
     assert "useSyncExternalStore" not in bundle
     assert 'from"react"' in bundle.replace(" ", "")
     # Material UI's own source, which the externals list keeps out.

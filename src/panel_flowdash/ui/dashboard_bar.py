@@ -12,7 +12,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, sheet_params, stylesheet
 from panel_flowdash.ui.dashboard_actions import DashboardActions, _tab, _view
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
@@ -382,7 +382,7 @@ class DashboardBar(DashboardActions, Viewer):
             },
         )
         actions = stylesheet("bar-actions")
-        tooltips = stylesheet("bar-tooltips")
+
         self.save_state = pn.ui.Typography(
             variant="caption",
             sx=_SAVE_STATE_SX,
@@ -482,7 +482,7 @@ class DashboardBar(DashboardActions, Viewer):
             description="Update automatically: Off",
             margin=(0, 12, 0, 0),
             css_classes=["fd-passive", "fd-hide-phone", "fd-auto-refresh"],
-            stylesheets=[actions, *menu_stylesheets()],
+            stylesheets=list(dict.fromkeys([actions, *menu_stylesheets()])),
         )
         # The browser handles the click, as full screen needs the user's gesture.
         self.fullscreen_button = pn.ui.IconButton(
@@ -508,8 +508,11 @@ class DashboardBar(DashboardActions, Viewer):
             margin=(0, 4),
             description="Ask about this dashboard",
             sx=_ASK_SX,
-            css_classes=["fd-ask-toggle", "fd-passive", "fd-hide-phone", "fd-view-action"],
-            stylesheets=[actions, tooltips],
+            **sheet_params(
+                "bar-actions",
+                "bar-tooltips",
+                css_classes=["fd-ask-toggle", "fd-passive", "fd-hide-phone", "fd-view-action"],
+            ),
         )
         self.edit_button = pn.ui.Button(
             label="Edit",
@@ -528,8 +531,9 @@ class DashboardBar(DashboardActions, Viewer):
             size="small",
             margin=(0, 4, 0, 4),
             sx=_TOGGLE_SX,
-            css_classes=["fd-edit-action", "fd-hide-phone"],
-            stylesheets=[actions, tooltips],
+            **sheet_params(
+                "bar-actions", "bar-tooltips", css_classes=["fd-edit-action", "fd-hide-phone"]
+            ),
         )
         # No edit tab is active on Explore; keep value=None from coercing to "wiring" on render.
         self.mode_tabs._allows_none = True
@@ -573,8 +577,11 @@ class DashboardBar(DashboardActions, Viewer):
             margin=(0, 2),
             description="Discard",
             sx={"color": "text.secondary"},
-            css_classes=["fd-passive", "fd-discard", "fd-hide-phone"],
-            stylesheets=[actions, tooltips],
+            **sheet_params(
+                "bar-actions",
+                "bar-tooltips",
+                css_classes=["fd-passive", "fd-discard", "fd-hide-phone"],
+            ),
         )
         self.save_button = pn.ui.Button(
             label="Save",
@@ -583,8 +590,9 @@ class DashboardBar(DashboardActions, Viewer):
             size="small",
             margin=(0, 2),
             description="Save",
-            css_classes=["fd-passive", "fd-save"],
-            stylesheets=[actions, tooltips, stylesheet("phone-touch")],
+            **sheet_params(
+                "bar-actions", "bar-tooltips", "phone-touch", css_classes=["fd-passive", "fd-save"]
+            ),
         )
         self.done_button = pn.ui.Button(
             label="Done",
@@ -1076,9 +1084,15 @@ class DashboardBar(DashboardActions, Viewer):
     def _sync_overflow(self):
         items = self._overflow_items()
         sheets = menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR)
+        classes = [c for c in self.overflow.css_classes if c != "fd-view-utility"]
         if not self.editor.editable:
-            sheets.append(stylesheet("bar-actions"))
-        self.overflow.param.update(items=items, stylesheets=sheets)
+            # The bar-actions rules may arrive through the shared shell bundle
+            # in edit mode too, so the view-mode look is keyed on the class.
+            classes.append("fd-view-utility")
+            actions = stylesheet("bar-actions")
+            if actions not in sheets:
+                sheets.append(actions)
+        self.overflow.param.update(items=items, stylesheets=sheets, css_classes=classes)
 
     def _active_tab(self) -> str | None:
         """Return the active edit tab: Layout for a report surface, else editor.mode."""

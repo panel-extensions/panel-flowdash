@@ -97,6 +97,8 @@ class DashboardCamera(JSComponent):
 
     _bundle = BUNDLE
 
+    _esm_shared: t.ClassVar[dict] = {"_dom": pathlib.Path(__file__).parents[1] / "ui" / "_dom.js"}
+
     _esm = pathlib.Path(__file__).with_name("camera.js")
 
     _importmap: t.ClassVar[dict] = {"imports": {"modern-screenshot": MODERN_SCREENSHOT}}

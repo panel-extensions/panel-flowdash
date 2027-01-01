@@ -59,7 +59,7 @@ from panel_flowdash.ui.chat_turn import (
     style_question_message,
     turn_column_styles,
 )
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import add_sheet
 from panel_flowdash.ui.tokens import m
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
@@ -903,13 +903,8 @@ class AnswerChat(AgentChat):
             for composer in self._feed._input_container.objects:
                 composer.max_width = self.column_width
             if self.column_width:
-                widget.param.update(
-                    max_width=self.column_width,
-                    stylesheets=[
-                        *widget.stylesheets,
-                        stylesheet("queued-question"),
-                    ],
-                )
+                widget.max_width = self.column_width
+                add_sheet(widget, "queued-question")
         self._idle_placeholder = self.placeholder
         if not self.readonly:
             self.param.watch(lambda _event: self._sync_footer(), "footer_lead")

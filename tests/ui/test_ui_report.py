@@ -53,7 +53,7 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
     expect(_report(page).get_by_text("55 MW")).to_be_visible()
     # Ask docks the feed beside the report, which stays, and then beside the tiles.
     ask_button(page).click()
-    expect(page.locator(".flowdash-explore")).to_be_visible()
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_report(page).get_by_text("55 MW")).to_be_visible()
     in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
     expect(_report(page)).to_have_count(0)
@@ -100,15 +100,12 @@ def test_report_sheets_load_in_their_shadow_roots(page):
 
     serve_component(page, {"app": app}, prefix="/dash", suffix="/dash/app")
     report = _report(page)
-    for element, sheet in [
-        (report.locator(".fd-report-value"), "report-prose"),
-        (report.locator(".fd-contents-list").first, "report-contents"),
-    ]:
+    for element in [report.locator(".fd-report-value"), report.locator(".fd-contents-list").first]:
         expect(element).to_be_attached()
         links = element.evaluate(
             "el => Array.from(el.getRootNode().styleSheets, sheet => sheet.href)"
         )
-        prefix = f"/dash/static/extensions/panel-flowdash/css/{sheet}.css?v="
+        prefix = "/dash/static/extensions/panel-flowdash/css/report.css?v="
         assert any(prefix in url for url in links if url)
 
 

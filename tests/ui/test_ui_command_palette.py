@@ -37,6 +37,8 @@ def test_dashboard_loads_shared_scripts_once_and_skips_report_and_code(page):
     scripts = [urlparse(url).path for url in requests if base in url]
     assert scripts.count(base + "Shell.bundle.js") == 1
     assert scripts.count(base + "Editor.bundle.js") == 1
+    assert scripts.count(base + "Tile.bundle.js") == 1
+    assert base + "AppComponents.bundle.js" not in scripts
     assert base + "Report.bundle.js" not in scripts
     assert base + "Code.bundle.js" not in scripts
 

@@ -27,7 +27,7 @@ from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Problem, Project, ProjectSection, sections
 from panel_flowdash.sidebar import SECTION_NAV_CLASS
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.text import alert_pane, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
@@ -219,8 +219,9 @@ class AdminPage(Viewer):
             min_width=0,
             margin=0,
             styles=self._content_styles("reading"),
-            stylesheets=[stylesheet("admin-content")],
-            css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
+            **sheet_params(
+                "admin-content", css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS]
+            ),
         )
         self._menus: dict[str, pn.ui.MenuList] = {}
         self._nav = self._build_nav()
@@ -329,8 +330,7 @@ class AdminPage(Viewer):
                 "border-right": "1px solid var(--mui-palette-divider)",
                 "min-height": "calc(100vh - 56px)",
             },
-            stylesheets=[stylesheet("hide-below-lg")],
-            css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
+            **sheet_params("hide-below-lg", css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS]),
         )
 
     def _on_menu(self, event):

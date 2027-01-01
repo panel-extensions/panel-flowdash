@@ -13,7 +13,7 @@ from panel_flowdash.routing import COMPONENTS_ROUTE
 from panel_flowdash.sidebar import SidebarAction, SidebarItem, SidebarSection
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
-from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, sheet_params
 from panel_flowdash.ui.dashboards import DASHBOARDS_SECTION_ID
 from panel_flowdash.ui.navigation_progress import NAV_LIST_CLASS
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
@@ -138,7 +138,7 @@ class AppShell(ShellRoutes):
 
         self.rail = pn.ui.NavigationRail(
             items=[],
-            stylesheets=[stylesheet("off-phone"), stylesheet("rail-align")],
+            **sheet_params("off-phone", "rail-align"),
             on_click=self._on_rail_click,
         )
         self._known_drawer_groups: set[str] = set()
@@ -147,9 +147,8 @@ class AppShell(ShellRoutes):
             items=[],
             dense=False,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("drawer-align")],
+            **sheet_params("drawer-align", css_classes=[NAV_LIST_CLASS]),
             # Marks its rows as destinations for the navigation progress.
-            css_classes=[NAV_LIST_CLASS],
             on_click=self._on_nav_list_click,
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
@@ -158,7 +157,7 @@ class AppShell(ShellRoutes):
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[stylesheet("phone-only")],
+            **sheet_params("phone-only"),
         )
         self._url_opener = UrlOpener()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")

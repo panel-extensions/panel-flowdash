@@ -1,3 +1,5 @@
+import {deepActive, deepFind} from "./_dom.js"
+
 const ICONS = {
   back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z",
   close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
@@ -5,25 +7,6 @@ const ICONS = {
 const OVERLAY_WIDTH = 460
 // Narrower than this beside a docked panel, the overlay opens from the window's edge instead.
 const OVERLAY_MIN = 360
-
-// Finds the first element with *cls* in the document or any shadow root.
-function findDeep(cls) {
-  const roots = [document]
-  for (let i = 0; i < roots.length; i++) {
-    const found = roots[i].querySelector(`.${cls}`)
-    if (found) return found
-    for (const node of roots[i].querySelectorAll("*")) {
-      if (node.shadowRoot) roots.push(node.shadowRoot)
-    }
-  }
-  return null
-}
-
-function focused() {
-  let node = document.activeElement
-  while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement
-  return node
-}
 
 // One control closes it: a back arrow at the start of a phone's sheet, a cross elsewhere.
 function closeButton() {
@@ -101,7 +84,7 @@ export function render({ el, model }) {
   const besidePanel = () => {
     if (!model.beside) return null
     if (!beside?.isConnected) {
-      beside = findDeep(model.beside)
+      beside = deepFind(document, `.${model.beside}`)
       // Opening, closing or dragging the panel changes the page's region.
       if (beside) observer.observe(beside)
     }
@@ -170,7 +153,7 @@ export function render({ el, model }) {
     const modal = placement === "overlay" || placement === "sheet"
     const same = dialog.open && dialog.matches(":modal") === modal
     dialog.dataset.placement = placement
-    const active = focused()
+    const active = deepActive()
     if (same) return
     const keep = dialog.matches(":focus-within")
     if (!dialog.open) previous = active
@@ -212,7 +195,7 @@ export function render({ el, model }) {
   model.on("_revision", () => {
     if (!dialog.open || model.docked) return
     // A replacement can remove the focused control before the new view mounts.
-    const active = focused()
+    const active = deepActive()
     if (!dialog.matches(":focus-within") && active && active !== document.body) {
       previous = active
       if (!dialog.matches(":modal") && active.matches("textarea, input")) return
