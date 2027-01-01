@@ -27,10 +27,10 @@ ARTIFACT_PREFIX = "ui_durations_"
 DEFAULT_REPO = "panel-extensions/panel-flowdash"
 
 
-def read_run(directory: Path, os_name: str) -> dict[str, float]:
+def read_run(directory: Path, os_name: str, prefix: str = ARTIFACT_PREFIX) -> dict[str, float]:
     """Return the durations of one run, merged over the shards of *os_name* under *directory*."""
     merged: dict[str, float] = {}
-    for path in sorted(directory.glob(f"{ARTIFACT_PREFIX}{os_name}_*/*.json")):
+    for path in sorted(directory.glob(f"{prefix}{os_name}_*/*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         merged.update(
             {
@@ -55,7 +55,9 @@ def _gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
-def fetch_runs(repo: str, branch: str, workflow: str, count: int, os_name: str, into: Path):
+def fetch_runs(
+    repo: str, branch: str, workflow: str, count: int, os_name: str, into: Path, prefix: str
+):
     """Download the durations of the last *count* completed runs that uploaded them.
 
     Failed and cancelled runs count too: shards that finished still timed their
@@ -73,12 +75,12 @@ def fetch_runs(repo: str, branch: str, workflow: str, count: int, os_name: str, 
         try:
             _gh(
                 "run", "download", str(entry["databaseId"]), "--repo", repo,
-                "--pattern", f"{ARTIFACT_PREFIX}{os_name}_*", "--dir", str(target),
+                "--pattern", f"{prefix}{os_name}_*", "--dir", str(target),
             )  # fmt: skip
         except subprocess.CalledProcessError:
             # Runs that changed no code, or were cancelled early, uploaded nothing.
             continue
-        if durations := read_run(target, os_name):
+        if durations := read_run(target, os_name, prefix):
             runs.append(durations)
     return runs
 
@@ -102,18 +104,31 @@ def main(argv: list[str] | None = None) -> int:
     merge.add_argument("directories", nargs="+", type=Path)
     for command in (fetch, merge):
         command.add_argument("--os", dest="os_name", default="Linux")
+        command.add_argument(
+            "--prefix", default=ARTIFACT_PREFIX, help="Artifact name before <OS>_<shard>."
+        )
         command.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
     if args.command == "fetch":
         with tempfile.TemporaryDirectory() as tmp:
             runs = fetch_runs(
-                args.repo, args.branch, args.workflow, args.runs, args.os_name, Path(tmp)
+                args.repo,
+                args.branch,
+                args.workflow,
+                args.runs,
+                args.os_name,
+                Path(tmp),
+                args.prefix,
             )
     else:
-        runs = [durations for d in args.directories if (durations := read_run(d, args.os_name))]
+        runs = [
+            durations
+            for d in args.directories
+            if (durations := read_run(d, args.os_name, args.prefix))
+        ]
     if not runs:
-        print(f"No {ARTIFACT_PREFIX}{args.os_name}_* artifacts found.", file=sys.stderr)  # noqa: T201
+        print(f"No {args.prefix}{args.os_name}_* artifacts found.", file=sys.stderr)  # noqa: T201
         return 1
     durations = median_durations(runs)
     write(durations, args.output)
