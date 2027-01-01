@@ -465,14 +465,17 @@ async def test_quiet_alert_does_not_export_a_document(assets, smtp):
     assert not smtp.emails
 
 
-@pytest.mark.parametrize("case", ["shared", "restricted", "custom_source"])
+@pytest.mark.parametrize("case", ["shared", "restricted", "custom_source", "empty_run"])
 async def test_email_reuses_only_reports_with_the_same_rights(assets, smtp, case):
     from panel_flowdash.export import html
+    from panel_flowdash.turns import AssetTurn
 
     if case != "custom_source":
         model = assets.load_asset("owner", assets.asset_id)
         model.remove_node("revenue")
         model.node("note").config["text"] = "Sales forecast"
+        if case == "empty_run":
+            model.turns.append(AssetTurn("t1", "agent", "2026-11-17T20:14:03Z", run=""))
         assets.save_asset(model)
     people = {**PEOPLE, "eve@example.com": {"groups": ["sales"]}}
     context = _context(assets, smtp=smtp, people=people)

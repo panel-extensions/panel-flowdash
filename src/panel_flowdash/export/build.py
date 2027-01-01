@@ -1086,7 +1086,11 @@ def build_document(
 
 
 async def build_document_async(
-    editor: FlowDash, format: str, *, include_pending: bool = False, max_rows: int = MAX_ROWS
+    editor: FlowDash,
+    format: str | None = None,
+    *,
+    include_pending: bool = False,
+    max_rows: int = MAX_ROWS,
 ) -> ExportDocument:
     """Snapshot the report on the session thread and draw its charts on a worker."""
     builder = _Builder(editor, format, include_pending, max_rows)
@@ -1094,13 +1098,18 @@ async def build_document_async(
     document = builder.build()
 
     def draw(blocks: list[Block]) -> None:
-        for index, block in enumerate(blocks):
+        rendered: list[Block] = []
+        for block in blocks:
             if isinstance(block, Section):
                 draw(block.blocks)
-            elif isinstance(block, _PendingChart):
-                drawn = blocks[index] = _draw_chart(block, format)
-                if isinstance(drawn, Placeholder) and block.fallback_caption is not None:
-                    blocks.insert(index + 1, block.fallback_caption)
+            if not isinstance(block, _PendingChart):
+                rendered.append(block)
+                continue
+            drawn = _draw_chart(block, format)
+            rendered.append(drawn)
+            if isinstance(drawn, Placeholder) and block.fallback_caption is not None:
+                rendered.append(block.fallback_caption)
+        blocks[:] = rendered
 
     if any(isinstance(block, _PendingChart) for block in document.walk()):
         await asyncio.to_thread(draw, document.blocks)

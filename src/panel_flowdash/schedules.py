@@ -820,7 +820,7 @@ def _render_key(editor: FlowDash, model: AssetModel, identity: Identity) -> tupl
     if (
         type(editor) is not FlowDash
         or not editor.read_only
-        or any(turn.run for turn in model.turns)
+        or any(turn.run is not None for turn in model.turns)
     ):
         return None
     for item in model.nodes():

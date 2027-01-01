@@ -385,6 +385,14 @@ class TestDocument:
         assert chart.svg if format == "html" else chart.png
         assert threads and loop_thread not in threads
 
+    @needs_vl_convert
+    async def test_async_document_draws_both_chart_formats_by_default(self, editor):
+        from panel_flowdash.export.build import build_document_async
+
+        document = await build_document_async(editor)
+        chart = next(b for b in document.walk() if isinstance(b, Chart))
+        assert chart.svg and chart.png
+
     async def test_async_export_keeps_the_caption_when_drawing_fails(self, editor, monkeypatch):
         from panel_flowdash.export import build
 
