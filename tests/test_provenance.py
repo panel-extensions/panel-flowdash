@@ -84,6 +84,8 @@ def test_how_it_was_made_shows_the_span_of_the_run(viewing):
 
 def test_in_edit_mode_it_opens_the_sidecars_history_tab(editor):
     editor.agent_state = RunState.from_events(_run())
+    editor._flow.selection = {"nodes": ["double"], "edges": []}
+    assert editor._inspector._history_column is None
     editor.show_how_made("double")
     assert not _sheet(editor).opened
     inspector = editor._inspector

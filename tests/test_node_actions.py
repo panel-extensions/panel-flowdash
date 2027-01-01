@@ -121,7 +121,8 @@ def test_a_failing_authorize_admin_counts_as_no_admin(editor, admin, ran):
 
 
 def test_the_sidecar_menu_offers_the_action_before_remove(editor, ran):
-    header = editor._inspector._node_view("source")[0]
+    editor._flow.selection = {"nodes": ["source"], "edges": []}
+    header = editor._inspector._body[0]
     menu = next(o for o in header.select() if "fd-inspector-menu" in getattr(o, "css_classes", []))
     assert _menu_actions(menu.items) == ["duplicate", "node:test.save", "remove"]
     editor._inspector._on_node_menu("source", {"action": "node:test.save"})
@@ -315,7 +316,8 @@ def _provenance_row(view):
 
 
 def test_the_sidecar_shows_the_provenance_and_follows_edits(editor):
-    header, _ = editor._inspector._node_view("card")
+    editor._flow.selection = {"nodes": ["card"], "edges": []}
+    header, _ = editor._inspector._body
     row = _provenance_row(header)
     assert row.visible and row[0].label == "Metric: capacity"
     editor._component_instances["source"].label = "Metric: other"

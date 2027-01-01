@@ -90,6 +90,25 @@ def test_switching_to_layout_keeps_the_open_inspector_summary(page):
     expect(page.locator(".fd-inspector-header")).to_be_visible()
 
 
+def test_selecting_another_node_keeps_the_header_and_tabs_mounted(page):
+    editor, src, table = _editor()
+    serve_component(page, editor)
+    _node(page, table).click()
+    header = page.locator(".fd-inspector-header")
+    tabs = page.locator(".fd-sidecar-tabs")
+    expect(header).to_contain_text("Table")
+    original_header, original_tabs = header.element_handle(), tabs.element_handle()
+
+    _node(page, src).click()
+    expect(header.locator(".fd-inspector-subtitle")).to_have_text("Rows")
+    expect(tabs.get_by_role("tab", name="Settings")).to_be_visible()
+    assert header.evaluate("(el, before) => el === before", original_header)
+    assert tabs.evaluate("(el, before) => el === before", original_tabs)
+    tabs.get_by_role("tab", name="Tile").click()
+    expect(page.get_by_role("combobox", name="Width")).to_be_visible()
+    assert editor._inspector.tile_options.instance_id == src
+
+
 def test_selecting_a_node_shows_its_config_and_editing_it_updates_the_component(page):
     editor, _src, table = _editor()
     serve_component(page, editor)

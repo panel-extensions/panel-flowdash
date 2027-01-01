@@ -245,6 +245,46 @@ class TestInspector:
         assert editor._inspector._shown == ("node", table)
         assert checked == []
 
+    async def test_node_frame_follows_selection_and_releases_previous_node(self, editor):
+        table = editor.add_component(TABLE, description="Table description")
+        source = editor.add_component(ROWS, description="Source description")
+        inspector = editor._inspector
+        select_on_canvas(editor._flow, node_id=table)
+        header, tabs = inspector._body
+        state = editor.graph.get_state(source)
+        watchers = list(state.param.watchers["rows"]["value"])
+
+        select_on_canvas(editor._flow, node_id=source)
+        assert len(state.param.watchers["rows"]["value"]) > len(watchers)
+        assert list(inspector._body) == [header, tabs]
+        field = next(
+            w
+            for w in header.select(pn.ui.TextInput)
+            if "fd-inspector-description" in w.css_classes
+        )
+        assert field.value == "Source description"
+        field.value = "Changed source"
+
+        select_on_canvas(editor._flow, node_id=table)
+        assert state.param.watchers["rows"]["value"] == watchers
+        assert list(inspector._body) == [header, tabs]
+        assert field.value == "Table description"
+        field.value = "Changed table"
+        assert editor.node_description(source) == "Changed source"
+        assert editor.node_description(table) == "Changed table"
+
+    async def test_tile_options_built_once_on_first_activation(self, editor):
+        node = editor.add_component(TABLE)
+        select_on_canvas(editor._flow, node_id=node)
+        inspector = editor._inspector
+        assert inspector.tile_options is None
+        inspector.open_tab(node, "Tile")
+        options = inspector.tile_options
+        assert options.instance_id == node
+        inspector.open_tab(node, "Settings")
+        inspector.open_tab(node, "Tile")
+        assert inspector.tile_options is options
+
     async def test_selecting_a_node_shows_its_config(self, editor):
         table = editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=table)
@@ -287,11 +327,11 @@ class TestInspector:
     async def test_status_and_data_follow_the_component(self, editor):
         src, table = editor.add_component(ROWS), editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=table)
-        assert editor._inspector._status_dot.title == "Needs Rows"
+        assert editor._inspector._header.status_dot.title == "Needs Rows"
         assert editor._inspector._status_info == ("Needs Rows", "warning")
         editor.connect(src, "rows", table, "rows")
         editor._inspector._node_tabs.active = editor._inspector._tab_labels.index("Data")
-        assert editor._inspector._status_dot.title == "Up to date"
+        assert editor._inspector._header.status_dot.title == "Up to date"
         assert editor._inspector._status_info == ("Up to date", "success")
         assert "3 rows \u00d7 2 columns" in _texts(editor._inspector._data_column)
 
@@ -455,6 +495,7 @@ class TestInspector:
     async def test_tile_settings_change_the_saved_layout(self, editor):
         table = editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=table)
+        editor._inspector.open_tab(table, "Tile")
         options = editor._inspector.tile_options
         show, width, height = options.show_switch, options.width_select, options.height_select
         assert height.value == 300
