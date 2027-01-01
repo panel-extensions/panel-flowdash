@@ -401,6 +401,36 @@ class TestVegaLiteView:
         finally:
             editor.dispose()
 
+    @pytest.mark.parametrize("rejected", [False, True])
+    def test_schema_change_with_active_filters_fetches_the_chart_once(self, rejected):
+        editor = FlowDash(
+            {"Test/Source": source_of(_sample_pandas(), "Source")}, notifications=False
+        )
+        try:
+            ops = DashboardOps(editor)
+            ops.add_node("Test/Source", {}, name="src")
+            spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+            ops.add_node(VEGALITE_ID, {"spec": spec}, name="chart")
+            ops.connect("src.data", "chart.data")
+            iid = ops._instance("chart")
+            chart = editor.node_component(iid)
+            editor.set_filters([{"column": "state", "value": ["TX"]}])
+
+            spy = SpyQueryable(
+                nw.from_native(_sample_pandas().assign(extra=1)),
+                reject_columns={"state"} if rejected else None,
+            )
+            chart.data = spy
+            editor._global_filters.inputs_changed(iid, ["data"])
+            assert "extra" in editor._global_filters.columns(iid)
+            assert len(chart._last_frame) == (5 if rejected else 2)
+            assert ("rejected by backend" in editor._global_filters.notes(iid)[2]) == rejected
+            assert [op for op, _ in spy.log].count("to_frame") == 1
+            assert fd.request_filters(chart)
+            assert [op for op, _ in spy.log].count("to_frame") == 2
+        finally:
+            editor.dispose()
+
     def test_dashboard_chart_fetches_only_encoded_columns(self):
         spy = SpyQueryable(nw.from_native(_sample_pandas()))
         editor = FlowDash({}, notifications=False)

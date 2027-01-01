@@ -18,7 +18,11 @@ from panel.viewable import Viewer
 
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.dataflow_engine import failure_text
-from panel_flowdash.global_filters import request_filters, selection_predicates, skipped_selections
+from panel_flowdash.global_filters import (
+    _filter_request,
+    selection_predicates,
+    skipped_selections,
+)
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
@@ -382,6 +386,17 @@ class SpecView(Viewer):
             return queryable_span(q, column)
         return q.distinct_values(column, limit=1000)
 
+    _last_render: tuple | None = None
+
+    def _render_key(self):
+        return (
+            id(self.data),
+            copy.deepcopy(self.spec),
+            self.row_limit,
+            self._global_filters,
+            self._linked_selections,
+        )
+
     def __flowdash_apply_filters__(
         self, filters: Mapping[str, Predicate]
     ) -> Mapping[str, str] | None:
@@ -394,7 +409,7 @@ class SpecView(Viewer):
         incoming = dict(filters)
         if incoming != self._global_filters:
             self._global_filters = incoming
-        else:
+        elif _filter_request.get() is self or self._last_render != self._render_key():
             self._refresh()
         return {k: v for k, v in self._unapplied_filters.items() if k in incoming} or None
 
@@ -558,6 +573,7 @@ class SpecView(Viewer):
     def _refresh(self, *_events: t.Any, from_selections: bool = False) -> None:
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
+        self._last_render = None
         raw = self.data
         self._projected_out.clear()
         self._flag_source = None
@@ -614,6 +630,7 @@ class SpecView(Viewer):
             self._rendered = pane
             if self.highlight_selections and self._linked_selections:
                 self._update_highlights()
+            self._last_render = self._render_key()
         except Exception as exc:
             self._error = str(exc) or type(exc).__name__
             self._rendered = None
@@ -624,7 +641,10 @@ class SpecView(Viewer):
             and self._unapplied_filters != prev_unapplied
             and (self._global_filters or self._linked_selections)
         ):
-            request_filters(self)
+            # Report the new notes without asking for the same query again.
+            from panel_flowdash.ui.global_filters import GlobalFilters
+
+            GlobalFilters.request(self)
         self._sync_container()
 
     def _resolve_view(
