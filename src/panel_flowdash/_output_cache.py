@@ -2,6 +2,7 @@
 
 import hashlib
 import pickle
+import sys
 import threading
 import weakref
 from collections import OrderedDict
@@ -30,10 +31,12 @@ def _setting(value):
     )
 
 
-def is_cached_frame(frame):
-    import pandas as pd
+def _is_pandas_frame(frame):
+    return type(frame) is getattr(sys.modules.get("pandas"), "DataFrame", None)
 
-    return type(frame) is pd.DataFrame and "_flowdash_snapshot" in vars(frame)
+
+def is_cached_frame(frame):
+    return _is_pandas_frame(frame) and "_flowdash_snapshot" in vars(frame)
 
 
 def _frame_snapshot(frame):
@@ -74,8 +77,6 @@ def _remember(key, payload):
 
 
 def _reuse(component, source, settings, compute):
-    import pandas as pd
-
     key = (component, source, settings)
     with _lock:
         snapshot = _cache.get(key)
@@ -90,14 +91,14 @@ def _reuse(component, source, settings, compute):
             if len(payload) > _MAX_BYTES:
                 return original
             result = pickle.loads(payload)
-            if type(result) is pd.DataFrame:
+            if _is_pandas_frame(result):
                 # Pandas may change block layout on the first round trip.
                 payload = pickle.dumps(result, protocol=5)
         except _PICKLE_ERRORS:
             return original
         if len(payload) > _MAX_BYTES or (snapshot := _remember(key, payload)) is None:
             return original
-    if type(result) is pd.DataFrame:
+    if _is_pandas_frame(result):
         # Not a column or DataFrame.attrs: the marker must not propagate to derived frames.
         vars(result)["_flowdash_snapshot"] = weakref.ref(snapshot)
     return result

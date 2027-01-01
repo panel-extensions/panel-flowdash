@@ -21,7 +21,9 @@ def __getattr__(name: str):
     if name in ("Serve", "server_base_url"):
         from panel_flowdash.command import serve
 
-        return getattr(serve, name)
+        value = getattr(serve, name)
+        globals()[name] = value
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

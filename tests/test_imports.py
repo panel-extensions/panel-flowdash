@@ -91,6 +91,39 @@ def test_importing_a_light_module_does_not_load_the_editor_or_pandas(module):
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
 
 
+def test_filters_and_public_outputs_only_load_pandas_when_needed():
+    code = """
+import datetime as dt
+import sys
+import polars as pl
+from panel_flowdash._output_cache import cached_output, is_cached_frame
+from panel_flowdash.global_filters import column_options, comparable_span, plain_value
+
+assert not is_cached_frame(object())
+assert plain_value("x") == "x"
+assert column_options([pl.DataFrame({"city": ["B", "A", "B"]})], "city") == ["A", "B"]
+assert comparable_span([(dt.date(2025, 1, 1), dt.date(2025, 1, 2))]) == (
+    dt.datetime(2025, 1, 1), dt.datetime(2025, 1, 2)
+)
+assert cached_output(bytes.decode)(b"x") == "x"
+assert "pandas" not in sys.modules
+
+@cached_output
+def load(data):
+    import pandas as pd
+    return pd.DataFrame({"city": [data.decode()]})
+
+assert is_cached_frame(load(b"A"))
+
+import numpy as np
+import pandas as pd
+stamp = pd.Timestamp("2025-01-02T03:04:05")
+assert plain_value(np.datetime64(stamp, "ns")) == "2025-01-02T03:04:05"
+assert all(type(bound) is dt.datetime for bound in comparable_span([(stamp, stamp)]))
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 @pytest.mark.parametrize("args", [[], ["store"], ["project"], ["serve"]])
 def test_help_only_imports_the_selected_command(args):
     code = f"""

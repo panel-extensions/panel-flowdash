@@ -73,6 +73,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import math
+import sys
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
 
@@ -548,16 +549,20 @@ def filter_frame(frame: t.Any, predicates: Mapping[str, Predicate]) -> t.Any:
     return filter_frame_checked(frame, predicates)[0]
 
 
+def _python_date(value: dt.date) -> dt.date:
+    if isinstance(value, getattr(sys.modules.get("pandas"), "Timestamp", ())):
+        return value.to_pydatetime()
+    return value
+
+
 def plain_value(value: t.Any) -> t.Any:
     """Return a column value as JSON can hold it: dates and datetimes as ISO strings."""
-    import pandas as pd
-
     if isinstance(value, np.datetime64):
+        import pandas as pd
+
         value = pd.Timestamp(value)
-    if isinstance(value, pd.Timestamp):
-        value = value.to_pydatetime()
-    if isinstance(value, (dt.datetime, dt.date)):
-        return value.isoformat()
+    if isinstance(value, dt.date):
+        return _python_date(value).isoformat()
     return value.item() if hasattr(value, "item") else value
 
 
@@ -606,10 +611,7 @@ def _span_kind(value: t.Any) -> str | None:
 
 
 def _moment(value: t.Any) -> dt.datetime:
-    import pandas as pd
-
-    if isinstance(value, pd.Timestamp):
-        value = value.to_pydatetime()
+    value = _python_date(value)
     if not isinstance(value, dt.datetime):
         value = dt.datetime.combine(value, dt.time())
     return value.replace(tzinfo=None)
