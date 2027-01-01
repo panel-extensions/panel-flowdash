@@ -177,8 +177,8 @@ These parameters control what the user sees:
 
 | Param | Default | Effect |
 |-------|---------|--------|
-| `surface` | `"workspace"` | `"workspace"` shows the canvas or tile grid, `"explore"` the Explore view of the dashboard's turns, `"report"` the Report view. |
-| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas and `"dashboard"` shows the tile grid. |
+| `surface` | `"canvas"` | `"canvas"` shows the dataflow canvas or tile grid, `"explore"` the Explore view of the dashboard's turns, `"report"` the Report view. |
+| `mode` | `"wiring"` | On the canvas surface while editing, `"wiring"` shows the ReactFlow canvas and `"dashboard"` shows the tile grid. |
 | `split` | `False` | Set `mode="dashboard", split=True` to show the canvas and tile grid side by side on wide screens. |
 | `editable` | `True` | When `False` the side panel is hidden and the grid is locked, giving a pure dashboard view. |
 | `preview` | `False` | Locks the grid without leaving edit mode, to see the dashboard as an end user does. |
@@ -340,7 +340,7 @@ under test.
 
 ### Where the page dialog goes
 
-Components open modals with `open_dialog` and `confirm` from `panel_flowdash.util` (see [Register Components](register-components.md#opening-a-dialog-from-a-component)). Both use one `Dialog` per session, which `FlowDash` lays out in its own workspace, so an embedded editor needs nothing more.
+Components open modals with `open_dialog` and `confirm` from `panel_flowdash.util` (see [Register Components](register-components.md#opening-a-dialog-from-a-component)). Both use one `Dialog` per session, which `FlowDash` lays out in its own view, so an embedded editor needs nothing more.
 
 If your page already shows the dialog, or you want it somewhere else, pass `include_page_dialog=False` to the editor and place `page_dialog()` yourself. A dialog can appear in only one layout, so do this for all but one editor on a page. Keep it out of a `Page` header, where Material UI recolors its children for the header:
 

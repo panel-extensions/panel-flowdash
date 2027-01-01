@@ -13,7 +13,10 @@ metrics:          # read by the extension that registered `metrics`
 ```
 
 FlowDash registers `general`, `theme`, `ai`, `permissions` and
-`components`, which the admin view edits;
+`components`, which the admin view edits, and `mcp`
+([Connect an OAuth MCP Server](../how-to/connect-oauth-mcp.md)),
+`delivery` ([Schedule Reports and Alerts](../how-to/schedule-reports.md)) and
+`freshness` ([Report how fresh the data is](../how-to/connect-sources.md#4-report-how-fresh-the-data-is));
 extensions add theirs, see
 [Add a Project File Section](../how-to/project-sections.md). Every key of
 the built-in sections, with its type and default, is listed in
@@ -35,7 +38,7 @@ general:
   chats: true                # kinds of asset people may open and make; at least one stays on
   dashboards: true
   reports: false
-  edit_workspace: split      # dataflow, layout or split (FlowDash.mode and FlowDash.split)
+  edit_canvas: split         # dataflow, layout or split (FlowDash.mode and FlowDash.split)
   home_dashboard: fleet      # a dashboard id or title (home_dashboard)
   live_values: hover         # click, hover or off (popup_trigger)
   history: true
@@ -288,6 +291,13 @@ Sections name secrets by environment variable, `${NAME}` or
 `${NAME:-default}`, and never hold the value. Loaders keep the reference
 and expand it with `expand_env` where it is used, and `dump` writes the
 reference back. See [Secrets](../how-to/project-sections.md#secrets).
+
+When one process serves several apps, `FlowDashApp(env_allowlist=[...])`
+limits the references of an app's project file to the variables listed and
+the AI providers' keys, e.g. `OPENAI_API_KEY`. A reference to any other
+variable, `${PANEL_OAUTH_SECRET}` say, is an error naming the variable, and
+`FLOWDASH_DATABASE_URL` is not read, so each app keeps the database it is
+given.
 
 A model provider's `api_key` may instead be stored encrypted from the admin
 view (Replace key), which needs `pip install 'panel-flowdash[secrets]'`.

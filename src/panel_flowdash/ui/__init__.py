@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         preview_kinds,
         preview_off_loop,
     )
+    from panel_flowdash.ui.panel_header import IconActions, MetaLine, PanelHeader
     from panel_flowdash.ui.text import escape_markdown
     from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
     from panel_flowdash.ui.tokens import (
@@ -59,8 +60,10 @@ _NAMES = {
     "DataTable": "data_table",
     "EDIT_COMPACT_BREAKPOINT": "dashboard_bar",
     "ICON_ONLY_WHEN_COMPACT": "dashboard_bar",
+    "IconActions": "panel_header",
     "InspectorAction": "inspector_slot",
     "MUI_SPACING_UNIT": "tokens",
+    "MetaLine": "panel_header",
     "PREVIEW_KIND_KEY": "node_preview",
     "RADIUS": "tokens",
     "SPACE": "tokens",
@@ -70,6 +73,7 @@ _NAMES = {
     "VIEW_HEADING_CLASS": "tile",
     "VIEW_HEADING_STYLESHEET": "tile",
     "WIDTH": "tokens",
+    "PanelHeader": "panel_header",
     "PreviewCaller": "node_preview",
     "chip": "chips",
     "column_html": "column_types",
@@ -119,7 +123,10 @@ __all__ = [
     "VIEW_HEADING_STYLESHEET",
     "WIDTH",
     "DataTable",
+    "IconActions",
     "InspectorAction",
+    "MetaLine",
+    "PanelHeader",
     "PreviewCaller",
     "SpacingError",
     "TypeStep",

@@ -178,9 +178,14 @@ class SourceRegistry:
     to `check`. ``allowed_env`` lists the patterns of environment variables
     a ``${VARIABLE}`` reference may name; any other reference is refused
     before `SourceKind.test` or `SourceKind.connect` is called.
+    ``freshness_log`` is the `~panel_flowdash.freshness.FreshnessLog` the
+    app's refresh times go to; None shares the process's default log, which
+    suits one app per process. Give each app its own when one process
+    serves several whose sources may share names.
     """
 
     allowed_env: Sequence[str] = ()
+    freshness_log: t.Any = None
 
     def kinds(self) -> Sequence[SourceKind]:
         """Return the kinds of source an admin may connect; none by default."""

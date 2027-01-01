@@ -304,14 +304,15 @@ up where you left off.
 The command palette (Ctrl+K) also offers **Ask** for whatever you typed.
 In full screen, a call waiting for approval shows a notice whose **Review**
 button leaves full screen and opens the drawer.
-The chat names each finished step in the dashboard's terms ("Connect filter to map",
-"Change kpi: label") and folds it away. A step a tool refused stays open as failed,
-with the reason and whether a later call of the same tool on the same node, dashboard
-or column retried it, and when a request ends with steps refused or failed and not
-redone, the agent is told to name them in its answer. Hosts name their own tools'
+The chat folds each request's steps into one work log line ("Worked for 4.9 s ·
+7 steps · …"), which opens to a row per step named in the dashboard's terms
+("Connect filter to map", "Change kpi: label"). A step a tool refused or that failed
+stays pinned under the line, with the reason and whether a later call of the same tool
+on the same node, dashboard or column retried it, and when a request ends with steps
+refused or failed and not redone, the agent is told to name them in its answer. Hosts name their own tools'
 steps with `panel_flowdash.agent.register_tool_labels({"run_sql": "Query the data"})`,
 where a label may also be a callable taking the call's arguments, and describe them
-for a chat's "What I did" with `register_step_text` (see
+for a chat's work log with `register_step_text` (see
 [the chat page](serve-project.md#the-chat-page)). On a phone the
 drawer opens over the page instead of beside it. The agent's edits appear on the
 user's canvas as they happen, as unsaved changes:
@@ -449,12 +450,17 @@ shows a notice whose Review button brings it back, and leaving Explore with an a
 of the drawer's pending opens the drawer on it. People who may only view the dashboard get the feed
 without the question box or the option to add answers.
 
-In the feed, and on a chat's page, an approval shows the tool (for an MCP tool, its server
-and name), why the project asks, and the arguments, with an argument that names one of the
-chat's answers shown as a chip. Only the person who asked may decide: they get Deny, Edit
-and Approve, and the composer says it waits for their answer. Anyone else, or anyone on a
-read-only chat, sees the request and who it waits for, without the buttons. Once decided,
-"What I did" lists the step with the decision, e.g. "Denied by ada".
+In the feed, on a chat's page and in the drawer, an approval waits in the pending dock
+above the composer, so it stays in view while the answer scrolls; what you type in the
+composer meanwhile is sent with the decision as the reason, and several waiting
+approvals show one at a time, oldest first. In the feed and on a chat's page, the
+approval shows the tool (for an MCP tool, its server and name), why the project asks,
+and the arguments, with an argument that names one of the chat's answers shown as a
+chip. Only the person who asked may decide: they get Deny and Approve in the dock, plus
+Edit on the card to adjust the tool's arguments before approving. Anyone else sees the
+request and who it waits for, without the buttons; a read-only chat has no composer, so
+there it shows in the feed without them. Once decided, the work log lists the step with
+the decision, e.g. "Denied by ada: “Wrong channel”".
 
 The Explore agent's answers stay off the dashboard until someone adds them. Each
 session builds them in an exploration of the open dashboard: a hidden editor holding

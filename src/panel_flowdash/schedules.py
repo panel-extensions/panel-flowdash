@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import datetime as dt
 import inspect
 import json
@@ -263,11 +264,16 @@ def next_run(schedule: Schedule, after: dt.datetime) -> dt.datetime:
     hours, minutes = _clock(schedule.time)
     local = after.astimezone(tz)
     if schedule.frequency == "hourly":
-        candidate = local.replace(minute=minutes, second=0, microsecond=0)
-        while candidate.astimezone(dt.UTC) <= after:
-            candidate = (candidate.astimezone(dt.UTC) + dt.timedelta(hours=1)).astimezone(tz)
-            candidate = candidate.replace(minute=minutes, second=0, microsecond=0)
-        return candidate.astimezone(dt.UTC)
+        # Step whole hours in UTC and snap each to the minute in local time. Snapping can land
+        # on the previous candidate across a 30 minute DST shift (Lord Howe Island), so the
+        # stepping must not start from the snapped time.
+        start = after.astimezone(dt.UTC).replace(minute=0, second=0, microsecond=0)
+        for step in range(-1, 49):
+            hour = (start + dt.timedelta(hours=step)).astimezone(tz)
+            candidate = hour.replace(minute=minutes, second=0, microsecond=0).astimezone(dt.UTC)
+            if candidate > after:
+                return candidate
+        raise ScheduleError("The schedule never runs.")
     day = local.date()
     for _ in range(400):
         if _runs_on(schedule, day):
@@ -654,6 +660,8 @@ class ScheduleContext:
     workspace_groups: Callable[[str], set[str] | None] | None = None
     #: The host's verified address of a user, which wins over one written in ``Name <address>``.
     email_of: Callable[[str], str | None] | None = None
+    #: Entered around each run, e.g. so it reads its app's environment and refresh times.
+    scope: Callable[[], t.ContextManager[t.Any]] | None = None
 
     def allow_by_default(self) -> bool:
         """Whether a report without sharing rules is open to everyone, as configured now."""
@@ -667,36 +675,47 @@ async def render(
     asset_id: str,
     attach: str | None = None,
     alert: Mapping[str, t.Any] | None = None,
+    *,
+    document: bool = True,
 ) -> Rendered:
     """Render the report of *asset_id* as *identity* sees it, its outputs computed afresh."""
     editor = context.make_editor(identity)
     try:
-        return await _render(editor, asset_id, context.render_timeout, attach, alert)
+        return await _render(
+            editor, asset_id, context.render_timeout, attach, alert, document=document
+        )
     finally:
         editor.dispose()
 
 
 async def _render(
     editor: FlowDash,
-    asset_id: str,
+    asset: str | AssetModel,
     timeout: float,
     attach: str | None,
     alert: Mapping[str, t.Any] | None,
+    *,
+    document: bool = True,
 ) -> Rendered:
-    from panel_flowdash.export import build_document, check_format, export_filename, write
-    from panel_flowdash.export.build import wait_for_outputs
+    from panel_flowdash.export import check_format, export_filename, write
+    from panel_flowdash.export.build import build_document_async, wait_for_outputs
     from panel_flowdash.export.html import write_html
     from panel_flowdash.export.markdown import write_markdown
     from panel_flowdash.report import output_value
 
-    editor.load(asset_id)
+    if isinstance(asset, str):
+        editor.load(asset)
+    else:
+        editor.load_model(copy.deepcopy(asset))
     await wait_for_outputs(editor, timeout=timeout)
     value = None
     if alert:
         value = output_value(editor, str(alert["node"]), str(alert["output"]))
-    document = build_document(editor, "html")
-    html = write_html(document)
-    text = write_markdown(document)
+    if not document:
+        return Rendered("", "", "", value=value)
+    report = await build_document_async(editor, "html")
+    html = write_html(report)
+    text = write_markdown(report)
     attachment = None
     if attach:
         from panel_flowdash.export import ExportFile
@@ -705,11 +724,10 @@ async def _render(
         if spec.name == "html":
             data = html.encode("utf-8")
         else:
-            data = await asyncio.to_thread(write, build_document(editor, spec.name), spec.name)
-        attachment = ExportFile(
-            data, export_filename(document.title, spec.name), spec.mime, document
-        )
-    return Rendered(document.title, html, text, attachment, value)
+            attached = await build_document_async(editor, spec.name)
+            data = await asyncio.to_thread(write, attached, spec.name)
+        attachment = ExportFile(data, export_filename(report.title, spec.name), spec.mime, report)
+    return Rendered(report.title, html, text, attachment, value)
 
 
 def _asset_info(model: AssetModel | None, schedule: Schedule) -> dict[str, t.Any]:
@@ -730,6 +748,18 @@ def _text(rendered: Rendered, url: str | None, note: str | None) -> str:
 
 
 async def run_schedule(
+    context: ScheduleContext,
+    schedule: Schedule,
+    reason: str = "schedule",
+    by: str | None = None,
+    now: dt.datetime | None = None,
+) -> dict[str, t.Any] | None:
+    """Run *schedule* once in the context's `ScheduleContext.scope`; see `_run_schedule`."""
+    with context.scope() if context.scope is not None else contextlib.nullcontext():
+        return await _run_schedule(context, schedule, reason, by, now)
+
+
+async def _run_schedule(
     context: ScheduleContext,
     schedule: Schedule,
     reason: str = "schedule",
@@ -800,6 +830,37 @@ async def run_schedule(
     return record
 
 
+def _render_key(editor: FlowDash, model: AssetModel, identity: Identity) -> tuple | None:
+    from panel_flowdash.editor import FlowDash
+    from panel_flowdash.widgets import BUILTIN_COMPONENTS, TEXT_COMPONENTS, VIEW_COMPONENTS
+
+    # Project code can read current_dashboard().user even without a declared
+    # permission. Only share known presentation components, never arbitrary sources.
+    if (
+        type(editor) is not FlowDash
+        or not editor.read_only
+        or any(turn.run is not None for turn in model.turns)
+    ):
+        return None
+    for item in model.nodes():
+        entry = editor._component_entries.get(item.component_id)
+        if entry is None or entry.app is None:
+            return None
+        cid = entry.app_id
+        if (
+            cid not in TEXT_COMPONENTS
+            and cid not in VIEW_COMPONENTS
+            and not cid.startswith("Widgets/")
+        ):
+            return None
+        if entry.app is not BUILTIN_COMPONENTS.get(cid):
+            return None
+        meta = entry.metadata
+        if meta.allow_users or meta.deny_users or meta.authorize is not None or meta.auth_pending:
+            return None
+    return (identity.groups, frozenset(editor._restricted_ids(model, unknown=True)))
+
+
 async def _deliver(
     context: ScheduleContext,
     schedule: Schedule,
@@ -825,7 +886,7 @@ async def _deliver(
     alert_info = None
     if schedule.alert:
         a = schedule.alert
-        checked = await render(context, owner, model.asset_id, alert=a)
+        checked = await render(context, owner, model.asset_id, alert=a, document=False)
         state = crossed(checked.value, a["op"], float(a["threshold"]))
         previous = schedule.alert_state
         if state is None and reason != "manual":
@@ -837,12 +898,7 @@ async def _deliver(
         if reason != "manual" and not (state and not previous):
             record["quiet"] = True
             return
-        note = (
-            f"{schedule.describe_alert()}: the value is now {_plain(checked.value)}."
-            if state
-            else f"Sent on request; {schedule.describe_alert()} does not hold now "
-            f"({_plain(checked.value)})."
-        )
+        note = _alert_note(schedule, checked.value, state)
     title = model.title
     subject = f"Alert: {title}" if alert_info and reason != "manual" else title
     recipients = recipients_of(schedule.subscribers, people)
@@ -889,21 +945,45 @@ async def _deliver(
                 {"user": recipient.user, "why": why, **({"last_seen": seen} if seen else {})}
             )
             continue
-        key = (identity.user, identity.groups)
-        if key not in cache:
-            cache[key] = await render(context, identity, model.asset_id, schedule.attach)
-        rendered = cache[key]
+        editor = context.make_editor(identity)
+        try:
+            key = _render_key(editor, model, identity)
+            if key is None:
+                rendered = await _render(
+                    editor, model.asset_id, context.render_timeout, schedule.attach, schedule.alert
+                )
+            else:
+                if key not in cache:
+                    cache[key] = await _render(
+                        editor, model, context.render_timeout, schedule.attach, schedule.alert
+                    )
+                rendered = cache[key]
+        finally:
+            editor.dispose()
+        own_note, own_alert = note, alert_info
+        if schedule.alert:
+            # The owner's value decides whether the alert fires, but each
+            # recipient is only told the value they may see themselves.
+            a = schedule.alert
+            own_state = crossed(rendered.value, a["op"], float(a["threshold"]))
+            if reason != "manual" and not own_state:
+                record["skipped"].append(
+                    {"user": recipient.user, "why": "the alert does not hold in their copy"}
+                )
+                continue
+            own_note = _alert_note(schedule, rendered.value, own_state)
+            own_alert = {**a, "value": _plain(rendered.value)}
         message = DeliveryMessage(
             schedule.id,
             asset,
             subject,
-            _text(rendered, url, note),
+            _text(rendered, url, own_note),
             rendered.html,
             [recipient],
             reason,
             url,
             rendered.attachment,
-            alert_info,
+            own_alert,
             stamp,
         )
         try:
@@ -917,6 +997,12 @@ async def _deliver(
             record.setdefault("addresses", {})[recipient.user] = recipient.email
     if errors and not record["sent"]:
         raise DeliveryError(errors[0])
+
+
+def _alert_note(schedule: Schedule, value: t.Any, state: bool | None) -> str:
+    if state:
+        return f"{schedule.describe_alert()}: the value is now {_plain(value)}."
+    return f"Sent on request; {schedule.describe_alert()} does not hold now ({_plain(value)})."
 
 
 def _plain(value: t.Any) -> t.Any:

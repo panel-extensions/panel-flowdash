@@ -1,26 +1,15 @@
-function findHosts(root, cls, found = []) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.classList?.contains(cls)) { found.push(el) }
-    if (el.shadowRoot) { findHosts(el.shadowRoot, cls, found) }
-  }
-  return found
+import {deepFind} from "./_dom.js"
+
+// Looked up in Bokeh's view tree, which is far cheaper than walking every shadow root
+// on the page while relabelling.
+function findHosts(view, cls) {
+  return [...view.owner.query((v) => v.model.css_classes?.includes(cls) ?? false)].map((v) => v.el)
 }
 
 // The one on screen where a part was rendered more than once, e.g. in the phone's sheet.
-function findHost(root, cls) {
-  const hosts = findHosts(root, cls)
-  return hosts.find((el) => el.getClientRects().length) ?? hosts[0] ?? null
-}
-
-function findInput(root) {
-  if (!root) { return null }
-  const input = root.querySelector("input")
-  if (input) { return input }
-  for (const el of root.querySelectorAll("*")) {
-    const found = el.shadowRoot && findInput(el.shadowRoot)
-    if (found) { return found }
-  }
-  return null
+function findHost(view, cls) {
+  const hosts = findHosts(view, cls)
+  return hosts.find((el) => el.isConnected && el.getClientRects().length) ?? hosts.find((el) => el.isConnected) ?? null
 }
 
 function editable(target) {
@@ -28,12 +17,12 @@ function editable(target) {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!target?.isContentEditable
 }
 
-export function render({ model, el }) {
-  const host = (part) => findHost(document, `fd-palette-${part}-${model.uid}`)
+export function render({ model, el, view }) {
+  const host = (part) => findHost(view, `fd-palette-${part}-${model.uid}`)
   const button = (part) => host(part)?.shadowRoot?.querySelector("button") ?? null
 
-  const buttons = (part) => findHosts(document, `fd-palette-${part}-${model.uid}`)
-    .map((el) => el.shadowRoot?.querySelector("button")).filter(Boolean)
+  const buttons = (part) => findHosts(view, `fd-palette-${part}-${model.uid}`)
+    .filter((el) => el.isConnected).map((el) => el.shadowRoot?.querySelector("button")).filter(Boolean)
 
   const label = () => {
     const region = host("region")
@@ -54,25 +43,32 @@ export function render({ model, el }) {
     return true
   }
 
-  // Labelled for a few seconds after each change, as the buttons can be rendered
-  // anew after they were first found, e.g. when the palette moves back from the
-  // phone's sheet.
+  // Labelled once the buttons are on the page, and again whenever they are rendered
+  // anew inside their hosts. Hosts made anew, e.g. when the palette moves back from
+  // the phone's sheet, bump label_count.
   let labelling = null
-  const relabel = () => {
-    clearInterval(labelling)
-    const started = performance.now()
-    label()
-    labelling = setInterval(() => {
-      const elapsed = performance.now() - started
-      if ((label() && elapsed > 3000) || elapsed > 20000) { clearInterval(labelling) }
-    }, 100)
+  const observer = new MutationObserver(() => label())
+  const relabel = (started = performance.now()) => {
+    cancelAnimationFrame(labelling)
+    if (label()) {
+      observer.disconnect()
+      for (const part of ["fold", "unfold"]) {
+        for (const el of findHosts(view, `fd-palette-${part}-${model.uid}`)) {
+          if (el.isConnected && el.shadowRoot) {
+            observer.observe(el.shadowRoot, { childList: true, subtree: true })
+          }
+        }
+      }
+    } else if (performance.now() - started < 5000) {
+      labelling = requestAnimationFrame(() => relabel(started))
+    }
   }
 
   let focusing = null
   const focus = (target, started = performance.now()) => {
     cancelAnimationFrame(focusing)
     const node = target === "search"
-      ? findInput(host("search")?.shadowRoot)
+      ? deepFind(host("search")?.shadowRoot, "input")
       : button("unfold")
     if (node && node.getClientRects().length) {
       node.focus()
@@ -101,7 +97,8 @@ export function render({ model, el }) {
   })
   document.addEventListener("keydown", onKey)
   model.on("remove", () => {
-    clearInterval(labelling)
+    cancelAnimationFrame(labelling)
+    observer.disconnect()
     cancelAnimationFrame(focusing)
     document.removeEventListener("keydown", onKey)
   })

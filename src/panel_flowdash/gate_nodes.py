@@ -51,7 +51,7 @@ from panel_flowdash.decisions import (
 )
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.registry import register
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.util import Skipped, is_failure, is_skipped
@@ -221,9 +221,7 @@ class Gate(_DecisionGate):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(
-            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
-        )
+        self._view = pn.ui.Column(margin=0, sizing_mode="stretch_width", **sheet_params("gate"))
         self._evaluate()
 
     def _p(self, decision: Decision) -> tuple[str, float]:
@@ -401,8 +399,7 @@ def _review_card(
         _text(reason, margin=(0, 0, 4, 0)),
         pn.ui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
         pn.Row(*buttons, margin=m(t=3)),
-        css_classes=["fd-review"],
-        stylesheets=[stylesheet("gate")],
+        **sheet_params("gate", css_classes=["fd-review"]),
         margin=(4, 0),
         sizing_mode="stretch_width",
     )
@@ -474,9 +471,7 @@ class Route(_DecisionGate):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(
-            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
-        )
+        self._view = pn.ui.Column(margin=0, sizing_mode="stretch_width", **sheet_params("gate"))
         self._evaluate()
 
     @param.depends(
@@ -663,9 +658,7 @@ class RowGate(_GateBase):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(
-            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
-        )
+        self._view = pn.ui.Column(margin=0, sizing_mode="stretch_width", **sheet_params("gate"))
         self._evaluate()
 
     def _column(self, frame) -> str | None:
@@ -797,8 +790,7 @@ class RowGate(_GateBase):
                     ),
                     *rows,
                     pn.ui.Typography(note, variant="caption", sx={"color": "text.secondary"}),
-                    css_classes=["fd-review"],
-                    stylesheets=[stylesheet("gate")],
+                    **sheet_params("gate", css_classes=["fd-review"]),
                     margin=(4, 0),
                     sizing_mode="stretch_width",
                 )

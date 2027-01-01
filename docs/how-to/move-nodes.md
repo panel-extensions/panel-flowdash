@@ -21,12 +21,13 @@ Both actions open the same dialog, preset to move or to copy:
 - **The command palette**: with nodes selected, search for **Move to…** or
   **Copy to…**.
 - **The agent**: ask it to split the dashboard or send part of it elsewhere.
-  It never moves anything on its own. Instead it shows a card in the chat with
-  the same preview the dialog gives: **Confirm** runs it, **Change** opens the
-  dialog prefilled with its nodes and target so you can adjust them, and
-  **Cancel** drops it.
+  It never moves anything on its own. Instead its proposal waits in the
+  pending dock above the chat's input, with the same preview the dialog
+  gives: **Confirm** runs it, **Change** opens the dialog prefilled with its
+  nodes and target so you can adjust them, and **Cancel** drops it. Text you
+  type in the input meanwhile is sent to the agent as your reason.
 
-  ![The agent's proposal to move a node, waiting in the chat](../assets/images/move-agent-proposal.png)
+  ![The agent's proposal to move a node, waiting in the dock above the chat's input](../assets/images/move-agent-proposal.png)
 
 You need to be able to edit the dashboard or report you start from, and the
 dialog only lists the dashboards and reports you may edit.

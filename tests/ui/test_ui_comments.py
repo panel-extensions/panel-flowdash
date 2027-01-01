@@ -1,5 +1,7 @@
 """UI tests of comments: the Comments drawer, a tile's Comment action and its count."""
 
+from unittest.mock import patch
+
 import param
 import pytest
 from panel.tests.util import wait_until
@@ -11,6 +13,7 @@ from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import AuthConfig, Identity, resolve_identity
 from panel_flowdash.comments import Comments, Rights
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.ui.comments import comment_html
 
 from .util import serve_component
 
@@ -98,6 +101,24 @@ def test_a_comment_on_a_tile_shows_its_count_until_resolved(page):
     expect(drawer.get_by_text("No open comments here.")).to_be_visible()
     page.get_by_role("button", name="Close comments").click()
     expect(tile.locator(".flowdash-tile-comments")).to_have_count(0)
+
+
+def test_first_open_refreshes_the_count_and_shows_new_comments(page):
+    store, dashboard = _plant(resolve_identity(None).user)
+    comments = _as_owner(store)
+    comments.add(dashboard.asset_id, "Initial reading")
+    count = page.locator(".fd-comments-badge .MuiBadge-badge")
+    with patch("panel_flowdash.ui.comments.comment_html", wraps=comment_html) as render:
+        _serve(page, store)
+        expect(count).to_have_text("1")
+        render.assert_not_called()
+
+    comments.add(dashboard.asset_id, "Updated reading")
+    page.get_by_role("button", name="Comments").click()
+    drawer = page.locator(".fd-comments-panel")
+    expect(drawer.get_by_text("Updated reading")).to_be_visible()
+    page.get_by_role("button", name="Close comments").click()
+    expect(count).to_have_text("2")
 
 
 def test_a_reply_joins_the_thread_from_the_comments_button(page):

@@ -121,7 +121,7 @@ def test_compact_groups_restart_after_a_mixed_row_in_dashboard_report_and_html(p
     _assert_compact_lines(boxes[:7], boxes[7]["x"], boxes[7]["width"], 280)
 
 
-@pytest.mark.parametrize("surface", ["workspace", "report"])
+@pytest.mark.parametrize("surface", ["canvas", "report"])
 @pytest.mark.parametrize(
     "note", ["Preliminary", "Preliminary results for the current financial quarter"]
 )
@@ -261,7 +261,7 @@ report:
         page,
         timeout=8000,
     )
-    in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
+    in_session(page, editor, lambda: setattr(editor, "surface", "canvas"))
     in_session(page, editor, lambda: editor.param.update(editable=True, mode="dashboard"))
     handle = page.locator(".muuri-grid-item .muuri-handle.resize")
     handle.wait_for(state="visible")

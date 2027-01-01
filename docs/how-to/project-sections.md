@@ -193,29 +193,37 @@ view's navigation under the heading of its `group`: the built-in App group
 Content, Data or one you name, alphabetically, and `"Extensions"`, the
 default, last. The view's code runs in the sessions of the app's
 admins, with their rights, so install only extensions you trust. The simplest view is any Panel
-component that saves on its own. Before each save it asks the app whether
-the viewer is still an admin, since an admin removed meanwhile may still
-have the page open: `current_app()` returns the app while the view is
-built, and its `still_admin()` reads the project file again.
+component that saves on its own. Before each save it asks whether the
+viewer is still an admin, since an admin removed meanwhile may still have
+the page open. Subclassing [`panel_flowdash.admin.AdminSection`][panel_flowdash.admin.AdminSection] does that
+for you: it keeps the app the view is built for, and its `allowed()` reads
+the project file again and is False without an app. It also gives the view
+`user`, `notify`, `audit` and `show_problems`, which shows problem text as
+plain text.
 
 ```python
 import panel as pn
 
-from panel_flowdash.admin import current_app
+from panel_flowdash.admin import AdminSection
 
 
-def branding_settings(project, editable):
-    app = current_app()
-    branding = project.get("branding") or Branding(logo="")
-    logo = pn.ui.TextInput(label="Logo", value=branding.logo, disabled=not editable)
-    save = pn.ui.Button(label="Save", disabled=not editable)
+class BrandingSettings(AdminSection):
+    def __init__(self, project, editable=True, **params):
+        super().__init__(project, editable, **params)
+        branding = project.get("branding") or Branding(logo="")
+        self._accent = branding.accent
+        self._logo = pn.ui.TextInput(label="Logo", value=branding.logo, disabled=not editable)
+        self._save = pn.ui.Button(label="Save", disabled=not editable)
+        self._save.on_click(lambda event: self.save())
 
-    def on_save(event):
-        if app is None or app.still_admin():
-            project.set("branding", Branding(logo.value, branding.accent))
+    def save(self):
+        if not self.allowed():
+            self.show_problems("Only admins can change the branding.")
+            return
+        self.project.set("branding", Branding(self._logo.value, self._accent))
 
-    save.on_click(on_save)
-    return pn.ui.Column(logo, save)
+    def __panel__(self):
+        return pn.ui.Column(self._alert, self._logo, self._save)
 
 
 BRANDING = ProjectSection(
@@ -224,9 +232,13 @@ BRANDING = ProjectSection(
     title="Branding",
     icon="palette",
     dump=dump_branding,
-    settings_view=branding_settings,
+    settings_view=BrandingSettings,
 )
 ```
+
+A view that isn't an `AdminSection` gets the app from `current_app()` while
+it is built and asks `app.still_admin()` before each save, refusing when
+there is no app.
 
 A view that returns a [`panel_flowdash.admin.SettingsForm`][panel_flowdash.admin.SettingsForm] gets the admin
 view's Save and Discard and its unsaved-changes dot instead, and its Save
@@ -306,5 +318,24 @@ class LimitsStep(WizardStep):
 
 LIMITS = ProjectSection(
     "limits", settings_loader(LIMIT_GROUPS), title="Limits", wizard_view=LimitsStep
+)
+```
+
+## 7. Sections for some apps only
+
+Sections are registered for the whole process, and one process may serve
+several apps. A section that only some of them use says which with
+`applies`, a function of the `FlowDashApp`: its admin page and setup step
+are offered only in an app it returns True for. Its loader still reads the
+section from every project file.
+
+```python
+CUSTOMER_BRANDING = ProjectSection(
+    "branding",
+    load_branding,
+    title="Branding",
+    dump=dump_branding,
+    settings_view=BrandingSettings,
+    applies=lambda app: app.title != "Internal tools",
 )
 ```

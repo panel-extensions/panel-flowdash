@@ -1,9 +1,26 @@
 name: Build
+# PRs build only when what goes into the package changes. Pushes to main, tags
+# and the merge queue's batch branches (mq-batch-*) always build; a batch builds
+# on its push rather than its PR.
 on:
   pull_request:
+    paths:
+      - "src/**"
+      - "hatch_build.py"
+      - "scripts/compile_components.py"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - "README.md"
+      - "LICENSE.txt"
+      - "pixi.toml"
+      - "pixi.lock"
+      - "pixi-pyviz-map.json"
+      - ".github/workflows/build.yml"
+      - ".github/actions/**"
   push:
     branches:
       - main
+      - "mq-batch-*"
     tags:
       - "*"
 
@@ -15,6 +32,9 @@ concurrency:
 
 jobs:
   build:
+    # A batch PR's run would repeat its push's run. A fork's branch named
+    # mq-batch-* has no push run here, so its PR builds.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'mq-batch-')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,8 +103,8 @@ jobs:
 
   release:
     name: Publish package
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [build, publish_cdn]
     runs-on: ubuntu-latest
     permissions:
       id-token: write

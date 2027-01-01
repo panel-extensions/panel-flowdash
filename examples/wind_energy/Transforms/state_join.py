@@ -24,11 +24,13 @@ class app(pn.viewable.Viewer):
     turbines = param.DataFrame(default=None, allow_None=True)
     population = param.DataFrame(default=None, allow_None=True)
 
-    @param.output(param.DataFrame)
-    @param.depends("turbines", "population")
-    def by_state(self):
+    by_state = param.DataFrame(default=None, metadata={"flowdash": {"output": True}})
+
+    @param.depends("turbines", "population", watch=True, on_init=True)
+    def _update_by_state(self):
         if self.turbines is None or self.population is None:
-            return None
+            self.by_state = None
+            return
         totals = (
             self.turbines.groupby("t_state", observed=True)
             .agg(turbines=("case_id", "size"), capacity_kw=("t_cap", "sum"))
@@ -49,21 +51,19 @@ class app(pn.viewable.Viewer):
             "population_2023",
             "watts_per_person",
         ]
-        return joined[columns].sort_values("capacity_mw", ascending=False, ignore_index=True)
+        self.by_state = joined[columns].sort_values(
+            "capacity_mw", ascending=False, ignore_index=True
+        )
 
-    def _summary(self, turbines, population):
-        joined = self.by_state()
+    def _summary(self, joined):
         if joined is None:
             return "Waiting for turbines and population"
-        unmatched = sorted(set(turbines["t_state"].dropna()) - set(population["state"]))
+        unmatched = sorted(set(self.turbines["t_state"].dropna()) - set(self.population["state"]))
         note = f"; no population for {', '.join(unmatched)}" if unmatched else ""
         return f"Joined **{len(joined)}** states{note}"
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("State join", variant="subtitle2", margin=(4, 10, 0, 10)),
-            pn.pane.Markdown(
-                pn.bind(self._summary, self.param.turbines, self.param.population),
-                margin=(0, 10),
-            ),
+            pn.ui.Markdown(pn.bind(self._summary, self.param.by_state), margin=(0, 10)),
         )

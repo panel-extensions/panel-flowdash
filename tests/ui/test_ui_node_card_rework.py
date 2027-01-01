@@ -65,9 +65,9 @@ def test_canvas_cards_and_tiles_load_stylesheets_in_their_own_roots(page):
     expect(page.locator(".fd-card")).to_have_count(2)
     expect(page.locator(".fd-pv-chart")).to_have_css("display", "flex")
     expect(page.locator(".fd-tile")).to_have_css("display", "flex")
-    assert sheets(".react-flow__pane") == [["canvas.css"]]
-    assert sheets(".fd-card") == [["node-card.css", "chart-preview.css"]] * 2
-    assert sheets(".fd-tile") == [["tile.css"]]
+    assert sheets(".react-flow__pane") == [["editor.css"]]
+    assert sheets(".fd-card") == [["editor.css"]] * 2
+    assert sheets(".fd-tile") == [["dashboard.css"]]
 
 
 def _selected(editor):
@@ -361,3 +361,40 @@ def test_card_shrinks_once_a_shorter_table_settles(page):
 
     set_rows(50)
     wait_until(lambda: node.bounding_box()["height"] == pytest.approx(tall, abs=1), page)
+
+
+def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
+    """A dashboard opened in view mode styles the card handles once Dataflow is shown."""
+    src, join = "turbines", "state_join"
+    editors = []
+
+    def app():
+        editor = FlowDash(COMPONENTS, notifications=False, editable=False)
+        editor.add_component("Demo/src", instance_id=src, position=(40, 40))
+        editor.add_component("Demo/join", instance_id=join, position=(360, 40))
+        editor.connect(src, "table", join, "turbines")
+        editors.append(editor)
+        return pn.ui.Page(main=[editor])
+
+    serve_component(page, app)
+    editor = editors[0]
+    assert editor._card_bridge.canvas_mounts == 0
+    expect(_node(page, join)).to_have_count(0)
+
+    editor.param.update(editable=True, mode="wiring")
+    pop_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="population"]')
+    expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
+    opt_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="opt_a"]')
+    expect(opt_handle).to_have_class(re.compile(r"fd-handle-hidden"))
+
+    # Back to the dashboard and to Dataflow again: the remounted canvas is styled too.
+    editor.mode = "dashboard"
+    expect(_node(page, join)).to_have_count(0)
+    editor.mode = "wiring"
+    expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
+
+    # The canvas moves into Split and back: its new views are styled too.
+    editor.split = True
+    expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
+    editor.split = False
+    expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)

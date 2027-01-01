@@ -68,6 +68,7 @@ class TestTileLayoutHelpers:
 
 def _tile_options(editor, instance_id):
     select_on_canvas(editor._flow, node_id=instance_id)
+    editor._inspector.open_tab(instance_id, "Tile")
     return editor._inspector.tile_options
 
 
@@ -88,6 +89,7 @@ class TestSidecarInLayout:
         select_on_canvas(filtered_editor._flow, node_id=chart_id)
         filtered_editor.mode = "dashboard"
         assert filtered_editor._inspector._shown == ("node", chart_id)
+        filtered_editor._inspector.open_tab(chart_id, "Tile")
         assert filtered_editor._inspector.tile_options.instance_id == chart_id
 
     async def test_width_and_height_edit_the_selected_tile(self, filtered_editor):

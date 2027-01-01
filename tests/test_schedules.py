@@ -4,9 +4,11 @@ import datetime as dt
 import email
 import email.policy
 import json
+import re
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 import pytest
 
@@ -255,6 +257,42 @@ def test_next_run_follows_the_frequency_in_the_schedules_timezone(params, after,
 
 
 @pytest.mark.parametrize(
+    "timezone, after, expected",
+    [
+        # Lord Howe Island turns its clocks back 30 minutes at 02:00 on 5 April 2026
+        # (15:00 UTC): 01:00 local was 14:00 UTC, and the next whole local hour is 02:00
+        # at UTC+10:30.
+        ("Australia/Lord_Howe", "2026-04-04T14:00:00", "2026-04-04T15:30:00"),
+        # And forward 30 minutes at 02:00 on 4 October 2026 (15:30 UTC). 02:00 does not
+        # exist that night, so after 01:00 the next run is 03:00 at UTC+11, like 02:00 in
+        # Berlin on the last Sunday of March.
+        ("Australia/Lord_Howe", "2026-10-03T14:30:00", "2026-10-03T16:00:00"),
+        # Half-hour offsets without DST still run at the local minute.
+        ("Asia/Kolkata", "2026-12-07T10:10:00", "2026-12-07T10:30:00"),
+    ],
+)
+def test_hourly_next_run_advances_across_half_hour_offsets(timezone, after, expected):
+    schedule = Schedule(
+        asset_id="a", owner="o", timezone=timezone, frequency="hourly", time="00:00"
+    )
+    found = next_run(schedule, dt.datetime.fromisoformat(after).replace(tzinfo=UTC))
+    assert found == dt.datetime.fromisoformat(expected).replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize("timezone", ["Australia/Lord_Howe", "Europe/Berlin", "Asia/Kolkata"])
+def test_hourly_runs_through_a_year_always_advance_by_at_most_ninety_minutes(timezone):
+    schedule = Schedule(
+        asset_id="a", owner="o", timezone=timezone, frequency="hourly", time="00:00"
+    )
+    run = dt.datetime(2026, 1, 1, tzinfo=UTC)
+    for _ in range(366 * 24):
+        following = next_run(schedule, run)
+        assert dt.timedelta(0) < following - run <= dt.timedelta(hours=1, minutes=30)
+        run = following
+    assert run.year == 2027
+
+
+@pytest.mark.parametrize(
     "params, message",
     [
         ({"frequency": "yearly"}, "frequency"),
@@ -451,6 +489,53 @@ async def test_email_goes_to_each_recipient_who_may_open_the_report(assets, smtp
     (logged,) = context.logged
     assert logged["kind"] == "delivery" and logged["recipients"] == 2 and logged["skipped"] == 2
     assert logged["asset"]["id"] == assets.asset_id
+
+
+async def test_quiet_alert_does_not_export_a_document(assets, smtp):
+    from panel_flowdash.export import build
+
+    context = _context(assets, smtp=smtp)
+    alert = {"node": "revenue", "output": "total", "op": ">", "threshold": 150}
+    with patch.object(build._Builder, "build", side_effect=AssertionError("unexpected export")):
+        record = await run_schedule(context, _schedule(assets, alert=alert, attach="md"))
+    assert record is None
+    assert not smtp.emails
+
+
+@pytest.mark.parametrize("case", ["shared", "restricted", "custom_source", "empty_run"])
+async def test_email_reuses_only_reports_with_the_same_rights(assets, smtp, case):
+    from panel_flowdash.export import html
+    from panel_flowdash.turns import AssetTurn
+
+    if case != "custom_source":
+        model = assets.load_asset("owner", assets.asset_id)
+        model.remove_node("revenue")
+        model.node("note").config["text"] = "Sales forecast"
+        if case == "empty_run":
+            model.turns.append(AssetTurn("t1", "agent", "2026-11-17T20:14:03Z", run=""))
+        assets.save_asset(model)
+    people = {**PEOPLE, "eve@example.com": {"groups": ["sales"]}}
+    context = _context(assets, smtp=smtp, people=people)
+    if case == "restricted":
+        make_editor = context.make_editor
+
+        def restricted(identity):
+            editor = make_editor(identity)
+            editor.authorize_component = lambda entry: identity.user != "eve@example.com"
+            return editor
+
+        context.make_editor = restricted
+    with patch.object(html, "write_html", wraps=html.write_html) as write:
+        record = await run_schedule(context, _schedule(assets))
+    assert sorted(record["sent"]) == ["alice@example.com", "carol@example.com", "eve@example.com"]
+    # Carol is also in ops. A project source can use current_dashboard().user.
+    assert write.call_count == (2 if case == "shared" else 3)
+    if case == "restricted":
+        for (to,), message in smtp.emails:
+            part = next(p for p in message.walk() if p.get_content_type() == "text/html")
+            assert (b"Sales forecast" in part.get_payload(decode=True)) == (
+                to != "eve@example.com"
+            )
 
 
 async def test_an_attachment_is_added_in_the_format_asked_for(assets, smtp):
@@ -884,3 +969,65 @@ async def test_the_hosts_verified_address_wins_over_one_written_after_a_login(as
     assert record["sent"] == ["dave"]
     assert record["addresses"] == {"dave": "dave@company.example"}
     assert [to for (to,), _ in smtp.emails] == ["dave@company.example"]
+
+
+async def test_an_alert_tells_each_recipient_only_the_value_they_may_see(
+    tmp_path, monkeypatch, smtp
+):
+    from dataclasses import replace
+
+    from panel_flowdash import ai, app as app_module, audit
+    from panel_flowdash.component_library import normalize_components
+    from panel_flowdash.delivery import SMTPDelivery
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(audit, "_TRAILS", {})
+    monkeypatch.setattr(app_module, "_SETTINGS_PROJECTS", {})
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+    store = MemoryAssetStore()
+    registry = normalize_components({**COMPONENTS, "S/margin": margin})
+    editor = FlowDash(components=registry, store=store, user="owner", notifications=False)
+    model = editor.new_dashboard("Weekly sales")
+    editor.import_dashboard(RESTRICTED_DOC)
+    editor.save()
+    editor.dispose()
+
+    app = app_module.FlowDashApp._without_session(registry, store=store, project_dir=tmp_path)
+    people = {
+        "fiona@example.com": {"groups": ["finance"]},
+        "sam@example.com": {"groups": ["sales"]},
+    }
+    email = SMTPDelivery(SMTPSettings("127.0.0.1", smtp.server_address[1], security="none"))
+    context = replace(
+        app._schedule_context(),
+        people=lambda: people,
+        channels=lambda: {"email": email},
+        stale_after=None,
+        render_timeout=2.0,
+    )
+    alert = {"node": "margin", "output": "total", "op": ">", "threshold": 10}
+    schedule = Schedule(
+        asset_id=model.asset_id,
+        owner="fiona@example.com",
+        subscribers=["fiona@example.com", "sam@example.com"],
+        alert=alert,
+    )
+
+    record = await run_schedule(context, schedule)
+    assert record["sent"] == ["fiona@example.com"]
+    assert record["skipped"] == [
+        {"user": "sam@example.com", "why": "the alert does not hold in their copy"}
+    ]
+
+    manual = await run_schedule(context, schedule, reason="manual")
+    assert sorted(manual["sent"]) == ["fiona@example.com", "sam@example.com"]
+
+    texts = {}
+    for (to,), message in smtp.emails:
+        text = next(p for p in message.walk() if p.get_content_type() == "text/plain")
+        texts.setdefault(to, []).append(text.get_payload(decode=True).decode())
+    # The "Generated HH:MM" line can itself contain 42.
+    unstamped = [re.sub(r"\*Generated .*?\*", "", text) for text in texts["sam@example.com"]]
+    assert all("42" not in text for text in unstamped)
+    assert "does not hold now (None)" in texts["sam@example.com"][0]
+    assert "margin.total above 10: the value is now 42.0" in texts["fiona@example.com"][0]

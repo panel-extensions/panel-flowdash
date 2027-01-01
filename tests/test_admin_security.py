@@ -136,6 +136,19 @@ class TestClientAddress:
 
 
 class TestWithoutSignInAdminIsLocal:
+    @pytest.fixture(autouse=True)
+    def server_loop(self):
+        """A served session starts the report scheduler on the server's event loop.
+
+        Without a current loop, Panel's scheduling warns, so these tests passed
+        only after another test in the same worker had left a loop set.
+        """
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        yield loop
+        asyncio.set_event_loop(None)
+        loop.close()
+
     def test_a_session_from_another_machine_is_not_admin_even_after_the_claim(
         self, tmp_path, sections, token
     ):

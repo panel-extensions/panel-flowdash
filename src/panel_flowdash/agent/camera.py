@@ -97,6 +97,8 @@ class DashboardCamera(JSComponent):
 
     _bundle = BUNDLE
 
+    _esm_shared: t.ClassVar[dict] = {"_dom": pathlib.Path(__file__).parents[1] / "ui" / "_dom.js"}
+
     _esm = pathlib.Path(__file__).with_name("camera.js")
 
     _importmap: t.ClassVar[dict] = {"imports": {"modern-screenshot": MODERN_SCREENSHOT}}
@@ -284,7 +286,7 @@ def shown_view(editor: FlowDash) -> str | None:
     """Return which of VIEWS the editor shows, or None when it shows another one, e.g. Explore."""
     if editor.surface == "report":
         return "report"
-    if editor.surface != "workspace":
+    if editor.surface != "canvas":
         return None
     if editor.editable and editor.mode == "wiring":
         return "canvas"
@@ -295,13 +297,13 @@ def show_view(editor: FlowDash, view: str) -> dict[str, str]:
     """Show *view* of VIEWS in the editor; return the parameters that changed and their new values.
 
     The surface and the mode change together: a report's editor puts its
-    surface back to the report as soon as it shows the workspace outside
-    the canvas.
+    surface back to the report as soon as it shows the canvas surface
+    outside wiring mode.
     """
     if view == "report":
         switched = {"surface": "report"}
     else:
-        switched = {"surface": "workspace"}
+        switched = {"surface": "canvas"}
         if view == "canvas":
             switched["mode"] = "wiring"
         elif editor.editable and editor.mode == "wiring":

@@ -12,6 +12,7 @@
     "DragGuard": "ui/drag_guard.js",
     "LayoutScale": "ui/layout_scale.js",
     "LocalPreference": "ui/split_view_local_preference.js",
+    "ModelNodeVisibility": "model_node_visibility.js",
     "NarrowQuery": "ui/controls_bar_narrow_query.js",
     "PaletteFoldBridge": "ui/palette_drawer_palette_fold_bridge.js",
     "SearchShortcut": "ui/palette_search_shortcut.js",
@@ -20,12 +21,10 @@
     "TileDrag": "ui/tile_drag.js"
   },
   "Explore": {
+    "ChatNavigator": "ui/chat_navigator.js",
     "ComposerAction": "ui/composer_action.js",
     "DropSlot": "drop_slot.js",
     "SlotBridge": "ui/slot_bridge.js"
-  },
-  "ModelNodeVisibility": {
-    "ModelNodeVisibility": "model_node_visibility.js"
   },
   "Report": {
     "AskPromptKeys": "ui/ask_prompt_keys.js",
@@ -43,12 +42,10 @@
     "FontLoader": "admin/sections_font_loader.js",
     "InspectorSlot": "ui/inspector_slot.js",
     "NavigationProgress": "ui/navigation_progress.js",
-    "UrlOpener": "ui/url_opener.js"
+    "UrlOpener": "ui/url_opener.js",
+    "WebGLGuard": "views/webgl_guard.js"
   },
   "WarningNote": {
     "WarningNote": "ui/warning_note.js"
-  },
-  "WebGLGuard": {
-    "WebGLGuard": "views/webgl_guard.js"
   }
 }

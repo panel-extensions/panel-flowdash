@@ -4,7 +4,7 @@ import pandas as pd
 import panel as pn
 import param
 
-from panel_flowdash import register
+from panel_flowdash import cached_output, register
 
 _PROJECT_KEYS = ["p_name", "t_state"]
 
@@ -25,6 +25,7 @@ def _capacity_mw(kw: pd.Series) -> pd.Series:
     return (kw.astype(float) / 1000).round(1)
 
 
+@cached_output
 def summarize_projects(df: pd.DataFrame) -> pd.DataFrame:
     """Return one row per project, largest first."""
     if df is None or df.empty:
@@ -76,22 +77,19 @@ def summarize_projects(df: pd.DataFrame) -> pd.DataFrame:
 class app(pn.viewable.Viewer):
     turbines = param.DataFrame(default=None, allow_None=True)
 
-    @param.output(param.DataFrame)
-    @param.depends("turbines")
-    def projects(self):
-        return None if self.turbines is None else summarize_projects(self.turbines)
+    projects = param.DataFrame(default=None, metadata={"flowdash": {"output": True}})
 
-    def _summary(self, turbines):
-        if turbines is None:
+    @param.depends("turbines", watch=True, on_init=True)
+    def _update_projects(self):
+        self.projects = None if self.turbines is None else summarize_projects(self.turbines)
+
+    def _summary(self, projects):
+        if projects is None:
             return "Waiting for turbines"
-        if turbines.empty:
-            return "**0** projects, **0 MW**"
-        kw = turbines.groupby(_PROJECT_KEYS, sort=False, observed=True)["t_cap"].sum()
-        capacities = _capacity_mw(kw).sort_values(ascending=False)
-        return f"**{len(capacities):,}** projects, **{capacities.sum():,.0f} MW**"
+        return f"**{len(projects):,}** projects, **{projects['capacity_mw'].sum():,.0f} MW**"
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("Projects", variant="subtitle2", margin=(4, 10, 0, 10)),
-            pn.pane.Markdown(pn.bind(self._summary, self.param.turbines), margin=(0, 10)),
+            pn.ui.Markdown(pn.bind(self._summary, self.param.projects), margin=(0, 10)),
         )

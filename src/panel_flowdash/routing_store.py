@@ -201,7 +201,7 @@ def project_store(
     for name, spec in specs.items():
         try:
             if spec["type"] == "object":
-                path = expand_env(spec["url"]).rstrip("/")
+                path = expand_env(spec["url"], directory=base).rstrip("/")
                 location = path
                 if path.startswith("file://"):
                     local = _file_path(path)
@@ -209,7 +209,7 @@ def project_store(
                     if base is not None and not local.is_absolute():
                         path = location.as_uri()
             else:
-                raw = expand_env(spec["path"])
+                raw = expand_env(spec["path"], directory=base)
                 if not raw.strip():
                     raise ValueError("empty path")
                 path = location = (directory / Path(raw).expanduser()).resolve()

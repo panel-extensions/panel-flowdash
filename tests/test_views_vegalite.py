@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import math
 import typing as t
 from collections.abc import Sequence
+from decimal import Decimal
 
 import duckdb
 import narwhals as nw
+import numpy as np
 import pandas as pd
 import panel as pn
 import polars as pl
@@ -43,6 +47,8 @@ from panel_flowdash.views.chart_design import (
     OTHER,
     TOP_CATEGORIES,
     bars_drawn,
+    is_month_number,
+    is_year,
     unregister_chart_design_hook,
 )
 from panel_flowdash.views.vegalite import (
@@ -286,15 +292,47 @@ def _render_marks(spec):
     return [group["items"] for group in groups if group["role"] == "mark"]
 
 
+def _chart_spec(view):
+    # vl-convert takes records, whereas the browser gets the named data source.
+    data = view._pane.get_root().data_sources["data"].data
+    return {**view._pane.object, "data": {"values": pd.DataFrame(data).to_dict("records")}}
+
+
 def _render_linked_marks(view):
     datasets = {
         "__flowdash_brushes": pd.DataFrame(view._pane.brushes).to_dict("records"),
         "__flowdash_filters": pd.DataFrame(view._pane.filters).to_dict("records"),
     }
-    return _render_marks({**view._pane.object, "datasets": datasets})
+    return _render_marks({**_chart_spec(view), "datasets": datasets})
 
 
 class TestVegaLiteView:
+    def test_chart_sources_preserve_column_values_without_inline_records(self):
+        data = pd.DataFrame(
+            {
+                "time": pd.to_datetime(["2024-01-02 12:34:56.789123", None, None]),
+                "amount": [Decimal("1.25"), Decimal("2"), None],
+                "kind": pd.Categorical(["low", None, "high"]),
+                "v": [1.5, np.inf, np.nan],
+            }
+        )
+        spec = {
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "time", "type": "temporal"},
+                "y": {"field": "amount", "type": "quantitative"},
+                "color": {"field": "kind", "type": "nominal"},
+                "size": {"field": "v", "type": "quantitative"},
+            },
+        }
+        view = VegaLite(data=data, spec=spec)
+        assert view._pane.object["data"] == {"name": "data"}
+        columns = view._pane.get_root().data_sources["data"].data
+        assert list(columns["time"]) == ["2024-01-02T12:34:56.789", None, None]
+        assert list(columns["amount"]) == [1.25, 2, None]
+        assert list(columns["kind"]) == ["low", None, "high"]
+        assert list(columns["v"]) == [1.5, None, None]
+
     def test_renders_across_backends_and_pushes_projection_and_limit(self):
         spec = {
             "mark": "bar",
@@ -313,8 +351,8 @@ class TestVegaLiteView:
             view = VegaLite(data=native, spec=spec)
             assert view._error == ""
             assert isinstance(view._rendered, pn.pane.Vega)
-            values = view._rendered.object["data"]["values"]
-            assert [(r["state"], r["__total"]) for r in values] == [
+            data = view._pane.get_root().data_sources["data"].data
+            assert list(zip(data["state"], data["__total"], strict=True)) == [
                 ("CA", 200),
                 ("NY", 50),
                 ("TX", 250),
@@ -324,7 +362,7 @@ class TestVegaLiteView:
         view = VegaLite(data=spy, spec=spec, row_limit=3)
         assert ("select", ("state", "capacity")) in spy.log
         assert ("to_frame", 4) in spy.log
-        assert len(view._rendered.object["data"]["values"]) == 3
+        assert len(view._pane.get_root().data_sources["data"].data["state"]) == 3
 
     def test_shared_upstream_queryable_global_filters_opt_out_and_unapplied_hint(self):
         pdf = _sample_pandas()
@@ -361,9 +399,8 @@ class TestVegaLiteView:
         editor.exclude_from_filter("state", o_iid)
 
         # Filtered chart sees only TX rows; opted-out chart still sees all 5 rows; upstream unchanged.
-        assert {r["state"] for r in f_view._rendered.object["data"]["values"]} == {"TX"}
-        assert len(f_view._rendered.object["data"]["values"]) == 2
-        assert len(o_view._rendered.object["data"]["values"]) == 5
+        assert list(f_view._pane.get_root().data_sources["data"].data["state"]) == ["TX", "TX"]
+        assert len(o_view._pane.get_root().data_sources["data"].data["state"]) == 5
         assert len(spy.to_frame()) == 5
 
         # UnappliedFilter on `year` surfaces in tile notes!
@@ -396,6 +433,60 @@ class TestVegaLiteView:
         finally:
             editor.dispose()
 
+    @pytest.mark.parametrize("rejected", [False, True])
+    def test_schema_change_with_active_filters_fetches_the_chart_once(self, rejected):
+        editor = FlowDash(
+            {"Test/Source": source_of(_sample_pandas(), "Source")}, notifications=False
+        )
+        try:
+            ops = DashboardOps(editor)
+            ops.add_node("Test/Source", {}, name="src")
+            spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+            ops.add_node(VEGALITE_ID, {"spec": spec}, name="chart")
+            ops.connect("src.data", "chart.data")
+            iid = ops._instance("chart")
+            chart = editor.node_component(iid)
+            editor.set_filters([{"column": "state", "value": ["TX"]}])
+
+            spy = SpyQueryable(
+                nw.from_native(_sample_pandas().assign(extra=1)),
+                reject_columns={"state"} if rejected else None,
+            )
+            chart.data = spy
+            editor._global_filters.inputs_changed(iid, ["data"])
+            assert "extra" in editor._global_filters.columns(iid)
+            assert len(chart._last_frame) == (5 if rejected else 2)
+            assert ("rejected by backend" in editor._global_filters.notes(iid)[2]) == rejected
+            assert [op for op, _ in spy.log].count("to_frame") == 1
+
+            spy.log.clear()
+            now_rejected = not rejected
+            spy._reject = {"state"} if now_rejected else set()
+            assert fd.request_filters(chart)
+            assert [op for op, _ in spy.log].count("to_frame") == 1
+            assert len(chart._last_frame) == (5 if now_rejected else 2)
+            assert ("rejected by backend" in editor._global_filters.notes(iid)[2]) == now_rejected
+        finally:
+            editor.dispose()
+
+    def test_filter_handover_detects_in_place_changes(self):
+        spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+        chart = VegaLite(data=_sample_pandas(), spec=spec)
+        filters = {"state": Predicate("state", "eq", "TX")}
+        chart._global_filters.update(filters)
+        chart.__flowdash_apply_filters__(filters)
+        assert chart._last_frame["state"].to_list() == ["TX", "TX"]
+
+    def test_updating_shapes_preserves_rows_for_new_models(self):
+        spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+        rows = _sample_pandas()
+        pane = VegaLite(data=rows, spec=spec)._pane
+        model = pane.get_root()
+        shapes = {"unit": [0], "mask": [rows.state.eq("TX").tolist()], "filterMask": [None]}
+        pane.update_dataset("__flowdash_shapes", shapes)
+        assert model.data_sources["__flowdash_shapes"].data == shapes
+        assert list(pane.get_root().data_sources["data"].data["state"]) == rows.state.tolist()
+
     def test_dashboard_chart_fetches_only_encoded_columns(self):
         spy = SpyQueryable(nw.from_native(_sample_pandas()))
         editor = FlowDash({}, notifications=False)
@@ -411,7 +502,7 @@ class TestVegaLiteView:
                 },
             )
         assert ("select", ("state", "capacity")) in spy.log
-        assert set(chart._pane.object["data"]["values"][0]) == {"state", "capacity"}
+        assert set(chart._pane.get_root().data_sources["data"].data) == {"state", "capacity"}
         editor.dispose()
 
     def test_linked_brush_fetches_only_the_missing_field_once(self):
@@ -423,7 +514,7 @@ class TestVegaLiteView:
             brush = Selection((Predicate("year", "eq", year),))
             assert not view.__flowdash_apply_selections__([brush])
             assert view._pane.brushes["values"] == [[[year]]]
-            assert set(view._pane.object["data"]["values"][0]) == {"state", "year"}
+            assert set(view._pane.get_root().data_sources["data"].data) == {"state", "year"}
             view.__flowdash_apply_selections__([])
         assert spy.log == [("select", ("state", "year")), ("to_frame", view.row_limit + 1)]
 
@@ -444,6 +535,32 @@ class TestVegaLiteView:
         dataset = "__flowdash_filters" if filtered else "__flowdash_brushes"
         assert model.data_sources[dataset].data["values"] == [[["TX"]]]
         assert "vlSelectionTest" in pane.object["encoding"]["opacity"]["condition"]["test"]
+
+    @pytest.mark.parametrize(
+        ("values", "width"),
+        [
+            ([0, 255], 1),
+            ([-128, 127], 1),
+            ([-1, 255], 2),
+            ([0, 65535], 2),
+            ([-32768, 32767], 2),
+            ([-32769, 65536], 4),
+            ([1, 2**40], 8),
+            ([1.5, 2.5], 8),
+        ],
+    )
+    def test_chart_integer_buffers_follow_the_range_of_each_dataset(self, values, width):
+        spec = {"mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}}}
+        view = VegaLite(data=pd.DataFrame({"x": values}), spec=spec)
+        source = view._pane.get_root().data_sources["data"]
+        assert source.data["x"].tolist() == values
+        assert source.data["x"].itemsize <= width
+        assert view._pane.object["data"] == {"name": "data"}
+
+        for new, size in [([1, 70000], 4), ([-10, 0], 1)]:
+            view._update_data(nw.from_native(pd.DataFrame({"x": new})))
+            assert source.data["x"].tolist() == new
+            assert source.data["x"].itemsize <= size
 
     def test_standalone_view_highlights_its_own_sourceless_brush(self):
         spec = {
@@ -579,7 +696,7 @@ class TestVegaLiteView:
         view = VegaLite(data=duckdb.from_df(data) if backend == "duckdb" else data, spec=spec)
         if brushed:
             view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),))])
-        rendered = view._pane.object
+        rendered = _chart_spec(view)
         for layer in rendered["layer"]:
             assert layer["encoding"]["y"]["type"] == "quantitative"
 
@@ -686,7 +803,7 @@ class TestVegaLiteView:
                 "__flowdash_brushes": [{"unit": 0, "active": False}],
                 "__flowdash_shapes": [{"unit": 0, "mask": data.keep.tolist()}],
             }
-            _, masked = _render_marks({**view._pane.object, "datasets": datasets})
+            _, masked = _render_marks({**_chart_spec(view), "datasets": datasets})
             assert ordered_values(masked) == ordered_values(foreground)
             assert [bar[size] for bar in masked] == [bar[size] for bar in foreground]
 
@@ -1165,7 +1282,7 @@ class TestTruncationAndProjection:
         spec = {**_bar_sum_spec(), "transform": [{"filter": "datum.v > 0"}]}
         view = VegaLite(data=pdf, spec=spec, row_limit=100)
         assert "row limit" in view.highlight_fallback
-        assert len(view._rendered.object["data"]["values"]) == 100
+        assert len(view._pane.get_root().data_sources["data"].data["v"]) == 100
         note = view.truncation_note
         assert note is not None and "first 100 rows" in note
         assert view.__flowdash_preview__()["caption"] == "First 100 rows"
@@ -1205,7 +1322,7 @@ class TestTruncationAndProjection:
         }
         view = VegaLite(data=pdf, spec=spec)
         assert view._error == ""
-        columns = set(view._rendered.object["data"]["values"][0])
+        columns = set(view._pane.get_root().data_sources["data"].data)
         assert {"a", "b", "c"} <= columns
         assert "d" not in columns
 
@@ -1217,7 +1334,7 @@ class TestTruncationAndProjection:
             "encoding": {"x": {"field": "c", "type": "nominal"}},
         }
         view = VegaLite(data=pdf, spec=spec)
-        assert set(view._rendered.object["data"]["values"][0]) == {"a", "b", "c"}
+        assert set(view._pane.get_root().data_sources["data"].data) == {"a", "b", "c"}
 
     @pytest.mark.parametrize(
         ("transform", "fields"),
@@ -1247,7 +1364,7 @@ class TestTruncationAndProjection:
         }
         assert check_vegalite(spec, list(pdf.columns))
         view = VegaLite(data=pdf, spec=spec)
-        assert set(view._rendered.object["data"]["values"][0]) == {"k", "val", "z"}
+        assert set(view._pane.get_root().data_sources["data"].data) == {"k", "val", "z"}
 
 
 class TestPerspectiveSpec:
@@ -1346,7 +1463,6 @@ def test_a_chart_that_loses_its_rows_drops_its_brush():
     assert not view.selection.empty
     view.data = pd.DataFrame({"t": [], "a": []}, dtype="float64")
     assert view._pane is None
-    assert view._export_spec is None
     assert view.selection.empty
 
 
@@ -1405,3 +1521,257 @@ def test_a_chart_rebuilt_after_peer_filters_still_reports_skipped_predicates():
     view.__flowdash_apply_selections__([Selection((Predicate("k", "eq", "zzz"),), "peer")])
     view.__flowdash_apply_selections__([])
     assert not view._highlight_errors
+
+
+_STATE_POINTS = {
+    "mark": "point",
+    "encoding": {
+        "x": {"field": "state", "type": "nominal"},
+        "y": {"field": "mw", "type": "quantitative"},
+    },
+}
+_PICK = [{"name": "pick", "select": {"type": "point", "fields": ["state"]}}]
+
+
+@pytest.fixture
+def fleet_ops():
+    from tests._helpers.global_filters import COMPONENTS
+
+    editor = FlowDash(COMPONENTS, notifications=False)
+    ops = DashboardOps(editor)
+    ops.add_node("T/Fleet", {}, name="fleet")
+    yield ops
+    editor.dispose()
+
+
+def _fleet_chart(ops, name, spec):
+    ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+    ops.connect("fleet.data", f"{name}.data")
+    return ops.editor._component_instances[name]
+
+
+def _layered(chart) -> bool:
+    sources = set(chart._pane.get_root().data_sources)
+    layered = "__flowdash" in json.dumps(chart._pane.object, default=str)
+    assert layered == (
+        sources == {"data", "__flowdash_brushes", "__flowdash_filters", "__flowdash_shapes"}
+    )
+    return layered
+
+
+def test_charts_no_selection_can_reach_skip_the_highlight_layers(fleet_ops):
+    first = _fleet_chart(fleet_ops, "first", _STATE_POINTS)
+    second = _fleet_chart(fleet_ops, "second", {**_STATE_POINTS, "mark": "line"})
+    assert not _layered(first) and not _layered(second)
+    assert "opacity" not in first._pane.object["encoding"]
+    assert "layer" not in second._pane.object
+
+
+def test_a_chart_a_peer_brush_can_reach_keeps_the_highlight_layers(fleet_ops):
+    brushing = _fleet_chart(fleet_ops, "brushing", {**_STATE_POINTS, "params": _PICK})
+    linked = _fleet_chart(fleet_ops, "linked", _STATE_POINTS)
+    assert _layered(brushing) and _layered(linked)
+    fleet_ops.editor.exclude_from_selections("linked")
+    fleet_ops.editor._component_instances["linked"].param.trigger("spec")
+    assert not _layered(linked)
+
+
+def test_the_first_selection_adds_the_highlight_layers(fleet_ops):
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    brushing = _fleet_chart(fleet_ops, "brushing", {**_STATE_POINTS, "params": _PICK})
+    assert not _layered(chart)
+    brushing.selection = Selection((Predicate("state", "in", ("TX",)),), source="brushing")
+    assert _layered(chart)
+    assert chart._pane.brushes["values"] == [[["TX"]]]
+    pane = chart._pane
+    brushing.selection = Selection()
+    assert chart._pane is pane and _layered(chart)
+
+
+def _whole_by_rows(values, lo, hi):
+    from panel_flowdash.queryable import _unwrap_scalar
+
+    vals = [_unwrap_scalar(v) for v in values]
+    return all(v is not None and float(v).is_integer() and lo <= v <= hi for v in vals)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [1990, 2000, 2024],
+        [1990.0, 2000.0, float("nan"), None],
+        [1990.5, 2000.0],
+        [1799, 2000],
+        [2000, 2101],
+        [2000.0, float("inf")],
+        [1, 2, 12],
+        [0, 6],
+        [3.0, 12.0, None],
+        [12.0000001],
+        [13],
+    ],
+)
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "decimal"])
+def test_year_and_month_checks_match_the_per_row_check(values, backend):
+    if backend == "decimal":
+        if any(isinstance(v, float) and not math.isfinite(v) for v in values):
+            pytest.skip("Decimals hold no NaN or infinity.")
+        column = pl.Series(values, dtype=pl.Decimal(12, 7), strict=False)
+    elif backend == "pandas":
+        column = pd.Series(values)
+    elif backend == "polars":
+        column = pl.Series(values, strict=False)
+    else:
+        column = pa.chunked_array([pa.array(values, from_pandas=True)])
+    series = nw.from_native(column, series_only=True)
+    non_null = series.drop_nulls()
+    if series.dtype.is_float():
+        non_null = non_null.filter(~non_null.is_nan())
+    present = non_null.to_list()
+    assert is_year("year", column) == _whole_by_rows(present, 1800, 2100)
+    assert is_month_number("month", column) == (bool(present) and _whole_by_rows(present, 1, 12))
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [{"layer": 123}, {"mark": "line", "params": 12}, {"mark": "line", "params": [{"select": 1}]}],
+)
+def test_a_broken_peer_does_not_stop_a_valid_chart_rendering(fleet_ops, broken):
+    _fleet_chart(fleet_ops, "broken", broken)
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    assert chart._error == "" and chart._rendered is not None
+    assert _layered(chart)
+    chart.param.trigger("spec")
+    assert chart._error == "" and chart._rendered is not None
+
+
+@pytest.mark.parametrize(
+    "layers",
+    [5, [], [5], [{"@@type": 5}]],
+)
+def test_a_broken_map_peer_keeps_the_highlight_layers(fleet_ops, layers):
+    fleet_ops.add_node("Views/DeckGL", {"spec": {"layers": layers}}, name="map")
+    fleet_ops.connect("fleet.data", "map.data")
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    assert chart._error == "" and chart._rendered is not None
+    assert _layered(chart)
+
+
+@pytest.mark.parametrize(
+    ("layer", "layered"),
+    [
+        ({"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}, False),
+        ({"@@type": "DatashaderLayer", "getPosition": "@@=[lon, lat]"}, True),
+    ],
+)
+def test_only_a_datashader_map_peer_keeps_the_highlight_layers(fleet_ops, layer, layered):
+    fleet_ops.add_node("Views/DeckGL", {"spec": {"layers": [layer]}}, name="map")
+    fleet_ops.connect("fleet.data", "map.data")
+    chart = _fleet_chart(fleet_ops, "chart", _STATE_POINTS)
+    assert _layered(chart) is layered
+
+
+@pytest.mark.parametrize(
+    ("values", "year", "month"),
+    [
+        ([1999, 2000], True, False),
+        ([1999.5, 2000], False, False),
+        ([1, 4, 10], False, True),
+        ([1, 4.5, 10], False, False),
+    ],
+)
+@pytest.mark.parametrize("dtype", [pa.float16(), pa.float32(), pa.float64(), pa.int16()])
+def test_year_and_month_checks_take_explicit_arrow_dtypes(values, year, month, dtype):
+    import numpy as np
+
+    if pa.types.is_integer(dtype) and any(v != int(v) for v in values):
+        pytest.skip("Integers hold no fractions.")
+    if pa.types.is_float16(dtype):
+        if any(float(np.float16(v)) != v for v in values):
+            pytest.skip("Half floats round this value.")
+        array = pa.array(np.array(values, dtype=np.float16), type=dtype)
+    else:
+        array = pa.array(values, type=dtype)
+    column = pa.chunked_array([array])
+    assert is_year("year", column) is year
+    assert is_month_number("month", column) is month
+
+
+def test_a_selects_hook_that_becomes_unavailable_keeps_the_highlight_layers():
+    import param
+    from panel.viewable import Viewer
+
+    from panel_flowdash import register
+    from panel_flowdash.views.vegalite import SELECTION_TYPE
+    from tests._helpers.global_filters import COMPONENTS
+
+    @register(
+        component=True,
+        page=False,
+        tags=["view"],
+        requires=[{"key": "data", "type": "DataFrame"}],
+        provides=[{"key": "selection", "type": SELECTION_TYPE}],
+    )
+    class Picker(Viewer):
+        data = param.DataFrame(default=None, allow_None=True)
+        selection = param.ClassSelector(class_=Selection, default=Selection())
+        available = True
+
+        @property
+        def __flowdash_selects__(self):
+            if not self.available:
+                raise RuntimeError("hint unavailable")
+            return lambda: True
+
+        def __panel__(self):
+            return pn.ui.Str("picker")
+
+    editor = FlowDash({**COMPONENTS, "T/Picker": Picker}, notifications=False)
+    try:
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        ops.add_node("T/Picker", {}, name="picker")
+        ops.connect("fleet.data", "picker.data")
+        Picker.available = False
+        chart = _fleet_chart(ops, "chart", _STATE_POINTS)
+        assert chart._error == "" and chart._rendered is not None
+        assert _layered(chart)
+        chart.param.trigger("spec")
+        assert chart._error == "" and chart._rendered is not None
+    finally:
+        editor.dispose()
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype"),
+    [
+        ([1, 6, 12], "int8"),
+        ([0, 200], "uint8"),
+        ([1961, 2025], "int16"),
+        ([-1, 40_000], "int32"),
+        ([0, 2**40], "int64"),
+        ([1.0, float("nan"), -3.0, float("inf")], "float32"),
+        ([0.237, 1.5], "float64"),
+        ([2.0**25, 1.0], "float64"),
+        ([True, False], "bool"),
+        (["a", "b"], "<U1"),
+    ],
+)
+def test_vega_columns_are_sent_in_the_smallest_exact_dtype(values, dtype):
+    from panel_flowdash.views.vegalite import _compact_column
+
+    original = np.asarray(values)
+    compact = _compact_column(original)
+    assert compact.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(compact.astype(original.dtype), original)
+
+
+def test_vega_data_sources_hold_compact_columns_after_updates():
+    pdf = pd.DataFrame({"g": list("aabbc"), "v": range(5), "keep": [False] * 4 + [True]})
+    spec = {**_bar_sum_spec(), "transform": [{"filter": "datum.v > 0"}]}
+    view = VegaLite(data=pdf, spec=spec, filter_selections=True, row_limit=2)
+    model = view._pane.get_root()
+    assert model.data_sources["data"].data["v"].dtype == np.int8
+    view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),), source="map")])
+    assert model.data_sources["data"].data["v"].dtype == np.int8
+    assert list(model.data_sources["data"].data["v"]) == [4]

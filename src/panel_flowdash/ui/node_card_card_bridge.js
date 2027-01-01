@@ -1,26 +1,26 @@
-function findAll(root, selector, acc = []) {
-  if (!root) return acc;
-  if (root.shadowRoot) findAll(root.shadowRoot, selector, acc);
-  if (!root.querySelectorAll) return acc;
-  root.querySelectorAll(selector).forEach((el) => acc.push(el));
-  root.querySelectorAll("*").forEach((el) => {
-    if (el.shadowRoot) findAll(el.shadowRoot, selector, acc);
-  });
-  return acc;
-}
+import {deepFindAll} from "./_dom.js"
 
-function findCanvasRoot(canvasClass) {
+// Looked up in Bokeh's view tree, which is far cheaper than walking every shadow root
+// on the page, and finds nothing until the canvas is rendered.
+// Only a connected view counts: a canvas torn down as it moves between Dataflow and
+// Split may still be in the tree while its replacement is built.
+function findCanvasRoot(view, canvasClass) {
   if (!canvasClass) return document;
-  const hosts = findAll(document, `.${CSS.escape(canvasClass)}`);
-  return hosts[0] || null;
+  const canvas = view.owner.query_one((v) =>
+    Boolean(v.el?.isConnected && v.model.css_classes?.includes(canvasClass)),
+  );
+  return canvas?.shadow_el ?? null;
 }
 
-function syncAll(canvasClass, allHandles) {
-  const root = findCanvasRoot(canvasClass);
-  if (!root || !allHandles) return false;
-  const nodes = findAll(root, ".react-flow__node");
-  if (!nodes.length) return false;
-  for (const flowNode of nodes) {
+// React Flow renders its nodes in the canvas's own shadow root, so only the document
+// fallback has to look inside every shadow root on the page.
+function query(root, selector) {
+  return root === document ? deepFindAll(root, selector) : [...root.querySelectorAll(selector)];
+}
+
+function syncAll(root, allHandles) {
+  if (!root || !allHandles) return;
+  for (const flowNode of query(root, ".react-flow__node")) {
     const nid = flowNode.dataset.id;
     const handles = allHandles[nid];
     if (!handles) continue;
@@ -45,47 +45,52 @@ function syncAll(canvasClass, allHandles) {
     applyList(inHandles, "in");
     applyList(outHandles, "out");
   }
-  return true;
 }
 
 const VIEW_ONLY = new Set(["toggle_collapse"]);
 
-export function render({ el, model }) {
+export function render({ el, model, view }) {
   el.style.display = "none";
   let rafId = null;
-  let pollTimer = null;
   let observer = null;
-  let observedNodesEl = null;
+  let observed = null;
+  let waitUntil = 0;
 
+  // The editor bumps canvas_mounts when it shows the canvas. Its view may still be
+  // building then, so look for it on the next frames for a while. Once found, its
+  // shadow root is observed until React Flow renders the node container, and then
+  // only that container, so cards that render later are styled too.
   const scheduleSync = () => {
     if (rafId !== null) return;
     rafId = requestAnimationFrame(() => {
       rafId = null;
-      syncAll(model.canvas_class, model.handles);
-      attachObserver();
+      const root = findCanvasRoot(view, model.canvas_class);
+      observe(root && (query(root, ".react-flow__nodes")[0] ?? root));
+      if (root) {
+        syncAll(root, model.handles);
+      } else if (performance.now() < waitUntil) {
+        scheduleSync();
+      }
     });
   };
 
-  const attachObserver = () => {
-    const root = findCanvasRoot(model.canvas_class);
-    if (!root) return;
-    const nodesEl = findAll(root, ".react-flow__nodes")[0];
-    if (!nodesEl || nodesEl === observedNodesEl) return;
+  const observe = (target) => {
+    if (target === observed) return;
     if (observer) observer.disconnect();
-    observedNodesEl = nodesEl;
-    observer = new MutationObserver(() => scheduleSync());
-    observer.observe(nodesEl, { childList: true, subtree: true });
+    observer = null;
+    observed = target;
+    if (!target) return;
+    observer = new MutationObserver(scheduleSync);
+    observer.observe(target, { childList: true, subtree: true });
   };
 
-  const pollInitial = (tries = 0) => {
-    const ok = syncAll(model.canvas_class, model.handles);
-    attachObserver();
-    if (!ok && tries < 30) {
-      pollTimer = setTimeout(() => pollInitial(tries + 1), 150);
-    }
+  const onMount = () => {
+    waitUntil = performance.now() + 5000;
+    scheduleSync();
   };
 
-  pollInitial();
+  if (model.canvas_mounts || !model.canvas_class) onMount();
+  model.on("canvas_mounts", onMount);
   model.on("handles", scheduleSync);
 
   const locate = (ev) => {
@@ -130,7 +135,6 @@ export function render({ el, model }) {
   presses.forEach((type) => window.addEventListener(type, onPress, true));
   window.addEventListener("click", onClick, true);
   model.on("remove", () => {
-    clearTimeout(pollTimer);
     presses.forEach((type) => window.removeEventListener(type, onPress, true));
     window.removeEventListener("click", onClick, true);
     if (observer) observer.disconnect();

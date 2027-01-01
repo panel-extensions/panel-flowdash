@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import itertools
 import json
 import logging
@@ -61,6 +62,19 @@ _STALE_RESERVATION_NS = 5_000_000_000
 # Windows cannot lock a directory, so writers there lock this file in the folder.
 _LOCK_FILE = ".flowdash.lock"
 
+# How long a writer waits for another process to release the folder lock, and the
+# pauses between attempts, doubling from the first to the cap.
+_LOCK_TIMEOUT = 30.0
+_LOCK_PAUSE = 0.01
+_LOCK_PAUSE_MAX = 0.5
+
+# What a non-blocking lock attempt raises while another process holds the lock
+# (msvcrt raises EACCES, or EDEADLOCK for its blocking mode). Any other error means
+# the file system cannot lock at all.
+_LOCK_BUSY = frozenset(
+    {errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
+)
+
 # The folder, inside the store's, holding each dashboard's edit history as <id>.jsonl.
 _HISTORY_DIR = ".history"
 _COMMENTS_DIR = ".comments"
@@ -71,6 +85,10 @@ class _ReadOnlyError(AssetStoreError, PermissionError):
 
 
 class _MissingFolderError(AssetStoreError, FileNotFoundError):
+    pass
+
+
+class _LockTimeoutError(AssetStoreError, TimeoutError):
     pass
 
 
@@ -122,12 +140,30 @@ def _replace(tmp: str, target: Path) -> None:
             time.sleep(_REPLACE_PAUSE)
 
 
-def _lock_file(fd: int) -> None:
+def _try_lock_file(fd: int) -> None:
+    """Take the lock without waiting, raising an OSError in ``_LOCK_BUSY`` if it is held."""
     if fcntl is not None:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     else:
-        # Retries for about ten seconds, then raises OSError.
-        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+
+def _lock_file(fd: int, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    pause = _LOCK_PAUSE
+    while True:
+        try:
+            _try_lock_file(fd)
+            return
+        except OSError as exc:
+            if exc.errno not in _LOCK_BUSY:
+                raise
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        time.sleep(min(pause, remaining))
+        pause = min(pause * 2, _LOCK_PAUSE_MAX)
 
 
 def _unlock_file(fd: int) -> None:
@@ -298,6 +334,8 @@ class JSONFolderAssetStore(BaseAssetStore):
                     f"The dashboard id {dashboard.asset_id!r} is already used by another user."
                 )
             revision = check_revision(dashboard, revision)
+            if not stored:
+                self._delete_leftovers(dashboard.asset_id)
             self._write(
                 dataclasses.replace(dashboard, revision=revision, _creation_id=creation_id)
             )
@@ -435,6 +473,11 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     def _delete_files(self, asset_id):
         (self.path / f"{asset_id}.json").unlink(missing_ok=True)
+        self._delete_leftovers(asset_id)
+
+    def _delete_leftovers(self, asset_id):
+        # A dashboard file removed outside the store (by hand, by git or by a
+        # delete cut short) leaves these behind for the next asset given its id.
         self._history_path(asset_id).unlink(missing_ok=True)
         self._comments_path(asset_id).unlink(missing_ok=True)
         self._created_path(asset_id).unlink(missing_ok=True)
@@ -577,10 +620,27 @@ class JSONFolderAssetStore(BaseAssetStore):
                 permission=initial_permission(user_id, kind),
                 report=blank_report() if kind == REPORT_KIND else None,
             )
-            try:
-                self._write(dashboard, exclusive=True)
-            except FileExistsError:
-                continue
+            target = self.path / f"{asset_id}.json"
+            with self._locked() as locked:
+                if os.path.lexists(target):
+                    continue
+                if locked:
+                    # Readers take no lock, so the leftovers go before the file
+                    # that would make them visible as the new asset's.
+                    self._delete_leftovers(asset_id)
+                try:
+                    self._write(dashboard, exclusive=True)
+                except FileExistsError:
+                    continue
+                if not locked:
+                    # Without the folder lock another process may create the
+                    # same id meanwhile, so only the winner of the exclusive
+                    # write may clear leftovers, and it backs out if it cannot.
+                    try:
+                        self._delete_leftovers(asset_id)
+                    except BaseException:
+                        target.unlink(missing_ok=True)
+                        raise
             break
         return dashboard
 
@@ -596,7 +656,11 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     @contextlib.contextmanager
     def _locked(self):
-        """Hold the folder's write lock, shared with other processes using the folder."""
+        """Hold the folder's write lock, shared with other processes using the folder.
+
+        Yields whether the OS lock was taken; without it only this process's
+        writers are serialized.
+        """
         with self._thread_lock:
             try:
                 if fcntl is not None:
@@ -613,7 +677,7 @@ class JSONFolderAssetStore(BaseAssetStore):
             try:
                 locked = self._lock_fd(fd)
                 try:
-                    yield
+                    yield locked
                 finally:
                     if locked:
                         _unlock_file(fd)
@@ -622,7 +686,13 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     def _lock_fd(self, fd: int) -> bool:
         try:
-            _lock_file(fd)
+            _lock_file(fd, _LOCK_TIMEOUT)
+        except TimeoutError:
+            raise _LockTimeoutError(
+                f"Another process has held the lock on the dashboard folder {self.path} "
+                f"for more than {_LOCK_TIMEOUT:g} seconds, so the change was not saved. "
+                "Try again once it has finished."
+            ) from None
         except OSError as exc:
             # Some network file systems do not support locks; this process's
             # writers are still serialized by the thread lock.

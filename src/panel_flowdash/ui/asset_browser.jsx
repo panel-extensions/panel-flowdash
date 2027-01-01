@@ -1,26 +1,10 @@
 import {useEffect, useMemo, useRef, useState} from "react"
 import {
-  Box, Button, ButtonGroup, Chip, Divider, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem,
+  Box, Button, ButtonGroup, Chip, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem,
   TextField, ToggleButton, ToggleButtonGroup,
 } from "@mui/material"
 
-// Spelled out, as the shadow root of a compiled component lacks the
-// stylesheet that defines the material-icons class.
-const ICON_FONT = {
-  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
-  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
-  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
-}
-
-function MIcon({sx, fontSize, children, ...props}) {
-  const size = fontSize === "small" ? 18 : undefined
-  return <Icon baseClassName="fd-icon" {...props} sx={{...ICON_FONT, ...(size ? {fontSize: size} : {}), ...sx}}>{children}</Icon>
-}
-
-// A plain glyph, for the many icons in cards where an Icon component each would cost.
-function Glyph({children, className = ""}) {
-  return <span className={`mi ${className}`} aria-hidden="true">{children}</span>
-}
+import {cardSx, ELLIPSIS, Glyph, GRID, MIcon} from "./_mui.jsx"
 
 // The list's columns after the icon and the name, and the ⋮ column last.
 const COLUMN_LABELS = {kind: "Kind", answers: "Answers", owner: "Owner", edited: "Last edited", sharing: "Sharing"}
@@ -35,10 +19,8 @@ function listColumns(columns) {
 function rootSx(thumbHeight, columns) {
   return (theme) => {
     const p = theme.palette
-    const ellipsis = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}
     const dark = p.mode === "dark"
     const fill = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.07)"
-    const card = `var(--fd-surface-card, ${p.background.paper})`
     // A thumbnail's tiles and sheet are surfaces on the card. In light mode the
     // preview is a tinted well holding paper-white tiles; in dark mode a lighter
     // surface means raised, so the well goes and the tiles are lighter than the card.
@@ -48,25 +30,12 @@ function rootSx(thumbHeight, columns) {
     return {
       width: "100%",
       containerType: "inline-size",
-      fontFamily: theme.typography.fontFamily,
-      color: p.text.primary,
-      "& .mi": {...ICON_FONT, fontSize: "1.25rem", display: "inline-block"},
+      ...cardSx(theme, "& .fd-browse-grid > .flowdash-dashboard-card"),
       "& .fd-browse-header": {display: "flex", alignItems: "center", gap: "8px", minHeight: 40},
-      "& .fd-browse-title": {fontSize: "var(--fd-title-md, 1.25rem)", lineHeight: "28px", fontWeight: 500, margin: 0, ...ellipsis},
+      "& .fd-browse-title": {fontSize: "var(--fd-title-md, 1.25rem)", lineHeight: "28px", fontWeight: 500, margin: 0, ...ELLIPSIS},
       "& .fd-browse-count": {fontSize: "var(--fd-title-md, 1.25rem)", lineHeight: "28px", color: p.text.secondary},
-      "& .fd-browse-grid": {
-        display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "16px",
-        alignItems: "start", marginTop: "16px",
-      },
+      "& .fd-browse-grid": {...GRID, marginTop: "16px"},
       "& .flowdash-dashboard-card": {position: "relative"},
-      "& .fd-browse-grid > .flowdash-dashboard-card": {
-        boxSizing: "border-box", border: `1px solid ${p.divider}`,
-        borderRadius: `${theme.shape.borderRadius}px`, background: card,
-        overflow: "hidden", transition: "box-shadow 0.15s",
-      },
-      "& .fd-browse-grid > .flowdash-dashboard-card:hover": {boxShadow: "0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14)"},
-      "& .card": {cursor: "pointer", color: p.text.primary, outline: "none", borderRadius: "inherit"},
-      "& .card:focus-visible": {boxShadow: `inset 0 0 0 2px ${p.primary.main}`},
       // The preview draws fills only, so the card's outline is its only border.
       "& .thumb": {
         position: "relative", height: thumbHeight, overflow: "hidden", boxSizing: "border-box",
@@ -100,7 +69,7 @@ function rootSx(thumbHeight, columns) {
       },
       "& .thumb.badged .sheet": {top: 36},
       "& .sheet > *": {flex: "none"},
-      "& .sheet .ptitle": {fontSize: "var(--fd-text-xs, 0.6875rem)", fontWeight: 500, ...ellipsis},
+      "& .sheet .ptitle": {fontSize: "var(--fd-text-xs, 0.6875rem)", fontWeight: 500, ...ELLIPSIS},
       "& .sheet .ph": {height: 6, width: "45%", borderRadius: 3, background: p.text.secondary, opacity: 0.45},
       "& .sheet .pl": {height: 4, borderRadius: 2, background: p.divider},
       "& .sheet .pl.short": {width: "70%"},
@@ -114,7 +83,7 @@ function rootSx(thumbHeight, columns) {
       "& .thumb.badged .chat": {top: 34},
       "& .chat .bubble": {
         alignSelf: "flex-end", maxWidth: "85%", padding: "4px 8px", borderRadius: "12px", fontSize: "var(--fd-text-xs, 0.6875rem)",
-        ...ellipsis, background: fill, color: p.text.primary, flex: "none",
+        ...ELLIPSIS, background: fill, color: p.text.primary, flex: "none",
       },
       "& .chat .answer": {
         flex: 1, borderRadius: "var(--fd-radius-sm, 4px) var(--fd-radius-sm, 4px) 0 0",
@@ -129,13 +98,13 @@ function rootSx(thumbHeight, columns) {
       },
       "& .chat .answer.none": {color: p.text.secondary},
       "& .body": {padding: "12px 48px 12px 16px", minWidth: 0},
-      "& .title": {fontSize: "var(--fd-title-sm, 1rem)", fontWeight: 500, lineHeight: "22px", ...ellipsis},
-      "& .meta": {fontSize: "var(--fd-text-sm, 0.75rem)", lineHeight: "18px", minHeight: 18, color: p.text.secondary, ...ellipsis},
+      "& .title": {fontSize: "var(--fd-title-sm, 1rem)", fontWeight: 500, lineHeight: "22px", ...ELLIPSIS},
+      "& .meta": {fontSize: "var(--fd-text-sm, 0.75rem)", lineHeight: "18px", minHeight: 18, color: p.text.secondary, ...ELLIPSIS},
       "& .who": {
         display: "flex", alignItems: "center", gap: "8px", marginTop: "8px", minWidth: 0,
         fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary,
       },
-      "& .who .owner-name": {minWidth: 0, ...ellipsis},
+      "& .who .owner-name": {minWidth: 0, ...ELLIPSIS},
       "& .chip": {
         display: "inline-flex", alignItems: "center", gap: "4px", height: 22, padding: "0 8px", flex: "none",
         borderRadius: "var(--fd-radius-full, 999px)", fontSize: "var(--fd-text-sm, 0.75rem)", background: fill, color: p.text.primary,
@@ -154,7 +123,7 @@ function rootSx(thumbHeight, columns) {
       },
       "& .card.row:hover": {background: p.action.hover},
       "& .row.head": {height: 36, cursor: "default", fontSize: "var(--fd-text-sm, 0.75rem)", fontWeight: 500},
-      "& .row > div": {minWidth: 0, ...ellipsis},
+      "& .row > div": {minWidth: 0, ...ELLIPSIS},
       "& .row .kind-icon": {color: p.primary.main, display: "flex"},
       "& .row .name": {color: p.text.primary, fontSize: "var(--fd-text-lg, 0.875rem)", fontWeight: 500},
       "& .row .name .sub": {display: "none"},
@@ -182,7 +151,7 @@ function rootSx(thumbHeight, columns) {
         "& .row .wide": {display: "none"},
         "& .row .name .sub": {
           display: "block", fontSize: "var(--fd-text-sm, 0.75rem)", fontWeight: 400, color: p.text.secondary,
-          lineHeight: "18px", ...ellipsis,
+          lineHeight: "18px", ...ELLIPSIS,
         },
       },
     }
@@ -235,7 +204,7 @@ function MenuList({anchor, items, onClose, onPick, right = false}) {
         >
           {item.icon ? (
             <ListItemIcon sx={item.color === "error" ? {color: "inherit"} : undefined}>
-              <MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon>
+              <MIcon>{item.icon}</MIcon>
             </ListItemIcon>
           ) : null}
           {!item.icon && items.some((other) => other && other.icon) ? <ListItemIcon/> : null}
@@ -326,7 +295,7 @@ function NewButton({label, primary, items, onPick}) {
           color: "primary.contrastText", "&:hover": {bgcolor: "primary.dark"},
         }}
       >
-        <MIcon sx={{fontSize: "1.25rem"}}>add</MIcon>
+        <MIcon>add</MIcon>
       </IconButton>
       <MenuList
         anchor={menu.anchor}
@@ -649,7 +618,7 @@ export function render({model}) {
                   onClick={(event) => { event.stopPropagation(); setActive(index); setMenu({item, anchor: event.currentTarget}) }}
                   sx={{color: "text.secondary", width: CONTROL, height: CONTROL}}
                 >
-                  <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
+                  <MIcon>more_vert</MIcon>
                 </IconButton>
               </span>
             ) : null}

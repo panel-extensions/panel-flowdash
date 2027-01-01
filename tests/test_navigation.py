@@ -18,8 +18,9 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
+from panel_flowdash.routing import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from tests._helpers.fakes import FakeLocation
 from tests._helpers.projects import _shows_progress, project_package
@@ -447,7 +448,7 @@ class TestStaleNavigation:
         await asyncio.wait_for(cancelled.wait(), 1)
         await asyncio.wait_for(first, 1)
 
-        assert not any(isinstance(obj, pn.ui.Column) for obj in app._page.main)
+        assert app._launcher.__panel__() in app._page.main
 
     async def test_cancelling_navigation_itself_propagates(self, app):
         started = asyncio.Event()
@@ -733,6 +734,11 @@ async def right_nav_app(tmp_path):
 
 
 class TestNavSide:
+    async def test_the_rail_never_makes_the_drawer(self, app):
+        assert app.nav_variant == "rail"
+        app._close_nav_drawer()
+        assert app._nav_drawer_view is None
+
     async def test_right_anchors_drawer_right(self, right_nav_app):
         assert right_nav_app._nav_drawer.anchor == "right"
 

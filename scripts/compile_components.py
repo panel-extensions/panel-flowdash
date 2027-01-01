@@ -28,11 +28,13 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import types
+from collections.abc import Iterator
 
 PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "src" / "panel_flowdash"
 
@@ -45,191 +47,113 @@ ESBUILD_VERSION = "0.28.1"
 ESBUILD_OPTIONS = ("--bundle", "--format=esm", "--minify", "--loader:.js=jsx")
 PANEL_OPTIONS = {"minify": True}
 
-#: Required even if the source is missing from a checkout or sdist.
-STYLESHEETS = (
-    "access-card.css",
-    "access-page.css",
-    "access-text.css",
-    "ace-diagnostics.css",
-    "ace-position.css",
-    "ace-theme.css",
-    "admin-center.css",
-    "admin-connection.css",
-    "admin-content.css",
-    "admin-details.css",
-    "admin-diff.css",
-    "admin-icon.css",
-    "admin-kit.css",
-    "admin-log.css",
-    "admin-provider.css",
-    "admin-server.css",
-    "admin-setting.css",
-    "admin-status.css",
-    "admin-theme.css",
-    "admin-users.css",
-    "admin-wizard.css",
-    "admin-wrap.css",
-    "answer-card.css",
-    "approval.css",
-    "artifact-cell.css",
-    "bar-actions.css",
-    "bar-tooltips.css",
-    "breadcrumb-shrink.css",
-    "breadcrumb-stretch.css",
-    "canvas-width.css",
-    "canvas.css",
-    "changed-tiles.css",
-    "chart-preview.css",
-    "chat-bar.css",
-    "chat-split.css",
-    "chat-turn.css",
-    "code-consumers.css",
-    "code-footer.css",
-    "code-frame.css",
-    "code-message.css",
-    "code-number.css",
-    "code-snippet.css",
-    "code-stale.css",
-    "code-strip.css",
-    "code-switch.css",
-    "code-table.css",
-    "column-icon.css",
-    "comment.css",
-    "composer.css",
-    "control-fit.css",
-    "control-input.css",
-    "control-row.css",
-    "controls-inline.css",
-    "controls.css",
-    "data-repr.css",
-    "deckgl-controls.css",
-    "deckgl-dark.css",
-    "dock-handle.css",
-    "drawer-align.css",
-    "drawer-clip.css",
-    "drawer-handle.css",
-    "drop-slot.css",
-    "explore-feed.css",
-    "filter-remove.css",
-    "follow-up.css",
-    "gate.css",
-    "grid-content.css",
-    "grid-drag.css",
-    "grid-edit.css",
-    "hidden-bridge.css",
-    "hide-above-md.css",
-    "hide-below-lg.css",
-    "hide-below-md.css",
-    "home-footer.css",
-    "image.css",
-    "in-place.css",
-    "input-rows.css",
-    "inspect-reserve.css",
-    "inspect-table.css",
-    "inspector-avatar.css",
-    "inspector-badge.css",
-    "inspector-chart.css",
-    "inspector-bar.css",
-    "inspector-header.css",
-    "inspector-slot.css",
-    "inspector-markdown.css",
-    "inspector-spec.css",
-    "inspector-table.css",
-    "inspector-tooltip.css",
-    "kpi.css",
-    "launcher-card.css",
-    "launcher-grid.css",
-    "launcher-icon.css",
-    "launcher-item.css",
-    "launcher-layout.css",
-    "launcher-paper.css",
-    "layout-icon.css",
-    "lineage.css",
-    "map-attribution.css",
-    "map-toolbar.css",
-    "markdown.css",
-    "menu-danger.css",
-    "menus.css",
-    "model-picker.css",
-    "model-result.css",
-    "multichoice-chips.css",
-    "multichoice-oneline.css",
-    "navigation-progress.css",
-    "node-card.css",
-    "off-phone.css",
-    "palette-fold.css",
-    "phone-only.css",
-    "phone-touch.css",
-    "popout-table.css",
-    "queued-question.css",
-    "rail-align.css",
-    "rendered-text.css",
-    "report-article.css",
-    "report-block.css",
-    "report-body.css",
-    "report-contents.css",
-    "report-controls.css",
-    "report-fit.css",
-    "report-handle.css",
-    "report-icon.css",
-    "report-layout.css",
-    "report-meta.css",
-    "report-name.css",
-    "report-no-scroll-button.css",
-    "report-page-break.css",
-    "report-phone-row.css",
-    "report-prose.css",
-    "report-resize.css",
-    "report-scroll.css",
-    "report-selected.css",
-    "report-side.css",
-    "report-slot.css",
-    "report-sticky.css",
-    "sheet-button.css",
-    "side-panel.css",
-    "spec-gutter.css",
-    "spec-hidden-label.css",
-    "spec-paths.css",
-    "split-gutter.css",
-    "start-card.css",
-    "status-counts.css",
-    "status-keys.css",
-    "status-toggle.css",
-    "table-surface.css",
-    "template-preview.css",
-    "text-editor.css",
-    "text-headings.css",
-    "text-tile.css",
-    "tile.css",
-    "tokens.css",
-    "tool-result.css",
-    "transform-step.css",
-    "unsaved-changes.css",
-    "warning-note.css",
+# Shared with AssetSheet so a release wheel needs no compiler at runtime.
+CSS = json.loads((PACKAGE / "css.json").read_bytes())
+STYLESHEETS = {f"{name}.css": sources for name, sources in CSS["bundles"].items()}
+CSS_OPTIONS = ("--loader=css", "--minify")
+
+# Consume comments, quoted values and escapes whole so their braces and
+# selector-like text never participate in scoping.
+_CSS_TOKENS = re.compile(
+    r"""/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[{}]|@keyframes\b|(?<!&):host\b""",
+    re.DOTALL | re.IGNORECASE,
 )
 
+
+def _keyframes_end(stem: str, tokens: Iterator[re.Match[str]]) -> int:
+    depth = 0
+    for token in tokens:
+        if token[0] == "{":
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+            if depth == 0:
+                return token.end()
+    raise ValueError(f"Unclosed @keyframes in {stem}.css")
+
+
+def _scope_css(stem: str, css: str) -> str:
+    frames, rules = [], []
+    start = 0
+    tokens = _CSS_TOKENS.finditer(css)
+    for token in tokens:
+        value = token[0].lower()
+        if value == ":host":
+            # Match the host itself rather than a descendant.
+            rules.extend((css[start : token.start()], "&"))
+            start = token.start()
+        elif value == "@keyframes":
+            rules.append(css[start : token.start()])
+            start = _keyframes_end(stem, tokens)
+            frames.append(css[token.start() : start])
+    rules.append(css[start:])
+    return "\n".join([*frames, f":where(:host(.fd-css-{stem})) {{\n{''.join(rules)}\n}}"])
+
+
+def css_source(name: str) -> str:
+    """Scope each sheet to its own host without increasing selector specificity."""
+    sources = STYLESHEETS[name]
+    parts = []
+    for stem in sources:
+        css = (PACKAGE / "css" / f"{stem}.css").read_text(encoding="utf-8")
+        if len(sources) > 1 and stem not in CSS["unscoped"]:
+            css = _scope_css(stem, css)
+        parts.append(css)
+    return "\n".join(parts)
+
+
+def _css_header(source: str) -> str:
+    digest = hashlib.sha256(source.encode())
+    digest.update(json.dumps([ESBUILD_VERSION, *CSS_OPTIONS]).encode())
+    return f"/* source {digest.hexdigest()[:16]} */"
+
+
 #: Each compiled component's class name and its source, relative to the package.
-#: Its bundle is ``dist/<name>.bundle.js``.
+
 COMPONENTS = {
     "AddToPicker": "ui/add_to_picker.jsx",
     "AssetBrowser": "ui/asset_browser.jsx",
     "GalleryBrowser": "ui/gallery_browser.jsx",
+    "IconActions": "ui/icon_actions.jsx",
     "InputRows": "ui/input_rows.jsx",
     "IssueList": "ui/issue_list.jsx",
+    "MetaLine": "ui/meta_line.jsx",
+    "PanelHeader": "ui/panel_header.jsx",
     "Tile": "ui/tile.jsx",
     "DashboardCamera": "agent/camera.js",
+}
+
+MUI_BUNDLES = {
+    "AppComponents": (
+        "AddToPicker",
+        "AssetBrowser",
+        "GalleryBrowser",
+        "IconActions",
+        "InputRows",
+        "IssueList",
+        "MetaLine",
+        "PanelHeader",
+    ),
+    "Tile": ("Tile",),
+}
+
+#: The helper modules a compiled component imports as ``./<key>``, its ``_esm_shared``.
+SHARED = {
+    name: {"material_parts": "ui/material_parts.jsx"}
+    for name in ("IconActions", "MetaLine", "PanelHeader")
 }
 
 # The camera needs Panel's npm build. The other JSComponents have no
 # external dependencies and share an entry point per feature.
 SCRIPTS = json.loads((PACKAGE / "js.json").read_bytes())
-CALLBACKS = {"Selection": "views/selection.js", "LoadSelection": "views/load_selection.js"}
+CALLBACKS = {"Selection": "views/selection.js"}
 SCRIPT_INPUTS = {name: tuple(group.values()) for name, group in SCRIPTS.items()}
+for group in ("Code", "Editor", "Explore", "Report", "Shell"):
+    SCRIPT_INPUTS[group] += ("ui/_dom.js",)
 SCRIPT_INPUTS["Report"] += ("ui/report_blocks.js",)
 SCRIPT_INPUTS.update({name: (source,) for name, source in CALLBACKS.items()})
-BUNDLES = (*COMPONENTS, *SCRIPT_INPUTS)
-
 JS_COMPONENTS = {"DashboardCamera": "agent/camera.py"}
+BUNDLES = (*MUI_BUNDLES, *JS_COMPONENTS, *SCRIPT_INPUTS)
 
 
 def source_path(name: str) -> pathlib.Path:
@@ -291,6 +215,23 @@ def script_index(name: str) -> str:
     return generate_index(imports, list(entries), {})
 
 
+def mui_sources(name: str) -> dict[str, str]:
+    """Stage the same rendered modules and helpers that the fingerprint covers."""
+    from panel.io.compile import generate_index
+
+    entries = MUI_BUNDLES[name]
+    imports = "".join(f'import {key} from "./{key}"\n' for key in entries)
+    files = {"_mui.jsx": (PACKAGE / "ui/_mui.jsx").read_text(encoding="utf-8")}
+    if "AddToPicker" in entries:
+        files["_dom.js"] = (PACKAGE / "ui/_dom.js").read_text(encoding="utf-8")
+    for key in entries:
+        cls = stand_in(key)
+        files[f"{key}.jsx"] = jsx_source(cls)
+        files.update({f"{k}.js": code for k, code in shared_modules(cls).items()})
+    files["index.js"] = generate_index(imports, list(entries), cls._exports__)
+    return files
+
+
 def header(name: str) -> str:
     """Fingerprint all inputs, including the shared modules staged for this entry."""
     if name in SCRIPT_INPUTS:
@@ -300,17 +241,23 @@ def header(name: str) -> str:
             "options": ESBUILD_OPTIONS,
             "modules": {path: (PACKAGE / path).read_text(encoding="utf-8") for path in paths},
         }
-    else:
-        plain = name in JS_COMPONENTS
-        cls = load_class(name) if plain else stand_in(name)
+    elif name in MUI_BUNDLES:
+        source = ""
         settings = {
-            "options": PANEL_OPTIONS if plain else ESBUILD_OPTIONS,
+            "options": ESBUILD_OPTIONS,
+            "modules": mui_sources(name),
+            "externals": externals(),
+        }
+    else:
+        cls = load_class(name)
+        settings = {
+            "options": PANEL_OPTIONS,
             "exports": cls._exports__,
-            "externals": cls._esm_externals if plain else externals(),
+            "externals": cls._esm_externals,
             "importmap": cls._importmap,
             "shared": shared_modules(cls),
         }
-        source = source_path(name).read_text(encoding="utf-8") if plain else jsx_source(cls)
+        source = source_path(name).read_text(encoding="utf-8")
     settings["esbuild"] = ESBUILD_VERSION
     digest = hashlib.sha256(source.encode())
     digest.update(json.dumps(settings, sort_keys=True).encode())
@@ -355,8 +302,10 @@ def stale() -> list[str]:
                 names.append(name)
     for name in STYLESHEETS:
         out = PACKAGE / DIST / "css" / name
-        source = (PACKAGE / "css" / name).read_text(encoding="utf-8")
-        if not out.is_file() or out.read_bytes() != source.encode():
+        if (
+            not out.is_file()
+            or out.read_bytes().split(b"\n", 1)[0] != _css_header(css_source(name)).encode()
+        ):
             names.append(name)
     return names
 
@@ -376,7 +325,9 @@ def stand_in(name: str):
     # Panel resolves ``_esm`` against the module's directory, so only that matters.
     module.__file__ = str(source.parent / "__init__.py")
     sys.modules[module.__name__] = module
-    return type(name, (MaterialUIComponent,), {"__module__": module.__name__, "_esm": source.name})
+    shared = {key: PACKAGE / path for key, path in SHARED.get(name, {}).items()}
+    attrs = {"__module__": module.__name__, "_esm": source.name, "_esm_shared": shared}
+    return type(name, (MaterialUIComponent,), attrs)
 
 
 def esbuild() -> list[str]:
@@ -423,8 +374,6 @@ def compile_js_component(name: str) -> pathlib.Path:
 
 def compile_component(name: str) -> pathlib.Path:
     """Compile *name* into ``dist`` and return the bundle's path."""
-    from panel.io.compile import generate_index
-
     if name in JS_COMPONENTS:
         return compile_js_component(name)
     if name in SCRIPT_INPUTS:
@@ -441,18 +390,14 @@ def compile_component(name: str) -> pathlib.Path:
         out.write_bytes(f"{header(name)}\n".encode() + bundle)
         return out
 
-    cls = stand_in(name)
     externals_args = [
-        f"--external:{e}*" if e.endswith("/") else f"--external:{e}" for e in cls._esm_externals
+        f"--external:{e}*" if e.endswith("/") else f"--external:{e}" for e in externals()
     ]
     command = esbuild()
     with tempfile.TemporaryDirectory() as tmp:
         build = pathlib.Path(tmp)
-        (build / f"{name}.jsx").write_text(jsx_source(cls), encoding="utf-8")
-        for key, code in shared_modules(cls).items():
-            (build / f"{key}.js").write_text(code, encoding="utf-8")
-        index = generate_index(f'import {name} from "./{name}"\n', [name], cls._exports__)
-        (build / "index.js").write_text(index, encoding="utf-8")
+        for filename, code in mui_sources(name).items():
+            (build / filename).write_text(code, encoding="utf-8")
         subprocess.run(
             [
                 *command,
@@ -478,14 +423,23 @@ def main(force: bool = False) -> list[pathlib.Path]:
         if name in STYLESHEETS:
             out = PACKAGE / DIST / "css" / name
             out.parent.mkdir(parents=True, exist_ok=True)
-            css = (PACKAGE / "css" / name).read_text(encoding="utf-8")
-            out.write_text(css, encoding="utf-8", newline="\n")
+            css = css_source(name)
+            result = subprocess.run(
+                [*esbuild(), *CSS_OPTIONS], input=css.encode(), stdout=subprocess.PIPE, check=True
+            )
+            out.write_bytes(
+                _css_header(css).encode() + b"\n" + result.stdout.replace(b"\r\n", b"\n")
+            )
         else:
             out = compile_component(name)
         sys.stdout.write(f"{out}: {out.stat().st_size:,} bytes\n")
         outs.append(out)
     index = PACKAGE / DIST / "manifest.json"
     contents = manifest()
+    # Wheels and offline exports include the whole directory, even after a bundle is retired.
+    generated = {*index.parent.glob("*.bundle.js"), *index.parent.glob("css/*.css")}
+    for obsolete in generated.difference(assets()):
+        obsolete.unlink()
     if not index.is_file() or index.read_text(encoding="utf-8") != contents:
         index.write_text(contents, encoding="utf-8", newline="\n")
     return outs

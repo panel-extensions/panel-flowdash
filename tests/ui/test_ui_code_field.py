@@ -125,9 +125,8 @@ def test_escape_then_tab_leaves_the_editor(page):
     page.locator(".fd-code-edit").first.click(timeout=8000)
     large = page.locator(".fd-code-field-large")
     expect(large.locator(".ace_content")).to_contain_text("SELECT 1", timeout=8000)
-    large.locator(".ace_content").click()
-    # An Escape pressed as the editor takes focus can be lost, and Tab then stays in it.
-    page.wait_for_timeout(500)
+    # The dialog focuses Ace itself; an Escape pressed before that lands is undone by it.
+    wait_until(lambda: page.evaluate(_FOCUS_IN_ACE), page, timeout=8000)
     page.keyboard.press("Escape")
     page.keyboard.press("Tab")
     wait_until(lambda: not page.evaluate(_FOCUS_IN_ACE), page, timeout=8000)

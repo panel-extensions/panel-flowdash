@@ -61,6 +61,7 @@ async def test_arrange_button_tracks_split_preview_without_breakpoints():
     map_id = editor.add_component(MAP)
     editor.param.update(mode="dashboard", split=True)
     select_on_canvas(editor._flow, node_id=map_id)
+    editor._inspector.open_tab(map_id, "Tile")
     arrange = editor._inspector.tile_options.arrange_button
     assert not arrange.visible
 

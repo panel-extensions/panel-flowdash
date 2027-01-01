@@ -43,7 +43,7 @@ from panel_flowdash.home import (
 )
 from panel_flowdash.ui.chats import CHATS_ROUTE, own_chats
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import add_sheet, sheet_params
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
 from panel_flowdash.ui.text import text_typography
@@ -335,7 +335,7 @@ class AskLanding(Viewer):
             view = self.picker.__panel__()
             view.margin = 0
             view.styles = {**view.styles, "margin-left": "auto"}
-            view.stylesheets = [*view.stylesheets, stylesheet("model-picker")]
+            add_sheet(view, "model-picker")
             if self.picker.choices:
                 footer.append(view)
         self.composer = pn.ui.ChatAreaInput(
@@ -343,9 +343,8 @@ class AskLanding(Viewer):
             enable_upload=False,
             footer_objects=footer,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("home-footer")],
+            **sheet_params("home-footer", css_classes=["flowdash-home-composer"]),
             margin=(8, 0, 0, 0),
-            css_classes=["flowdash-home-composer"],
         )
         self.composer.param.watch(self._on_enter, "enter_pressed")
         self._suggestion_list = pn.ui.MenuList(
