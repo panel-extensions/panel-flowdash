@@ -136,8 +136,10 @@ datashader-rs = ">=0.1.0"
 gcsfs = ">=2026.12.0"
 
 [feature.test.tasks]
-test = { cmd = "pytest", depends-on = ["compile"] }
-test-coverage = { cmd = "pytest -n logical --cov=panel_flowdash --cov-report=xml --cov-report=term-missing", depends-on = ["compile"] }
+# worksteal hands the tests still queued on a busy worker to an idle one at the end of a
+# run with -n; without -n it does nothing.
+test = { cmd = "pytest --dist worksteal", depends-on = ["compile"] }
+test-coverage = { cmd = "pytest -n logical --dist worksteal --cov=panel_flowdash --cov-report=xml --cov-report=term-missing", depends-on = ["compile"] }
 
 [feature.agent.pypi-dependencies]
 # The floor follows the base dependency's.
