@@ -100,5 +100,5 @@ def test_permission_editor_problems_and_lockout_reason():
 
 def test_users_admin_error_is_text(tmp_path):
     section = _section(_app(tmp_path), "users")
-    section._show_error(PAYLOAD)
+    section.show_problems(PAYLOAD)
     _assert_shown_as_text(section._alert)

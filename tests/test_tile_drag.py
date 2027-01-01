@@ -129,13 +129,13 @@ class TestMoving:
         assert editor._grid_ids == ["heading", "chart"]
         assert editor._view_controls.placed == {"region": TOP, "select": TOP, "kpi": SIDEBAR}
         assert editor._view_controls.side
-        assert editor._workspace_area.objects[0] is editor._view_controls._left_row
+        assert editor._canvas_area.objects[0] is editor._view_controls._left_row
 
         move_to_area(editor, "kpi", GRID, before="chart")
         move_to_area(editor, "region", GRID, before="heading")
         assert _areas(editor)[GRID] == ["region", "heading", "kpi", "chart"]
         assert not editor._view_controls.side
-        assert editor._workspace_area.objects[0] is editor._view_controls.__panel__()
+        assert editor._canvas_area.objects[0] is editor._view_controls.__panel__()
 
     def test_reorder_within_an_area(self, editor):
         for iid in ("select", "kpi", "heading"):

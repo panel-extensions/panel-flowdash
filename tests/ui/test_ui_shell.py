@@ -57,6 +57,40 @@ def test_edit_and_done_switch_modes_and_url(page):
     assert not apps[0]._editor.editable
 
 
+def test_each_mode_shows_only_its_own_actions_after_a_round_trip(page):
+    store, (dash,) = _store_with("Plant")
+    model = store.load_asset(resolve_identity().user, dash)
+    model.settings = {"description": "Output of the plant"}
+    store.save_asset(model)
+    _serve_app(page, store, f"/asset/{dash}", [])
+    page.get_by_text("note tile").wait_for()
+    edit, done = page.get_by_role("button", name="Edit"), page.get_by_role("button", name="Done")
+    save = page.get_by_role("button", name="Save", exact=True)
+    fullscreen = page.get_by_role("button", name="Full screen")
+    # The lead beside the title keeps its own items: the info button in view
+    # mode, the save state in edit mode.
+    info = page.locator(".fd-description").get_by_role("button", name="About this dashboard")
+    saved = page.get_by_text("All changes saved")
+    expect(info).to_be_visible()
+
+    for _ in range(2):
+        edit.click()
+        expect(done).to_be_visible()
+        expect(save).to_be_visible()
+        expect(saved).to_be_visible()
+        expect(info).to_be_hidden()
+        expect(edit).to_be_hidden()
+        expect(fullscreen).to_be_hidden()
+
+        done.click()
+        expect(edit).to_be_visible()
+        expect(fullscreen).to_be_visible()
+        expect(done).to_be_hidden()
+        expect(save).to_be_hidden()
+        expect(saved).to_be_hidden()
+        expect(info).to_be_visible()
+
+
 def test_done_with_unsaved_changes_asks_and_discards(page):
     store, (dash,) = _store_with("Plant")
     apps = []
@@ -225,7 +259,10 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     expect(rail).to_have_css("width", "0px")
     page.keyboard.press("Control+Backslash")
     expect(rail).to_have_css("width", "80px")
-    expect(rail.get_by_role("button", name="Components")).to_be_visible()
+    # While it opens, the rail can still hold the list's entry beside its own.
+    components = rail.get_by_role("button", name="Components")
+    expect(components).to_have_count(1)
+    expect(components).to_be_visible()
     expect(show).to_have_count(0)
     wait_until(
         lambda: (

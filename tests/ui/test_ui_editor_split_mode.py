@@ -317,7 +317,16 @@ def test_clicking_a_tile_pans_to_its_off_screen_node(page):
     _open_split(page, editor)
     # Opening the split fits the view; zooming in before that fit lands would be undone.
     wait_until(lambda: bool(fitted), page, timeout=8000)
-    page.wait_for_timeout(500)
+    # Both nodes only fit at a zoom below 1, so this is the fit, not the initial viewport.
+    wait_until(
+        lambda: 0 < ((editor._flow.viewport or {}).get("zoom") or 1) < 1, page, timeout=8000
+    )
+    viewport = page.locator(".react-flow__viewport")
+    stable_box(viewport, page)
+    shown_zoom = viewport.evaluate("el => new DOMMatrix(getComputedStyle(el).transform).a")
+    wait_until(
+        lambda: ((editor._flow.viewport or {}).get("zoom") or 1) == pytest.approx(shown_zoom), page
+    )
     fitted_zoom = (editor._flow.viewport or {}).get("zoom") or 1
 
     zoom_in = page.locator(".react-flow__controls-zoomin")
@@ -408,7 +417,7 @@ def test_split_on_report_shows_canvas_resizes_and_collapses(page):
     expect(page.locator(".gutter")).to_be_visible()
     page.locator(".toggle-button-right").click()
     wait_until(
-        lambda: editor.surface == "workspace" and editor.mode == "wiring" and not editor.split,
+        lambda: editor.surface == "canvas" and editor.mode == "wiring" and not editor.split,
         page,
         timeout=8000,
     )
@@ -490,9 +499,7 @@ def test_split_on_report_links_selection_and_scrolls(page):
 
     # Switching Report -> Dataflow -> Report (Layout returns to Report) keeps click-to-select attached.
     page.get_by_role("button", name="Dataflow", exact=True).click()
-    wait_until(
-        lambda: editor.surface == "workspace" and editor.mode == "wiring", page, timeout=8000
-    )
+    wait_until(lambda: editor.surface == "canvas" and editor.mode == "wiring", page, timeout=8000)
     expect(page.locator(".gutter")).to_have_count(0)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.surface == "report" and editor._is_split, page, timeout=8000)
@@ -505,7 +512,9 @@ def test_split_on_report_links_selection_and_scrolls(page):
     expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
 
     expect(handle).to_be_visible()
-    expect(page.locator(".fd-inspector-title")).to_contain_text(editor.node_name(chart_id))
+    expect(page.locator(".fd-inspector-header .fd-panel-header-title")).to_contain_text(
+        editor.node_name(chart_id)
+    )
 
     # Closing split clears the selection outline and disables click-to-select in full-width Report edit mode.
     page.get_by_role("button", name=SPLIT_BUTTON).click()

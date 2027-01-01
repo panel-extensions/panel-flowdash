@@ -83,6 +83,17 @@ def test_a_deprecated_name_warns_once_per_process_naming_its_removal_and_replace
         assert panel_flowdash.DashboardModel is AssetModel
 
 
+def test_an_old_name_gives_the_current_value_of_its_replacement(monkeypatch):
+    class PatchedStore(AssetStore):
+        pass
+
+    monkeypatch.setattr(panel_flowdash, "AssetStore", PatchedStore)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        assert panel_flowdash.DashboardStore is PatchedStore
+    assert panel_flowdash.AssetStore is PatchedStore
+
+
 class TestServe:
     def test_a_project_keeping_dashboards_db_warns_and_still_opens_it(self, tmp_path):
         (tmp_path / LEGACY_DB_NAME).write_bytes(b"")

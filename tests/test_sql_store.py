@@ -186,6 +186,47 @@ def test_while_the_spend_cannot_be_read_a_limited_model_gives_way(sql_database):
     assert select_model(entries, "openai:solo", ledger.spent, person)[0] is None
 
 
+def test_a_budget_decision_reads_only_the_totals_and_the_person(sql_database):
+    ledger = SQLUsageLedger(sql_database)
+    for n in range(20):
+        ledger.add("openai:luna", 1.0, user=f"user{n}")
+    ledger.add("openai:mini", 2.0, user="user3")
+    rows = []
+
+    def fetched(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            rows.append(statement)
+
+    sa.event.listen(sql_database.engine, "after_cursor_execute", fetched)
+    try:
+        spend = ledger.snapshot("user3")
+        assert spend.spent("openai:luna") == 20.0
+        assert spend.person_spent("openai:luna") == 1.0
+        assert spend.spent("openai:mini") == 2.0
+        assert spend.person_spent("openai:mini") == 2.0
+        assert spend.person_spent("openai:other") == 0.0
+    finally:
+        sa.event.remove(sql_database.engine, "after_cursor_execute", fetched)
+    assert len(rows) == 1
+    totals, people = ledger._month_spend("user3")
+    assert totals == {"openai:luna": 20.0, "openai:mini": 2.0}
+    assert people == {"openai:luna": 1.0, "openai:mini": 2.0}
+
+
+def test_a_run_counts_its_requests_in_one_write(ledger):
+    ledger.add("openai:luna", 0.75, user="ada", requests=3)
+    assert ledger.month("openai:luna") == (0.75, 3)
+    assert ledger.person_spent("openai:luna", "ada") == 0.75
+
+
+@pytest.mark.parametrize("requests", [-3, True, 1.5, "2"])
+def test_a_request_count_must_be_a_non_negative_integer(ledger, requests):
+    ledger.add("openai:luna", 0.5, requests=5)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        ledger.add("openai:luna", 0.25, requests=requests)
+    assert ledger.month("openai:luna") == (0.5, 5)
+
+
 # --------------------------------------------------------------------------
 # The audit log
 # --------------------------------------------------------------------------
@@ -283,7 +324,7 @@ def test_existing_invites_index_is_dropped(monkeypatch, dialect):
     inspector.get_indexes.return_value = [{"name": "flowdash_invites_pending"}]
     monkeypatch.setattr(sa, "inspect", lambda connection: inspector)
     monkeypatch.setattr(db, "begin", lambda write: nullcontext(conn))
-    monkeypatch.setattr(db, "run", lambda check: None)
+    monkeypatch.setattr(db, "run", lambda check, **kw: None)
     try:
         db.create()
     finally:
@@ -327,9 +368,42 @@ def test_only_a_unique_key_violation_runs_a_transaction_again():
     def error(message):
         return sa.exc.IntegrityError("INSERT", {}, sqlite3.IntegrityError(message))
 
-    assert sql_store._retryable(error("UNIQUE constraint failed: t.id"))
-    assert not sql_store._retryable(error("NOT NULL constraint failed: t.title"))
-    assert not sql_store._retryable(error("FOREIGN KEY constraint failed"))
+    assert sql_store._retryable(error("UNIQUE constraint failed: t.id"), unique=True)
+    assert not sql_store._retryable(error("UNIQUE constraint failed: t.id"))
+    assert not sql_store._retryable(error("NOT NULL constraint failed: t.title"), unique=True)
+    assert not sql_store._retryable(error("FOREIGN KEY constraint failed"), unique=True)
+
+
+def _duplicate_insert(tmp_path, monkeypatch, request):
+    db = Database(f"sqlite:///{tmp_path / 'flowdash.db'}")
+    request.addfinalizer(db.dispose)
+    backoffs = []
+    monkeypatch.setattr(Database, "_backoff", staticmethod(backoffs.append))
+    people = db.tables["people"]
+    db.run(lambda conn: conn.execute(sa.insert(people).values(user="ada", data_json="{}")))
+    calls = []
+
+    def work(conn):
+        calls.append(None)
+        if len(calls) == 1:
+            conn.execute(sa.insert(people).values(user="ada", data_json="{}"))
+        return len(calls)
+
+    return db, work, calls, backoffs
+
+
+def test_a_duplicate_key_fails_at_once_unless_the_work_reads_before_it_inserts(
+    tmp_path, monkeypatch, request
+):
+    db, work, calls, backoffs = _duplicate_insert(tmp_path, monkeypatch, request)
+    with pytest.raises(sa.exc.IntegrityError):
+        db.run(work)
+    assert (len(calls), backoffs) == (1, [])
+
+    calls.clear()
+    # A read-or-insert that lost the race finds the row when it runs again.
+    assert db.run(work, retry_unique=True) == 2
+    assert backoffs == [0]
 
 
 def test_a_database_that_cannot_be_opened_is_reported(tmp_path):

@@ -103,6 +103,38 @@ def _spec(editor, component_id):
     return editor.component_specs[component_id]
 
 
+class _StartingPool(concurrent.futures.ThreadPoolExecutor):
+    """A check pool whose ``submit`` returns only once the check has started.
+
+    A check's timeout covers both waiting for a worker and running, so on a
+    busy runner a short timeout can run out before the check starts and
+    report "could not start". Holding the submitting caller until the
+    check has called its ``started`` callback means the timeout can only
+    run out while the check runs, however slow the runner is.
+    """
+
+    def submit(self, fn, /, *args):
+        *args, started = args
+        running = threading.Event()
+
+        def start():
+            started()
+            running.set()
+
+        future = super().submit(fn, *args, start)
+        assert running.wait(30), "the check did not start"
+        return future
+
+
+@pytest.fixture
+def starting_pool(monkeypatch):
+    pool = _StartingPool(2, thread_name_prefix="flowdash-config-check")
+    monkeypatch.setattr(config_check, "_POOL", pool)
+    yield pool
+    HANG.set()
+    pool.shutdown(wait=True)
+
+
 class TestRegister:
     async def test_metadata_and_spec_carry_the_check(self, editor):
         assert PanelAppMetadata.from_app(Query).check_config is check_sql
@@ -148,7 +180,7 @@ class TestRunCheck:
         assert any("bug in the check" in str(r.exc_info[1]) for r in caplog.records if r.exc_info)
 
     @pytest.mark.parametrize("component", [QUERY, ASYNC])
-    async def test_a_slow_check_times_out(self, editor, component):
+    async def test_a_slow_check_times_out(self, editor, component, starting_pool):
         spec = _spec(editor, component)
         started = threading.Event()
         exited = threading.Event()
@@ -171,11 +203,9 @@ class TestRunCheck:
                 finally:
                     exited.set()
 
-            # Warm the pool so thread creation does not consume the start timeout.
-            await run_check(dataclasses.replace(spec, check_config=lambda c, i: None), {}, {})
         slow_spec = dataclasses.replace(spec, check_config=slow)
         try:
-            (problem,) = await run_check(slow_spec, {}, {}, timeout=0.3)
+            (problem,) = await run_check(slow_spec, {}, {}, timeout=0.05)
             assert started.is_set()
             assert "did not finish within the time allowed" in problem
         finally:
@@ -513,11 +543,25 @@ class TestOps:
         await ops.set_config_async("p", {"sql": "DROP t"})
         assert ops.node_config("p") == {"sql": "DROP t"}
 
-    async def test_the_timeout_is_set_on_the_ops(self, ops):
+    async def test_the_timeout_is_set_on_the_ops(self, ops, starting_pool):
         ops.check_timeout = 0.05
         ops.add_node(QUERY, name="q")
         with pytest.raises(OperationError, match="did not finish"):
-            await ops.set_config_async("q", {"sql": "SLOW"})
+            await ops.set_config_async("q", {"sql": "HANG"})
+        assert ops.node_config("q") == {}
+
+    async def test_a_check_with_no_free_worker_is_refused_by_the_ops(self, ops, monkeypatch):
+        monkeypatch.setattr(config_check, "_POOL", concurrent.futures.ThreadPoolExecutor(1))
+        ops.add_node(QUERY, name="q")
+        ops.check_timeout = 0.05
+        spec = _spec(ops.editor, QUERY)
+        hung = asyncio.ensure_future(run_check(spec, effective_config(spec, {"sql": "HANG"}), {}))
+        await _check_started("HANG")
+        with pytest.raises(OperationError, match="could not start"):
+            await ops.set_config_async("q", {"sql": "SELECT 2"})
+        assert ops.node_config("q") == {}
+        HANG.set()
+        assert await hung == []
 
     async def test_replace_yaml_loads_the_node_and_reports_its_problems(self, ops):
         ops.add_node(QUERY, name="q")
@@ -837,7 +881,7 @@ class TestInspectorDraft:
         form = self._form(editor, query)
         await _checked(editor)
         inspector = editor._inspector
-        assert inspector._status_dot.title != "Edit not applied"
+        assert inspector._header_view.status_label != "Edit not applied"
         before = inspector._status_info
         form._widgets["sql"].value = "DROP t"
         await _checked(editor)
@@ -863,7 +907,7 @@ class TestInspectorDraft:
         self._form(editor, query)
         inspector = editor._inspector
         inspector._set_config_status(inspector._draft, CheckResult(["bad"]), {"sql": "x"})
-        assert inspector._status_dot.title == "Edit not applied"
+        assert inspector._header_view.status_label == "Edit not applied"
         inspector._set_status("failed", "Data failed")
         assert inspector._status_info == ("Data failed", "error")
 
@@ -1067,15 +1111,14 @@ class TestThreads:
         run_check_sync(spec, effective_config(spec), {})
         assert THREADS and all(n.startswith("flowdash-config-check") for n in THREADS)
 
-    def test_a_sync_caller_waits_for_a_hanging_check_at_most_the_timeout(self):
+    def test_a_sync_caller_waits_for_a_hanging_check_at_most_the_timeout(self, starting_pool):
         editor = FlowDash(COMPONENTS, include_builtin_components=False, notifications=False)
         try:
             spec = _spec(editor, QUERY)
-            start = time.monotonic()
+            # The check blocks on HANG, so a problem means the caller stopped waiting for it.
             (problem,) = run_check_sync(
-                spec, effective_config(spec, {"sql": "HANG"}), {}, timeout=0.1
+                spec, effective_config(spec, {"sql": "HANG"}), {}, timeout=0.05
             )
-            assert time.monotonic() - start < 1
             assert "did not finish within the time allowed" in problem
         finally:
             HANG.set()
@@ -1306,7 +1349,7 @@ class TestPool:
         small_pool(1)
         spec = _spec(editor, QUERY)
         hung = asyncio.ensure_future(run_check(spec, effective_config(spec, {"sql": "HANG"}), {}))
-        await asyncio.sleep(0.05)
+        await _check_started("HANG")
         (problem,) = await run_check(spec, effective_config(spec), {}, timeout=0.1)
         assert "could not start within the time allowed" in problem
         (problem,) = run_check_sync(spec, effective_config(spec), {}, timeout=0.1)

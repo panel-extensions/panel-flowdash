@@ -7,6 +7,7 @@ import json
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 import pytest
 
@@ -453,6 +454,53 @@ async def test_email_goes_to_each_recipient_who_may_open_the_report(assets, smtp
     assert logged["asset"]["id"] == assets.asset_id
 
 
+async def test_quiet_alert_does_not_export_a_document(assets, smtp):
+    from panel_flowdash.export import build
+
+    context = _context(assets, smtp=smtp)
+    alert = {"node": "revenue", "output": "total", "op": ">", "threshold": 150}
+    with patch.object(build._Builder, "build", side_effect=AssertionError("unexpected export")):
+        record = await run_schedule(context, _schedule(assets, alert=alert, attach="md"))
+    assert record is None
+    assert not smtp.emails
+
+
+@pytest.mark.parametrize("case", ["shared", "restricted", "custom_source", "empty_run"])
+async def test_email_reuses_only_reports_with_the_same_rights(assets, smtp, case):
+    from panel_flowdash.export import html
+    from panel_flowdash.turns import AssetTurn
+
+    if case != "custom_source":
+        model = assets.load_asset("owner", assets.asset_id)
+        model.remove_node("revenue")
+        model.node("note").config["text"] = "Sales forecast"
+        if case == "empty_run":
+            model.turns.append(AssetTurn("t1", "agent", "2026-11-17T20:14:03Z", run=""))
+        assets.save_asset(model)
+    people = {**PEOPLE, "eve@example.com": {"groups": ["sales"]}}
+    context = _context(assets, smtp=smtp, people=people)
+    if case == "restricted":
+        make_editor = context.make_editor
+
+        def restricted(identity):
+            editor = make_editor(identity)
+            editor.authorize_component = lambda entry: identity.user != "eve@example.com"
+            return editor
+
+        context.make_editor = restricted
+    with patch.object(html, "write_html", wraps=html.write_html) as write:
+        record = await run_schedule(context, _schedule(assets))
+    assert sorted(record["sent"]) == ["alice@example.com", "carol@example.com", "eve@example.com"]
+    # Carol is also in ops. A project source can use current_dashboard().user.
+    assert write.call_count == (2 if case == "shared" else 3)
+    if case == "restricted":
+        for (to,), message in smtp.emails:
+            part = next(p for p in message.walk() if p.get_content_type() == "text/html")
+            assert (b"Sales forecast" in part.get_payload(decode=True)) == (
+                to != "eve@example.com"
+            )
+
+
 async def test_an_attachment_is_added_in_the_format_asked_for(assets, smtp):
     context = _context(assets, smtp=smtp)
     schedule = _schedule(assets, attach="md", subscribers=["alice@example.com"])
@@ -884,3 +932,63 @@ async def test_the_hosts_verified_address_wins_over_one_written_after_a_login(as
     assert record["sent"] == ["dave"]
     assert record["addresses"] == {"dave": "dave@company.example"}
     assert [to for (to,), _ in smtp.emails] == ["dave@company.example"]
+
+
+async def test_an_alert_tells_each_recipient_only_the_value_they_may_see(
+    tmp_path, monkeypatch, smtp
+):
+    from dataclasses import replace
+
+    from panel_flowdash import ai, app as app_module, audit
+    from panel_flowdash.component_library import normalize_components
+    from panel_flowdash.delivery import SMTPDelivery
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(audit, "_TRAILS", {})
+    monkeypatch.setattr(app_module, "_SETTINGS_PROJECTS", {})
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+    store = MemoryAssetStore()
+    registry = normalize_components({**COMPONENTS, "S/margin": margin})
+    editor = FlowDash(components=registry, store=store, user="owner", notifications=False)
+    model = editor.new_dashboard("Weekly sales")
+    editor.import_dashboard(RESTRICTED_DOC)
+    editor.save()
+    editor.dispose()
+
+    app = app_module.FlowDashApp._without_session(registry, store=store, project_dir=tmp_path)
+    people = {
+        "fiona@example.com": {"groups": ["finance"]},
+        "sam@example.com": {"groups": ["sales"]},
+    }
+    email = SMTPDelivery(SMTPSettings("127.0.0.1", smtp.server_address[1], security="none"))
+    context = replace(
+        app._schedule_context(),
+        people=lambda: people,
+        channels=lambda: {"email": email},
+        stale_after=None,
+        render_timeout=2.0,
+    )
+    alert = {"node": "margin", "output": "total", "op": ">", "threshold": 10}
+    schedule = Schedule(
+        asset_id=model.asset_id,
+        owner="fiona@example.com",
+        subscribers=["fiona@example.com", "sam@example.com"],
+        alert=alert,
+    )
+
+    record = await run_schedule(context, schedule)
+    assert record["sent"] == ["fiona@example.com"]
+    assert record["skipped"] == [
+        {"user": "sam@example.com", "why": "the alert does not hold in their copy"}
+    ]
+
+    manual = await run_schedule(context, schedule, reason="manual")
+    assert sorted(manual["sent"]) == ["fiona@example.com", "sam@example.com"]
+
+    texts = {}
+    for (to,), message in smtp.emails:
+        text = next(p for p in message.walk() if p.get_content_type() == "text/plain")
+        texts.setdefault(to, []).append(text.get_payload(decode=True).decode())
+    assert all("42" not in text for text in texts["sam@example.com"])
+    assert "does not hold now (None)" in texts["sam@example.com"][0]
+    assert "margin.total above 10: the value is now 42.0" in texts["fiona@example.com"][0]

@@ -240,7 +240,7 @@ def test_with_sign_in_and_no_secret_key_a_token_is_not_offered_encrypted(
     pytest.importorskip("cryptography")
     monkeypatch.delenv(KEY_ENV, raising=False)
     monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
-    monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+    monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
     _serve(page, tmp_path, suffix="/admin/mcp")
     page.locator(".flowdash-mcp-add").click()
     drawer = page.locator(".flowdash-admin-mcp-drawer")

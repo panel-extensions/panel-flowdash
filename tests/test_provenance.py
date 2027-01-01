@@ -276,7 +276,7 @@ def test_how_it_was_made_opens_the_hosted_sheet_on_report_and_explore(viewing, s
     assert "flowdash-inspecting" in viewing._ask_row.css_classes
 
 
-def test_a_sheet_opened_in_report_edit_mode_hands_over_when_returning_to_workspace(editor):
+def test_a_sheet_opened_in_report_edit_mode_hands_over_when_returning_to_canvas(editor):
     editor.agent_state = RunState.from_events(_run())
     editor.surface = "report"
     editor.show_how_made("double")
@@ -284,7 +284,7 @@ def test_a_sheet_opened_in_report_edit_mode_hands_over_when_returning_to_workspa
     assert _sheet(editor).opened
     assert "flowdash-inspecting" in editor._ask_row.css_classes
 
-    editor.surface = "workspace"
+    editor.surface = "canvas"
 
     assert not _sheet(editor).opened
     assert "flowdash-inspecting" not in editor._ask_row.css_classes
@@ -397,8 +397,8 @@ def test_toggling_editable_on_report_or_explore_keeps_sheet_open(viewing, surfac
     assert viewing._inspector._shown == shown_before
     assert viewing._flow.selection["nodes"] == selection_before
 
-    # Switching back to workspace hands the open sheet over to the sidecar as usual.
-    viewing.surface = "workspace"
+    # Switching back to the canvas hands the open sheet over to the sidecar as usual.
+    viewing.surface = "canvas"
     assert not sheet.opened
     assert "flowdash-inspecting" not in viewing._ask_row.css_classes
     assert viewing._inspector._shown == ("node", "double")
@@ -440,7 +440,7 @@ def test_split_surface_hands_open_sheet_over_and_opens_how_made_in_sidecar(viewi
 
 @pytest.mark.parametrize(
     ("surface", "split"),
-    [("workspace", False), ("report", True), ("explore", True)],
+    [("canvas", False), ("report", True), ("explore", True)],
 )
 def test_entering_edit_mode_with_open_sheet_expands_collapsed_sidecar(editor, surface, split):
     editor.agent_state = RunState.from_events(_run())
@@ -461,7 +461,7 @@ def test_entering_edit_mode_with_open_sheet_expands_collapsed_sidecar(editor, su
     assert editor._inspector._tab_labels[editor._inspector._node_tabs.active] == "History"
 
 
-def test_entering_edit_mode_in_preview_keeps_the_sheet_on_the_workspace(viewing):
+def test_entering_edit_mode_in_preview_keeps_the_sheet_on_the_canvas(viewing):
     viewing.agent_state = RunState.from_events(_run())
     viewing.param.update(mode="dashboard", preview=True)
     viewing.show_how_made("double")

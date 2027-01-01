@@ -22,12 +22,19 @@ import typing as t
 from dataclasses import replace
 
 import panel as pn
-from panel.viewable import Viewer
 
 from panel_flowdash import users
 from panel_flowdash.admin.access import admin_names
-from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import _text, caption, cell, chip, esc, heading, toolbar
+from panel_flowdash.admin.kit import (
+    AdminSection,
+    _text,
+    caption,
+    cell,
+    chip,
+    esc,
+    heading,
+    toolbar,
+)
 from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.admin.sections import project_admins
 from panel_flowdash.project import Project, register_section, sections
@@ -36,12 +43,9 @@ from panel_flowdash.ui.access_page import provider_name
 from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
-from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown, text_typography
-
-if t.TYPE_CHECKING:
-    from panel_flowdash.app import FlowDashApp
+from panel_flowdash.value_text import ago
 
 logger = logging.getLogger(__name__)
 
@@ -92,20 +96,10 @@ _MODE_HELP = {
 }
 
 
-def age(when) -> str:
-    """Say how long ago *when* was, e.g. "5 hours ago"."""
-    return relative_time(when) or ""
-
-
 def _seen(when) -> dict[str, t.Any]:
     if when is None:
         return {"value": None, "text": "never", "muted": True}
-    text = age(when)
-    return {
-        "value": when.isoformat(),
-        "text": "now" if text == "just now" else text,
-        "muted": True,
-    }
+    return {"value": when.isoformat(), "text": ago(when, long=True, just_now="now"), "muted": True}
 
 
 def _chips(groups: t.Iterable[str]) -> list[dict[str, t.Any]] | dict[str, str]:
@@ -163,20 +157,14 @@ def _copy_button(text: str, label: str = "Copy link", **params) -> pn.ui.Button:
     return button
 
 
-class UsersAdmin(Viewer):
+class UsersAdmin(AdminSection):
     """The admin view's Users section."""
 
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(**params)
-        self.project = project
-        self.editable = editable
-        self._app: FlowDashApp | None = current_app()
+        super().__init__(project, editable, **params)
         self._unreachable = False
         self._audit_failed = False
         self._admin_groups: frozenset[str] = frozenset()
-        self._alert = pn.ui.Alert(
-            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
-        )
         self._invite_button = pn.ui.Button(
             label="Invite people",
             icon="person_add",
@@ -242,12 +230,6 @@ class UsersAdmin(Viewer):
         )
         self.refresh()
 
-    def _allowed(self) -> bool:
-        return self._app is not None and self._app._still_admin()
-
-    def _actor(self) -> str | None:
-        return self._app._identity.user if self._app is not None else None
-
     def _actor_name(self) -> str:
         if self._app is None:
             return "An admin"
@@ -267,7 +249,7 @@ class UsersAdmin(Viewer):
         except users.DirectoryUnavailable:
             self._unreachable = True
             logger.exception("The user directory can't be reached")
-            self._show_error(
+            self.show_problems(
                 "The user directory can't be reached, so access can't be changed. "
                 "See the server log."
             )
@@ -288,7 +270,7 @@ class UsersAdmin(Viewer):
         except Exception:
             logger.exception("The access settings can't be read")
             self._unreachable = True
-            self._show_error(
+            self.show_problems(
                 "The access settings can't be read, so who can sign in is not shown. "
                 "See the server log."
             )
@@ -358,17 +340,17 @@ class UsersAdmin(Viewer):
                 found = directory.everyone()
             except Exception:
                 logger.exception("The user directory can't be read")
-                self._show_error("The user directory can't be read. See the server log.")
+                self.show_problems("The user directory can't be read. See the server log.")
                 return None
         locked = self._locked_admins()
         if locked is None:
             self._unreachable = True
-            self._show_error("The project file's admins can't be read. See the server log.")
+            self.show_problems("The project file's admins can't be read. See the server log.")
             return None
         policy = self._group_policy()
         if policy is None:
             self._unreachable = True
-            self._show_error(
+            self.show_problems(
                 "The permissions can't be read, so who the admin groups make admin isn't known. "
                 "See the server log."
             )
@@ -475,12 +457,9 @@ class UsersAdmin(Viewer):
                 logger.exception("The invites' groups can't be read")
         return sorted(groups)
 
-    def _show_error(self, message: str):
-        self._alert.param.update(object=escape_markdown(message), visible=True)
-
     def _deny(self):
         """Show that this session isn't an admin (any more): empty the views and close the dialogs."""
-        self._show_error("Only admins can manage users.")
+        self.show_problems("Only admins can manage users.")
         self._summary.object = ""
         self._invites.object = []
         self._people.object = []
@@ -489,8 +468,11 @@ class UsersAdmin(Viewer):
         self._dialog_slot[:] = []
 
     def _guard(self) -> bool:
-        """Return whether this session is still an admin, denying it if not."""
-        if self._allowed():
+        """Return whether this session is still an admin, denying it if not.
+
+        It may read the directory; changes also need `editable`, which they check.
+        """
+        if self.allowed(write=False):
             return True
         self._deny()
         return False
@@ -536,7 +518,7 @@ class UsersAdmin(Viewer):
                 invites = directory.invites()
             except Exception:
                 logger.exception("The invites can't be read")
-                self._show_error("The invites can't be read. See the server log.")
+                self.show_problems("The invites can't be read. See the server log.")
         locked = not self.editable
         self._invites.object = [
             {
@@ -544,7 +526,7 @@ class UsersAdmin(Viewer):
                 "person": {
                     "name": invite.email,
                     "secondary": f"Invited by {invite.invited_by or 'an admin'} · "
-                    f"{age(invite.created_at)}",
+                    f"{ago(invite.created_at, long=True) if invite.created_at else ''}",
                     "color": "#90a4ae",
                 },
                 "role": _role_chip(invite.role),
@@ -640,7 +622,7 @@ class UsersAdmin(Viewer):
         except Exception:
             logger.exception("The audit log can't be opened to log a change to users (%s)", action)
             trail = None
-        if not users.record(trail, action, person=self._actor(), target=target, details=details):
+        if not users.record(trail, action, person=self.user, target=target, details=details):
             self._audit_failed = True
 
     def _write(self, work: t.Callable[[users.UserDirectory], t.Any]) -> t.Any:
@@ -648,7 +630,7 @@ class UsersAdmin(Viewer):
         if not self._guard():
             return None
         if not self.editable:
-            self._show_error("Only admins can manage users.")
+            self.show_problems("Only admins can manage users.")
             return None
         if self.settings() is None or self.people() is None:
             # Who may sign in, or who has access and admin rights, can't be read:
@@ -658,7 +640,7 @@ class UsersAdmin(Viewer):
         directory = self.directory(create=True)
         if directory is None:
             if not self._unreachable:
-                self._show_error(
+                self.show_problems(
                     "There is nowhere to keep users: give the app a project directory or a "
                     "database (and install panel-flowdash[sql])."
                 )
@@ -669,12 +651,12 @@ class UsersAdmin(Viewer):
             return work(directory)
         except Exception:
             logger.exception("A change to users wasn't saved")
-            self._show_error(SAVE_FAILED)
+            self.show_problems(SAVE_FAILED)
             return None
         finally:
             self._render()
             if self._audit_failed:
-                self._show_error(AUDIT_FAILED)
+                self.show_problems(AUDIT_FAILED)
 
     def _person(self, email: str) -> dict[str, t.Any] | None:
         """Return *email*'s entry if it may be changed here, else None."""
@@ -697,7 +679,7 @@ class UsersAdmin(Viewer):
             and role != users.ADMIN
             and self._admin_count(people) <= 1
         ):
-            self._show_error("The last admin can't be made a member.")
+            self.show_problems("The last admin can't be made a member.")
             return False
         before = person["role"]
         keep = self._keep_admins(people)
@@ -707,7 +689,7 @@ class UsersAdmin(Viewer):
             try:
                 changed = directory.set_role(email, role, keep_admins=keep)
             except users.LastAdmin:
-                self._show_error("The last admin can't be made a member.")
+                self.show_problems("The last admin can't be made a member.")
                 return False
             if not changed:
                 raise RuntimeError(f"{email} has no membership to change")
@@ -741,7 +723,7 @@ class UsersAdmin(Viewer):
             and not person["locked"]
             and self._admin_count(people) <= 1
         ):
-            self._show_error("The last admin can't lose the group that makes them admin.")
+            self.show_problems("The last admin can't lose the group that makes them admin.")
             self._render()
             return False
 
@@ -764,15 +746,15 @@ class UsersAdmin(Viewer):
         if person is None or person["locked"] or person["role"] is None:
             return False
         if person["role"] == users.ADMIN and self._admin_count(people) <= 1:
-            self._show_error("The last admin's access can't be revoked.")
+            self.show_problems("The last admin's access can't be revoked.")
             return False
         keep = self._keep_admins(people)
 
         def work(directory):
             try:
-                directory.revoke(email, by=self._actor(), keep_admins=keep)
+                directory.revoke(email, by=self.user, keep_admins=keep)
             except users.LastAdmin:
-                self._show_error("The last admin's access can't be revoked.")
+                self.show_problems("The last admin's access can't be revoked.")
                 return False
             self._audit("revoke", email)
             return True
@@ -799,8 +781,8 @@ class UsersAdmin(Viewer):
             return False
 
         def work(directory):
-            if not directory.remove(email, by=self._actor()):
-                self._show_error(f"{email} wasn't removed: their access was restored meanwhile.")
+            if not directory.remove(email, by=self.user):
+                self.show_problems(f"{email} wasn't removed: their access was restored meanwhile.")
                 return False
             self._audit("remove", email)
             return True
@@ -874,7 +856,7 @@ class UsersAdmin(Viewer):
         if current is None:
             return False
         if current != settings:
-            self._show_error(CHANGED_MEANWHILE)
+            self.show_problems(CHANGED_MEANWHILE)
             self._render()
             return False
         values: dict[str, t.Any] = {}
@@ -893,9 +875,9 @@ class UsersAdmin(Viewer):
 
         def work(directory):
             try:
-                directory.set_access(by=self._actor(), expected=expected, **values)
+                directory.set_access(by=self.user, expected=expected, **values)
             except users.AccessChanged:
-                self._show_error(CHANGED_MEANWHILE)
+                self.show_problems(CHANGED_MEANWHILE)
                 return False
             if values.get("mode") and values["mode"] != settings.mode:
                 self._audit(

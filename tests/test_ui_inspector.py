@@ -1,6 +1,7 @@
 """Tests for the compact node cards, the inspector and the status bar of the wiring canvas."""
 
 import itertools
+from types import SimpleNamespace
 
 import pandas as pd
 import panel as pn
@@ -21,6 +22,7 @@ from panel_flowdash.ui.node_card import (
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
 from tests._helpers.components import CHART, COMPONENTS, FAILING_COMPONENTS, SELECTOR
+from tests._helpers.panel_header import header_menu, headers
 from tests._helpers.tables import (
     CUSTOM,
     ROWS,
@@ -36,12 +38,8 @@ def editor():
 
 
 def _menu(body):
-    """The inspector's overflow menu inside *body*."""
-    return next(
-        b
-        for b in body.select(pn.viewable.Viewable)
-        if "fd-inspector-menu" in getattr(b, "css_classes", [])
-    )
+    """The inspector's overflow menu inside *body*, with its entries as ``items``."""
+    return SimpleNamespace(items=header_menu(body))
 
 
 def _card(editor, instance_id) -> NodeCard:
@@ -193,6 +191,21 @@ class TestInspector:
         editor.editable = False
         assert not editor._inspector.visible and not editor._status_bar.visible
 
+    async def test_edit_opens_one_summary_and_keeps_it_across_modes(self, editor):
+        editor.editable = False
+        table = editor.add_component(TABLE)
+        body = editor._inspector._body
+        changes = []
+        body.param.watch(lambda event: changes.append(event.new), "objects")
+
+        editor._start_edit("layout")
+        editor.mode = "wiring"
+
+        assert len(changes) == 1
+        (issues,) = body.select(IssueList)
+        issues._handle_msg({"type": "issue", "index": 0})
+        assert editor._flow.selection["nodes"] == [table]
+
     async def test_summary_without_a_selection(self, editor):
         editor.add_component(TABLE)
         texts = _texts(editor._inspector._body)
@@ -218,6 +231,18 @@ class TestInspector:
             "edges": [],
         }
 
+    async def test_selecting_a_node_does_not_query_the_palette(self, editor):
+        table = editor.add_component(TABLE)
+        checked = []
+        editor.refuse_placement = checked.append
+        assert checked
+        checked.clear()
+
+        select_on_canvas(editor._flow, node_id=table)
+
+        assert editor._inspector._shown == ("node", table)
+        assert checked == []
+
     async def test_selecting_a_node_shows_its_config(self, editor):
         table = editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=table)
@@ -227,12 +252,8 @@ class TestInspector:
         # Description lives in the inline info icon tooltip, not a body paragraph.
         assert "Shows rows." not in texts
         assert "Configuration" not in texts
-        info_tips = [
-            obj
-            for obj in pn.Column(*body).select(pn.viewable.Viewable)
-            if "fd-inspector-info" in getattr(obj, "css_classes", [])
-        ]
-        assert len(info_tips) == 1 and info_tips[0].description == "Shows rows."
+        (header,) = headers(body)
+        assert header.description == "Shows rows."
         form = next(iter(pn.Column(*body).select(pn.Param)))
         assert form.object is editor.graph.get_config_state(table)
         assert [n for n in form._widgets if n != "_title"] == ["title", "page_size"]
@@ -260,11 +281,11 @@ class TestInspector:
     async def test_status_and_data_follow_the_component(self, editor):
         src, table = editor.add_component(ROWS), editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=table)
-        assert editor._inspector._status_dot.title == "Needs Rows"
+        assert editor._inspector._header_view.status_label == "Needs Rows"
         assert editor._inspector._status_info == ("Needs Rows", "warning")
         editor.connect(src, "rows", table, "rows")
         editor._inspector._node_tabs.active = editor._inspector._tab_labels.index("Data")
-        assert editor._inspector._status_dot.title == "Up to date"
+        assert editor._inspector._header_view.status_label == "Up to date"
         assert editor._inspector._status_info == ("Up to date", "success")
         assert "3 rows \u00d7 2 columns" in _texts(editor._inspector._data_column)
 

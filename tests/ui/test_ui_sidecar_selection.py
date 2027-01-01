@@ -227,7 +227,7 @@ def test_escape_closes_the_innermost_thing_before_leaving_edit_mode(page):
     wait_until(lambda: editor._flow.selection["nodes"] == ["q"], page, timeout=TIMEOUT)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
-    page.wait_for_timeout(500)
+    expect(_item(page, editor, "q")).to_have_class(re.compile("muuri-selected"))
     page.keyboard.press("Escape")
     wait_until(lambda: editor._flow.selection["nodes"] == [], page, timeout=TIMEOUT)
     wait_until(lambda: editor._selected_tile_id() is None, page, timeout=TIMEOUT)
@@ -327,7 +327,7 @@ def test_the_sidecar_is_resized_by_dragging_or_the_keyboard_and_remembers_it(pag
     wait_until(lambda: abs(_sidecar_box(page)["width"] - 44) <= 1, page, timeout=TIMEOUT)
 
 
-def test_the_node_editor_scrolls_at_strip_width_and_can_fill_the_workspace(page):
+def test_the_node_editor_scrolls_at_strip_width_and_can_fill_the_canvas(page):
     def factory():
         editor, _query = make_editor()
         return editor

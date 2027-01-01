@@ -1,9 +1,22 @@
 """Evaluate linked selections on resident chart rows."""
 
+from functools import cache
+from pathlib import Path
+
+import panel as pn
 from bokeh.models import CustomJS
 
 from panel_flowdash.queryable import NarwhalsQueryable
 from panel_flowdash.ui.compiled import DIST_PATH, asset_url
+
+
+@cache
+def _script(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def view_script(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if pn.config.autoreload else _script(path)
 
 
 def selection_callback(doc, **args) -> CustomJS:
@@ -14,7 +27,7 @@ def selection_callback(doc, **args) -> CustomJS:
         # Bokeh needs executable callback code even when the module lives on the server.
         path = DIST_PATH / "LoadSelection.bundle.js"
         args["url"] = url
-    return CustomJS(args=args, code=path.read_text(encoding="utf-8"), module=True)
+    return CustomJS(args=args, code=view_script(path), module=True)
 
 
 def prepare_highlights(view, predicates):

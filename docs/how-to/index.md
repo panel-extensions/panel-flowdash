@@ -5,6 +5,7 @@ four [learning paths](../paths/index.md); each group names the concept pages
 that explain the ideas behind its steps. Exhaustive lists of parameters,
 project-file keys, hooks and CLI options live in the reference:
 [FlowDashApp Parameters](../reference/generated/app-parameters.md),
+[Built-in Components](../reference/generated/components.md),
 [`register`](../reference/generated/register.md),
 [Host Hooks](../reference/generated/hooks.md), the
 [Command Line](../reference/generated/cli.md) and the

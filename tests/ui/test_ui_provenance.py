@@ -157,7 +157,7 @@ def test_the_side_sheet_closes_when_editing_starts(page):
     expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(sheet.locator(".sv-question")).to_be_hidden(timeout=DASHBOARD_LOAD_TIMEOUT)
     assert not editor._inspect_dialog.opened
-    # Save and Done are no longer covered, and the workspace has its width back.
+    # Save and Done are no longer covered, and the canvas has its width back.
     page.get_by_role("button", name="Done").click(trial=True)
     expect(page.locator(".flowdash-inspecting")).to_have_count(0)
     # The sidecar's History tab takes over what the sheet showed.
@@ -331,7 +331,7 @@ def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
     paper = page.locator(".flowdash-inspect-sheet dialog")
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
 
-    # Edit leaves Explore for the workspace, whose sidecar takes over what the sheet showed.
+    # Edit leaves Explore for the canvas, whose sidecar takes over what the sheet showed.
     page.get_by_role("button", name="Edit", exact=True).click()
     expect(page.get_by_role("button", name="Done", exact=True).filter(visible=True)).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT

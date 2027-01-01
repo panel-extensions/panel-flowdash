@@ -28,7 +28,7 @@ class TestEditor:
     async def test_button_follows_the_view_actions(self, editor):
         editor.settings.refresh_enabled = True
         bar = editor._dashboard_bar
-        actions = bar._actions.objects
+        actions = bar.shown(bar._actions)
         assert bar.fullscreen_button in actions
         assert actions.index(bar.fullscreen_button) == actions.index(bar.refresh_period) + 1
         assert pn.ui.Fullscreen.TOGGLE_CLASS in bar.fullscreen_button.css_classes
@@ -36,16 +36,16 @@ class TestEditor:
     async def test_button_follows_extra_toolbar_items(self, editor):
         share = pn.ui.Button(label="Share")
         editor.toolbar_extra = [share]
-        actions = editor._dashboard_bar._actions.objects
+        actions = editor._dashboard_bar.shown(editor._dashboard_bar._actions)
         assert actions.index(editor._dashboard_bar.fullscreen_button) == actions.index(share) + 1
 
     async def test_button_in_view_mode_only_and_not_repeated_in_the_menu(self, editor):
         bar = editor._dashboard_bar
         assert "Full screen" not in _labels(editor)
         editor.read_only = True
-        assert bar.fullscreen_button in bar._actions
+        assert bar.fullscreen_button in bar.shown(bar._actions)
         editor.param.update(read_only=False, editable=True)
-        assert bar.fullscreen_button not in bar._actions
+        assert bar.fullscreen_button not in bar.shown(bar._actions)
 
     async def test_setting_the_param_enters_full_screen(self, editor):
         editor.fullscreen = True
@@ -60,8 +60,8 @@ class TestEditor:
         editor.fullscreen = True
         assert not editor._dashboard_bar.__panel__().visible
         assert _presenting(editor)
-        assert editor._view_controls.__panel__() in editor._workspace_area
-        assert editor._tile_grid in editor._workspace_area
+        assert editor._view_controls.__panel__() in editor._canvas_area
+        assert editor._tile_grid in editor._canvas_area
 
     async def test_overlay_shows_the_health_and_is_named_by_the_title(self, editor):
         editor.new_dashboard("Plant")
@@ -73,6 +73,16 @@ class TestEditor:
         assert chip.object == editor._dashboard_bar.health_chip.label == "1/1 up to date"
         assert chip.sx == editor._dashboard_bar.health_chip.sx
         assert pn.ui.Fullscreen.EXIT_CLASS in exit_button.css_classes
+
+    async def test_the_overlay_is_named_by_the_dashboard_that_is_loading(self, editor):
+        model = editor.to_model("Plant")
+        model.title = "Plant"
+        fresh = FlowDash(COMPONENTS, notifications=False)
+        fresh.editable = False
+        assert fresh.show_loading_view(model)
+        assert fresh._fullscreen.label == "Plant, full screen controls"
+        fresh.load_model(model)
+        assert fresh._fullscreen.label == "Plant, full screen controls"
 
     async def test_the_button_toggles_this_editor_from_outside_it(self, editor):
         # With the compact header the button sits in the app's top bar.
