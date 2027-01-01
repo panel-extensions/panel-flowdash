@@ -14,7 +14,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.widgets import DateRange, MultiChoice, Select, Toggle
 
-from .util import serve_component, stable_box
+from .util import serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -197,10 +197,12 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     row = page.locator(".fd-controls-bar")
+    row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(3)
-    select, dates, last = (stable_box(outlines.nth(i), page) for i in range(3))
-    switch = stable_box(row.locator(".MuiSwitch-root"), page)
+    select, dates, last, switch = stable_boxes(
+        [outlines.nth(0), outlines.nth(1), outlines.nth(2), row.locator(".MuiSwitch-root")], page
+    )
 
     # Each control keeps clear of the next, the switch included.
     assert switch["x"] - (select["x"] + select["width"]) >= 16
@@ -236,6 +238,7 @@ def test_a_phone_gives_each_control_the_whole_row(page):
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     row = page.locator(".fd-controls-bar")
+    row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(4)
     boxes = [stable_box(outlines.nth(i), page) for i in range(4)]

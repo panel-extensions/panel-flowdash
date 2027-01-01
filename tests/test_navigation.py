@@ -18,8 +18,9 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
+from panel_flowdash.routing import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from tests._helpers.fakes import FakeLocation
 from tests._helpers.projects import _shows_progress, project_package

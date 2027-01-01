@@ -15,7 +15,8 @@ from panel_flowdash.app import ASSET_ROUTE_PREFIX
 from panel_flowdash.dataflow_engine import InputFailure
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.controls_bar import compact_inputs
-from panel_flowdash.ui.dashboard_bar import DashboardBar, format_period
+from panel_flowdash.ui.dashboard_actions import format_period
+from panel_flowdash.ui.dashboard_bar import DashboardBar
 from panel_flowdash.ui.issue_banner import ISSUE_CLASS
 from panel_flowdash.ui.pipeline import Stage, pipeline_stages
 from tests._helpers.components import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc

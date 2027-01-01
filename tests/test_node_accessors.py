@@ -66,15 +66,9 @@ NON_MODEL_ALLOWLIST: dict[str, frozenset[str]] = {
         {"self._contents.items", "self._contents_chip.items", "item.menu.items"}
     ),
     "ui/settings_dialog.py": frozenset({"self._nav.items"}),
-    "ui/shell.py": frozenset(
-        {
-            "section.items",
-            "self._nav_list.items",
-            "self.rail.items",
-            "admin.items",
-            "seg.items",
-            "segment.items",
-        }
+    "ui/shell.py": frozenset({"self._nav_list.items", "self.rail.items"}),
+    "ui/shell_routes.py": frozenset(
+        {"section.items", "admin.items", "seg.items", "segment.items"}
     ),
     "ui/source_chip.py": frozenset({"self.menu.items"}),
 }
