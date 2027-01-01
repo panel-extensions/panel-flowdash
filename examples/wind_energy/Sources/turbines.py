@@ -29,38 +29,30 @@ class app(pn.viewable.Viewer):
         doc="Drop turbines without a commissioning year, capacity or manufacturer.",
     )
 
-    _loaded_at = param.String(default="")
+    turbines = param.DataFrame(default=None, metadata={"flowdash": {"output": True}})
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._reload()
         dashboard = current_dashboard()
         if dashboard is not None:
             dashboard.param.watch(lambda _: self._reload(), "refresh")
 
+    @param.depends("complete_only", watch=True, on_init=True)
     def _reload(self):
         self._loaded_at = dt.datetime.now().strftime("%H:%M:%S")
+        self.turbines = load_turbines(self.complete_only)
 
-    @param.output(param.DataFrame)
-    @param.depends("complete_only", "_loaded_at")
-    def turbines(self):
-        return load_turbines(self.complete_only)
-
-    def _summary(self, complete_only, loaded_at):
-        df = self.turbines()
+    def _summary(self, df):
         return (
             f"**{len(df):,}** turbines in **{df['p_name'].nunique():,}** projects across "
-            f"**{df['t_state'].nunique()}** states and territories. Loaded {loaded_at}."
+            f"**{df['t_state'].nunique()}** states and territories. Loaded {self._loaded_at}."
         )
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography(
                 "US Wind Turbine Database", variant="subtitle2", margin=(4, 10, 0, 10)
             ),
-            pn.pane.Markdown(
-                pn.bind(self._summary, self.param.complete_only, self.param._loaded_at),
-                margin=(0, 10),
-            ),
+            pn.ui.Markdown(pn.bind(self._summary, self.param.turbines), margin=(0, 10)),
             sizing_mode="stretch_width",
         )
