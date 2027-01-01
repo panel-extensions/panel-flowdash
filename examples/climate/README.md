@@ -21,7 +21,7 @@ Under **More actions**, choose **Report** to open **How much warmer have our cit
 
 ## How it works
 
-- `__init__.py` imports `_dashboards/city-climate.yaml` on first start. Later starts keep your edits in `assets.db`. Set `CLIMATE_DB` to a different path for a fresh copy.
+- `__init__.py` imports `_dashboards/city-climate.yaml` on first start. Later starts keep your edits in `assets.db`. Set `CLIMATE_DB` to a different path for a fresh copy. It also offers starter questions for Ask.
 - `Sources/climate.py` reads the two local Parquet tables and computes station trends and the report comparisons. The trend is the least-squares slope against year, multiplied by ten.
 - The YAML connects that source to built-in KPI, Heading, DeckGL and VegaLite components. It also defines the phone layout, global filters and report. The text reads numbers from `{{ climate.summary.anomaly:.2f }}` and lists the three largest changes with `{{#each climate.stations limit=3}}`.
 - [Data and licences](_data/README.md) describes the NOAA and GeoNames sources, missing days and how to rebuild the snapshot. These are unadjusted station readings, not estimates of citywide or continental warming.
