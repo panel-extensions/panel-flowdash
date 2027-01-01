@@ -1094,7 +1094,7 @@ async def wait_for_outputs(editor: FlowDash, timeout: float = 15.0, quiet: float
     while time.monotonic() < deadline:
         await asyncio.sleep(0.05)
         current = _snapshot(editor, nodes)
-        if current != last:
+        if current != last or editor._global_filters.queries.pending_nodes:
             last, still_since = current, time.monotonic()
         elif time.monotonic() - still_since >= quiet:
             return True

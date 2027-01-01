@@ -1,14 +1,17 @@
 """Report exports: the document built from a report, and the HTML, Markdown, Word, notebook and PDF writers."""
 
 import ast
+import asyncio
 import importlib.util
 import io
 import json
 import re
+import threading
 import types
 import typing as t
 import zipfile
 
+import duckdb
 import pandas as pd
 import panel as pn
 import param
@@ -38,6 +41,7 @@ from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
 from panel_flowdash.node_actions import Provenance
 from panel_flowdash.ui.report_view import BLOCK_HEIGHT
 from panel_flowdash.ui.tile_layout import update_tile
+from tests._helpers.fakes import SessionDoc
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -363,6 +367,51 @@ class TestDocument:
         item["config"]["caption"] = f"postgresql://bob:{SECRET}@db/sales"
         (parameter,) = build_document(editor).provenance.parameters
         assert parameter == ("caption", "postgresql://bob:***@db/sales")
+
+    async def test_export_waits_for_pending_view_even_with_stable_outputs(
+        self, editor, monkeypatch
+    ):
+        from panel_flowdash.export import build
+
+        node = editor.add_component("Views/Table")
+        table = editor._component_instances[node]
+        editor.set_report({"blocks": [{"node": node}]})
+        doc = SessionDoc()
+        tasks = []
+        loop = asyncio.get_running_loop()
+        started, release = asyncio.Event(), threading.Event()
+
+        def read(value):
+            loop.call_soon_threadsafe(started.set)
+            release.wait()
+            return value
+
+        async def poll(delay):
+            if not started.is_set():
+                await started.wait()
+            else:
+                release.set()
+                await asyncio.gather(*tasks)
+                doc.run_ticks()
+
+        with duckdb.connect() as connection, monkeypatch.context() as patch:
+            patch.setattr(type(pn.state), "curdoc", property(lambda self: doc))
+            patch.setattr(
+                pn.state, "execute", lambda run: tasks.append(asyncio.create_task(run()))
+            )
+            patch.setattr(build, "asyncio", types.SimpleNamespace(sleep=poll))
+            connection.create_function(
+                "read_value", read, ["INTEGER"], "INTEGER", side_effects=True
+            )
+            table.data = connection.sql("SELECT read_value(42) AS x")
+            try:
+                assert await build.wait_for_outputs(editor, quiet=0)
+                assert table._rendered is not None
+                (block,) = build_document(editor).blocks
+                assert block.rows == [["42"]]
+            finally:
+                release.set()
+                await asyncio.gather(*tasks)
 
     async def test_async_export_waits_for_outputs(self, editor):
         file = await export_report_async(editor, "md", timeout=2)

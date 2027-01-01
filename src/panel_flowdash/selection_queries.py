@@ -72,7 +72,7 @@ class SelectionQueries:
         if read.pending:
             read.tile.set_status(None)
 
-    def submit(self, editor, node, source, fetch, apply):
+    def submit(self, editor, node, source, fetch, apply, *, on_error=None):
         self.cancel(node)
         doc = pn.state.curdoc
         if doc is None or doc.session_context is None:
@@ -98,6 +98,9 @@ class SelectionQueries:
                 return
             self.cancel(node)
             if error is not None:
+                if on_error is not None:
+                    on_error(error)
+                    return
                 logger.error("Linked query for %s failed: %s", node, error)
                 if read.tile is not None:
                     read.tile.set_status("failed")
