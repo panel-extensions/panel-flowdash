@@ -51,7 +51,14 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.ai import ModelEntry, UsageLedger, check_cost, model_object, select_model
+from panel_flowdash.ai import (
+    ModelEntry,
+    UsageLedger,
+    check_cost,
+    model_object,
+    provider_name,
+    select_model,
+)
 from panel_flowdash.decisions import (
     DEFAULT_INSTRUCTIONS,
     KINDS,
@@ -612,7 +619,9 @@ class ModelService:
         """Return the model object, or id, pydantic-ai is given for *model_id*."""
         entry = self.entries.get(model_id)
         if entry is None:
-            return model_id
+            if provider_name(model_id) != "ollama":
+                return model_id
+            entry = ModelEntry(model_id)
         made = model_object(entry, self.ai)
         return made if made is not None else model_id
 

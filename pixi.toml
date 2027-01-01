@@ -142,7 +142,7 @@ test-coverage = { cmd = "pytest -n logical --cov=panel_flowdash --cov-report=xml
 [feature.agent.pypi-dependencies]
 # The floor follows the base dependency's.
 panel-agents = { version = ">=0.3.1", extras = ["mcp", "pydantic-ai"] }
-pydantic-ai-slim = { version = "*", extras = ["mcp"] }
+pydantic-ai-slim = { version = "*", extras = ["mcp", "openai"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
 fastmcp-slim = { version = ">=3.3.0", extras = ["server"] }
 
