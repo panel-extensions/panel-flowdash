@@ -29,6 +29,7 @@ from panel_flowdash.export.build import (
     ExportContext,
     ExportUnavailable,
     build_document,
+    build_document_async,
     cell_text,
     render_chart,
     table_block,
@@ -207,7 +208,7 @@ async def export_report_async(
 
     spec = check_format(format)
     await wait_for_outputs(editor, timeout=timeout)
-    document = build_document(
+    document = await build_document_async(
         editor, spec.name, include_pending=include_pending, max_rows=max_rows
     )
     dashboard = dashboard_yaml(editor) if spec.name == "ipynb" else None

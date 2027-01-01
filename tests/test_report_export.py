@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import re
+import threading
 import types
 import typing as t
 import zipfile
@@ -363,6 +364,45 @@ class TestDocument:
         item["config"]["caption"] = f"postgresql://bob:{SECRET}@db/sales"
         (parameter,) = build_document(editor).provenance.parameters
         assert parameter == ("caption", "postgresql://bob:***@db/sales")
+
+    @needs_vl_convert
+    @pytest.mark.parametrize("format", ["html", "md"])
+    async def test_async_export_draws_charts_off_the_loop(self, editor, monkeypatch, format):
+        from panel_flowdash.export import build
+
+        loop_thread = threading.get_ident()
+        threads = []
+        convert = build._convert
+
+        def draw(*args, **kwargs):
+            threads.append(threading.get_ident())
+            return convert(*args, **kwargs)
+
+        monkeypatch.setattr(build, "_convert", draw)
+        file = await export_report_async(editor, format, timeout=0)
+        chart = next(b for b in file.document.walk() if isinstance(b, Chart))
+        assert chart.caption == "The first five regions"
+        assert chart.svg if format == "html" else chart.png
+        assert threads and loop_thread not in threads
+
+    @needs_vl_convert
+    async def test_async_document_draws_both_chart_formats_by_default(self, editor):
+        from panel_flowdash.export.build import build_document_async
+
+        document = await build_document_async(editor)
+        chart = next(b for b in document.walk() if isinstance(b, Chart))
+        assert chart.svg and chart.png
+
+    async def test_async_export_keeps_the_caption_when_drawing_fails(self, editor, monkeypatch):
+        from panel_flowdash.export import build
+
+        def fail(*args, **kwargs):
+            raise ValueError("Invalid chart")
+
+        monkeypatch.setattr(build, "_convert", fail)
+        file = await export_report_async(editor, "html", timeout=0)
+        assert b"The first five regions" in file.data
+        assert any(isinstance(b, Placeholder) for b in file.document.walk())
 
     async def test_async_export_waits_for_outputs(self, editor):
         file = await export_report_async(editor, "md", timeout=2)

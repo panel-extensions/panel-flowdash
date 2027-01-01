@@ -259,7 +259,10 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     expect(rail).to_have_css("width", "0px")
     page.keyboard.press("Control+Backslash")
     expect(rail).to_have_css("width", "80px")
-    expect(rail.get_by_role("button", name="Components")).to_be_visible()
+    # While it opens, the rail can still hold the list's entry beside its own.
+    components = rail.get_by_role("button", name="Components")
+    expect(components).to_have_count(1)
+    expect(components).to_be_visible()
     expect(show).to_have_count(0)
     wait_until(
         lambda: (

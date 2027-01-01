@@ -477,7 +477,7 @@ def test_a_short_chat_steps_through_turns_without_a_rail_and_finds_across_case_f
 
 
 def _seed(store, asset_id, topics):
-    """Store 70 asked turns on asset *asset_id*, the i-th about ``topics.get(i)``, as a chat stores its answers."""
+    """Store 20 asked turns on asset *asset_id*, the i-th about ``topics.get(i)``, as a chat stores its answers."""
     seeder = FlowDash(
         components=COMPONENTS,
         notifications=False,
@@ -485,7 +485,7 @@ def _seed(store, asset_id, topics):
         user=resolve_identity().user,
     )
     seeder.new_dashboard("Seed")
-    for i in range(70):
+    for i in range(20):
         seeder.end_turn()
         topic = topics.get(i, f"topic {i}")
         with agent_edits(run=f"explore-seed-{i}", question=f"Question {i} about {topic}"):
@@ -498,22 +498,24 @@ def _seed(store, asset_id, topics):
     store.save_asset(stored)
 
 
-#: Earlier pages in up to 30 answered turns, which the server builds and the feed renders as
+#: Earlier pages in up to 16 answered turns, which the server builds and the feed renders as
 #: slowly as the chat's first view, see _long_chat.
 PAGE_IN_TIMEOUT = AGENT_RUN_TIMEOUT
 
 
 def _long_chat(page, monkeypatch, width=1280, height=480, drawer=False, topics=None):
-    """Serve a saved chat of 70 turns, the 13th about the harbour, of which the latest 30 are shown.
+    """Serve a saved chat of 20 turns, the 7th about the harbour, of which the latest 8 are shown.
 
-    With *drawer* it is the chat of a dashboard, in Ask's drawer at its narrowest.
+    Earlier pages in the 8 turns before those shown, or more to reach a match:
+    the harbour brings in turns 5 to 12. With *drawer* it is the chat of a
+    dashboard, in Ask's drawer at its narrowest.
     """
-    topics = {12: "the harbour"} if topics is None else topics
-    monkeypatch.setattr(ExploreFeed.param.page_size, "default", 30)
+    topics = {6: "the harbour"} if topics is None else topics
+    monkeypatch.setattr(ExploreFeed.param.page_size, "default", 8)
     store = MemoryAssetStore()
     apps = []
     page.set_viewport_size({"width": width, "height": height})
-    # Building 30 answered turns takes several seconds on a desktop and over 20 s on a CI
+    # Building the answered turns takes seconds on a desktop and far longer on a CI
     # runner, so the first view of the chat gets as long as an agent run.
     if drawer:
         fleet = store.create_asset(resolve_identity().user, "Fleet Overview")
@@ -531,9 +533,9 @@ def _long_chat(page, monkeypatch, width=1280, height=480, drawer=False, topics=N
     if drawer:
         apps[0]._editor._ask_dock.width = 360
     feed = apps[0]._editor.explore_feed
-    # The server pages out the 40 oldest; only then is the page checked.
-    wait_until(lambda: len(feed._older) == 40, page, timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(page.locator(".fd-question")).to_have_count(30, timeout=DASHBOARD_LOAD_TIMEOUT)
+    # The server pages out the 12 oldest; only then is the page checked.
+    wait_until(lambda: len(feed._older) == 12, page, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".fd-question")).to_have_count(8, timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps
 
 
@@ -559,18 +561,19 @@ async () => {{
 
 
 def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page, monkeypatch):
-    _long_chat(page, monkeypatch)
-    expect(_marks(page)).to_have_count(30)
+    # Short enough that the rail's marks for 16 turns need to scroll.
+    _long_chat(page, monkeypatch, height=400)
+    expect(_marks(page)).to_have_count(8)
     rail = page.locator(".fd-chat-find .rail")
     # Turns are numbered in the whole chat, counting those paged out.
-    expect(rail.locator(".position")).to_contain_text("/70")
+    expect(rail.locator(".position")).to_contain_text("/20")
     expect(_marks(page).first).to_have_attribute(
-        "aria-label", "Turn 41: Question 40 about topic 40"
+        "aria-label", "Turn 13: Question 12 about topic 12"
     )
 
     # Jumped to the last turn, the reader finds an earlier one.
     _marks(page).last.click()
-    expect(rail.locator(".position")).to_have_text("70/70")
+    expect(rail.locator(".position")).to_have_text("20/20")
     page.evaluate(_WATCH_CTRL_F)
     page.locator(".fd-question").last.click()
     page.keyboard.press("Control+f")
@@ -583,8 +586,8 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page, monkeyp
     # The page holding the match and those after it come in, and the match is current.
     expect(count).to_have_text("1 of 1", timeout=PAGE_IN_TIMEOUT)
     wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
-    expect(_marks(page)).to_have_count(60)
-    expect(rail.locator(".position")).to_have_text("13/70")
+    expect(_marks(page)).to_have_count(16)
+    expect(rail.locator(".position")).to_have_text("7/20")
     # Earlier goes once nothing earlier matches, and focus is back in the field.
     expect(page.locator(".fd-chat-find").get_by_role("button", name="Earlier")).to_be_hidden()
     expect(field).to_be_focused()
@@ -595,8 +598,8 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page, monkeyp
 
     # Alt+Down steps on from the turn found, not the one jumped to before.
     page.keyboard.press("Alt+ArrowDown")
-    expect(rail.locator(".position")).to_have_text("14/70")
-    question = page.locator(".fd-question", has_text="Question 13 about")
+    expect(rail.locator(".position")).to_have_text("8/20")
+    question = page.locator(".fd-question", has_text="Question 7 about")
     wait_until(lambda: _in_view(page, question), page)
 
     # The rail stays within the feed and its marks scroll, so every turn can be reached.
@@ -617,7 +620,7 @@ def test_find_and_the_rail_reach_requests_paged_out_of_a_long_chat(page, monkeyp
     expect(last).to_have_attribute("aria-current", "true")
     box = last.bounding_box()
     assert box["y"] + box["height"] <= log["y"] + log["height"]
-    question = page.locator(".fd-question", has_text="Question 69 about")
+    question = page.locator(".fd-question", has_text="Question 19 about")
     wait_until(lambda: _in_view(page, question), page)
 
 
@@ -636,7 +639,7 @@ def test_find_with_earlier_matches_keeps_close_in_reach_when_narrow(page, monkey
     expect(field).to_be_focused()
     field.press_sequentially("question")
     count = page.locator(".fd-chat-find .count")
-    expect(count).to_have_text("1 of 30 · 40 earlier")
+    expect(count).to_have_text("1 of 8 · 12 earlier")
     earlier = bar.get_by_role("button", name="Earlier")
     close = bar.get_by_role("button", name="Close find")
     for button in (earlier, close, field):
@@ -666,11 +669,11 @@ def test_earlier_selects_the_latest_earlier_match_of_many(page, monkeypatch):
     page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
     page.locator(".fd-find-field input").fill("Question")
     count = page.locator(".fd-chat-find .count")
-    expect(count).to_have_text("1 of 30 · 40 earlier")
+    expect(count).to_have_text("1 of 8 · 12 earlier")
     page.locator(".fd-chat-find").get_by_role("button", name="Earlier").click()
-    # Question 39 is the latest of those paged out, the 30th hit of the 60 on the page.
-    expect(count).to_have_text("30 of 60 · 10 earlier", timeout=PAGE_IN_TIMEOUT)
-    expect(page.locator(".fd-chat-find .rail .position")).to_have_text("40/70")
+    # Question 11 is the latest of those paged out, the 8th hit of the 16 on the page.
+    expect(count).to_have_text("8 of 16 · 4 earlier", timeout=PAGE_IN_TIMEOUT)
+    expect(page.locator(".fd-chat-find .rail .position")).to_have_text("12/20")
     wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
 
 
@@ -686,12 +689,13 @@ def test_a_second_earlier_while_the_page_is_held_does_not_cancel_the_jump(page, 
     earlier.dblclick()
     socket.release()
     expect(count).to_have_text("1 of 1", timeout=PAGE_IN_TIMEOUT)
-    expect(page.locator(".fd-chat-find .rail .position")).to_have_text("13/70")
+    expect(page.locator(".fd-chat-find .rail .position")).to_have_text("7/20")
     wait_until(lambda: page.evaluate(_CURRENT_IN_VIEW), page)
 
 
 def test_find_folds_case_alike_on_the_page_and_in_earlier_requests(page, monkeypatch):
-    _long_chat(page, monkeypatch, topics={5: "İzmir", 8: "Straße"})
+    # Straße pages in the turns from its own on, which leaves İzmir paged out.
+    _long_chat(page, monkeypatch, topics={1: "İzmir", 3: "Straße"})
     page.locator(".fd-chat-bar").get_by_role("button", name="Find in chat (Ctrl+F)").click()
     field = page.locator(".fd-find-field input")
     count = page.locator(".fd-chat-find .count")
@@ -720,15 +724,15 @@ def test_earlier_selects_only_its_own_query_s_hit(page, monkeypatch):
     earlier = page.locator(".fd-chat-find").get_by_role("button", name="Earlier")
 
     # Asked for another query while Earlier pages in, find keeps that query's
-    # first hit, on question 40, rather than jumping to the latest paged in.
+    # first hit, on question 12, rather than jumping to the latest paged in.
     field.fill("harbour")
     expect(count).to_have_text("1 earlier")
     socket.hold("server")
     earlier.click()
     field.fill("question")
     socket.release()
-    expect(_marks(page)).to_have_count(60, timeout=PAGE_IN_TIMEOUT)
-    expect(count).to_have_text("31 of 60 · 10 earlier", timeout=PAGE_IN_TIMEOUT)
+    expect(_marks(page)).to_have_count(16, timeout=PAGE_IN_TIMEOUT)
+    expect(count).to_have_text("9 of 16 · 4 earlier", timeout=PAGE_IN_TIMEOUT)
 
     # A page that comes in without a hit of its query leaves nothing pending for the next one.
     feed = apps[0]._editor.explore_feed
@@ -738,7 +742,7 @@ def test_earlier_selects_only_its_own_query_s_hit(page, monkeypatch):
     field.fill("harbour")
     expect(count).to_have_text("1 of 1 · 1 earlier")
     earlier.click()
-    expect(_marks(page)).to_have_count(70, timeout=PAGE_IN_TIMEOUT)
+    expect(_marks(page)).to_have_count(20, timeout=PAGE_IN_TIMEOUT)
     expect(count).to_have_text("1 of 1")
     field.fill("question")
     expect(count).to_have_text(re.compile(r"^1 of \d+$"))

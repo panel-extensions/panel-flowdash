@@ -62,6 +62,8 @@ def test_a_hook_suggests_values_while_accepting_others(page):
     page.get_by_role("combobox", name="Table", exact=True).click()
     page.get_by_role("listbox").get_by_text("turbines", exact=True).click()
     wait_until(lambda: editor._component_instances[pick].table == "turbines", timeout=8000)
+    # The table's menu hands the focus back as it closes, which would close the label's list.
+    expect(page.get_by_role("listbox")).to_have_count(0)
 
     label = page.get_by_role("combobox", name="Label", exact=True)
     label.click()

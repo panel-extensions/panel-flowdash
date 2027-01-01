@@ -2,12 +2,19 @@
 
 import narwhals as nw
 import pandas as pd
+import polars as pl
+import pyarrow as pa
 import pytest
 
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.queryable import ColumnMeta
 from panel_flowdash.spec_settings import SpecSetting
-from panel_flowdash.views.base import check_view_spec, frame_to_records, schema_to_columns
+from panel_flowdash.views.base import (
+    check_view_spec,
+    frame_to_columns,
+    frame_to_records,
+    schema_to_columns,
+)
 
 
 def test_frame_to_records_formats_times_and_replaces_non_json_values():
@@ -25,6 +32,23 @@ def test_frame_to_records_formats_times_and_replaces_non_json_values():
         {"when": None, "value": None, "count": 0},
     ]
     assert frame_to_records(frame.head(0)) == []
+
+
+@pytest.mark.parametrize("convert", [lambda df: df, pl.from_pandas, pa.Table.from_pandas])
+def test_column_sources_keep_iso_times_and_nullable_values(convert):
+    frame = pd.DataFrame(
+        {
+            "time": pd.to_datetime(["2024-01-02T03:04:05.123456", "2024-01-03T03:04:05.123456"]),
+            "label": pd.Series(["foo", None], dtype="string"),
+            "value": pd.Series([1.5, None], dtype="Float64"),
+            "count": pd.Series([2, None], dtype="Int64"),
+            "active": pd.Series([True, None], dtype="boolean"),
+        }
+    )
+    columns = frame_to_columns(nw.from_native(convert(frame)))
+    assert list(columns["time"]) == ["2024-01-02T03:04:05.123", "2024-01-03T03:04:05.123"]
+    for key, value in [("label", "foo"), ("value", 1.5), ("count", 2), ("active", True)]:
+        assert list(columns[key]) == [value, None]
 
 
 def test_schema_uses_keys_in_source_order_not_labels():

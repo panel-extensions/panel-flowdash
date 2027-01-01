@@ -317,7 +317,16 @@ def test_clicking_a_tile_pans_to_its_off_screen_node(page):
     _open_split(page, editor)
     # Opening the split fits the view; zooming in before that fit lands would be undone.
     wait_until(lambda: bool(fitted), page, timeout=8000)
-    page.wait_for_timeout(500)
+    # Both nodes only fit at a zoom below 1, so this is the fit, not the initial viewport.
+    wait_until(
+        lambda: 0 < ((editor._flow.viewport or {}).get("zoom") or 1) < 1, page, timeout=8000
+    )
+    viewport = page.locator(".react-flow__viewport")
+    stable_box(viewport, page)
+    shown_zoom = viewport.evaluate("el => new DOMMatrix(getComputedStyle(el).transform).a")
+    wait_until(
+        lambda: ((editor._flow.viewport or {}).get("zoom") or 1) == pytest.approx(shown_zoom), page
+    )
     fitted_zoom = (editor._flow.viewport or {}).get("zoom") or 1
 
     zoom_in = page.locator(".react-flow__controls-zoomin")
