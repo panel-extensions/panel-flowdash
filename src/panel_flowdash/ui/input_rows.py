@@ -56,7 +56,7 @@ class InputRows(CompiledComponent):
 
     top = param.Integer(default=16, doc="The room above the heading in px.")
 
-    _bundle = DIST_PATH / "InputRows.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("input_rows.jsx")
 
@@ -111,7 +111,7 @@ class IssueList(CompiledComponent):
 
     more = param.Integer(default=0, doc="How many issues are left out.")
 
-    _bundle = DIST_PATH / "IssueList.bundle.js"
+    _bundle = DIST_PATH / "AppComponents.bundle.js"
 
     _esm = pathlib.Path(__file__).with_name("issue_list.jsx")
 

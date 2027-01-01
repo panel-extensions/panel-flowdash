@@ -78,7 +78,7 @@ from panel_flowdash.selection import Selection
 from panel_flowdash.selection_queries import SelectionQueries
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.column_types import column_label, column_type
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import sheet_params, stylesheet
 from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.multi_choice import OneLineMultiChoice
@@ -1161,8 +1161,7 @@ class FilterBar(Viewer):
         # Its widgets are laid out in the row of controls the bar is shown in.
         self._row = pn.FlexBox(
             margin=0,
-            css_classes=["fd-filter-bar"],
-            stylesheets=[stylesheet("controls-inline")],
+            **sheet_params("controls-inline", css_classes=["fd-filter-bar"]),
         )
         self.filters._bars.add(self)
         self.filters.param.watch(self._on_filters, ["filters", "revision", "shared"])
@@ -1235,8 +1234,7 @@ class FilterBar(Viewer):
                     description=f"Remove the {filter_label(entry)} filter",
                     size="small",
                     margin=0,
-                    css_classes=["fd-filter-remove"],
-                    stylesheets=[stylesheet("filter-remove")],
+                    **sheet_params("filter-remove", css_classes=["fd-filter-remove"]),
                 )
                 remove.on_click(lambda _event, c=column: self._remove(c))
                 wrapper = pn.Column(

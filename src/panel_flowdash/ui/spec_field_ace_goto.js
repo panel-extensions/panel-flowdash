@@ -1,15 +1,9 @@
-function editorsUnder(root, found = []) {
-  for (const el of root.querySelectorAll("*")) {
-    if (el.classList.contains("ace_editor") && el.env && el.env.editor) found.push(el.env.editor)
-    if (el.shadowRoot) editorsUnder(el.shadowRoot, found)
-  }
-  return found
-}
+import {editorsUnder} from "./code_field_ace_tools.js"
 
 function siblings(el) {
   const host = el.getRootNode().host
   const root = host && host.parentNode
-  return root && root.querySelectorAll ? editorsUnder(root) : []
+  return root && root.querySelectorAll ? editorsUnder(root).map(([, editor]) => editor) : []
 }
 
 function goto(el, model, tries = 0) {

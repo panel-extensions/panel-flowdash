@@ -23,7 +23,7 @@ from panel.viewable import Viewer
 from panel_flowdash.ui.compiled import (
     AssetSheet,
     CompiledJSComponent,
-    stylesheet,
+    sheet_params,
 )
 from panel_flowdash.ui.text import markdown_renderer
 
@@ -184,7 +184,7 @@ class TextEditor(Viewer):
         self,
         on_submit: Callable[[str], None] | None = None,
         on_cancel: Callable[[str], None] | None = None,
-        stylesheets: list[str] | None = None,
+        stylesheets: list[str | AssetSheet] | None = None,
         css_classes: list[str] | None = None,
         **params,
     ):
@@ -258,8 +258,7 @@ class TextEditor(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles=styles,
-            css_classes=classes,
-            stylesheets=[stylesheet("text-editor"), stylesheet("text-headings")],
+            **sheet_params("text-editor", "text-headings", css_classes=classes),
         )
         self._editor.on_key("submit", lambda event: self._key(event, self._on_submit))
         self._editor.on_key("cancel", lambda event: self._key(event, self._on_cancel))

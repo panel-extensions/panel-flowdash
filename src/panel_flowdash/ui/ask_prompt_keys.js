@@ -1,12 +1,12 @@
-import { find } from "./report_blocks.js"
+import {deepFind} from "./_dom.js"
 
 export function render({ model }) {
   const focusInput = () => {
     if (!model.active) { return }
     requestAnimationFrame(() => {
-      const bar = find(document, ".fd-report-insert-bar")
-      const field = bar && find(bar.shadowRoot ?? bar, ".fd-insert-ask-input")
-      const input = field && find(field.shadowRoot ?? field, "input")
+      const bar = deepFind(document, ".fd-report-insert-bar")
+      const field = bar && deepFind(bar.shadowRoot ?? bar, ".fd-insert-ask-input")
+      const input = field && deepFind(field.shadowRoot ?? field, "input")
       if (input) { input.focus() }
     })
   }

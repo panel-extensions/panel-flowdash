@@ -1,3 +1,7 @@
-:host, [id^="flexbox-"] {
+:host, .flex-box, [id^="flexbox-"] {
   display: contents !important;
+}
+/* Panel wraps each child in display: contents. Let the outer row align the widget hosts. */
+.MuiBox-root * {
+  align-self: auto !important;
 }
