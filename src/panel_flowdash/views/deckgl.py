@@ -1122,7 +1122,12 @@ class DeckGL(ChartView):
             pane = self._pane
             pane.tags = []
             pane._columns = frame_to_columns(frame) if data is None else None
+            # Rows live outside the spec, so an identical spec would otherwise
+            # be a no-op and leave the old rows on screen.
+            same_spec = pane.object == rendered_spec
             pane.param.update(object=rendered_spec, tooltips=tooltip, **style)
+            if same_spec:
+                pane.param.trigger("object")
             return self._wrapper
         pane = _DeckGLPane(
             rendered_spec, tooltips=tooltip, sizing_mode="stretch_both", margin=0, **style

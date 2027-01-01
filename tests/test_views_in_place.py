@@ -82,15 +82,22 @@ def test_a_vegalite_filter_sends_the_new_rows_to_the_chart_on_screen():
     assert view._pane is pane
 
 
-def test_a_deckgl_filter_sends_the_new_rows_to_the_map_on_screen():
-    view = DeckGL(data=ROWS, spec=POINTS)
-    _mounted(view)
+@pytest.mark.parametrize("fixed_camera", [False, True], ids=["auto_fit", "fixed_camera"])
+def test_a_deckgl_filter_sends_the_new_rows_to_the_map_on_screen(fixed_camera):
+    spec = (
+        {**POINTS, "initialViewState": {"longitude": -97, "latitude": 31, "zoom": 4}}
+        if fixed_camera
+        else POINTS
+    )
+    view = DeckGL(data=ROWS, spec=spec)
+    _, doc = _mounted(view)
     deck = view._pane
+    (model,) = [m for m in doc.models if type(m).__name__ == "DeckGLPlot"]
 
     view.__flowdash_apply_filters__(TEXAS)
 
     assert view._pane is deck
-    assert list(deck._columns["lon"]) == [-97.7, -96.8]
+    assert list(model.data_sources[0].data["lon"]) == [-97.7, -96.8]
 
 
 @pytest.mark.parametrize("cleared", [False, True], ids=["active", "cleared"])
