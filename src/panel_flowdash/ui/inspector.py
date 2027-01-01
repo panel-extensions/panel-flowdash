@@ -1968,6 +1968,9 @@ class Inspector(Viewer):
             margin=0,
             sizing_mode="stretch_both",
             scroll="y-auto",
+            # A tab's Column is capped at 100% of the page's height, so taller content
+            # would overflow it and overlap what follows; the page scrolls instead.
+            sx={"& > .child-wrapper > *": {"maxHeight": "none", "flexShrink": 0}},
             css_classes=["fd-tab-page"],
         )
 
