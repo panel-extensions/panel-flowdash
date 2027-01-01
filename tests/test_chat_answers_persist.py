@@ -229,6 +229,26 @@ async def test_two_sessions_asking_in_one_chat_keep_each_others_answers(
     assert {"How windy is it?", "A asks", "B asks"} <= set(messages)
 
 
+@all_stores
+async def test_runs_that_answer_nothing_keep_another_sessions_answers(
+    store, monkeypatch, make_store
+):
+    _, chat_id, _first = await _ask(store, monkeypatch)
+    store = make_store()
+    app_a, _ = _open(store, monkeypatch, chat_id, _asks("from_a"))
+    app_b, _ = _open(store, monkeypatch, chat_id, _asks("from_b"))
+    runner_a = app_a._agent_session.explore_runner
+    await runner_a.run("A asks")
+    await app_b._agent_session.explore_runner.run("B asks")
+    runner_a.agent = _agent()
+    for _ in range(3):
+        runner_a.messages = []
+        await runner_a.run("A asks nothing new")
+    stored = make_store()._load_any(chat_id)
+    assert {"from_a", "from_b", "twice"} <= set(_nodes(stored))
+    assert {"A asks", "B asks"} <= {t.question for t in stored.turns}
+
+
 async def test_a_chat_whose_answers_failed_to_load_never_overwrites_them(store, monkeypatch):
     _, chat_id, _ = await _ask(store, monkeypatch)
     from panel_flowdash.agent.exploration import _ExplorationEditor

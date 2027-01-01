@@ -12,7 +12,13 @@ from panel.tests.util import async_wait_until
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai.messages import ModelRequestAttempt, ModelResponse, TextPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelRequestAttempt,
+    ModelResponse,
+    TextPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
 
@@ -550,7 +556,24 @@ async def test_billed_attempts_count_towards_limits(tmp_path, monkeypatch, limit
     assert answer.cost == expected
     ledger = UsageLedger(path)
     assert ledger.spent("fn:luna") == ledger.person_spent("fn:luna", ME) == 0.25 + expected
+    # The earlier request, the rejected attempt and the answer.
+    assert ledger.month("fn:luna")[1] == 3
     assert service.plan("fn:luna")[0] is None
+
+
+def test_each_attempt_and_validation_retry_is_a_request():
+    attempt = ModelRequestAttempt(
+        model_name="fn:luna",
+        outcome="rejected",
+        timestamp=dt.datetime.now(dt.UTC),
+        duration=dt.timedelta(seconds=1),
+    )
+    messages = [
+        ModelResponse(parts=[TextPart("Invalid")], failed_attempts=[attempt]),
+        ModelRequest(parts=[UserPromptPart("Try again")]),
+        ModelResponse(parts=[TextPart("Answer")]),
+    ]
+    assert model_node.result_requests(SimpleNamespace(new_messages=lambda: messages)) == 3
 
 
 def test_a_negative_retry_cost_cannot_reduce_the_total(monkeypatch):
