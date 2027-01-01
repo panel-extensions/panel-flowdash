@@ -28,11 +28,13 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import types
+from collections.abc import Iterator
 
 PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "src" / "panel_flowdash"
 
@@ -50,6 +52,43 @@ CSS = json.loads((PACKAGE / "css.json").read_bytes())
 STYLESHEETS = {f"{name}.css": sources for name, sources in CSS["bundles"].items()}
 CSS_OPTIONS = ("--loader=css", "--minify")
 
+# Consume comments, quoted values and escapes whole so their braces and
+# selector-like text never participate in scoping.
+_CSS_TOKENS = re.compile(
+    r"""/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[{}]|@keyframes\b|(?<!&):host\b""",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _keyframes_end(stem: str, tokens: Iterator[re.Match[str]]) -> int:
+    depth = 0
+    for token in tokens:
+        if token[0] == "{":
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+            if depth == 0:
+                return token.end()
+    raise ValueError(f"Unclosed @keyframes in {stem}.css")
+
+
+def _scope_css(stem: str, css: str) -> str:
+    frames, rules = [], []
+    start = 0
+    tokens = _CSS_TOKENS.finditer(css)
+    for token in tokens:
+        value = token[0].lower()
+        if value == ":host":
+            # Match the host itself rather than a descendant.
+            rules.extend((css[start : token.start()], "&"))
+            start = token.start()
+        elif value == "@keyframes":
+            rules.append(css[start : token.start()])
+            start = _keyframes_end(stem, tokens)
+            frames.append(css[token.start() : start])
+    rules.append(css[start:])
+    return "\n".join([*frames, f":where(:host(.fd-css-{stem})) {{\n{''.join(rules)}\n}}"])
+
 
 def css_source(name: str) -> str:
     """Scope each sheet to its own host without increasing selector specificity."""
@@ -58,13 +97,7 @@ def css_source(name: str) -> str:
     for stem in sources:
         css = (PACKAGE / "css" / f"{stem}.css").read_text(encoding="utf-8")
         if len(sources) > 1 and stem not in CSS["unscoped"]:
-            # Keyframes belong at the top level, outside the nesting selector.
-            if css.startswith("@keyframes "):
-                keyframes, css = css.split("\n}\n", 1)
-                parts.append(keyframes + "\n}")
-            # A nested :host must match the host itself, not a descendant.
-            css = css.replace(":host", "&:host")
-            css = f":where(:host(.fd-css-{stem})) {{\n{css}\n}}"
+            css = _scope_css(stem, css)
         parts.append(css)
     return "\n".join(parts)
 

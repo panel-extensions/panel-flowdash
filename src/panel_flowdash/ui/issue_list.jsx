@@ -6,7 +6,6 @@ const ICONS = {error: "error_outline", warning: "hourglass_empty", info: "info"}
 
 const CAPTION_SX = {color: "text.secondary", display: "block"}
 
-
 export function render({model}) {
   const [issues] = model.useState("issues")
   const [more] = model.useState("more")

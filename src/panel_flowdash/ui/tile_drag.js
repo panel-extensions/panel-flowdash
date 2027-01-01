@@ -43,7 +43,6 @@ function scrollers(el) {
   return found
 }
 
-
 // The part of *rect* that is on screen, inside the elements that scroll it.
 function visibleRect(rect, clips) {
   let {left, right, top, bottom} = rect

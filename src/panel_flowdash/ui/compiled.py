@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import pathlib
-import re
 import shutil
 import typing as t
 from dataclasses import dataclass
@@ -63,8 +62,9 @@ _SCOPED_SHEETS = {
 }.difference(_CSS["unscoped"])
 
 
-def _sheet_classes(names: t.Iterable[str]) -> list[str]:
-    return [f"fd-css-{name}" for name in names if name in _SCOPED_SHEETS]
+def _sheet_classes(names: t.Iterable[str], classes: t.Iterable[str]) -> list[str]:
+    scopes = (f"fd-css-{name}" for name in names if name in _SCOPED_SHEETS)
+    return list(dict.fromkeys([*classes, *scopes]))
 
 
 try:
@@ -196,9 +196,9 @@ class AssetSheet:
     name: str
 
     def __post_init__(self) -> None:
-        """Accept only file stems within dist/css, never paths or URLs."""
-        if not re.fullmatch(r"[a-z0-9-]+", self.name):
-            raise ValueError(f"Invalid FlowDash stylesheet name: {self.name!r}")
+        """Require a manifest entry even when inlining the source CSS."""
+        if self.name not in _CSS_BUNDLES:
+            raise ValueError(f"Unknown FlowDash stylesheet name: {self.name!r}")
 
     def url(self, doc: Document | None) -> str | None:
         """Return None when a standalone document needs inline CSS."""
@@ -225,20 +225,25 @@ def sheet_params(*names: str, css_classes=(), stylesheets=()) -> dict[str, list[
     """Opt an ordinary widget into just its rules in a shared shadow-root sheet."""
     sheets = [stylesheet(name) for name in names]
     return {
-        "css_classes": [*css_classes, *_sheet_classes(names)],
+        "css_classes": _sheet_classes(names, css_classes),
         "stylesheets": list(dict.fromkeys([*sheets, *stylesheets])),
     }
 
 
 def add_sheet(widget: Viewable, name: str) -> None:
     """Append a sheet to an existing widget even if it already loads the bundle."""
+    if isinstance(widget, AssetStylesheets):
+        asset = AssetSheet(name)
+        if asset not in widget._asset_stylesheets and asset not in widget.stylesheets:
+            widget.stylesheets = [*widget.stylesheets, asset]
+        return
     sheet = stylesheet(name)
     updates = {}
     if sheet not in widget.stylesheets:
         updates["stylesheets"] = [*widget.stylesheets, sheet]
-    classes = [c for c in _sheet_classes([name]) if c not in widget.css_classes]
-    if classes:
-        updates["css_classes"] = [*widget.css_classes, *classes]
+    classes = _sheet_classes([name], widget.css_classes)
+    if classes != widget.css_classes:
+        updates["css_classes"] = classes
     if updates:
         widget.param.update(**updates)
 
@@ -266,7 +271,7 @@ class AssetStylesheets(param.Parameterized):
             if "stylesheets" in params:
                 params["stylesheets"] = sheets
             classes = params.get("css_classes", self.css_classes)
-            params["css_classes"] = [*classes, *_sheet_classes(names)]
+            params["css_classes"] = _sheet_classes(names, classes)
         return super()._process_param_change(params)
 
     def _resolve_stylesheets(self, properties, doc):

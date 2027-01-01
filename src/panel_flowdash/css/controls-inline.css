@@ -1,3 +1,7 @@
 :host, .flex-box, [id^="flexbox-"] {
   display: contents !important;
 }
+/* Let the outer controls row align widgets of different heights. */
+.fd-control-row {
+  align-self: auto !important;
+}

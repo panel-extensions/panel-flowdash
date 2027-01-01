@@ -15,7 +15,6 @@ const LEAVING = "\0"
 // The section a path belongs to: its first segment, as sections own `/<route>/...`.
 const sectionOf = (path) => (path ?? "").split("/").filter(Boolean)[0] ?? ""
 
-
 const UNRENDERED = new Set(["STYLE", "LINK", "SCRIPT", "TEMPLATE"])
 
 // What shares *content* with *navs*: the siblings of each element from a

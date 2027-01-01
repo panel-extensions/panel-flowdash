@@ -139,22 +139,20 @@ def test_new_externals_make_every_mui_bundle_stale(package, monkeypatch):
     assert compiler.stale() == list(compiler.MUI_BUNDLES)
 
 
-def test_shared_inputs_invalidate_their_consumers(package):
-    with (package / "ui/_mui.jsx").open("a") as f:
+@pytest.mark.parametrize(
+    ("source", "consumers"),
+    [
+        ("_mui.jsx", {"AppComponents", "Tile"}),
+        (
+            "_dom.js",
+            {"AppComponents", "DashboardCamera", "Code", "Editor", "Explore", "Report", "Shell"},
+        ),
+    ],
+)
+def test_shared_inputs_invalidate_their_consumers(package, source, consumers):
+    with (package / "ui" / source).open("a") as f:
         f.write("\n// changed\n")
-    assert compiler.stale() == ["AppComponents", "Tile"]
-    with (package / "ui/_dom.js").open("a") as f:
-        f.write("\n// changed\n")
-    assert set(compiler.stale()) == {
-        "AppComponents",
-        "Tile",
-        "DashboardCamera",
-        "Code",
-        "Editor",
-        "Explore",
-        "Report",
-        "Shell",
-    }
+    assert set(compiler.stale()) == consumers
 
 
 def test_an_importmap_change_makes_the_camera_bundle_stale(package):
@@ -246,18 +244,46 @@ def test_every_referenced_stylesheet_is_in_the_manifest():
     for source in compiler.PACKAGE.rglob("*.py"):
         tree = ast.parse(source.read_bytes())
         for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+            if not isinstance(call, ast.Call) or not isinstance(
+                call.func, (ast.Name, ast.Attribute)
+            ):
                 continue
-            helper = call.func.id
+            helper = call.func.id if isinstance(call.func, ast.Name) else call.func.attr
             if helper not in {"AssetSheet", "stylesheet", "sheet_params", "add_sheet"}:
                 continue
             for arg in call.args[1:] if helper == "add_sheet" else call.args:
                 if not isinstance(arg, ast.Constant):
+                    if helper == "stylesheet" and source != compiler.PACKAGE / "ui/compiled.py":
+                        pytest.fail(f"{source}:{call.lineno}: use a literal name or sheet_params")
                     continue
                 assert arg.value in known, f"{source}:{call.lineno}: {arg.value}"
                 if helper == "stylesheet":
                     # A URL alone can't opt a host into scoped rules.
                     assert arg.value not in compiled._SCOPED_SHEETS, f"{source}:{call.lineno}"
+
+
+def test_scoping_keeps_keyframes_outside_the_host_rule(package):
+    first = '@keyframes pulse { 50% { content: "}"; /* } */ opacity: .5; } }'
+    second = "@keyframes fade {\n  from { opacity: 0; }\n  to { opacity: 1; }\n}"
+    comment = "/* :host and @keyframes ignored {} */"
+    rule = ":host::before { content: ':host @keyframes {}'; }"
+    explicit = "&:host(.active) { animation: pulse 1s; }"
+    (package / "css/admin-center.css").write_text(
+        f"{comment}\n{rule}\n{first}\n{explicit}\n{second}\n", encoding="utf-8"
+    )
+
+    css = compiler.css_source("admin.css")
+    frames, scoped = css.split(":where(:host(.fd-css-admin-center))")
+    assert frames.strip() == f"{first}\n{second}"
+    assert comment in scoped
+    assert f"&{rule}" in scoped
+    assert explicit in scoped and "&&:host" not in scoped
+
+
+def test_unclosed_keyframes_identify_the_sheet(package):
+    (package / "css/admin-kit.css").write_text("@keyframes pulse { 50% { opacity: .5; }")
+    with pytest.raises(ValueError, match=r"Unclosed @keyframes in admin-kit\.css"):
+        compiler.css_source("admin.css")
 
 
 def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):

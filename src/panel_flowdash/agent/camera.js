@@ -5,7 +5,6 @@ import {deepFindAll, walk} from "./_dom.js"
 const STEP = 100
 const STILL = 3
 
-
 function shown(el) {
   const box = el.getBoundingClientRect()
   return box.width > 0 && box.height > 0

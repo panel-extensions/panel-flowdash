@@ -20,7 +20,6 @@ const DENSE_SX = {
   "& .MuiInputBase-input": {py: "8px", fontSize: "0.875rem", lineHeight: "20px", height: "20px"},
 }
 
-
 function WiredRow({row, send}) {
   return (
     <>

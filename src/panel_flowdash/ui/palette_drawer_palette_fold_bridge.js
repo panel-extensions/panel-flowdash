@@ -12,7 +12,6 @@ function findHost(view, cls) {
   return hosts.find((el) => el.isConnected && el.getClientRects().length) ?? hosts.find((el) => el.isConnected) ?? null
 }
 
-
 function editable(target) {
   const tag = target?.tagName
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!target?.isContentEditable

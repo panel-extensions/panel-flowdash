@@ -361,7 +361,7 @@ export function render({model}) {
                   key={key}
                   className={`role-${key}`}
                   label={`${label} ${count}`}
-                  icon={on ? <MIcon>check</MIcon> : undefined}
+                  icon={on ? <Glyph>check</Glyph> : undefined}
                   size="small"
                   variant={on ? "filled" : "outlined"}
                   aria-pressed={on}

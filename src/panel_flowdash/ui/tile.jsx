@@ -26,7 +26,6 @@ const NOTE_SX = {
   "& .MuiChip-icon": {fontSize: "1.25rem", color: "text.secondary", m: 0},
 }
 
-
 // The tinted chip with a leading dot of panel_flowdash.ui.tile.status_chip_sx.
 function statusSx(color) {
   const main = `var(--mui-palette-${color}-main)`
@@ -74,7 +73,7 @@ function Note({note, warning, send}) {
   if (note.kind === "warning") {
     return warning
   }
-  const icon = <MIcon sx={note.count ? {fontSize: "1.25rem"} : undefined}>{note.icon}</MIcon>
+  const icon = <MIcon>{note.icon}</MIcon>
   const chip = (
     <Chip
       className={(note.classes || []).join(" ")}

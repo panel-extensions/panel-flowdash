@@ -289,9 +289,34 @@ def test_widget_stylesheet_inlines_css_without_a_server():
         assert compiled.stylesheet("menus") == sheet.text()
 
 
-def test_asset_sheet_names_cannot_escape_the_css_directory():
+@pytest.mark.parametrize("name", ["../other", "nonexistent-sheet"])
+def test_asset_sheet_requires_a_registered_name(name):
     with pytest.raises(ValueError, match="stylesheet name"):
-        compiled.AssetSheet("../other")
+        compiled.AssetSheet(name)
+
+
+def test_add_sheet_resolves_asset_sheets_for_each_document(cdn):
+    kit = compiled.AssetSheet("admin-kit")
+    setting = compiled.AssetSheet("admin-setting")
+    pane = compiled.AssetHTML("x", stylesheets=[kit])
+    with set_resource_mode("cdn"):
+        compiled.add_sheet(pane, kit.name)
+        compiled.add_sheet(pane, setting.name)
+        model = pane.get_root()
+        urls = [s.url for s in model.stylesheets if isinstance(s, ImportedStyleSheet)]
+        assert urls.count(f"{cdn}/css/admin.css") == 1
+    assert pane.stylesheets == [kit, setting]
+    assert {"fd-css-admin-kit", "fd-css-admin-setting"} <= set(model.css_classes)
+    with set_resource_mode("inline"):
+        sheets = pane.get_root().stylesheets
+        assert sheets.count(kit.text()) == sheets.count(setting.text()) == 1
+
+
+def test_repeated_asset_sheets_add_a_single_host_class():
+    pane = compiled.AssetHTML(
+        "x", stylesheets=[KIT_CSS, KIT_CSS], css_classes=["fd-css-admin-kit"]
+    )
+    assert pane.get_root().css_classes.count("fd-css-admin-kit") == 1
 
 
 def test_shipped_styles_match_chart_and_layout_constants():

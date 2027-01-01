@@ -165,7 +165,6 @@ function thumbnail(cards) {
   return null
 }
 
-
 export function render({model, el}) {
   const field = model.get_child("field")
   const toggle = model.get_child("toggle")

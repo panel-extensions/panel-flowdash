@@ -13,7 +13,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.ui.compiled import sheet_params
-from panel_flowdash.widgets import DateRange, MultiChoice, Select, Toggle
+from panel_flowdash.widgets import DateRange, MultiChoice, Select, Slider, Toggle
 
 from .util import serve_component, stable_box, stable_boxes
 
@@ -190,7 +190,9 @@ def _in_sidebar(cls):
     return sidebar
 
 
-BUILTINS = {f"Sidebar/{cls.__name__}": _in_sidebar(cls) for cls in (Select, Toggle, DateRange)}
+BUILTINS = {
+    f"Sidebar/{cls.__name__}": _in_sidebar(cls) for cls in (Select, Toggle, DateRange, Slider)
+}
 
 
 def test_builtin_widgets_are_spaced_centred_and_uncut(page):
@@ -199,7 +201,7 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
     model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
         AssetItem(instance_id=f"{name.lower()}{i}", component_id=f"Sidebar/{name}")
-        for i, name in enumerate(("Select", "Toggle", "DateRange", "Select"))
+        for i, name in enumerate(("Select", "Toggle", "DateRange", "Select", "Slider"))
     ]
     store.save_asset(model)
 
@@ -215,15 +217,25 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
     row.wait_for()
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(3)
-    select, dates, last, switch = stable_boxes(
-        [outlines.nth(0), outlines.nth(1), outlines.nth(2), row.locator(".MuiSwitch-root")], page
+    select, dates, last, switch, track = stable_boxes(
+        [
+            outlines.nth(0),
+            outlines.nth(1),
+            outlines.nth(2),
+            row.locator(".MuiSwitch-root"),
+            row.locator(".MuiSlider-rail"),
+        ],
+        page,
     )
 
     # Each control keeps clear of the next, the switch included.
     assert switch["x"] - (select["x"] + select["width"]) >= 16
     assert dates["x"] - (switch["x"] + switch["width"]) >= 16
     assert last["x"] - (dates["x"] + dates["width"]) >= 16
-    assert abs((switch["y"] + switch["height"] / 2) - (select["y"] + select["height"] / 2)) <= 2
+    for control in (switch, track):
+        assert (
+            abs((control["y"] + control["height"] / 2) - (select["y"] + select["height"] / 2)) <= 2
+        )
     assert abs(select["y"] - dates["y"]) <= 1
 
     field = row.locator(".MuiInputBase-input").nth(1)

@@ -23,7 +23,6 @@ function keyFromElement(node) {
   return null
 }
 
-
 export function render({ model, el }) {
   let scroller = null
   let scrollFrame = null

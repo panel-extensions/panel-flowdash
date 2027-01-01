@@ -8,7 +8,6 @@ const OVERLAY_WIDTH = 460
 // Narrower than this beside a docked panel, the overlay opens from the window's edge instead.
 const OVERLAY_MIN = 360
 
-
 // One control closes it: a back arrow at the start of a phone's sheet, a cross elsewhere.
 function closeButton() {
   const button = document.createElement("button")
