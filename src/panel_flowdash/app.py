@@ -4407,6 +4407,12 @@ class FlowDashApp(Viewer):
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
+        if edit and not self._editor.editable:
+            # Tiles built in view mode would be built again for edit mode, losing
+            # the progressive swap-in of their views, see `FlowDash.take_views_later`.
+            # `_show_edit_mode` picks the edit view once the dashboard is shown.
+            self._editor._restore_edit_view = False
+            self._editor.editable = True
         self._editor.load_model(dashboard)
         return asset_id, dashboard, edit
 
