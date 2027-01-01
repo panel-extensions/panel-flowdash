@@ -1593,13 +1593,18 @@ class VegaLite(ChartView):
         self._filtered = False
         # A brush the new spec cannot restore is dropped by building the chart again.
         dropped = not restored and self._link is not None and not self._link.value.empty
-        if not dropped and self._updates_in_place(encoded, pane_theme, filters, brushes, restored):
+        if not dropped and self._updates_in_place(
+            encoded, columns, pane_theme, filters, brushes, restored
+        ):
             # Only the rows changed: Panel pushes them into the Vega view on
             # screen, which keeps its compiled spec and its selections.
             pane = self._pane
             # Panel clears the selection of a new object, while the brush stays on screen.
             with param.parameterized.discard_events(pane.selection):
-                pane.object = encoded
+                if columns is None:
+                    pane.object = encoded
+                else:
+                    pane.update_dataset("data", columns)
                 pane.selection.param.update(restored)
             if filters is not None:
                 pane.update_dataset(_FILTERS, filters)
@@ -1609,7 +1614,7 @@ class VegaLite(ChartView):
             if brushes is not None:
                 pane.update_dataset(_BRUSHES, brushes)
         else:
-            pane = self._new_pane(encoded, pane_theme, restored, filters, brushes)
+            pane = self._new_pane(encoded, columns, pane_theme, restored, filters, brushes)
         self._link = link_selection(
             self,
             pane,
@@ -1620,7 +1625,7 @@ class VegaLite(ChartView):
         )
         return pane
 
-    def _new_pane(self, encoded, theme, restored, filters, brushes) -> _LinkedVega:
+    def _new_pane(self, encoded, columns, theme, restored, filters, brushes) -> _LinkedVega:
         pane = _LinkedVega(
             encoded,
             theme=theme,
@@ -1640,7 +1645,7 @@ class VegaLite(ChartView):
         self._pane = pane
         return pane
 
-    def _updates_in_place(self, encoded, theme, filters, brushes, restored) -> bool:
+    def _updates_in_place(self, encoded, columns, theme, filters, brushes, restored) -> bool:
         """Whether the chart on screen can take *encoded* by replacing only its rows.
 
         Only a chart this view built and still shows, whose spec apart from its
@@ -1667,7 +1672,11 @@ class VegaLite(ChartView):
         ):
             return False
         old = pane.object
-        if not (_records_only(old) and _records_only(encoded)):
+        if columns is not None:
+            if pane._columns is None or old.get("data") != {"name": "data"}:
+                return False
+            return old == encoded
+        if pane._columns is not None or not (_records_only(old) and _records_only(encoded)):
             return False
         return {k: v for k, v in old.items() if k != "data"} == {
             k: v for k, v in encoded.items() if k != "data"

@@ -79,7 +79,7 @@ def test_a_vegalite_filter_sends_the_new_rows_to_the_chart_on_screen():
     view.__flowdash_apply_filters__(CALIFORNIA)
 
     assert list(model.data_sources["data"].data["state"]) == ["CA"]
-    assert len(pane.object["data"]["values"]) == 1
+    assert view._pane is pane
 
 
 def test_a_deckgl_filter_sends_the_new_rows_to_the_map_on_screen():
@@ -90,7 +90,7 @@ def test_a_deckgl_filter_sends_the_new_rows_to_the_map_on_screen():
     view.__flowdash_apply_filters__(TEXAS)
 
     assert view._pane is deck
-    assert len(deck.object["layers"][0]["data"]) == 2
+    assert list(deck._columns["lon"]) == [-97.7, -96.8]
 
 
 @pytest.mark.parametrize("cleared", [False, True], ids=["active", "cleared"])
@@ -108,7 +108,7 @@ def test_a_map_that_showed_linked_highlights_is_built_again_for_new_rows(cleared
     view.__flowdash_apply_filters__(TEXAS)
 
     assert view._container.objects[0] is not pane
-    assert len(view._pane.object["layers"][0]["data"]) == 2
+    assert list(view._pane._columns["lon"]) == [-97.7, -96.8]
 
 
 @pytest.mark.parametrize(
