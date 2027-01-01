@@ -14,37 +14,34 @@ import copy
 import datetime as dt
 import logging
 import os
-import types
 import typing as t
 from functools import partial
 
 import panel as pn
-import param
-from panel.viewable import Viewer
 
 from panel_flowdash import web_tables
-from panel_flowdash.admin.access import has_sign_in
-from panel_flowdash.admin.form import current_app, current_section
+from panel_flowdash.admin.form import current_section
 from panel_flowdash.admin.kit import (
-    DRAWER_SX,
     EDGE_BUTTON_SX,
     EDGE_INSET,
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
+    AdminSection,
     _text,
     caption,
     cell,
     chip,
     clear_text,
+    edit_drawer,
     esc,
     heading,
+    redact_log,
     toolbar,
 )
 from panel_flowdash.ai import (
     KEY_CHECKS,
     MODEL_SETTINGS,
-    OLLAMA_URL,
     PROVIDERS,
     SCHEMA as AI_SCHEMA,
     SURFACES,
@@ -59,6 +56,7 @@ from panel_flowdash.ai import (
     list_models,
     load_ai,
     model_entries,
+    ollama_endpoint,
     provider_config,
     provider_key,
     provider_name,
@@ -76,6 +74,7 @@ from panel_flowdash.secret_store import (
     SecretError,
     encrypt_secret,
     storage_blocked,
+    valid_endpoint,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.data_table import DataTable
@@ -84,7 +83,7 @@ from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD
 from panel_flowdash.util import models_changed
-from panel_flowdash.value_text import error_text
+from panel_flowdash.value_text import ago, error_text
 
 logger = logging.getLogger(__name__)
 
@@ -133,17 +132,6 @@ def _people_line(people: t.Mapping[str, float], person_limit: float | None) -> s
     return line
 
 
-def _ago(when: dt.datetime) -> str:
-    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
-    return f"{when.day} {when:%b}"
-
-
 def settings_summary(settings: t.Mapping[str, t.Any]) -> str:
     """Return a model's settings in a few words, e.g. ``temperature 0 · max tokens 1,000``."""
     parts = []
@@ -181,10 +169,6 @@ def _number(text: str, label: str, integer: bool) -> tuple[float | int | None, s
     return value, None
 
 
-def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
-    type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
-
-
 MODEL_COLUMNS = [
     {"key": "default", "label": "Default", "width": "64px", "kind": "button"},
     {"key": "model", "label": "Model", "width": "2.2fr", "kind": "link"},
@@ -207,12 +191,20 @@ class ProviderStatus(t.NamedTuple):
     rejected: bool
 
 
+def _ollama_server(base_url: str | None) -> str:
+    # Never echo credentials from a malformed environment URL into the browser.
+    endpoint = ollama_endpoint(base_url)
+    return endpoint.removesuffix("/v1") if valid_endpoint(endpoint) else ""
+
+
 def provider_status(ai: t.Mapping[str, t.Any], name: str) -> ProviderStatus:
     """Return where provider *name*'s key comes from and whether it works, without the key."""
     provider = PROVIDERS[name]
     check = KEY_CHECKS.get(name)
     if provider.local:
-        url = provider_config(ai, name).get("base_url") or OLLAMA_URL
+        url = _ollama_server(provider_config(ai, name).get("base_url"))
+        if not url:
+            return ProviderStatus("Local endpoint", "Invalid URL", "error", "", False, True)
         detail = f"{LINK_SVG}<code>{esc(url)}</code>"
         if check is None:
             return ProviderStatus("Local endpoint", "Not tested", "", detail, True, False)
@@ -256,29 +248,19 @@ def provider_status(ai: t.Mapping[str, t.Any], name: str) -> ProviderStatus:
             source,
             "Key rejected",
             "error",
-            f"{LOCK_SVG}{esc(reason)}, {esc(_ago(check.when))}",
+            f"{LOCK_SVG}{esc(reason)}, {esc(ago(check.when, days=0, year=False))}",
             False,
             True,
         )
     return ProviderStatus(source, "Connected", "success", detail, True, False)
 
 
-class AISettings(Viewer):
+class AISettings(AdminSection):
     """The AI section: provider cards, the models table, the model drawer and the key dialog."""
 
-    editable = param.Boolean(default=True)
-
     def __init__(self, project: Project, editable: bool = True, **params):
-        super().__init__(editable=editable, **params)
-        self.project = project
-        self._app = current_app()
-        self._alert = pn.ui.Alert(
-            object="",
-            severity="error",
-            visible=False,
-            sizing_mode="stretch_width",
-            margin=(0, 0, 8, 0),
-        )
+        super().__init__(project, editable, **params)
+        self._alert.margin = (0, 0, 8, 0)
         self._status = AssetHTML("", margin=0, stylesheets=[AssetSheet("admin-connection")])
         self._cards = pn.ui.FlexBox(
             margin=0,
@@ -350,7 +332,7 @@ class AISettings(Viewer):
         try:
             return copy.deepcopy(dict(current_section(self.project, "ai") or {}))
         except ProjectError as exc:
-            self._show_problems(exc.problems)
+            self.show_problems(exc.problems)
             return {}
 
     def entries(
@@ -375,23 +357,20 @@ class AISettings(Viewer):
             self._app._code_setting_source("agent") if isinstance(self._app.agent, str) else None
         )
 
-    def _still_admin(self) -> bool:
-        return self._app is None or self._app._still_admin()
-
     def write(self, ai: dict[str, t.Any], message: str = "Saved") -> bool:
         """Write *ai* as the project file's ``ai`` section; show its problems if it is rejected."""
         if not self.editable:
             return False
-        if not self._still_admin():
-            self._show_problems([Problem(NOT_ADMIN)])
+        if not self.allowed():
+            self.show_problems(NOT_ADMIN)
             return False
         try:
             self.project.set("ai", {k: v for k, v in ai.items() if v not in (None, {}, [])})
         except ProjectError as exc:
-            self._show_problems(exc.problems)
+            self.show_problems(exc.problems)
             return False
         except OSError as exc:
-            self._show_problems([Problem(f"Could not write the project file: {error_text(exc)}")])
+            self.show_problems([Problem(f"Could not write the project file: {error_text(exc)}")])
             return False
         self._alert.visible = False
         self._status.object = f'<span class="status">{_SAVED_ICON}All changes saved</span>'
@@ -399,12 +378,6 @@ class AISettings(Viewer):
         # The model pickers of the open sessions, this one's too, offer the models as saved.
         models_changed(self.project)
         return True
-
-    def _show_problems(self, problems: t.Sequence[Problem]):
-        self._alert.param.update(
-            object="\n\n".join(escape_markdown(p.message) for p in problems),
-            visible=bool(problems),
-        )
 
     # ------------------------------------------------------------------
     # Rendering
@@ -608,17 +581,15 @@ class AISettings(Viewer):
             entries, _ = self.entries(ai)
             entry = next((e for e in entries if e.id == model_id), None)
             if entry is not None and "assistant" not in entry.offered_to:
-                self._show_problems(
-                    [Problem(f"Offer {entry.name} to Ask to make it the default.")]
-                )
+                self.show_problems([Problem(f"Offer {entry.name} to Ask to make it the default.")])
                 return False
             ai["default"] = model_id
             return self.write(ai)
 
     async def test(self, name: str) -> KeyCheck:
         """Test provider *name*'s key as the file has it and show the result on its card."""
-        if not self._still_admin():
-            self._notify("error", NOT_ADMIN)
+        if not self.allowed():
+            self.notify("error", NOT_ADMIN)
             return KeyCheck(False, NOT_ADMIN)
         ai = self.ai()
         provider = PROVIDERS[name]
@@ -630,12 +601,8 @@ class AISettings(Viewer):
             result = await check_key(name, key, provider_config(ai, name).get("base_url"))
         KEY_CHECKS[name] = result
         self.refresh()
-        self._notify("success" if result.ok else "error", result.message)
+        self.notify("success" if result.ok else "error", result.message)
         return result
-
-    def _notify(self, severity: str, message: str):
-        if self._app is not None:
-            self._app._notify(severity, message, duration=5000)
 
     # ------------------------------------------------------------------
     # The model drawer
@@ -758,110 +725,64 @@ class AISettings(Viewer):
             },
             margin=(12, 0, 0, 0),
         )
-        head = pn.Row(
-            pn.Column(
-                self._drawer_title,
-                self._drawer_subtitle,
-                margin=0,
-                sizing_mode="stretch_width",
-            ),
-            close,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "align-items": "flex-start",
-                "padding": "24px 24px 12px 24px",
-                "box-sizing": "border-box",
-                "flex": "0 0 auto",
-            },
-        )
-        fields = pn.Column(
-            self._drawer_alert,
-            self._model_id,
-            pn.Row(
-                self._label,
-                self._description,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "12px"},
-            ),
-            section("Offered to"),
-            self._offered,
-            self._offered_note,
-            self._groups,
-            section("Model settings"),
-            pn.Row(
-                self._settings_inputs["temperature"],
-                self._settings_inputs["max_tokens"],
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "12px"},
-            ),
-            pn.Row(
-                self._settings_inputs["timeout"],
-                pn.Spacer(sizing_mode="stretch_width"),
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "12px"},
-            ),
-            info,
-            section("Spending"),
-            pn.Row(
-                self._limit,
-                self._person_limit,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "12px"},
-            ),
-            self._spend,
-            toolbar(
-                self._fallback_on,
-                self._fallback,
-                sizing_mode=None,
-                styles={"gap": "8px"},
-            ),
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "gap": "12px",
-                "padding": "4px 24px 24px 24px",
-                "overflow-y": "auto",
-                "flex": "1 1 auto",
-                "min-height": "0",
-                "box-sizing": "border-box",
-            },
-        )
-        foot = pn.Row(
-            self._remove,
-            pn.layout.HSpacer(),
-            cancel,
-            self._save_model,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "gap": "8px",
-                "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 24px",
-                "box-sizing": "border-box",
-                "flex": "0 0 auto",
-            },
-        )
-        body = pn.Column(
-            head,
-            fields,
-            foot,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "height": "100vh",
-                "display": "flex",
-                "flex-direction": "column",
-                "box-sizing": "border-box",
-            },
-            css_classes=["flowdash-admin-model-drawer"],
-        )
-        self._drawer = pn.ui.Drawer(
-            body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
+        self._drawer = edit_drawer(
+            [
+                pn.ui.Column(
+                    self._drawer_title,
+                    self._drawer_subtitle,
+                    margin=0,
+                    sizing_mode="stretch_width",
+                ),
+                close,
+            ],
+            [
+                self._drawer_alert,
+                self._model_id,
+                pn.ui.Row(
+                    self._label,
+                    self._description,
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    styles={"gap": "12px"},
+                ),
+                section("Offered to"),
+                self._offered,
+                self._offered_note,
+                self._groups,
+                section("Model settings"),
+                pn.ui.Row(
+                    self._settings_inputs["temperature"],
+                    self._settings_inputs["max_tokens"],
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    styles={"gap": "12px"},
+                ),
+                pn.ui.Row(
+                    self._settings_inputs["timeout"],
+                    pn.ui.Spacer(sizing_mode="stretch_width"),
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    styles={"gap": "12px"},
+                ),
+                info,
+                section("Spending"),
+                pn.ui.Row(
+                    self._limit,
+                    self._person_limit,
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    styles={"gap": "12px"},
+                ),
+                self._spend,
+                toolbar(
+                    self._fallback_on,
+                    self._fallback,
+                    sizing_mode=None,
+                    styles={"gap": "8px"},
+                ),
+            ],
+            [self._remove, pn.ui.HSpacer(), cancel, self._save_model],
+            css_class="flowdash-admin-model-drawer",
         )
 
     def open_model(self, model_id: str | None):
@@ -1017,9 +938,7 @@ class AISettings(Viewer):
         """Write the drawer's model to the project file and close the drawer."""
         data, problems = self._drawer_entry()
         if data is None:
-            self._drawer_alert.param.update(
-                object="\n\n".join(escape_markdown(p) for p in problems), visible=True
-            )
+            self.show_problems(problems, self._drawer_alert)
             return False
         with _FILE_LOCK:
             ai = self.ai()
@@ -1028,19 +947,15 @@ class AISettings(Viewer):
             offered = data.get("offered_to", list(SURFACES))
             if data["id"] == default and self._editing is not None and "assistant" not in offered:
                 name = next((e.name for e in entries if e.id == default), default)
-                self._drawer_alert.param.update(
-                    object=(
-                        f"{escape_markdown(name)} is the default model, so it stays offered to Ask. "
-                        "Make another model the default first."
-                    ),
-                    visible=True,
+                self.show_problems(
+                    f"{name} is the default model, so it stays offered to Ask. "
+                    "Make another model the default first.",
+                    self._drawer_alert,
                 )
                 return False
             models = list(ai.get("models") or [])
             if self._editing is None and data["id"] in {e.id for e in entries}:
-                self._drawer_alert.param.update(
-                    object=f"{escape_markdown(data['id'])} is listed already.", visible=True
-                )
+                self.show_problems(f"{data['id']} is listed already.", self._drawer_alert)
                 return False
             if data["id"] in locked:
                 # A model given in code keeps its label and description from there.
@@ -1056,7 +971,7 @@ class AISettings(Viewer):
                     del models[index]
             ai["models"] = models
             if not self.write(ai):
-                self._drawer_alert.param.update(object=self._alert.object, visible=True)
+                self.show_problems(self._problems, alert=self._drawer_alert)
                 self._alert.visible = False
                 return False
         self.close_model()
@@ -1084,11 +999,8 @@ class AISettings(Viewer):
     # The key dialog
     # ------------------------------------------------------------------
 
-    def _signed_in(self) -> bool:
-        return has_sign_in(getattr(self._app, "_identity", None))
-
     def _storage_blocked(self) -> str | None:
-        return storage_blocked(self._signed_in())
+        return storage_blocked(self.signed_in())
 
     def _build_key_dialog(self):
         self._key_provider: str | None = None
@@ -1103,7 +1015,7 @@ class AISettings(Viewer):
         )
         self._key = pn.ui.PasswordInput(label="API key", sizing_mode="stretch_width", margin=0)
         # Panel's debug log records each value a widget receives; never this one's.
-        self._key._log = types.MethodType(_redacted_log, self._key)
+        redact_log(self._key)
         self._base_url = pn.ui.TextInput(
             label="Server URL", sizing_mode="stretch_width", margin=0, size="small"
         )
@@ -1179,7 +1091,8 @@ class AISettings(Viewer):
         with pn.io.hold():
             self._env_name.value = env or ""
             self._use_env.value = not stored
-            self._base_url.value = configured.get("base_url") or OLLAMA_URL
+            url = configured.get("base_url")
+            self._base_url.value = _ollama_server(url) if provider.local else url or ""
             title = (
                 f"Set up {provider.label}"
                 if provider.local
@@ -1258,7 +1171,7 @@ class AISettings(Viewer):
         name = self._key_provider
         if name is None or not self.editable:
             return None
-        if not self._still_admin():
+        if not self.allowed():
             result = KeyCheck(False, NOT_ADMIN)
             self._show_key_check(result)
             return result
@@ -1275,19 +1188,19 @@ class AISettings(Viewer):
     def _show_key_check(self, result: KeyCheck):
         if result.ok:
             self._key.param.update(error_state=False, helper_text="")
-            self._notify("success", result.message)
+            self.notify("success", result.message)
         else:
             self._key_rejected = not self._use_env.value
             if self._key.visible:
                 self._key.param.update(error_state=True, helper_text=result.message)
             else:
-                self._notify("error", result.message)
+                self.notify("error", result.message)
         self._sync_key_dialog()
 
     def save_key(self) -> bool:
         """Write the dialog's key (as a reference, or encrypted) or server URL and close it."""
         name = self._key_provider
-        if name is None or not self.editable or not self._still_admin():
+        if name is None or not self.editable or not self.allowed():
             return False
         provider = PROVIDERS[name]
         try:
@@ -1301,7 +1214,7 @@ class AISettings(Viewer):
                 what = f"key reference to {variable}"
             else:
                 typed = self._typed_key()
-                stored = encrypt_secret(typed, signed_in=self._signed_in())
+                stored = encrypt_secret(typed, signed_in=self.signed_in())
                 value = {"api_key": stored}
                 what = f"key, stored encrypted (key {stored['key_id']})"
         except SecretError as exc:
@@ -1315,7 +1228,7 @@ class AISettings(Viewer):
             ok = self.write(ai)
         if not ok:
             return False
-        user = self._app._identity.user if self._app is not None else "someone"
+        user = self.user or "someone"
         # The audit entry names who changed which key and how it is kept, never the key.
         logger.info("Admin: %s saved the %s %s.", user, provider.label, what)
         KEY_CHECKS.pop(name, None)

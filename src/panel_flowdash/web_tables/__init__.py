@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from itertools import islice
 from zipfile import BadZipFile
 
-import pandas as pd
-
 COMPONENT = "Sources/WebTable"
 CONTEXT_KEY = "web_tables"
 USAGE = "web-table-search"
@@ -62,6 +60,8 @@ class TableResult:
 
 def frame(snapshot):
     """Restore the saved rows without interpreting any string as a path or URL."""
+    import pandas as pd
+
     data = json.loads(snapshot["data"])
     table = pd.DataFrame(data["data"], columns=data["columns"])
     for name, dtype in snapshot["types"].items():

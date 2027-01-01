@@ -54,7 +54,7 @@ def _wind_server(tmp_path_factory):
 
         wind_data = importlib.import_module(f"{project.__name__}.Sources._data")
 
-        turbines_df = wind_data._read_turbines()
+        wind_data.load_turbines()
         population_df = wind_data._read_population()
         owner = resolve_identity().user
         apps: list[FlowDashApp] = []
@@ -62,7 +62,6 @@ def _wind_server(tmp_path_factory):
         def factory():
             # Re-register extensions and warm cached CSVs after per-test cleanup fixtures.
             pn.extension("tabulator", "vega", "deckgl")
-            pn.state.cache["wind_energy_turbines"] = turbines_df
             pn.state.cache["wind_energy_population"] = population_df
             args = pn.state.session_args
             asset_id = args.get("asset", [b"wind-overview"])[0].decode()
@@ -273,6 +272,8 @@ def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(page
     _tile_by_id(page, editor, "kpi_capacity").click()
     wait_until(lambda: editor._inspector._shown == ("node", "kpi_capacity"), page, timeout=8000)
     move_btn = page.get_by_text("Move to top bar").first
+    # The inspector draws the node's actions after Python shows it, late on a busy machine.
+    expect(move_btn).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
     stable_box(move_btn, page)
     move_btn.click()
     wait_until(lambda: "kpi_capacity" not in editor._grid_ids, page, timeout=20000)
@@ -345,6 +346,8 @@ def test_moving_a_tile_from_the_middle_of_a_row_leaves_no_overlap(page, serve_ex
     _tile_by_id(page, editor, "kpi_checked").click()
     wait_until(lambda: editor._inspector._shown == ("node", "kpi_checked"), page, timeout=8000)
     move_btn = page.get_by_text("Move to top bar").first
+    # The inspector draws the node's actions after Python shows it, late on a busy machine.
+    expect(move_btn).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
     stable_box(move_btn, page)
     move_btn.click()
     wait_until(lambda: "kpi_checked" not in editor._grid_ids, page, timeout=20000)

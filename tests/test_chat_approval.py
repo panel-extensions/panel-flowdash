@@ -151,12 +151,14 @@ def test_an_argument_naming_an_answer_shows_as_a_chip():
     assert "#wind-ops" in markup
 
 
-def test_the_composer_says_it_waits_while_an_approval_is_pending(editor):
+def test_the_composer_holds_the_reason_while_an_approval_is_docked(editor):
     feed, runner = _feed(editor)
     composer = feed.chat.feed._widget
     _ask(runner.state)
     assert feed.state.pending_approvals
-    assert composer.placeholder == "Waiting for your answer above"
+    # The dock decides the approval above the composer, whose text is sent as the reason.
+    assert feed.chat.pending_dock.deciding == "c1"
+    assert composer.placeholder == "Reason (optional), sent with your decision"
     runner.state.resolve_approval("c1", True)
     assert composer.placeholder == feed.chat.waiting_placeholder
     runner.state.apply(ev.RunFinished(run_id="run-1"))
@@ -173,3 +175,30 @@ def test_what_i_did_says_how_each_approval_was_decided():
     assert approval_text(call) == "Approved by alice"
     state.resolve_approval("c2", False, user="alice", reason="Wrong channel")
     assert approval_text(state.tool_calls["c2"]) == "Denied by alice: “Wrong channel”"
+
+
+class _AskingRunner(_Runner):
+    def __init__(self):
+        super().__init__()
+        self.asked = []
+
+    def run(self, text):
+        self.asked.append(text)
+        _ask(self.state)
+
+
+def test_a_sent_question_does_not_come_back_once_its_approval_is_decided(editor):
+    runner = _AskingRunner()
+    feed = editor.explore_feed
+    feed.attach(runner)
+    feed.shown = True
+    composer = feed.chat.feed.active_widget
+    question = "Post the summary to Slack"
+    composer._process_events({"value_input": question})
+    # Enter as the browser sends it; the browser's own clearing of the input has not arrived yet.
+    composer._handle_msg({"type": "input", "value": question})
+    assert runner.asked == [question]
+    assert feed.chat.pending_dock.deciding == "c1"
+    runner.state.resolve_approval("c1", True)
+    assert feed.chat.pending_dock.deciding is None
+    assert composer.value_input == ""

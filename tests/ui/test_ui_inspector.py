@@ -71,6 +71,25 @@ def test_nodes_are_compact_cards_with_labels_beside_their_handles(page):
         assert abs(handle - label) < 1, port
 
 
+def test_switching_to_layout_keeps_the_open_inspector_summary(page):
+    editor, _src, table = _editor()
+    serve_component(page, editor)
+    issue = page.get_by_role("button", name="Table: Needs Rows")
+    expect(issue).to_be_visible()
+    original = issue.element_handle()
+
+    page.get_by_role("button", name="Layout", exact=True).click()
+    expect(page.get_by_role("button", name="Layout", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(_node(page, table)).to_have_count(0)
+    expect(issue).to_be_visible()
+    assert issue.evaluate("(button, original) => button === original", original)
+    issue.click()
+    wait_until(lambda: editor._inspector._shown == ("node", table), page)
+    expect(page.locator(".fd-inspector-header")).to_be_visible()
+
+
 def test_selecting_a_node_shows_its_config_and_editing_it_updates_the_component(page):
     editor, _src, table = _editor()
     serve_component(page, editor)

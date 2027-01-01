@@ -73,27 +73,34 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import math
+import sys
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
+from contextvars import ContextVar
 
 import narwhals as nw
 import numpy as np
-import pandas as pd
 
+from panel_flowdash._output_cache import cached_output, is_cached_frame
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
     Predicate,
+    Queryable,
     UnappliedFilter,
     _implements_queryable,
     _is_number,
+    _parse_datetime,
     apply_predicates,
+    lazy_method,
     queryable_dataset,
     queryable_span,
     try_as_queryable,
 )
 
 if t.TYPE_CHECKING:
+    import pandas as pd
+
     from panel_flowdash.selection import Selection
 
 SELECTION_KEYS = ("group", "exclude")
@@ -138,6 +145,82 @@ class FilterTarget(t.Protocol):
         """
 
 
+class QueryableFilterTarget:
+    """Implement :class:`FilterTarget` over a Queryable input.
+
+    Implement ``_input_queryable()`` to return the unfiltered source. Display
+    ``filtered_queryable`` after each filter change. Call :func:`request_filters`
+    when the source changes, even if the filters did not.
+    """
+
+    _last_queryable: Queryable | None = None
+
+    @property
+    def filtered_queryable(self) -> Queryable | None:
+        """The filtered source, or None before the first filter hand-over."""
+        return self._last_queryable
+
+    def _input_queryable(self) -> Queryable | None:
+        raise NotImplementedError
+
+    def __flowdash_columns__(self) -> list[str] | None:
+        """Return the columns the input can be filtered on, without materializing lazy inputs.
+
+        Those of its schema, or the ones an input offering ``filterable_columns()``
+        names, e.g. a query that also filters the rows it aggregates.
+        """
+        q = self._input_queryable()
+        if q is None:
+            return None
+        declared = lazy_method(q, "filterable_columns")
+        if declared is not None:
+            columns = declared()
+            return None if columns is None else [str(c) for c in columns]
+        return [str(c) for c in q.schema()]
+
+    def __flowdash_column_values__(self, column: str) -> t.Any:
+        """Return distinct values or numeric/temporal span for *column*.
+
+        An input offering ``filter_values(column)`` answers for itself, e.g. for
+        a column it filters on but does not return.
+        """
+        q = self._input_queryable()
+        if q is None:
+            return None
+        declared = lazy_method(q, "filter_values")
+        if declared is not None:
+            return declared(column)
+        schema = q.schema()
+        meta = schema.get(column)
+        if meta is None:
+            return None
+        if meta.kind in ("integer", "number", "datetime", "date"):
+            return queryable_span(q, column)
+        return q.distinct_values(column, limit=MAX_OPTIONS)
+
+    def __flowdash_apply_filters__(
+        self, filters: Mapping[str, Predicate]
+    ) -> Mapping[str, str] | None:
+        """Push predicates down and report the columns the input could not filter."""
+        errors = self._refresh_filters(dict(filters))
+        return {k: v for k, v in errors.items() if k in filters} or None
+
+    def _refresh_filters(self, filters: dict[str, Predicate]) -> Mapping[str, str]:
+        q = self._input_queryable()
+        if q is None:
+            self._last_queryable = None
+            return {}
+        self._last_queryable, errors = self._apply_effective_filters(q, list(filters.values()))
+        return errors
+
+    @staticmethod
+    def _apply_effective_filters(q: Queryable, filters) -> tuple[Queryable, dict[str, str]]:
+        if not filters:
+            return q, {}
+        filtered, unapplied = apply_predicates(q, filters)
+        return filtered, {u.column: u.reason for u in unapplied}
+
+
 class SelectionTarget(FilterTarget, t.Protocol):
     """Optional extension of FilterTarget for views that apply selections themselves."""
 
@@ -157,6 +240,20 @@ def accepts_filters(component: t.Any) -> bool:
     return callable(getattr(component, "__flowdash_apply_filters__", None))
 
 
+def may_select(component: t.Any) -> bool:
+    """Whether *component* can publish a selection. Components may say they cannot.
+
+    A view answers with ``__flowdash_selects__()``, e.g. a chart without selection params.
+    Only an explicit ``False`` counts as cannot; a missing hook, another answer or an
+    error looking up or calling the hook (say on an invalid spec) means it may.
+    """
+    try:
+        selects = getattr(component, "__flowdash_selects__", None)
+        return not callable(selects) or selects() is not False
+    except Exception:
+        return True
+
+
 def needs_input_filtering(component: t.Any) -> bool:
     """Filter incoming frames only for views that do not handle filtering themselves."""
     return not accepts_filters(component) and not callable(
@@ -171,6 +268,9 @@ def selection_predicates(selections: Iterable[Selection]) -> tuple[Predicate, ..
     )
 
 
+_filter_request: ContextVar[t.Any] = ContextVar("filter_request", default=None)
+
+
 def request_filters(component: t.Any) -> bool:
     """Have the dashboards showing *component* read its columns again and hand it its filters anew.
 
@@ -180,7 +280,12 @@ def request_filters(component: t.Any) -> bool:
     """
     from panel_flowdash.ui.global_filters import GlobalFilters
 
-    return GlobalFilters.request(component)
+    # An explicit request can signal a change inside an otherwise identical data source.
+    token = _filter_request.set(component)
+    try:
+        return GlobalFilters.request(component)
+    finally:
+        _filter_request.reset(token)
 
 
 def skipped_selections(
@@ -414,12 +519,13 @@ def widget_for(entry: Mapping, sample: t.Any = None) -> str:
         if sample.kind in ("integer", "number", "datetime", "date"):
             return "range"
         return "select"
-    if sample is not None and (
-        pd.api.types.is_datetime64_any_dtype(sample.dtype)
-        or (
-            pd.api.types.is_numeric_dtype(sample.dtype)
-            and not pd.api.types.is_bool_dtype(sample.dtype)
-        )
+    if sample is None:
+        return "select"
+    import pandas as pd
+
+    if pd.api.types.is_datetime64_any_dtype(sample.dtype) or (
+        pd.api.types.is_numeric_dtype(sample.dtype)
+        and not pd.api.types.is_bool_dtype(sample.dtype)
     ):
         return "range"
     return "select"
@@ -428,7 +534,7 @@ def widget_for(entry: Mapping, sample: t.Any = None) -> str:
 def _bound(value: t.Any) -> t.Any:
     if isinstance(value, str):
         try:
-            return dt.datetime.fromisoformat(value)
+            return _parse_datetime(value)
         except ValueError:
             return value
     return value
@@ -531,15 +637,26 @@ def filter_frame(frame: t.Any, predicates: Mapping[str, Predicate]) -> t.Any:
     return filter_frame_checked(frame, predicates)[0]
 
 
+def _python_date(value: dt.date) -> dt.date:
+    if isinstance(value, getattr(sys.modules.get("pandas"), "Timestamp", ())):
+        return value.to_pydatetime()
+    return value
+
+
 def plain_value(value: t.Any) -> t.Any:
     """Return a column value as JSON can hold it: dates and datetimes as ISO strings."""
     if isinstance(value, np.datetime64):
+        import pandas as pd
+
         value = pd.Timestamp(value)
-    if isinstance(value, pd.Timestamp):
-        value = value.to_pydatetime()
-    if isinstance(value, (dt.datetime, dt.date)):
-        return value.isoformat()
+    if isinstance(value, dt.date):
+        return _python_date(value).isoformat()
     return value.item() if hasattr(value, "item") else value
+
+
+@cached_output
+def _distinct(frame: pd.DataFrame, column: str, limit: int) -> list[t.Any]:
+    return NarwhalsQueryable(frame).distinct_values(column, limit=limit)
 
 
 def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
@@ -549,7 +666,11 @@ def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
         q = try_as_queryable(frame)
         if q is None or column not in q.schema():
             continue
-        for value in q.distinct_values(column, limit=MAX_OPTIONS):
+        if type(q) is NarwhalsQueryable and is_cached_frame(frame_data := q.to_native()):
+            options = _distinct(frame_data, column, MAX_OPTIONS)
+        else:
+            options = q.distinct_values(column, limit=MAX_OPTIONS)
+        for value in options:
             values[plain_value(value)] = None
             if len(values) >= MAX_OPTIONS:
                 break
@@ -561,6 +682,8 @@ def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
 
 def _scalar_value(value: t.Any) -> t.Any:
     if isinstance(value, np.datetime64):
+        import pandas as pd
+
         return pd.Timestamp(value)
     if isinstance(value, np.generic):
         return value.item()
@@ -570,14 +693,13 @@ def _scalar_value(value: t.Any) -> t.Any:
 def _span_kind(value: t.Any) -> str | None:
     if _is_number(value):
         return "number"
-    if isinstance(value, (dt.date, pd.Timestamp)):
+    if isinstance(value, dt.date):
         return "moment"
     return None
 
 
 def _moment(value: t.Any) -> dt.datetime:
-    if isinstance(value, pd.Timestamp):
-        value = value.to_pydatetime()
+    value = _python_date(value)
     if not isinstance(value, dt.datetime):
         value = dt.datetime.combine(value, dt.time())
     return value.replace(tzinfo=None)

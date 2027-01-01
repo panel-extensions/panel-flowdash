@@ -27,8 +27,16 @@ def _node(value: t.Any) -> str:
     return str(value or "").split(".")[0] or "a node"
 
 
-def _keys(config: t.Any) -> str:
-    return ", ".join(map(str, config)) if isinstance(config, dict) and config else "its config"
+def _keys(*configs: t.Any) -> str:
+    keys = dict.fromkeys(str(k) for c in configs if isinstance(c, dict) for k in c)
+    return ", ".join(keys) if keys else "its config"
+
+
+def _names(value: t.Any) -> str:
+    # The non-empty items of a list of names, joined; empty for anything else.
+    if not isinstance(value, (list, tuple)):
+        return ""
+    return ", ".join(str(v) for v in value if v)
 
 
 _EXPORT_NAMES = {
@@ -55,29 +63,39 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
         if args.get("node")
         else f"Look at the {args.get('view') or 'dashboard'}"
     ),
-    "add_node": lambda a: f"Add {str(a.get('component', 'a component')).split('/')[-1]}",
+    "add_node": lambda a: (
+        f"Add {str(a.get('component') or 'a component').split('/')[-1] or 'a component'}"
+    ),
     "search_web_tables": "Look for web tables",
     "add_web_table": "Add a web table",
-    "remove_node": lambda a: f"Remove {a['name']}",
+    "remove_node": lambda a: f"Remove {a.get('name') or 'a node'}",
     "set_config": lambda a: (
-        f"Change {a['name']}: {_keys({**(a.get('config') or {}), **(a.get('inputs') or {})})}"
+        f"Change {a.get('name') or 'a node'}: {_keys(a.get('config'), a.get('inputs'))}"
     ),
     "connect": lambda a: f"Connect {_node(a.get('source'))} to {_node(a.get('target'))}",
     "disconnect": lambda a: f"Disconnect {_node(a.get('source'))} from {_node(a.get('target'))}",
     "set_transform": lambda a: (
         f"Change the steps from {_node(a.get('source'))} to {_node(a.get('target'))}"
     ),
-    "place_tile": lambda a: f"Place the tile of {a['name']}",
+    "place_tile": lambda a: f"Place the tile of {a.get('name') or 'a node'}",
     "arrange_canvas": "Arrange the canvas",
     "arrange_tiles": "Arrange the tile layout",
-    "group_nodes": lambda a: f"Group {', '.join(a.get('nodes') or [])}",
-    "ungroup": lambda a: f"Ungroup {a['name']}",
+    "group_nodes": lambda a: f"Group {_names(a.get('nodes')) or 'nodes'}",
+    "ungroup": lambda a: f"Ungroup {a.get('name') or 'a group'}",
     "set_settings": lambda a: f"Change the settings: {_keys(a.get('settings'))}",
-    "set_title": lambda a: f"Title the dashboard {a.get('title')}",
-    "add_filter": lambda a: f"Add a filter on {a.get('label') or a.get('column')}",
-    "remove_filter": lambda a: f"Remove the filter on {a.get('column')}",
-    "declare_parameter": lambda a: f"Make {a.get('node')}.{a.get('field')} a parameter",
-    "remove_parameter": lambda a: f"Remove parameter {a.get('name')}",
+    "set_title": lambda a: (
+        f"Title the dashboard {title}" if (title := a.get("title")) else "Title the dashboard"
+    ),
+    "add_filter": lambda a: f"Add a filter on {a.get('label') or a.get('column') or 'a column'}",
+    "remove_filter": lambda a: f"Remove the filter on {a.get('column') or 'a column'}",
+    "declare_parameter": lambda a: (
+        f"Make {a['node']}.{a['field']} a parameter"
+        if a.get("node") and a.get("field")
+        else "Declare a parameter"
+    ),
+    "remove_parameter": lambda a: (
+        f"Remove parameter {a['name']}" if a.get("name") else "Remove a parameter"
+    ),
     "replace_dashboard": "Rewrite the dashboard",
     "get_report": "Read the report",
     "report_text": "Read the report",
@@ -89,9 +107,9 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
         f"Export the report as {_EXPORT_NAMES.get(str(a.get('format', 'html')), 'a file')}"
     ),
     "save_dashboard": "Save the dashboard",
-    "delete_dashboard": lambda a: f"Delete {a['title']}",
+    "delete_dashboard": lambda a: f"Delete {a.get('title') or 'a dashboard'}",
     "share_dashboard": "Change who can see the dashboard",
-    "create_asset": lambda a: f"Create {a['kind']}",
+    "create_asset": lambda a: f"Create {a.get('kind') or 'an asset'}",
     "new_dashboard": lambda a: (
         f"Start a blank dashboard {title}"
         if (title := str(a.get("title") or "").strip())
@@ -103,7 +121,7 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
         f"{str(a.get('template') or 'chosen').split(':')[-1].replace('-', ' ')} template"
     ),
     "list_commands": "Look up commands",
-    "run_command": lambda a: f"Run {a['command']}",
+    "run_command": lambda a: f"Run {a.get('command') or 'a command'}",
 }
 
 
@@ -112,7 +130,7 @@ def register_tool_labels(labels: dict[str, str | t.Callable[[dict], str]]) -> No
 
     *labels* maps tool names to an imperative label, or to a callable taking
     the call's arguments and returning one, e.g. ``{"run_sql": "Query the data",
-    "add_metric": lambda a: f"Add the metric {a['name']}"}``. A label given
+    "add_metric": lambda a: f"Add the metric {a.get('name') or 'a metric'}"}``. A label given
     for one of FlowDash's tools replaces FlowDash's. Steps shown from then on
     use them, so register labels before sessions start, e.g. at import.
     """

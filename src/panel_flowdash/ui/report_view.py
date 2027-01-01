@@ -1245,9 +1245,7 @@ class ReportView(Viewer):
             (i for i, item in enumerate(editor._tile_items) if item["instance_id"] == instance_id),
             None,
         )
-        if index is None or index >= len(editor._tile_objects):
-            return None
-        return editor._tile_objects[index]
+        return None if index is None else editor._tile_object(index)
 
     def _shows_table(self, item: dict, block: dict) -> bool:
         return shows_table(self.editor, item, block)

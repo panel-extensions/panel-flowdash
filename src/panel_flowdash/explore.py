@@ -34,6 +34,7 @@ with their answers rebuilt live.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -80,6 +81,7 @@ from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDial
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
     ChatBar,
+    ChatNavigator,
     ChatOutline,
     ComposerAction,
     ScopeChip,
@@ -263,8 +265,103 @@ _UNSET = object()
 WAITING_NOTICE = "waiting"
 
 
+#: Said in the dock when a decision no longer has a waiting run to go to.
+_STALE_REQUEST = "That request is no longer waiting for a decision."
+
+
+def _same_request(kind: str, shown, request) -> bool:
+    """Whether the runner's *request* is the one the feed shows as *shown*."""
+    if shown.run_id != request.run_id or request.status != "pending":
+        return False
+    if kind == "approval":
+        return shown.tool_name == request.tool_name and shown.args == request.args
+    return shown.request_id == request.request_id and shown.questions == request.questions
+
+
+class _FeedState(RunState):
+    """The feed's copy of the Explore runner's runs, whose decisions go to the runner.
+
+    The feed applies the runner's events to a state of its own, so an
+    approval or question decided in the chat's dock is handed to *decide*,
+    which asks the runner; the runner's own event then updates the copy.
+    Replayed history only applies events, so it never decides anything.
+    """
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.decide: t.Callable[..., None] | None = None
+        # The runner state whose edits an approval card checks before they are sent.
+        self.source: RunState | None = None
+        self._decision_check = self._check_source
+        # Set while the feed redraws the same conversation, e.g. docked or not: what waits for it stays.
+        self.redrawing = False
+
+    def _check_source(self, *args):
+        check = getattr(self.source, "_decision_check", None)
+        return None if check is None else check(*args)
+
+    def _on_approval_resolved(self, event):
+        # The runner accepted this decision under its policy then; today's policy must not undo it here.
+        self._decision_check = None
+        try:
+            super()._on_approval_resolved(event)
+        finally:
+            self._decision_check = self._check_source
+
+    def _forward(self, kind: str, tool_call_id: str, **decision):
+        if self.decide is None:
+            raise ValueError(_STALE_REQUEST)
+        self.decide(kind, tool_call_id, **decision)
+
+    def resolve_approval(self, tool_call_id, approved, args=None, reason=None, user=None):
+        self._forward(
+            "approval", tool_call_id, approved=approved, args=args, reason=reason, user=user
+        )
+
+    def answer_question(self, tool_call_id, answers, user=None):
+        self._forward("answer", tool_call_id, answers=answers, user=user)
+
+    def cancel_question(self, tool_call_id, reason=None, user=None):
+        self._forward("cancel", tool_call_id, reason=reason, user=user)
+
+    def redraw(self, events: t.Iterable[ev.Event]):
+        """Apply *events* anew without starting another conversation."""
+        self.redrawing = True
+        try:
+            self.reset()
+            self.apply_many(events)
+        finally:
+            self.redrawing = False
+
+
 class _FeedChat(AnswerChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
+
+    def _forget_queue(self, *events):
+        if not getattr(self.state, "redrawing", False):
+            super()._forget_queue(*events)
+
+    def _on_decision(self, event):
+        # The feed's state replays decisions, so only the runner's own denials hold the queue, see on_source_decision.
+        pass
+
+    def on_source_decision(self, event, source: RunState):
+        """Hold the queue for a denial the runner's *source* state accepted just now."""
+        if not (
+            isinstance(event, ev.ApprovalResolved)
+            and not event.approved
+            and event.actor is None
+            and self._queued
+        ):
+            return
+        request = source.approvals.get(event.tool_call_id)
+        if request is not None and getattr(request, "_decision", None) is event:
+            self._pause()
+
+    def _update_running(self, *events):
+        # A redraw empties the state for a moment; a follow-up must not be sent while it looks idle.
+        if not getattr(self.state, "redrawing", False):
+            super()._update_running(*events)
 
     async def submit(self, text: str):
         if self.state.running and self.notice_feed.chat_turns is not None:
@@ -283,6 +380,24 @@ class _FeedChat(AnswerChat):
                 if "artifact-cell-header" in row.css_classes:
                     row.visible = False
         return cell
+
+
+def fold(text: str) -> str:
+    """Return *text* lower-cased one character at a time, as find in chat_navigator.js does.
+
+    A character whose lower case is longer, e.g. "İ", or leaves the Basic
+    Multilingual Plane, stays as it is, so the text keeps its length and a
+    match's offsets are those of the original on both sides. "ß" thus does
+    not match "ss", nor "i" match "İ", whether the request is on the page or
+    paged out above it.
+    """
+    out = []
+    for char in text:
+        lower = char.lower()
+        if len(lower) == 1 and (ord(lower) > 0xFFFF) == (ord(char) > 0xFFFF):
+            char = lower
+        out.append(char)
+    return "".join(out)
 
 
 class ExploreFeed(Viewer):
@@ -342,7 +457,15 @@ class ExploreFeed(Viewer):
 
     def __init__(self, editor: FlowDash, **params):
         super().__init__(editor=editor, **params)
-        self.state = RunState(flush_interval=0)
+        self.state = _FeedState(flush_interval=0)
+        self.state.decide = self._decide
+        # The runner and dashboard whose conversation the feed shows; a rebuild for another one starts anew.
+        self._conversation: tuple | None = None
+        # Who asked each root run, as the session knew them when it started: only they decide its requests.
+        self._requesters: dict[str, str | None] = {}
+        # The runner's call id of each call the feed renamed, see _own_calls.
+        self._runner_calls: dict[str, str] = {}
+        self.editor.param.watch(self._on_user, "user")
         # The answers' cards, by run and node, while they are shown.
         self._cards: dict[tuple[str, str], AnswerCard] = {}
         self._refreshing = False
@@ -388,6 +511,7 @@ class ExploreFeed(Viewer):
         self._roots: dict[str, str] = {}
         # The dashboard open when each recorded run started; a run shows in that dashboard's feed only.
         self._run_dashboards: dict[str, str | None] = {}
+        self._run_runners: dict[str, t.Any] = {}
         self._applied: list[ev.Event] = []
         # Where the cards were rendered for, docked or not: a hidden feed placed elsewhere renders them anew once shown.
         self._cards_docked = self.docked
@@ -424,6 +548,9 @@ class ExploreFeed(Viewer):
         # The index of the first entry shown; None shows the latest page at the next sync.
         self._first: int | None = None
         self._hidden = 0
+        # The entries paged out above the feed, and the card titles of their runs, which find searches.
+        self._older: list[list[ev.Event]] = []
+        self._older_titles: dict[str, list[str]] = {}
         self._earlier = pn.ui.Button(
             label="Show earlier requests",
             icon="expand_less",
@@ -458,8 +585,19 @@ class ExploreFeed(Viewer):
         self._offered_chips: list | None = None
         # What the chat page asks of the app: rename, delete, back, a new chat, the data chips.
         self.page_actions: dict[str, t.Callable] = {}
+        # Find and the turn rail, in the chat's bar, Ask's header or above the Explore view.
+        self.navigator = ChatNavigator(
+            on_jump=self._scroll_to_entry,
+            on_find_older=self._find_older,
+            on_show_older=self._show_older_match,
+        )
+        self._find_bar: pn.ui.Row | None = None
         self._chat_bar = ChatBar(
-            self._make, on_rename=self._rename_chat, on_menu=self._on_chat_menu, on_back=self._back
+            self._make,
+            on_rename=self._rename_chat,
+            on_menu=self._on_chat_menu,
+            on_back=self._back,
+            find=self.navigator,
         )
         self.inspector: InspectorSlot | None = None
         self._composer_action: Viewable | None = None
@@ -541,15 +679,18 @@ class ExploreFeed(Viewer):
             follow_up=follow_up,
         )
 
-    def show_earlier(self):
-        """Add the next page of older entries above those shown.
+    def show_earlier(self, to: int | None = None):
+        """Add the next page of older entries above those shown, or those from entry *to* on.
 
         The entries shown stay as they are and the older ones go in before
         them, so the feed keeps the reader at the same entry.
         """
         if not self._first or not self.shown:
             return
-        self._first = max(0, self._first - self.page_size)
+        first = self._first - self.page_size
+        if to is not None:
+            first = min(first, to)
+        self._first = max(0, first)
         timeline, cells = self.project()
         applied = self._applied
         added = len(timeline) - len(applied)
@@ -755,10 +896,13 @@ class ExploreFeed(Viewer):
         in_chat = self._in_chat()
         # Every approval shows as the chat's card, deciding or not, so a read-only
         # feed shows what waits without buttons.
-        params["approval_factory"] = partial(self._approval, read_only=not composer)
+        params["approval_factory"] = partial(
+            self._approval, read_only=not composer, docked=composer
+        )
         if composer:
             params.update(
                 runner=self.runner,
+                can_answer=self._may_answer,
                 answer_notices=self.notices,
                 placeholder="Ask a follow-up…"
                 if in_chat
@@ -834,6 +978,9 @@ class ExploreFeed(Viewer):
             self._follow_model(chat)
             widget = chat.feed.active_widget
             widget.stylesheets = [*widget.stylesheets, stylesheet("composer")]
+            if chat.pending_dock is not None:
+                # The dock decides as the person this session asks for, whatever the browser session says.
+                chat.pending_dock.user = self.editor.user
         return chat
 
     def model_options(self) -> tuple[list, str | None, t.Any]:
@@ -906,29 +1053,81 @@ class ExploreFeed(Viewer):
         else:
             self._notice_action(action, run_id, picked)
 
-    def _approval(self, request, state, read_only: bool = False):
-        """Decide a forwarded approval on the runner's own request, so the runner hears of it.
+    def _approval(self, request, state, read_only: bool = False, docked: bool = False):
+        """Show an approval of the feed as the chat's card, deciding through the feed.
 
-        This session's runner asks for the person using it, so only they
-        decide its approvals, and only where they may ask; any other
-        approval in the feed, and any in a *read_only* feed, is shown
-        waiting, without buttons.
+        Only the person who asked the run decides its approvals, and only
+        where they may ask; anyone else, and anyone on a *read_only* feed,
+        sees what waits without the decision controls. A *docked* card
+        leaves its user to the dock, which sets who decides.
         """
-        you = self.editor.user
-        params = {
-            "you": you,
-            "read_only": read_only or self.editor.read_only,
-            "attachments": self._attachment_title,
-        }
-        source = self.runner.state if self.runner is not None else None
-        if source is not None and request.tool_call_id in source.approvals:
-            return ChatApprovalCard(
-                request=source.approvals[request.tool_call_id],
-                state=source,
-                asked_by=you,
-                **params,
-            )
-        return ChatApprovalCard(request=request, state=state, **params)
+        return ChatApprovalCard(
+            request=request,
+            state=state,
+            you=None if docked else self.editor.user,
+            asked_by=self._requester(request.run_id),
+            read_only=read_only or self.editor.read_only,
+            attachments=self._attachment_title,
+        )
+
+    def _requester(self, run_id: str | None) -> str | None:
+        """Who asked the run *run_id*, or None when the feed did not see it start."""
+        return self._requesters.get(self._roots.get(run_id, run_id))
+
+    def _may_answer(self, request, user) -> bool:
+        requester = self._requester(request.run_id)
+        return not self.editor.read_only and requester is not None and user == requester
+
+    def _on_user(self, event):
+        dock = self._chat.pending_dock if self._chat is not None else None
+        if dock is not None:
+            # The dock builds its cards anew for the new user, who may not decide what the old one could.
+            dock.user = event.new
+
+    def _decide(self, kind: str, tool_call_id: str, **decision):
+        """Hand a decision taken on the feed's copy of a request to the runner's own request.
+
+        The dock and the cards decide only the request they show, as the
+        person using the session; the runner must still wait on that same
+        call of that run, asked by that person.
+        """
+        runner = self.runner
+        approval = kind == "approval"
+        shown = (self.state.approvals if approval else self.state.questions).get(tool_call_id)
+        if runner is None or shown is None or shown.status != "pending":
+            raise ValueError(_STALE_REQUEST)
+        if self.editor.read_only:
+            raise PermissionError("You can only view this dashboard, so you cannot decide this.")
+        user = self.editor.user
+        if decision.get("user") != user or not self._may_answer(shown, user):
+            raise PermissionError("Only the person who asked can decide this.")
+        root = self._roots.get(shown.run_id, shown.run_id)
+        if (
+            self._run_runners.get(root) is not runner
+            or self._run_dashboards.get(root) != self._dashboard_id()
+        ):
+            raise ValueError(_STALE_REQUEST)
+        decision["user"] = user
+        source = runner.state
+        tool_call_id = self._runner_calls.get(tool_call_id, tool_call_id)
+        request = (source.approvals if approval else source.questions).get(tool_call_id)
+        if request is None or not _same_request(kind, shown, request):
+            raise ValueError(_STALE_REQUEST)
+        try:
+            if approval:
+                source.resolve_approval(tool_call_id, **decision)
+            elif kind == "answer":
+                source.answer_question(tool_call_id, **decision)
+            else:
+                source.cancel_question(tool_call_id, **decision)
+        except ValueError as error:
+            # The runner's message may quote the arguments; the card only says what to do.
+            invalid = str(error).startswith("Invalid")
+            raise ValueError(
+                "The changed arguments are not valid for this step." if invalid else _STALE_REQUEST
+            ) from None
+        # The runner's event reaches the feed through its subscription; shown now rather than after the coalescing.
+        self.sync()
 
     def _attachment_title(self, value: str) -> str | None:
         """Return the title of the answer card *value* names, by its node's id or name."""
@@ -989,6 +1188,7 @@ class ExploreFeed(Viewer):
         self._chat_params = dict(chat_params or {})
         self._model_chat = model_chat
         self.runner = runner
+        self.state.source = runner.state
         self._unsubscribe = runner.state.subscribe(self._on_event)
         if self.shown:
             self.sync()
@@ -1038,9 +1238,14 @@ class ExploreFeed(Viewer):
         run_id = event.run_id
         if isinstance(event, ev.RunStarted) and event.parent_run_id is not None:
             self._roots[run_id] = self._roots.get(event.parent_run_id, event.parent_run_id)
+        elif isinstance(event, ev.RunStarted):
+            self._requesters.setdefault(run_id, self.editor.user)
+        elif isinstance(event, ev.ApprovalResolved) and isinstance(self._chat, _FeedChat):
+            self._chat.on_source_decision(event, self.runner.state)
         root = self._roots.get(run_id, run_id)
         if root not in self._recorded:
             self._run_dashboards[root] = self._dashboard_id()
+            self._run_runners[root] = self.runner
         self._recorded.setdefault(root, []).append(event)
         self._schedule()
 
@@ -1199,6 +1404,17 @@ class ExploreFeed(Viewer):
             self._first = max(0, len(entries) - self.page_size)
         self._first = min(self._first, max(0, len(entries) - 1))
         self._hidden = self._first
+        self._older = [events for _, events in entries[: self._first]]
+        older_runs = {
+            e.run_id for events in self._older for e in events if isinstance(e, ev.RunStarted)
+        }
+        self._older_titles = {}
+        for event in cells.values():
+            value = event.value or {}
+            if event.run_id in older_runs and "exploration" in value:
+                title = self._card_title(exploration, value["exploration"], value.get("node"))
+                if title:
+                    self._older_titles.setdefault(event.run_id, []).append(title)
         entries = pinned + entries[self._first :]
         shown = {
             event.run_id
@@ -1207,7 +1423,26 @@ class ExploreFeed(Viewer):
             if isinstance(event, ev.RunStarted)
         }
         cells = {aid: event for aid, event in cells.items() if event.run_id in shown}
-        return [event for _, events in entries for event in events], cells
+        return self._own_calls(event for _, events in entries for event in events), cells
+
+    def _own_calls(self, events: t.Iterable[ev.Event]) -> list[ev.Event]:
+        """Give each call a later run shown makes under an earlier shown run's call id an id of its own.
+
+        The feed holds the runs it shows in one state, which keeps a call id's
+        first request, so a later run's request under that id would never show.
+        Only the runner's own id is decided, see ``_decide``.
+        """
+        projected, owners = [], {}
+        for event in events:
+            call_id = getattr(event, "tool_call_id", None)
+            if call_id is not None and event.run_id is not None:
+                owner = owners.setdefault(call_id, event.run_id)
+                if owner != event.run_id:
+                    own = f"{call_id}@{event.run_id}"
+                    self._runner_calls[own] = call_id
+                    event = dataclasses.replace(event, tool_call_id=own)
+            projected.append(event)
+        return projected
 
     def _answer_cells(
         self, exploration, run_id: str, events: list[ev.Event]
@@ -1289,6 +1524,59 @@ class ExploreFeed(Viewer):
             events.append(ev.RunFinished(run_id=run_id, timestamp=at))
             runs[run_id] = events
         return runs
+
+    def _older_matches(self, query: str) -> list[int]:
+        """Return the indices of the paged-out entries whose messages or card titles contain *query*.
+
+        Only what the feed would show once the entries are paged in is
+        searched, i.e. the same projection, and it never leaves the server.
+        It matches as find does on the page, see :func:`fold`.
+        """
+        query = fold(query.strip())
+        if not query:
+            return []
+        found = []
+        for i, events in enumerate(self._older):
+            texts: dict[str, str] = {}
+            for event in events:
+                if isinstance(event, ev.TextMessageContent):
+                    texts[event.message_id] = texts.get(event.message_id, "") + event.delta
+            parts = list(texts.values())
+            for event in events:
+                if isinstance(event, ev.RunStarted):
+                    parts += self._older_titles.get(event.run_id, ())
+            if any(query in fold(part) for part in parts):
+                found.append(i)
+        return found
+
+    def _older_questions(self) -> int:
+        """Return how many of the paged-out entries ask a question."""
+        return sum(
+            any(isinstance(e, ev.TextMessageStart) and e.role == "user" for e in events)
+            for events in self._older
+        )
+
+    def _find_older(self, query: str) -> int:
+        """Return how many paged-out entries match *query*."""
+        return len(self._older_matches(query))
+
+    def _show_older_match(self, query: str) -> int:
+        """Page in the entries from the latest paged-out one matching *query* on.
+
+        Returns how many questions came in ahead of the matching entry, as
+        the page also holds the entries before it when it is wider than that.
+        """
+        found = self._older_matches(query)
+        if not found:
+            return 0
+        target = found[-1]
+        start = max(0, min(self._first - self.page_size, target))
+        ahead = sum(
+            any(isinstance(e, ev.TextMessageStart) and e.role == "user" for e in events)
+            for events in self._older[start:target]
+        )
+        self.show_earlier(to=target)
+        return ahead
 
     def _earlier_run(self, earlier: list[str]) -> list[ev.Event]:
         count = len(earlier)
@@ -1381,6 +1669,7 @@ class ExploreFeed(Viewer):
         ):
             self._rebuild(timeline, cells)
         else:
+            self._conversation = self._conversation_key()
             for i, (old, new) in enumerate(zip(applied, prefix, strict=True)):
                 if old != new:
                     # A projected change list grew; its message is ours, so it is changed in place.
@@ -1396,6 +1685,7 @@ class ExploreFeed(Viewer):
         if isinstance(self._chat, AnswerChat):
             self._chat.reconcile_answer_notices()
         hidden = self._hidden
+        self.navigator.earlier = self._older_questions()
         self._earlier.param.update(
             visible=bool(hidden),
             label=f"Show earlier requests ({hidden} more)" if hidden else "Show earlier requests",
@@ -1426,8 +1716,11 @@ class ExploreFeed(Viewer):
                 content = [self._mode_bar, *content]
             if self.docked:
                 content = [self._dock_header(), *content]
+            else:
+                content = [self._explore_find_bar(), *content]
             if self.inspector is not None and self.inspector.anchor in ("dock", "page"):
                 content.append(self.inspector)
+        self.navigator.main_view = not self.docked
         content.append(self._trace)
         if self._mount_snackbar:
             content.append(self.snackbar)
@@ -1450,13 +1743,22 @@ class ExploreFeed(Viewer):
             return ("summary", event.message_id)
         return event
 
+    def _conversation_key(self) -> tuple:
+        return (id(self.runner), self._dashboard_id())
+
     def _rebuild(self, timeline: list[ev.Event], cells: dict[str, ev.ArtifactPublished]):
         self._notes.clear()
         self._cards.clear()
         self._release_values()
-        self.state.reset()
-        self.state.apply_many(timeline)
-        self.state.apply_many(cells.values())
+        conversation = self._conversation_key()
+        if conversation == self._conversation:
+            self.state.redraw([*timeline, *cells.values()])
+            if isinstance(self._chat, _FeedChat):
+                self._chat._update_running()
+        else:
+            self._conversation = conversation
+            self.state.reset()
+            self.state.apply_many([*timeline, *cells.values()])
         self._applied = list(timeline)
         self._published = dict(cells)
         self._cards_docked = self.docked
@@ -1536,6 +1838,28 @@ class ExploreFeed(Viewer):
         """Return the card shown for the answer *node* of run *run_id*, e.g. to show its SQL tab."""
         return self._cards.get((run_id, node))
 
+    def _card_title(
+        self, exploration, run_id: str, node: str | None, names: dict[str, str] | None = None
+    ) -> str | None:
+        """Return the title the card of the answer *node* of run *run_id* shows, or None without a card."""
+        items = exploration._items() if exploration is not None else {}
+        if node not in items:
+            return None
+        editor = exploration.editor
+        item = items[node]
+        component = item["component_id"]
+        entry = editor._component_entries.get(component)
+        record = self.explorations.answer(self._dashboard_id(), run_id, node)
+        question = record.question if record is not None else None
+        names = self._names(editor) if names is None else names
+        runs = exploration.runs()
+        return answer_title(
+            item.get("config"),
+            question,
+            names.get(node, node),
+            follow_up=bool(runs) and run_id != runs[0],
+        ) or (entry.title if entry is not None else component)
+
     def _answer_card(self, exploration, run_id: str, node: str) -> AnswerCard:
         editor = exploration.editor
         items = exploration._items()
@@ -1581,16 +1905,7 @@ class ExploreFeed(Viewer):
                 )
                 if p
             )
-        runs = exploration.runs()
-        title = (
-            answer_title(
-                item.get("config"),
-                question,
-                names.get(node, node),
-                follow_up=bool(runs) and run_id != runs[0],
-            )
-            or entry_title
-        )
+        title = self._card_title(exploration, run_id, node, names=names)
         builds_on = self._builds_on(question, node, title)
         answer = (run_id, node)
         may_add = self._answer_placement(answer) is not None
@@ -1917,6 +2232,19 @@ class ExploreFeed(Viewer):
         self._after_copy()
         self.snackbar.show(f"Took it back off {model.title}.")
 
+    def _explore_find_bar(self) -> Viewable:
+        """Return the row holding find above a dashboard's Explore view, which has no header of its own."""
+        if self._find_bar is None:
+            self._find_bar = pn.ui.Row(
+                pn.ui.HSpacer(),
+                self.navigator,
+                margin=0,
+                sizing_mode="stretch_width",
+                sx={"alignItems": "center", "px": 1, "pt": 0.5},
+                css_classes=["explore-find-bar"],
+            )
+        return self._find_bar
+
     def _dock_header(self) -> Viewable:
         """Return the docked feed's header: what it asks about, and the button closing it."""
         dashboard = self.editor.dashboard
@@ -1953,6 +2281,7 @@ class ExploreFeed(Viewer):
                 ),
                 self._dock_title,
                 pn.layout.HSpacer(),
+                self.navigator,
                 close,
                 margin=0,
                 sizing_mode="stretch_width",
@@ -1964,6 +2293,7 @@ class ExploreFeed(Viewer):
                     "borderColor": "divider",
                 },
                 css_classes=["explore-dock-header"],
+                stylesheets=[stylesheet("dock-find")],
             )
         self._dock_title.object = text_typography(f"Ask about {title}").object
         return self._dock_bar
@@ -2113,7 +2443,7 @@ class ExploreFeed(Viewer):
             caption.param.update(**_escaped_note(describe()))
             self._notes[f"docked:{id(caption)}"] = (caption, describe)
             return caption
-        view = editor._tile_objects[index] if index < len(editor._tile_objects) else None
+        view = editor._tile_object(index)
         if view is None:
             return self._caption("This output has nothing to show yet.")
         if editor._node_role(item["component_id"]) == "widget":
@@ -2654,6 +2984,16 @@ class ExploreFeed(Viewer):
         if event is not None and event.run_id:
             self._scroll_to_run(event.run_id)
 
+    def _scroll_to_entry(self, entry_id: str):
+        """Scroll the feed to the entry whose rendered model has the id *entry_id*."""
+        if self._chat is None:
+            return
+        feed = self.chat.feed
+        for i, obj in enumerate(list(feed.objects)):
+            if any(model.ref["id"] == entry_id for model, _ in obj._models.values()):
+                feed._chat_log.scroll_to(i)
+                return
+
     def _scroll_to_run(self, run_id: str):
         if self._chat is None:
             return
@@ -2663,6 +3003,7 @@ class ExploreFeed(Viewer):
         for i, obj in enumerate(objects):
             if row is not None and obj is row.message:
                 feed._chat_log.scroll_to(i)
+                self.navigator.scrolled(model.ref["id"] for model, _ in obj._models.values())
                 return
 
     def _show_on_dashboard(self, name: str) -> str:

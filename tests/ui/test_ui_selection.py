@@ -98,9 +98,7 @@ class SelectionSink(Viewer):
 
 def _plot_box(page):
     canvas = page.locator(".vega-embed canvas, .vega-embed svg").first
-    canvas.wait_for(state="visible", timeout=15000)
-    page.wait_for_timeout(500)
-    return canvas.bounding_box()
+    return stable_box(canvas, page, timeout=15000)
 
 
 def _open(page, chart=SelectionChart, sink=SelectionSink):
@@ -372,6 +370,33 @@ def test_rebuilding_a_chart_keeps_both_fields_of_a_clicked_point(page, projectio
         arg=values,
         timeout=8000,
     )
+
+
+def test_duckdb_table_refresh_shows_the_latest_rows(page):
+    # Bind both queries before the first refresh can occupy the shared connection.
+    vienna = duckdb.sql("SELECT 'Vienna' AS city")
+    lisbon = duckdb.sql("SELECT 'Lisbon' AS city")
+    editor = FlowDash({}, notifications=False)
+    try:
+        ops = DashboardOps(editor)
+        ops.add_node("Views/Table", {}, name="rows")
+        table = editor._component_instances["rows"]
+        table.data = pd.DataFrame({"city": ["Berlin"]})
+        refresh = pn.ui.Button(label="Load cities")
+
+        def load(event):
+            table.data = vienna
+            table.data = lisbon
+
+        refresh.on_click(load)
+        serve_component(page, pn.ui.Column(refresh, table, height=400))
+        page.get_by_text("Berlin", exact=True).wait_for()
+        page.get_by_role("button", name="Load cities").click()
+        page.get_by_text("Lisbon", exact=True).wait_for()
+        assert not page.get_by_text("Berlin", exact=True).count()
+        assert not page.get_by_text("Vienna", exact=True).count()
+    finally:
+        editor.dispose()
 
 
 @pytest.mark.parametrize("filtered", [False, True])

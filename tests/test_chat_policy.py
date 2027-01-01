@@ -283,7 +283,7 @@ async def test_a_busy_chat_never_queues_a_question_under_a_new_scope(monkeypatch
         await asyncio.wait_for(streaming.wait(), 10)
         await feed.runner.run("second")
         await feed.chat.submit("third")
-        assert feed.chat.queued is None
+        assert feed.chat.queued == []
         if question == "public question":
             assert feed.chat.state.running
             feed._set_scope([CHIP])

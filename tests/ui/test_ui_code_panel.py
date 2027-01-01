@@ -393,6 +393,27 @@ def test_columns_are_completed(page):
     )
 
 
+def test_dragging_the_inspector_applies_the_last_move_in_each_frame(page):
+    editor, query = make_editor()
+    _open(page, editor, query)
+    handle = page.get_by_role("separator", name="Resize the bottom panel")
+    expect(handle).to_have_attribute("aria-valuenow", "400")
+    handle.hover()
+    page.mouse.down()
+    during = handle.evaluate("""bar => {
+      const {top, height} = bar.getBoundingClientRect()
+      const y = top + height / 2
+      for (let i = 1; i <= 24; i++) {
+        bar.dispatchEvent(new PointerEvent("pointermove", {clientY: y - i}))
+      }
+      return bar.getAttribute("aria-valuenow")
+    }""")
+    expect(handle).to_have_attribute("aria-valuenow", "424")
+    page.mouse.up()
+    wait_until(lambda: editor._inspector.height == 424, page)
+    assert during == "400"
+
+
 def test_resize_and_fold_the_whole_inspector(page):
     editor, query = make_editor()
     panel, _code = _open(page, editor, query)

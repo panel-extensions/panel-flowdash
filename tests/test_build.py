@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 import zipfile
 from types import SimpleNamespace
 
@@ -317,13 +318,15 @@ def test_npx_runs_the_pinned_esbuild(monkeypatch):
 
 
 def test_pixi_installs_the_esbuild_npx_runs():
-    pins = [
-        line
-        for line in (ROOT / "pixi.toml").read_text().splitlines()
-        if line.startswith("esbuild")
+    manifest = tomllib.loads((ROOT / "pixi.toml").read_text())
+    tables = [
+        manifest["package"]["host-dependencies"],
+        manifest["dependencies"],
+        manifest["feature"]["build"]["dependencies"],
     ]
 
-    assert pins == [f'esbuild = "=={compiler.ESBUILD_VERSION}"'] * 2
+    assert [table["esbuild"] for table in tables] == [f"=={compiler.ESBUILD_VERSION}"] * 3
+    assert len({table["nodejs"] for table in tables}) == 1
 
 
 def test_without_esbuild_or_npx_compiling_says_what_to_do(monkeypatch):

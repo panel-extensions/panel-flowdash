@@ -3,6 +3,7 @@
 The shared store contract is exercised for this backend in test_asset_store.py.
 """
 
+import errno
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ import threading
 
 import pytest
 
+from panel_flowdash import json_store
 from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     AssetConflictError,
@@ -20,7 +22,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
 )
 from panel_flowdash.auth import Identity
-from panel_flowdash.json_store import _LOCK_FILE, JSONFolderAssetStore
+from panel_flowdash.json_store import _LOCK_BUSY, _LOCK_FILE, JSONFolderAssetStore
 
 
 def _dashboard_files(folder):
@@ -152,6 +154,115 @@ class TestFiles:
         assert _dashboard_files(tmp_path) == ["d1.json"]
 
 
+class _FakeMsvcrt:
+    """Stands in for msvcrt so the Windows lock path runs on any platform."""
+
+    LK_UNLCK = 0
+    LK_LOCK = 1
+    LK_NBLCK = 2
+
+    def __init__(self, busy_errno=errno.EACCES, busy_times=0):
+        self.busy_errno = busy_errno
+        self.busy_times = busy_times
+        self.calls = []
+
+    def locking(self, fd, mode, nbytes):
+        self.calls.append(mode)
+        if mode != self.LK_UNLCK and self.busy_times:
+            self.busy_times -= 1
+            raise OSError(self.busy_errno, "locked by another process")
+
+
+class TestFolderLock:
+    @pytest.fixture
+    def windows(self, monkeypatch):
+        def install(**kwargs):
+            fake = _FakeMsvcrt(**kwargs)
+            monkeypatch.setattr(json_store, "fcntl", None)
+            monkeypatch.setattr(json_store, "msvcrt", fake, raising=False)
+            monkeypatch.setattr(json_store, "_LOCK_PAUSE", 0)
+            return fake
+
+        return install
+
+    def _hold_lock(self, folder):
+        if json_store.fcntl is not None:
+            fd = os.open(folder, os.O_RDONLY)
+        else:
+            fd = os.open(folder / _LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o644)
+        json_store._try_lock_file(fd)
+        return fd
+
+    def _release(self, fd):
+        json_store._unlock_file(fd)
+        os.close(fd)
+
+    def test_held_lock_times_out_without_writing(self, tmp_path, monkeypatch):
+        store = JSONFolderAssetStore(tmp_path)
+        monkeypatch.setattr(json_store, "_LOCK_TIMEOUT", 0.2)
+        fd = self._hold_lock(tmp_path)
+        try:
+            with pytest.raises(AssetStoreError, match="held the lock"):
+                store.save_asset(AssetModel(asset_id="d1", user_id="u", title="T"))
+        finally:
+            self._release(fd)
+        assert not (tmp_path / "d1.json").exists()
+
+        store.save_asset(AssetModel(asset_id="d1", user_id="u", title="T"))
+        assert store.load_asset("u", "d1").title == "T"
+
+    def test_waits_for_a_lock_released_by_its_holder(self, tmp_path, monkeypatch):
+        store = JSONFolderAssetStore(tmp_path)
+        monkeypatch.setattr(json_store, "_LOCK_TIMEOUT", 30.0)
+        fd = self._hold_lock(tmp_path)
+        saving = threading.Thread(
+            target=store.save_asset, args=(AssetModel(asset_id="d1", user_id="u", title="T"),)
+        )
+        saving.start()
+        try:
+            saving.join(0.1)
+            assert saving.is_alive()
+            assert not (tmp_path / "d1.json").exists()
+        finally:
+            self._release(fd)
+        saving.join(10)
+        assert not saving.is_alive()
+        assert store.load_asset("u", "d1").title == "T"
+
+    @pytest.mark.parametrize("busy_errno", sorted(_LOCK_BUSY))
+    def test_windows_retries_a_busy_lock(self, tmp_path, windows, busy_errno):
+        store = JSONFolderAssetStore(tmp_path)
+        fake = windows(busy_errno=busy_errno, busy_times=3)
+        store.save_asset(AssetModel(asset_id="d1", user_id="u", title="T"))
+        assert fake.calls == [fake.LK_NBLCK] * 4 + [fake.LK_UNLCK]
+        assert store.load_asset("u", "d1").title == "T"
+
+    @pytest.mark.parametrize("busy_errno", sorted(_LOCK_BUSY))
+    def test_windows_lock_timeout_raises_without_writing(
+        self, tmp_path, windows, monkeypatch, busy_errno, caplog
+    ):
+        store = JSONFolderAssetStore(tmp_path)
+        fake = windows(busy_errno=busy_errno, busy_times=10**9)
+        monkeypatch.setattr(json_store, "_LOCK_TIMEOUT", 0.05)
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"),
+            pytest.raises(AssetStoreError, match="was not saved"),
+        ):
+            store.save_asset(AssetModel(asset_id="d1", user_id="u", title="T"))
+        assert fake.LK_UNLCK not in fake.calls
+        assert not (tmp_path / "d1.json").exists()
+        assert "Cannot lock" not in caplog.text
+
+    def test_unsupported_lock_still_writes_with_a_warning(self, tmp_path, windows, caplog):
+        store = JSONFolderAssetStore(tmp_path)
+        fake = windows(busy_errno=errno.ENOLCK, busy_times=1)
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
+            store.save_asset(AssetModel(asset_id="d1", user_id="u", title="T"))
+        assert len(fake.calls) == 1
+        assert "Cannot lock the dashboard folder" in caplog.text
+        assert store.load_asset("u", "d1").title == "T"
+
+
 class TestSettings:
     def test_file_without_the_key_loads_empty_settings(self, tmp_path):
         """Files written before settings existed, or by hand, still load."""
@@ -244,7 +355,9 @@ class TestIds:
         assert store.create_asset("alice", "Sales").asset_id == "sales-2"
         assert store.load_asset("bob", "sales").title == "Sales"
         assert store.load_asset("alice", "sales-2") is not None
-        assert sorted(p.name for p in tmp_path.iterdir()) == ["sales-2.json", "sales.json"]
+        # On Windows the folder lock is a file in the folder.
+        names = sorted(p.name for p in tmp_path.iterdir() if p.name != _LOCK_FILE)
+        assert names == ["sales-2.json", "sales.json"]
 
     def test_an_empty_file_being_claimed_is_skipped_silently(self, tmp_path, caplog):
         (tmp_path / "claimed.json").touch()

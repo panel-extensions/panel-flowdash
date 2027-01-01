@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
+from panel.tests.util import async_wait_until
 from panel_agents import events as ev
 from pydantic_ai import Agent
 
@@ -399,6 +400,22 @@ async def test_steps_are_labelled_and_a_narrow_window_overlays_the_drawer(sessio
     assert labels["add_node"]({"component": "Views/kpi"}) == "Add kpi"
 
 
+def test_tool_labels_tolerate_incomplete_arguments():
+    from panel_flowdash.agent.chrome import TOOL_LABELS
+
+    for name, label in TOOL_LABELS.items():
+        if callable(label):
+            keys = ["name", "title", "kind", "command", "component", "nodes", "config", "inputs"]
+            for args in ({}, dict.fromkeys(keys), {"config": "{}", "inputs": 3, "nodes": 123}):
+                text = label(args)
+                assert text and text == text.strip() and "None" not in text, (name, args, text)
+    assert TOOL_LABELS["group_nodes"]({"nodes": "foo"}) == "Group nodes"
+    assert TOOL_LABELS["group_nodes"]({"nodes": ["a", None, "b"]}) == "Group a, b"
+    assert TOOL_LABELS["set_config"]({"name": "x", "config": "{}"}) == "Change x: its config"
+    assert TOOL_LABELS["set_title"]({}) == "Title the dashboard"
+    assert TOOL_LABELS["set_config"]({"name": "top5"}) == "Change top5: its config"
+
+
 async def test_every_tool_and_palette_action_has_a_label(session):
     from panel_flowdash.agent.chrome import TOOL_LABELS
 
@@ -460,3 +477,159 @@ async def test_view_mode_gets_ask_back_after_the_assistant_edits_from_the_drawer
     assert editor.ask and drawer.open
     editor.editable = False
     assert editor.ask and not drawer.open
+
+
+def _drawer_asked(session):
+    """Every question sent to the drawer's runner, in any workspace, in order."""
+    state = session.runner.state
+    return [m.content for m in state.messages.values() if m.role == "user" and m.content]
+
+
+async def test_a_follow_up_typed_during_a_drawer_answer_is_sent_once_after_it(monkeypatch):
+    gate = (asyncio.Event(), asyncio.Event())
+    session, _, failing = _failing_session(monkeypatch, gate)
+    failing[0] = False
+    chat = session.drawer.chat
+    first = asyncio.create_task(chat.submit("How many turbines?"))
+    await asyncio.wait_for(gate[0].wait(), 10)
+    assert chat.state.running
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"]
+    assert [i["title"] for i in session.drawer.notices.items] == ["Next: And by year?"]
+    gate[1].set()
+    await first
+    await async_wait_until(lambda: _drawer_asked(session)[-1:] == ["And by year?"])
+    await async_wait_until(lambda: not chat.state.running)
+    assert _drawer_asked(session) == ["How many turbines?", "And by year?"]
+    assert chat.queued == []
+
+
+async def test_a_follow_up_queued_in_the_drawer_is_not_sent_in_another_workspace(monkeypatch):
+    gate = (asyncio.Event(), asyncio.Event())
+    session, store, failing = _failing_session(monkeypatch, gate)
+    failing[0] = False
+    chat = session.drawer.chat
+    first = asyncio.create_task(chat.submit("How many turbines?"))
+    await asyncio.wait_for(gate[0].wait(), 10)
+    await chat.submit("And by year?")
+    scheduled = _scheduled(monkeypatch)
+    session.app._load_dashboard_sync(store.create_asset("alice", "B").asset_id)
+    assert chat.queued == [] and not session.drawer.notices.items
+    gate[1].set()
+    await first
+    await scheduled.run()
+    assert _drawer_asked(session) == ["How many turbines?"]
+
+
+@pytest.mark.parametrize("change", ["new_conversation", "leave_and_return"])
+async def test_a_drawer_question_waiting_for_the_runner_is_dropped_when_the_conversation_changes(
+    monkeypatch, change
+):
+    gate = (asyncio.Event(), asyncio.Event())
+    session, store, failing = _failing_session(monkeypatch, gate)
+    failing[0] = False
+    app, chat, lock = session.app, session.drawer.chat, session.runner._run_lock
+    first = asyncio.create_task(chat.submit("How many turbines?"))
+    await asyncio.wait_for(gate[0].wait(), 10)
+    a = app._current_dashboard.asset_id
+    b = store.create_asset("alice", "B").asset_id
+    app._load_dashboard_sync(b)
+    # B's question waits for A's answer to release the runner.
+    second = asyncio.create_task(chat.submit("And in B?"))
+    await async_wait_until(lambda: bool(lock._waiters))
+    if change == "new_conversation":
+        session.drawer.new_conversation()
+    else:
+        app._load_dashboard_sync(a)
+        app._load_dashboard_sync(b)
+    gate[1].set()
+    await first
+    await second
+    assert _drawer_asked(session) == ["How many turbines?"]
+
+
+def _waiting_approval(source, run_id="r1"):
+    source.apply_many(
+        [
+            ev.RunStarted(run_id=run_id),
+            ev.ToolCallStart(tool_call_id="c1", tool_name="save_dashboard", run_id=run_id),
+            ev.ToolCallEnd(tool_call_id="c1", run_id=run_id),
+            ev.ApprovalRequested(
+                tool_call_id="c1", tool_name="save_dashboard", args={}, run_id=run_id
+            ),
+        ]
+    )
+
+
+async def test_a_denial_in_the_session_holds_the_drawers_follow_ups():
+    from panel_agents import AgentChat, RunState
+
+    from panel_flowdash.agent.workspace import WorkspaceState
+
+    source = RunState(flush_interval=0)
+    state = WorkspaceState(source)
+    state.select("A")
+    chat = AgentChat(state, callback=lambda text: None, queue_while_running=True)
+    _waiting_approval(source)
+    await chat.submit("And by year?")
+    assert chat.queued == ["And by year?"] and not chat.paused
+    source.resolve_approval("c1", False, user="alice")
+    assert chat.paused and chat.queued == ["And by year?"]
+
+
+@pytest.mark.parametrize("change", ["new conversation", "other workspace"])
+async def test_the_drawers_queued_follow_ups_belong_to_its_conversation(change):
+    from panel_agents import AgentChat, RunState
+
+    from panel_flowdash.agent.workspace import WorkspaceState
+
+    source = RunState(flush_interval=0)
+    state = WorkspaceState(source)
+    state.select("A")
+    chat = AgentChat(state, callback=lambda text: None, queue_while_running=True)
+    _waiting_approval(source)
+    await chat.submit("And by year?")
+    source.resolve_approval("c1", False, user="alice")
+    source.apply(ev.RunFinished(run_id="r1"))
+    assert chat.paused and chat.queued == ["And by year?"]
+    state.select("A")
+    assert chat.queued == ["And by year?"]
+    if change == "new conversation":
+        state.reset()
+    else:
+        state.select("B")
+    assert chat.queued == [] and not chat.paused
+
+
+async def test_the_drawer_docks_approvals_with_the_move_proposal_card(session):
+    from panel_agents import ApprovalCard
+
+    from panel_flowdash.ui.move_dialog import MoveProposalCard
+
+    dock = session.drawer.chat.pending_dock
+    assert dock.kinds == ["approval", "question"]
+    state = session.runner.state
+    state.apply_many(
+        [
+            ev.RunStarted(run_id="r"),
+            ev.ApprovalRequested(
+                tool_call_id="m1", tool_name="move_nodes", args={"nodes": []}, run_id="r"
+            ),
+        ]
+    )
+    assert isinstance(dock.card, MoveProposalCard) and dock.card.preview is not None
+    assert dock.deny()
+    assert state.approvals["m1"].status == "denied"
+    request(state, "t2")
+    assert type(dock.card) is ApprovalCard
+    assert dock.approve()
+    assert state.approvals["t2"].status == "approved"
+    assert state.approvals["t2"].user == session.app._editor.user
+
+
+async def test_the_drawers_dock_follows_the_editors_user(session):
+    editor = session.app._editor
+    dock = session.drawer.chat.pending_dock
+    assert dock.user == editor.user
+    editor.user = "bob"
+    assert dock.user == "bob"

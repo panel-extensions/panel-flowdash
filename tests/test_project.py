@@ -706,9 +706,16 @@ def test_how_to_examples_run(registry, tmp_path):
     _write(path, "# kept\nbranding:\n  logo: logo.svg\n")
     project = load_project(path)
     register_section(namespace["BRANDING"])
-    view = namespace["branding_settings"](project, True)
-    view.objects[0].value = "new.svg"
-    view.objects[1].clicks += 1
+    outside = namespace["BrandingSettings"](project, True)
+    outside._logo.value = "new.svg"
+    outside._save.clicks += 1
+    assert load_project(path).get("branding").logo == "logo.svg"
+    assert "Only admins" in outside._alert.object
+
+    admin = types.SimpleNamespace(still_admin=lambda: True)
+    view = namespace["BrandingSettings"](project, True, app=admin)
+    view._logo.value = "new.svg"
+    view._save.clicks += 1
     assert load_project(path).get("branding") == namespace["Branding"]("new.svg")
     assert path.read_text().startswith("# kept\n")
 
@@ -720,3 +727,27 @@ def test_setting_a_section_of_an_empty_project_without_a_file():
 
     assert project.get("general") == {"tile_titles": False}
     assert project.path is None
+
+
+def test_parsing_the_same_text_again_hands_out_data_the_caller_may_change(monkeypatch):
+    monkeypatch.setattr(project_module, "_PARSED", type(project_module._PARSED)())
+    composed = []
+    compose = project_module.YAML.compose
+    monkeypatch.setattr(
+        project_module.YAML,
+        "compose",
+        lambda self, text: composed.append(1) or compose(self, text),
+    )
+    text = "general:\n  admins: [ada@example.com]\n"
+
+    data, positions = project_module.parse_project_data(text, "flowdash.yaml")
+    data["general"]["admins"].append("eve@example.com")
+    data["users"] = {}
+    again, positions_again = project_module.parse_project_data(text, "flowdash.yaml")
+
+    assert again == {"general": {"admins": ["ada@example.com"]}}
+    assert positions_again == positions
+    assert len(composed) == 1
+    changed, _ = project_module.parse_project_data(text.replace("ada", "kim"), "flowdash.yaml")
+    assert changed == {"general": {"admins": ["kim@example.com"]}}
+    assert len(composed) == 2

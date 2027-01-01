@@ -623,6 +623,18 @@ def test_a_question_keeps_its_own_card_beside_the_compact_steps(plain):
     assert [c.tool_call_id for c in group.tool_calls] == ["c1"]
 
 
+def test_a_docked_question_keeps_the_docks_placeholder_while_the_answer_runs():
+    state, chat = _chat(_run(calls=[_ask_events()], finished=False), callback=lambda text: None)
+    assert chat.pending_dock.answering == "q1"
+    widget = chat.feed._widget
+    assert widget.loading and widget.placeholder not in (
+        chat.waiting_placeholder,
+        chat.approval_placeholder,
+    )
+    state.answer_question("q1", [{"header": "Year", "custom_answer": "2020"}])
+    assert widget.placeholder == chat.waiting_placeholder
+
+
 def test_the_drawer_offers_only_the_notice_actions_it_can_carry_out():
     from panel_flowdash.agent.step_text import register_notice_action
 
@@ -753,13 +765,13 @@ async def test_a_question_asked_while_answering_waits_and_is_asked_after():
     asked = []
     state, chat = _chat(_run(finished=False), callback=lambda text: asked.append(text))
     await chat.submit("And by state?")
-    assert chat.queued == "And by state?" and asked == []
+    assert chat.queued == ["And by state?"] and asked == []
     # It waits as the stack's "Next: …" row, whose dismiss button would cancel it.
     assert [i["title"] for i in chat.notices.items] == ["Next: And by state?"]
     state.apply_many([*_answer("r1", "Done."), ev.RunFinished(run_id="r1", timestamp=2.0)])
-    assert chat.queued is None and not chat.notices.items
     await async_wait_until(lambda: bool(asked))
     assert asked == ["And by state?"]
+    assert chat.queued == [] and not chat.notices.items
 
 
 def test_a_follow_up_has_a_divider_and_every_question_keeps_its_time():
@@ -995,7 +1007,7 @@ async def test_a_read_only_chat_never_adds_a_question():
     state, chat = _chat(_run(), readonly=True)
     before = len(state.messages)
     await chat.submit("And by state?")
-    assert len(state.messages) == before and chat.queued is None
+    assert len(state.messages) == before and chat.queued == []
 
 
 def test_a_tool_error_saying_succeeded_is_not_read_as_fixed():
@@ -1088,6 +1100,17 @@ def test_the_bar_says_how_many_answers_and_when():
     assert answers_meta(0, None, False, now) == ""
 
 
+def test_find_sits_after_the_privacy_badge_and_before_make():
+    find = pn.ui.IconButton(icon="search")
+    make = pn.ui.Button(label="Make a dashboard")
+    bar = ChatBar(make, find=find, privacy="Private")
+    objects = bar._layout.objects
+    assert bar.privacy_badge.visible and bar.privacy_badge.label == "Private"
+    badge, find_at = objects.index(bar.privacy_badge), objects.index(find)
+    assert isinstance(objects[badge + 1], pn.ui.HSpacer)
+    assert badge + 1 < find_at == objects.index(make) - 1
+
+
 def test_the_title_is_renamed_in_place():
     renamed = []
     bar = ChatBar(pn.ui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
@@ -1122,8 +1145,11 @@ def test_the_outline_lists_answers_and_reports_the_one_picked():
     outline.items = [{"label": "Capacity", "key": "a"}, {"label": "Makers", "key": "b"}]
     outline.active = 1
     assert outline.__panel__().visible and outline.list.active == (1,)
-    outline.list.active = (0,)
+    outline.list._handle_msg({"type": "click", "item": 0})
     assert picked == [{"label": "Capacity", "key": "a"}] and outline.active == 0
+    # The answer already marked in view is still picked, e.g. to bring it fully into view.
+    outline.list._handle_msg({"type": "click", "item": 0})
+    assert len(picked) == 2
 
 
 def test_the_scope_chip_uses_the_icon_of_a_single_selection():
@@ -1153,3 +1179,35 @@ def test_the_scope_chip_adds_and_takes_out_data():
     chip._picked({"chip": None})
     assert changes[-1] == []
     assert not ScopeChip().button.visible
+
+
+def test_a_settled_block_is_not_redrawn_for_later_turns_but_follows_its_own_run(monkeypatch):
+    state, chat = _chat(_run(calls=[_call("r1", "c1", "add_node", {"component": "Views/kpi"})]))
+    (first,) = _groups(chat)
+    synced = []
+    original = WhatIDid._sync
+
+    def counting(self):
+        synced.append(self)
+        original(self)
+
+    monkeypatch.setattr(WhatIDid, "_sync", counting)
+    for i in range(2, 5):
+        run = f"r{i}"
+        state.apply_many(
+            _run(run, calls=[_call(run, f"{run}-c", "add_node", {"component": "Views/kpi"})])
+        )
+    # Every later turn regroups the chat, which leaves the first, settled block alone.
+    assert len(_groups(chat)) == 4
+    assert first not in synced
+
+    # A block whose run stops after its steps settled still shows that it stopped.
+    state.apply_many(
+        _run(
+            "r5", calls=[_call("r5", "c5", "add_node", {"component": "Views/kpi"})], finished=False
+        )
+    )
+    last = _groups(chat)[-1]
+    assert last.view.status == "running"
+    state.apply(ev.RunError(message="boom", run_id="r5", timestamp=3.0))
+    assert last.view.status == "stopped"

@@ -69,8 +69,8 @@ See [Ask and Explore](../how-to/enable-the-agent.md#ask-and-explore) and
 
 When a project makes Home the Ask page, a question asked there starts a
 **chat**: a private page of questions and answers that you can come back to
-under **Chats**. "What I did" under each answer lists the agent's steps, and
-a failed step says whether it was fixed. Projects can offer data chips to
+under **Chats**. A work log under each question lists the agent's steps, and
+a failed step stays pinned under it with whether it was fixed. Projects can offer data chips to
 choose which data to ask about.
 
 The wind example has no Ask home page or data chips. To try chats, configure

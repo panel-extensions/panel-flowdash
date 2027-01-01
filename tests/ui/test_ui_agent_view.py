@@ -119,14 +119,25 @@ def test_a_tile_is_pictured_on_its_own(page):
     assert 50 < tile.width < 1568 and tile.height > 20
 
 
-def test_with_its_bundle_the_camera_shows_the_dashboard_and_needs_no_cdn(page):
-    fetched = []
-    # Block any modern-screenshot or unexpected esm.sh fetch while letting
-    # panel-material-ui's own font stylesheets load so the document settles.
-    page.route(
-        re.compile(r"esm\.sh/(?!@fontsource/|material-icons@)|modern-screenshot"),
-        lambda route: (fetched.append(route.request.url), route.abort()),
-    )
+#: Every request that does not go to the test server.
+NOT_LOCAL = re.compile(r"^(?!https?://(localhost|127\.0\.0\.1)[:/])(https?|wss?)://")
+
+#: The font stylesheets panel-agents' bundles import from esm.sh; the page does not
+#: render without them, so they are answered locally with an empty stylesheet.
+FONT_CSS = re.compile(r"^https://esm\.sh/(@fontsource/roboto|material-icons)@[^/]+/.+\.css$")
+
+
+def test_the_camera_takes_pictures_offline(page):
+    requested = []
+
+    def offline(route):
+        if FONT_CSS.match(route.request.url):
+            route.fulfill(body="", content_type="text/css")
+        else:
+            requested.append(route.request.url)
+            route.abort("internetdisconnected")
+
+    page.route(NOT_LOCAL, offline)
     store, (dash,) = _store_with("Plant")
     returned = []
     _serve_app(page, store, f"/asset/{dash}", [], agent=_looking_agent({"node": "n1"}, returned))
@@ -134,7 +145,7 @@ def test_with_its_bundle_the_camera_shows_the_dashboard_and_needs_no_cdn(page):
     ask_agent(page, "Look at the note")
 
     wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)
+    assert requested == []
     caption, image = returned[0]
     assert caption.startswith("A picture of tile 'n1'")
     assert Image.open(io.BytesIO(image.data)).width > 50
-    assert fetched == []
