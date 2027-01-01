@@ -352,9 +352,17 @@ def unescaped_sinks(
     filename: str = "<src>",
     factories: set[str] = frozenset(),
     attributes: set[str] = frozenset(),
+    tree: ast.AST | None = None,
 ) -> list[str]:
-    tree = ast.parse(source, filename)
-    targets = _sink_targets(tree, set(factories) | sink_factories(tree))
+    """List the unescaped text passed to a sink in *source*.
+
+    A caller that already parsed *source* passes its *tree*, with the file's own
+    sink factories included in *factories*.
+    """
+    if tree is None:
+        tree = ast.parse(source, filename)
+        factories = set(factories) | sink_factories(tree)
+    targets = _sink_targets(tree, set(factories))
     components = _components(tree)
 
     def safe(value: ast.expr, scope: _Scope) -> bool:
@@ -475,17 +483,17 @@ def _escaped(title):
 
 
 def test_typography_and_alert_text_is_escaped():
-    paths = sorted(SRC.rglob("*.py"))
-    trees = {path: ast.parse(path.read_text(encoding="utf-8")) for path in paths}
+    sources = {path: path.read_text(encoding="utf-8") for path in sorted(SRC.rglob("*.py"))}
+    trees = {
+        path: ast.parse(source, str(path.relative_to(SRC.parent)))
+        for path, source in sources.items()
+    }
     factories = {name for tree in trees.values() for name in sink_factories(tree)}
     attributes = {name for tree in trees.values() for name in sink_attributes(tree, factories)}
     found: list[str] = []
-    for path in trees:
+    for path, tree in trees.items():
         found += unescaped_sinks(
-            path.read_text(encoding="utf-8"),
-            str(path.relative_to(SRC.parent)),
-            factories,
-            attributes,
+            sources[path], str(path.relative_to(SRC.parent)), factories, attributes, tree=tree
         )
     assert not found, (
         "Pass user and data text to pn.ui.Typography / pn.ui.Alert through "
