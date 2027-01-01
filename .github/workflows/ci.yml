@@ -1,4 +1,14 @@
 name: CI
+# Which jobs a run starts, to stay within the organization's 20 concurrent jobs (5 macOS):
+# - Draft PRs test on Linux only, unless they are merge-queue batches or
+#   labelled full-ci, which get the full matrix.
+# - Other PRs test on Linux and Windows. macOS runs on pushes to main, the weekly
+#   schedule, manual runs, the merge queue's batch PRs (head branch mq-batch-*),
+#   and PRs labelled full-ci (the label is read when a run starts, so push or
+#   close and reopen the PR after adding it).
+# - The UI jobs only run when the code or UI tests change.
+# - A new push cancels the PR's run for the previous one, here and in the
+#   Benchmarks and Build workflows, which only run when their inputs change.
 on:
   pull_request:
     branches:
@@ -74,26 +84,34 @@ jobs:
       - name: Set matrix option
         env:
           GITHUB_EVENT_INPUTS_TARGET: ${{ github.event.inputs.target }}
-          # Draft PRs test on Linux only; run the workflow by hand for the full matrix.
+          # Draft PRs test on Linux only, unless they are merge-queue batches or
+          # labelled full-ci; run the workflow by hand for the full matrix.
           DRAFT: ${{ github.event.pull_request.draft == true }}
+          # Other PRs skip macOS unless they are merge-queue batches from this
+          # repository or labelled full-ci.
+          PR_MACOS: ${{ github.event_name == 'pull_request' && ((github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'mq-batch-')) || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == 'workflow_dispatch' ]]; then
             OPTION=${GITHUB_EVENT_INPUTS_TARGET}
+          elif [[ "${PR_MACOS}" == 'true' ]]; then
+            OPTION="default"
           elif [[ "${DRAFT}" == 'true' ]]; then
             OPTION="draft"
           elif [[ "${GITHUB_EVENT_NAME}" == 'schedule' ]]; then
             OPTION="full"
           elif [[ "${GITHUB_EVENT_NAME}" == 'push' && "${GITHUB_REF_TYPE}" == 'tag' ]]; then
             OPTION="full"
+          elif [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then
+            OPTION="pr"
           else
             OPTION="default"
           fi
           echo "MATRIX_OPTION=$OPTION" >> $GITHUB_ENV
-          if [[ "$OPTION" == 'draft' ]]; then
-            UI_OS='["ubuntu-latest"]'
-          else
-            UI_OS='["ubuntu-latest", "macos-latest", "windows-latest"]'
-          fi
+          case "$OPTION" in
+            draft) UI_OS='["ubuntu-latest"]' ;;
+            pr) UI_OS='["ubuntu-latest", "windows-latest"]' ;;
+            *) UI_OS='["ubuntu-latest", "macos-latest", "windows-latest"]' ;;
+          esac
           # Each xdist worker runs a Panel server and a Chromium, so on the
           # 4-vCPU Windows runners four workers starve each other and steps
           # time out. Windows runs two workers over four shards instead.
@@ -117,6 +135,7 @@ jobs:
           OS='["ubuntu-latest", "macos-latest", "windows-latest"]'
           case "$MATRIX_OPTION" in
             draft|downstream) OS='["ubuntu-latest"]'; ENVS='["test-312"]' ;;
+            pr) OS='["ubuntu-latest", "windows-latest"]'; ENVS='["test-312", "test-314"]' ;;
             full) ENVS='["test-312", "test-313", "test-314"]' ;;
             *) ENVS='["test-312", "test-314"]' ;;
           esac

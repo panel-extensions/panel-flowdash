@@ -448,7 +448,7 @@ class TestStaleNavigation:
         await asyncio.wait_for(cancelled.wait(), 1)
         await asyncio.wait_for(first, 1)
 
-        assert not any(isinstance(obj, pn.ui.Column) for obj in app._page.main)
+        assert app._launcher.__panel__() in app._page.main
 
     async def test_cancelling_navigation_itself_propagates(self, app):
         started = asyncio.Event()

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import dataclasses
+import functools
 import inspect
 import logging
 import os
@@ -14,12 +16,13 @@ import traceback
 import typing as t
 import weakref
 from contextlib import asynccontextmanager, nullcontext
-from functools import cache, partial, wraps
+from functools import cache, cached_property, partial, wraps
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 import panel as pn
 import param
 from panel.viewable import Children, Viewer
+from panel_agents.components import Snackbar
 
 from panel_flowdash import freshness, users as user_directory, web_tables
 from panel_flowdash._deprecated import warn_deprecated
@@ -69,7 +72,7 @@ from panel_flowdash.auth import (
     regroup,
     resolve_identity,
 )
-from panel_flowdash.comments import Comments, Rights as CommentRights
+from panel_flowdash.comments import Comments, Rights as CommentRights, open_counts
 from panel_flowdash.component_aliases import ComponentAliases
 from panel_flowdash.component_library import merge_libraries
 from panel_flowdash.component_settings import (
@@ -110,12 +113,17 @@ from panel_flowdash.permissions import (
 from panel_flowdash.project import (
     PROJECT_FILE,
     Project,
+    ProjectEnviron,
     ProjectError,
+    bind_environ,
     current_section,
+    environ_for,
     file_present,
     file_seen,
     load_project,
     resolve_project,
+    restrict_env,
+    use_environ,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.routing import (
@@ -272,6 +280,32 @@ _UNREAD = object()
 def _known_settings_project(path: str) -> Project | None:
     """Return a settings `Project` some app of this process holds for the file at *path*."""
     return next((p for (key, _), p in list(_SETTINGS_PROJECTS.items()) if key == path), None)
+
+
+def _restrict_env(
+    allowlist: t.Sequence[str] | None, directories: t.Iterable[t.Any]
+) -> ProjectEnviron | None:
+    """Restrict the project files in *directories* to the variables of *allowlist* and the AI keys.
+
+    None, the default outside workspace mode, leaves them unrestricted.
+    """
+    if allowlist is None:
+        return None
+    from panel_flowdash.ai import PROVIDERS
+
+    environ = ProjectEnviron({*allowlist, *(p.env for p in PROVIDERS.values() if p.env)})
+    for directory in {pathlib.Path(d).resolve() for d in directories if d is not None}:
+        restrict_env(directory, environ)
+    return environ
+
+
+def _project_dirs(project: t.Any, project_dir: t.Any) -> tuple[t.Any, ...]:
+    """Return the directories the project file of *project* in *project_dir* is read from, before loading it."""
+    if isinstance(project, Project):
+        return (project_dir, resolve_project(project, project_dir)[1])
+    if project is not None:
+        return (project_dir, (pathlib.Path(project_dir or ".") / project).parent)
+    return (project_dir,)
 
 
 def _working_settings_dir() -> pathlib.Path:
@@ -744,6 +778,20 @@ class FlowDashApp(Viewer):
         `panel_flowdash.freshness`. The schedules start with the first
         session. With several processes or hosts serving one project, turn
         it off on all but one, so each source is refreshed once per period.""",
+    )
+
+    env_allowlist = param.List(
+        default=None,
+        item_type=str,
+        allow_None=True,
+        doc="""
+        Workspace mode, for one process serving several apps: the
+        environment variables the project file may read as ``${NAME}``,
+        besides the AI providers' keys the deployment shares (e.g.
+        ``OPENAI_API_KEY``). A reference to any other variable is an error
+        naming it, and ``FLOWDASH_DATABASE_URL`` is not read, so each app
+        keeps the database it is given. None, the default, lets the project
+        file read every variable, as when one project has the process.""",
     )
 
     lineage_reads = param.Callable(
@@ -1267,6 +1315,10 @@ class FlowDashApp(Viewer):
         if self.notifications:
             pn.config.notifications = True
         registry = self._registry
+        # Code running in this session reads this app's refresh times and environment.
+        doc = pn.state.curdoc
+        freshness.bind_document(doc, freshness.log_for(self.source_registry))
+        bind_environ(doc, self._environ)
         self._schedule_refreshes()
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
@@ -1425,8 +1477,11 @@ class FlowDashApp(Viewer):
             watch_models(
                 pn.state.curdoc, project or self._settings_file_path(), self._refresh_models
             )
-        self._build_dialog()
-        self._build_unsaved_dialog()
+        # A stable host lets the first dialog open without replacing Page.main.
+        self._action_dialogs = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
+        self._pending_navigation: tuple[str, str] | None = None
+        self._pending_action: t.Callable[[], object] | None = None
+        self._pending_discard = False
         self._build_share_dialog()
         self._overlay = pn.Column(margin=0, sizing_mode="stretch_width")
         # Not in the page header: outside the rail variant the header is
@@ -1460,7 +1515,6 @@ class FlowDashApp(Viewer):
             )
             self._token_exchange.param.watch(self._on_admin_token, "token")
             self._page_dialogs.append(self._token_exchange)
-        from panel_agents.components import Snackbar
 
         self._snackbar = Snackbar(bottom=24)
         self._editor.with_explore_feed(lambda feed: feed.use_snackbar(self._snackbar))
@@ -1630,11 +1684,26 @@ class FlowDashApp(Viewer):
         if registry is None:
             registry = build_registry(pathlib.Path(self.project_dir), package=self.package)
         registry = self._with_libraries(registry, self.component_libraries)
-        if self.project is not None:
-            self.project = self._load_project(self.project, registry, self.project_dir)
-        self._registry = registry
-        self._apply_project_settings()
-        self._configure_stores()
+        # Restricted before the project file is read, so its sections' loaders see it too.
+        self._environ = _restrict_env(
+            self.env_allowlist, _project_dirs(self.project, self.project_dir)
+        )
+        with self._env_scope():
+            if self.project is not None:
+                self.project = self._load_project(self.project, registry, self.project_dir)
+            self._registry = registry
+            self._apply_project_settings()
+            self._configure_stores()
+
+    def _env_scope(self) -> t.ContextManager[t.Any]:
+        """Return a block in which ``${NAME}`` references read this app's environment."""
+        return contextlib.nullcontext() if self._environ is None else use_environ(self._environ)
+
+    @contextlib.contextmanager
+    def _app_scope(self) -> t.Iterator[None]:
+        """Run the block as this app outside a session: its environment and its refresh times."""
+        with self._env_scope(), freshness.use_log(freshness.log_for(self.source_registry)):
+            yield
 
     @classmethod
     def _without_session(
@@ -1650,7 +1719,8 @@ class FlowDashApp(Viewer):
         app._settings_path = None
         Viewer.__init__(app, **params)
         app._configure(registry, params)
-        app._apply_project_permissions()
+        with app._env_scope():
+            app._apply_project_permissions()
         if app.store is not None:
             cls._migrate_aliases(app.store, app._registry, app.include_builtin_components)
         return app
@@ -2117,6 +2187,7 @@ class FlowDashApp(Viewer):
                     "settings_class": app.settings_class,
                     **app._project_editor_options,
                     **options,
+                    "freshness_log": freshness.log_for(app.source_registry),
                     "notifications": False,
                     "read_only": True,
                 },
@@ -2135,6 +2206,7 @@ class FlowDashApp(Viewer):
             default_allow=app._default_allow,
             base_url=lambda: delivery_settings(app._settings_project()).base_url,
             refresh=refresh if follow_settings else None,
+            scope=self._app_scope,
         )
 
     def _start_scheduler(self) -> ReportScheduler | None:
@@ -3168,8 +3240,7 @@ class FlowDashApp(Viewer):
                 return
             self._page.main = [
                 self._nav_content(LoadingSkeleton()),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -3676,6 +3747,7 @@ class FlowDashApp(Viewer):
                 "asset_kinds": [kind for kind in KINDS if self._kind_on(kind)],
                 **self._project_editor_options,
                 **options,
+                "freshness_log": freshness.log_for(self.source_registry),
                 "toolbar_extra": toolbar_extra,
             },
         )
@@ -3715,7 +3787,13 @@ class FlowDashApp(Viewer):
         from panel_flowdash.agent.models import configured_models
 
         model = self.agent if isinstance(self.agent, str) else self.agent_model
-        return configured_models(self.agent_models, model)
+        given = bool(self.agent_models) or "agent_models" in self._explicit
+        models = self.agent_models if given else None
+        return configured_models(models, model, self._model_environ())
+
+    def _model_environ(self) -> t.Mapping[str, str]:
+        """Return where ``FLOWDASH_AGENT_MODEL(S)`` are read: this app's environment in workspace mode."""
+        return os.environ if self._environ is None else self._environ
 
     def _model_entries(self, ai: dict[str, t.Any]) -> tuple[list, str | None]:
         """Return the models of the code and the project file's ``ai`` section, and the default."""
@@ -3728,9 +3806,9 @@ class FlowDashApp(Viewer):
         )
         entries = model_entries(ai, code_models, source)
         # Only a default named in code wins over the file's; the first model is a default of neither.
-        code_default = (
-            self.agent if isinstance(self.agent, str) else self.agent_model or default_model()
-        )
+        code_default = self.agent if isinstance(self.agent, str) else self.agent_model
+        if not code_default and not (self.agent_models or "agent_models" in self._explicit):
+            code_default = default_model(self._model_environ())
         return entries, default_model_id(ai, entries, code_default)
 
     def _assistant_allowed(self) -> bool:
@@ -3752,8 +3830,14 @@ class FlowDashApp(Viewer):
             and not (
                 self.agent_model
                 or self.agent_models
-                or os.environ.get("FLOWDASH_AGENT_MODEL")
-                or os.environ.get("FLOWDASH_AGENT_MODELS")
+                # Models given in code, even none, replace the environment's.
+                or (
+                    "agent_models" not in self._explicit
+                    and (
+                        self._model_environ().get("FLOWDASH_AGENT_MODEL")
+                        or self._model_environ().get("FLOWDASH_AGENT_MODELS")
+                    )
+                )
                 or ai.get("models")
             )
         ):
@@ -4043,7 +4127,9 @@ class FlowDashApp(Viewer):
         return message
 
     def _show_dialog_name_error(self, message: str):
-        self._dialog_name_input.param.update(error_state=True, helper_text=message)
+        dialog = self.__dict__.get("_dialog")
+        if dialog is not None and dialog.open:
+            self._dialog_name_input.param.update(error_state=True, helper_text=message)
 
     @property
     def _component_entries(self) -> dict[str, RegistryEntry]:
@@ -4255,8 +4341,7 @@ class FlowDashApp(Viewer):
             self._set_page_main(
                 [
                     self._nav_content(skeleton),
-                    self._dialog,
-                    self._unsaved_dialog,
+                    self._action_dialogs,
                     *self._page_dialogs,
                     self._overlay,
                 ]
@@ -4286,8 +4371,7 @@ class FlowDashApp(Viewer):
             self._set_page_main(
                 [
                     self._nav_content(self._editor),
-                    self._dialog,
-                    self._unsaved_dialog,
+                    self._action_dialogs,
                     *self._page_dialogs,
                     self._overlay,
                 ]
@@ -4333,8 +4417,7 @@ class FlowDashApp(Viewer):
                 self._shell.sync(f"{ASSET_ROUTE_PREFIX}{asset_id}")
             self._page.main = [
                 self._nav_content(self._missing_dashboard_view(asset_id)),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -4386,8 +4469,7 @@ class FlowDashApp(Viewer):
         self._set_page_main(
             [
                 self._nav_content(self._editor),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -4449,8 +4531,7 @@ class FlowDashApp(Viewer):
         self._apply_layout_config(self._editor, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
         self._page.main = [
             self._nav_content(self._editor),
-            self._dialog,
-            self._unsaved_dialog,
+            self._action_dialogs,
             *self._page_dialogs,
             self._overlay,
         ]
@@ -4999,8 +5080,7 @@ class FlowDashApp(Viewer):
         elif self._on_launcher():
             self._page.main = [
                 self._nav_content(self._home_content(route_path())),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -5328,8 +5408,7 @@ class FlowDashApp(Viewer):
             # which is otherwise only mounted with the editor.
             self._page.main = [
                 self._nav_content(launcher),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 self._share_dialog,
@@ -5348,8 +5427,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(gallery, pathname)
             self._page.main = [
                 self._nav_content(gallery),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -5384,8 +5462,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(view, pathname)
             self._page.main = [
                 self._nav_content(view),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -5419,8 +5496,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(content, pathname)
             self._page.main = [
                 self._nav_content(self._page_wrapper(content)),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
                 *([self._share_dialog] if isinstance(content, Launcher) else []),
@@ -5436,8 +5512,7 @@ class FlowDashApp(Viewer):
             self._apply_layout_config(None, pathname)
             main = [
                 self._route_state_view(pathname),
-                self._dialog,
-                self._unsaved_dialog,
+                self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
             ]
@@ -5815,23 +5890,23 @@ class FlowDashApp(Viewer):
     @pn.io.hold()
     def _open_rename_dialog(self, asset_id: str, title: str):
         kind = self._kind_of(asset_id)
-        self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
-        self._dialog.title = f"Rename {kind}"
+        dialog = self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
+        dialog.title = f"Rename {kind}"
         self._show_what_breaks(asset_id, "They link to it by id, so they follow the new name.")
         self._close_nav_drawer()
-        self._dialog.open = True
+        dialog.open = True
 
     @pn.io.hold()
     def _open_delete_dialog(self, asset_id: str, title: str):
         kind = self._kind_of(asset_id)
-        self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
+        dialog = self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
         self._dialog_message.object = escape_markdown(self._delete_consequence(asset_id))
         self._show_what_breaks(
             asset_id, "They keep what they copied from it, but lose their link back to it."
         )
-        self._dialog.title = f"Delete {title}?"
+        dialog.title = f"Delete {title}?"
         self._close_nav_drawer()
-        self._dialog.open = True
+        dialog.open = True
 
     def _show_what_breaks(self, asset_id: str, effect: str) -> None:
         """Fill the dialog's what-breaks list for *asset_id* once it is worked out off the event loop."""
@@ -5904,13 +5979,13 @@ class FlowDashApp(Viewer):
             return
         report = kind == REPORT_KIND
         offered = [] if report else self._offered_templates()
-        self._reset_dialog({"action": "create", **({"kind": kind} if report else {})}, "")
+        dialog = self._reset_dialog({"action": "create", **({"kind": kind} if report else {})}, "")
         self._template_picker.reset(offered)
         self._template_picker.visible = bool(offered) and (templates or template is not None)
         if template is not None:
             self._template_picker.pick(template)
-        self._dialog.title = "Create report" if report else "Create dashboard"
-        self._dialog.open = True
+        dialog.title = "Create report" if report else "Create dashboard"
+        dialog.open = True
         self._close_nav_drawer()
 
     def _offered_templates(self) -> list:
@@ -6040,6 +6115,7 @@ class FlowDashApp(Viewer):
 
     def _reset_dialog(self, context: dict, subject: str):
         """Prepare the dashboard dialog for *context*, acting on the dashboard titled *subject*."""
+        dialog = self._dialog
         action = context["action"]
         deleting = action == "delete"
         # The context must be in place before the input value changes, since
@@ -6063,6 +6139,7 @@ class FlowDashApp(Viewer):
         self._dialog_confirm_button.param.update(
             label=label, color=color, disabled=not self._dialog_valid()
         )
+        return dialog
 
     def _validate_dashboard_name(self, title: str) -> str | None:
         """Return an error message if the title is invalid, else None.
@@ -6144,7 +6221,8 @@ class FlowDashApp(Viewer):
         self._dialog_name_input.param.update(error_state=False, helper_text="")
         self._dialog_context = {}
 
-    def _build_dialog(self):
+    @cached_property
+    def _dialog(self):
         self._dialog_context: dict = {}
         self._dialog_subject = ""
         self._dialog_name_input = pn.ui.TextInput(label="Name", sizing_mode="stretch_width")
@@ -6171,8 +6249,7 @@ class FlowDashApp(Viewer):
             # Enter also explains why an invalid name cannot be used, so it is not left to the button.
             widget.param.watch(self._on_dialog_confirm, "enter_pressed")
         self._dialog_confirm_button.on_click(self._on_dialog_confirm)
-        cancel_btn.on_click(lambda _: setattr(self._dialog, "open", False))
-        self._dialog = make_dialog(
+        dialog = make_dialog(
             self._dialog_message,
             self._dialog_breaks,
             self._dialog_name_input,
@@ -6184,6 +6261,9 @@ class FlowDashApp(Viewer):
             extra=[self._dialog_back_button],
             submit=False,
         )
+        cancel_btn.on_click(lambda _: setattr(dialog, "open", False))
+        self._action_dialogs.append(dialog)
+        return dialog
 
     def _build_share_dialog(self):
         """Give the editor's settings dialog the sharing, rename and delete actions.
@@ -6220,22 +6300,12 @@ class FlowDashApp(Viewer):
         )
         self.param.watch(self._on_comment_viewers, "comment_viewers")
         self.param.watch(self._on_comment_hook, "comment_hook")
-        self._comments_panel = CommentsPanel(
-            self._comments_service,
-            anchor_label=self._comment_anchor_label,
-            people=self._comment_mentionable,
-            on_counts=self._on_comment_counts,
-            notify=lambda severity, message: self._notify(severity, message, duration=5000),
-        )
+        self._comments_panel: CommentsPanel | None = None
         self._comments_drawer = pn.ui.Drawer(
-            self._comments_panel,
             anchor="right",
             variant="temporary",
             size=400,
             css_classes=["fd-comments-drawer"],
-        )
-        self._comments_panel.close_button.on_click(
-            lambda _event: setattr(self._comments_drawer, "open", False)
         )
         self._comments_button = pn.ui.Button(
             label="Comments",
@@ -6304,8 +6374,25 @@ class FlowDashApp(Viewer):
         model = self._editor.shown_asset
         if model is None or not self.comments:
             return
-        self._comments_panel.param.update(asset_id=model.asset_id, scope=anchor)
-        self._comments_panel.refresh()
+        panel = self._comments_panel
+        if panel is None:
+            panel = CommentsPanel(
+                self._comments_service,
+                anchor_label=self._comment_anchor_label,
+                people=self._comment_mentionable,
+                on_counts=self._on_comment_counts,
+                notify=lambda severity, message: self._notify(severity, message, duration=5000),
+            )
+            panel.close_button.on_click(
+                lambda _event: setattr(self._comments_drawer, "open", False)
+            )
+        if panel.asset_id == model.asset_id and panel.scope == anchor:
+            panel.refresh()
+        else:
+            panel.param.update(asset_id=model.asset_id, scope=anchor)
+        if self._comments_panel is None:
+            self._comments_drawer.append(panel)
+            self._comments_panel = panel
         self._comments_drawer.open = True
 
     def _on_comment_counts(self, counts: dict[str, int]):
@@ -6319,24 +6406,27 @@ class FlowDashApp(Viewer):
     def _sync_comments(self, *_events):
         """Offer comments on the asset now open, or loading in view mode, if this person may read them."""
         model = self._editor.shown_asset
-        access = (
-            self._comments_service.access(model.asset_id)
-            if self.comments and model is not None
-            else None
-        )
+        panel = self._comments_panel
+        threads = None
+        if not self.comments or model is None:
+            access = None
+        elif panel is not None and panel.asset_id == model.asset_id and self._comments_drawer.open:
+            access = self._comments_service.access(model.asset_id)
+        else:
+            access, threads = self._comments_service.read(model.asset_id)
         self._comments_offered = access is not None and access.read
         self._sync_comments_button()
-        if not self._comments_offered:
+        if panel is not None and (not self._comments_offered or panel.asset_id != model.asset_id):
             self._comments_drawer.open = False
-            self._comments_panel.asset_id = None
+            panel.param.update(asset_id=None, scope=None)
+        if not self._comments_offered:
             self._editor.param.update(on_comments=None, can_comment=False, comment_counts={})
             return
         self._editor.param.update(on_comments=self._open_comments, can_comment=access.write)
-        if self._comments_panel.asset_id != model.asset_id:
-            self._comments_drawer.open = False
-            self._comments_panel.param.update(asset_id=model.asset_id, scope=None)
+        if threads is None:
+            panel.refresh()
         else:
-            self._comments_panel.refresh()
+            self._on_comment_counts(open_counts(threads))
 
     def _known_groups(self) -> list[str]:
         """Discoverable group names to offer in the sharing dialog."""
@@ -6422,12 +6512,12 @@ class FlowDashApp(Viewer):
         self._notify("success", "Sharing updated.", duration=3000)
         return True
 
-    def _build_unsaved_dialog(self):
-        # The (path, search) the pending action navigates to, if it navigates.
-        self._pending_navigation: tuple[str, str] | None = None
-        self._pending_action: t.Callable[[], object] | None = None
-        self._pending_discard: bool = False
+    @property
+    def _unsaved_dialog(self):
+        return self._unsaved_view.dialog
 
+    @cached_property
+    def _unsaved_view(self):
         def _take_pending():
             pending = self._pending_action
             self._pending_action = None
@@ -6471,11 +6561,9 @@ class FlowDashApp(Viewer):
             if pending:
                 pending()
 
-        self._unsaved_view = UnsavedChangesDialog(
-            on_leave=_on_leave, on_save=_on_save, on_stay=_take_pending
-        )
-        self._unsaved_dialog = self._unsaved_view.dialog
-        return self._unsaved_dialog
+        view = UnsavedChangesDialog(on_leave=_on_leave, on_save=_on_save, on_stay=_take_pending)
+        self._action_dialogs.append(view.dialog)
+        return view
 
     def _unsaved_changes(self) -> list[tuple[str, str]]:
         """List what the canvas changed since the dashboard was loaded or saved."""
@@ -6582,8 +6670,7 @@ class FlowDashApp(Viewer):
         self._content_wrapper = self._shown_page = None
         self._page.main = [
             self._nav_content(alert_pane(message, alert_type="danger")),
-            self._dialog,
-            self._unsaved_dialog,
+            self._action_dialogs,
             *self._page_dialogs,
             self._overlay,
             self._share_dialog,
@@ -7015,13 +7102,16 @@ class FlowDashApp(Viewer):
         registry = cls._with_libraries(registry, params.get("component_libraries", ()))
         # Loaded once, after the libraries had their chance to register sections.
         project = params.get("project")
-        if project is not None:
-            project = cls._load_project(project, registry, project_dir)
-            params["project"] = project
-
-        if params.get("store") is None and project is not None and "stores" in project:
-            config = database_config(params.get("database_url"), project, project_dir=project_dir)
-            params["store"] = project_store(project, config, project_dir=project_dir)
+        environ = _restrict_env(params.get("env_allowlist"), _project_dirs(project, project_dir))
+        with contextlib.nullcontext() if environ is None else use_environ(environ):
+            if project is not None:
+                project = cls._load_project(project, registry, project_dir)
+                params["project"] = project
+            if params.get("store") is None and project is not None and "stores" in project:
+                config = database_config(
+                    params.get("database_url"), project, project_dir=project_dir
+                )
+                params["store"] = project_store(project, config, project_dir=project_dir)
 
         configured_sections = params.get("sections")
         if callable(configured_sections):
@@ -7044,15 +7134,18 @@ class FlowDashApp(Viewer):
         url_prefix = str(params.pop("url_prefix", None) or "").rstrip("/")
         mount = user_directory.check_mount(params.pop("mount", None) or "")
 
-        gate, branding, contact, auth_config = cls._access_gate(
-            params, project_dir, url_prefix + mount
+        gate, branding, contact, auth_config, scoped = cls._access_gate(
+            params, project_dir, url_prefix + mount, environ=environ
         )
-        pages = make_authorize_callback(
-            registry,
-            auth_config,
-            denied_route=ACCESS_DENIED_ROUTE,
-            url_prefix=gate.url_prefix,
-            trusted_proxies=params.get("trusted_proxies") or (),
+        # Resolving the identity may read the project file's ${NAME}s (an Entra client secret).
+        pages = scoped(
+            make_authorize_callback(
+                registry,
+                auth_config,
+                denied_route=ACCESS_DENIED_ROUTE,
+                url_prefix=gate.url_prefix,
+                trusted_proxies=params.get("trusted_proxies") or (),
+            )
         )
         if params.get("store") is not None:
             cls._migrate_aliases(
@@ -7108,13 +7201,19 @@ class FlowDashApp(Viewer):
         params: dict[str, t.Any],
         project_dir: str | pathlib.Path | None,
         url_prefix: str = "",
+        environ: ProjectEnviron | None = None,
     ) -> tuple[
         user_directory.AccessGate,
         t.Callable[[], Branding],
         t.Callable[[], str | None],
         t.Callable[[], AuthConfig],
+        t.Callable[[t.Callable], t.Callable],
     ]:
         """Return the sign-in gate of the app *params* describe, its branding, contact and permissions.
+
+        The last item wraps a callable so it reads the app's environment:
+        *environ* in workspace mode, else what the project directory is
+        restricted to (see `_restrict_env`).
 
         The gate reads the project file, the user directory and the admins
         on every request, so changes made in Admin apply to the next one.
@@ -7256,13 +7355,28 @@ class FlowDashApp(Viewer):
                     return name
             return None
 
+        def scoped(fn):
+            # The gate runs outside any session: in workspace mode its project file's
+            # ${NAME} references (e.g. an Entra client secret) read only its allowlist.
+            @functools.wraps(
+                fn
+            )  # Panel passes the path only to a callback whose signature takes it.
+            def call(*args, **kwargs):
+                current = environ if environ is not None else environ_for(file_dir)
+                if not isinstance(current, ProjectEnviron):
+                    return fn(*args, **kwargs)
+                with use_environ(current):
+                    return fn(*args, **kwargs)
+
+            return call
+
         gate = user_directory.AccessGate(
-            directory=directory,
-            settings_section=lambda: user_directory.users_section(
-                current_project(strict=True), strict=True
+            directory=scoped(directory),
+            settings_section=scoped(
+                lambda: user_directory.users_section(current_project(strict=True), strict=True)
             ),
-            is_admin=is_admin_now,
-            audit=audit,
+            is_admin=scoped(is_admin_now),
+            audit=scoped(audit),
             url_prefix=url_prefix,
             provider=None,
             # Everything the decision reads: the project file (or the project given
@@ -7273,7 +7387,7 @@ class FlowDashApp(Viewer):
                 f"|{database_url or ''}|{url_prefix}|{_group_policy(code_auth, in_code, proxies)!r}"
             ),
         )
-        return gate, branding, contact, auth_config
+        return gate, branding, contact, scoped(auth_config), scoped
 
     @classmethod
     def oauth_patterns(

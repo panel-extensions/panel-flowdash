@@ -289,6 +289,13 @@ Sections name secrets by environment variable, `${NAME}` or
 and expand it with `expand_env` where it is used, and `dump` writes the
 reference back. See [Secrets](../how-to/project-sections.md#secrets).
 
+When one process serves several apps, `FlowDashApp(env_allowlist=[...])`
+limits the references of an app's project file to the variables listed and
+the AI providers' keys, e.g. `OPENAI_API_KEY`. A reference to any other
+variable, `${PANEL_OAUTH_SECRET}` say, is an error naming the variable, and
+`FLOWDASH_DATABASE_URL` is not read, so each app keeps the database it is
+given.
+
 A model provider's `api_key` may instead be stored encrypted from the admin
 view (Replace key), which needs `pip install 'panel-flowdash[secrets]'`.
 The file then holds `{encrypted: ..., key_id: ...}`, made with Fernet. The

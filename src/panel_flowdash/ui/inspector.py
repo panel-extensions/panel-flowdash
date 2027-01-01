@@ -1159,6 +1159,12 @@ class Inspector(Viewer):
             return 0
         return FOLDED_WIDTH if self.collapsed else self.width
 
+    def forget(self, instance_id: str):
+        """Drop what the inspector keeps of a node that was removed."""
+        self._choices.pop(instance_id, None)
+        self._check_runs.pop(instance_id, None)
+        self._check_results.pop(instance_id, None)
+
     def open_tab(self, instance_id: str, tab: str, turn_id: str | None = None):
         """Show *tab* of the component *instance_id*, now if it is shown or else once selected.
 

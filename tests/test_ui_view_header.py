@@ -60,6 +60,14 @@ def _view(editor):
     return editor._dashboard_bar
 
 
+def _open_pipeline(editor):
+    """Open the health popover, as a click on its chip does, and return the pipeline it shows."""
+    popover = editor._dashboard_bar.health_popover
+    if not popover.popup.open:
+        popover._toggle()
+    return popover.pipeline.stages
+
+
 def _supply(editor, instance_id, value="AAPL"):
     editor._dataflow_graph.get_state(instance_id).ticker = value
 
@@ -247,7 +255,7 @@ class TestPropagatedFailures:
         assert bar.health.failed == [shouter]
         assert bar.health.origins == [raiser]
         assert bar.health_chip.label == "1 failed"
-        stages = editor._dashboard_bar.health_popover.pipeline.stages
+        stages = _open_pipeline(editor)
         assert [(s.label, s.status) for s in stages] == [
             ("raiser", "failed"),
             ("shouter", "failed"),
@@ -255,6 +263,17 @@ class TestPropagatedFailures:
         editor._dataflow_graph.get_state(raiser).ticker = "fine"
         assert bar.health.failed == []
         assert bar.health_chip.label == "2/2 up to date"
+
+    async def test_opening_the_popover_without_the_chip_fills_the_pipeline(self):
+        editor = FlowDash(
+            {RAISER: Raiser, SHOUTER: Shouter}, notifications=False, propagate_failures=True
+        )
+        raiser = editor.add_component(RAISER)
+        shouter = editor.add_component(SHOUTER)
+        editor.connect(raiser, "checked", shouter, "ticker")
+        popover = _view(editor).health_popover
+        popover.popup.open = True
+        assert [s.label for s in popover.pipeline.stages] == ["raiser", "shouter"]
 
 
 class TestIssueBanner:
@@ -398,7 +417,7 @@ class TestControlsBar:
         chart = editor.add_component(CHART)
         editor.connect(side, "ticker", chart, "ticker")
         editor.editable = False
-        stages = editor._dashboard_bar.health_popover.pipeline.stages
+        stages = _open_pipeline(editor)
         assert [s.label for s in stages] == ["Filter", "Chart"]
 
     async def test_health_chip_builds_the_pipeline_only_when_opened(self, editor):
@@ -420,8 +439,9 @@ class TestControlsBar:
         chart = editor.add_component(CHART)
         editor.connect(side, "ticker", chart, "ticker")
         editor.editable = False
+        assert [s.status for s in _open_pipeline(editor)] != ["failed", "failed"]
         _fail(editor, chart, side)
-        stages = editor._dashboard_bar.health_popover.pipeline.stages
+        stages = _open_pipeline(editor)
         assert [s.status for s in stages] == ["failed", "failed"]
 
     async def test_controls_are_not_rewrapped(self, editor):

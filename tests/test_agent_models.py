@@ -49,7 +49,7 @@ def test_ids_are_offered_once(monkeypatch):
     models, _ = configured_models(["test", {"id": "test", "label": "Again"}, "openai:b"], None)
     assert [c.id for c in models] == ["test", "openai:b"] and models[0].label is None
     monkeypatch.setenv("FLOWDASH_AGENT_MODELS", "a=A,a=B")
-    assert configured_models([], None) == ([ModelChoice("a", label="A")], "a")
+    assert configured_models(None, None) == ([ModelChoice("a", label="A")], "a")
 
 
 def test_the_default_is_the_model_or_the_first_listed(monkeypatch):
@@ -63,13 +63,14 @@ def test_the_default_is_the_model_or_the_first_listed(monkeypatch):
 
     monkeypatch.setenv("FLOWDASH_AGENT_MODELS", "openai:a=A,openai:b")
     monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "openai:b")
-    models, model = configured_models([], None)
+    assert configured_models([], None) == ([], None)
+    models, model = configured_models(None, None)
     assert model == "openai:b" and models == [
         ModelChoice("openai:a", label="A"),
         ModelChoice("openai:b"),
     ]
     monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "openai:c")
-    assert [c.id for c in configured_models([], None)[0]] == ["openai:c", "openai:a", "openai:b"]
+    assert [c.id for c in configured_models(None, None)[0]] == ["openai:c", "openai:a", "openai:b"]
 
 
 pytest.importorskip("pydantic_ai")

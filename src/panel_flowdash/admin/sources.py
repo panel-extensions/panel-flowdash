@@ -106,10 +106,12 @@ def _tables(tables: t.Sequence[str]) -> dict[str, t.Any]:
     }
 
 
-def _refreshed(source: str, policy: freshness.FreshnessPolicy | None) -> dict[str, t.Any]:
+def _refreshed(
+    source: str, policy: freshness.FreshnessPolicy | None, log: freshness.FreshnessLog
+) -> dict[str, t.Any]:
     """Return the Refreshed cell of *source*: how long ago, whether stale, and its tables and schedule on hover."""
-    state = freshness.check(source, None, policy)
-    tables = freshness.refreshed_tables(source)
+    state = freshness.check(source, None, policy, log=log)
+    tables = log.refreshed_tables(source)
     when = state.refreshed_at
     lines = []
     if policy and policy.stale_after:
@@ -119,7 +121,7 @@ def _refreshed(source: str, policy: freshness.FreshnessPolicy | None) -> dict[st
     stale_tables = []
     for table, at in sorted(tables.items()):
         lines.append(f"{table}: {ago(at, days=None, yesterday=False)}")
-        table_state = freshness.check(source, table, policy)
+        table_state = freshness.check(source, table, policy, log=log)
         if table_state.stale:
             stale_tables.append(table)
     latest = max([w for w in (when, *tables.values()) if w is not None], default=None)
@@ -378,7 +380,7 @@ class SourcesAdmin(AdminSection):
             except Exception:
                 remove()
 
-        remove = freshness.add_listener(refreshed)
+        remove = freshness.log_for(self._registry).add_listener(refreshed)
         doc.on_session_destroyed(lambda _context: remove())
 
     def _audit(self, action: str, name: str, kind: str | None, ok: bool = True) -> None:
@@ -459,6 +461,7 @@ class SourcesAdmin(AdminSection):
         can_check = self.editable and self._can_check()
         can_refresh = self.editable and self._can_refresh()
         source_policies = freshness.policies(self.project)
+        log = freshness.log_for(self._registry)
         can_disconnect = self._can_disconnect()
         rows = []
         for source in self.sources():
@@ -477,7 +480,7 @@ class SourcesAdmin(AdminSection):
                     "status": {"label": label, "tone": tone, "title": source.message or None},
                     "tables": _tables(source.tables),
                     "checked": {"value": source.checked_at, "text": _when(source.checked_at)},
-                    "refreshed": _refreshed(source.name, source_policies.get(source.name)),
+                    "refreshed": _refreshed(source.name, source_policies.get(source.name), log),
                     "refresh": (
                         {
                             "icon": "refresh",

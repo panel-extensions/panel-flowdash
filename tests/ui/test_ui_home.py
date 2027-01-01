@@ -11,6 +11,7 @@ from panel.tests.util import wait_until
 
 pytest.importorskip("pydantic_ai")
 
+from panel_agents import ModelChoice
 from pydantic_ai import Agent
 
 from panel_flowdash import DataAction, DataChip, MemoryAssetStore, register
@@ -282,7 +283,7 @@ def _landing(page, store, **params):
         ],
         suggest_questions=_suggest_with_columns,
         data_overview=lambda _i: "turbines: 72,357 rows",
-        agent_models=["test", "openai:b"],
+        agent_models=[ModelChoice("test", model=_model()), "openai:b"],
         **params,
     )
 
@@ -331,6 +332,10 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
 
     card.click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    # The question starts a run; let it answer so the server does not stop under it.
+    expect(page.locator(".flowdash-explore").get_by_text("There are 12 turbines.")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
 
 
 def test_on_a_phone_the_composer_wraps_and_your_data_is_left_out(page, ledger):
