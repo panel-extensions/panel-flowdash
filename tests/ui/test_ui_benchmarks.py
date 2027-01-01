@@ -1,4 +1,4 @@
-"""The benchmark that loads the served climate dashboard in Chromium."""
+"""Exercise the browser benchmarks against the served examples in Chromium."""
 
 import importlib.util
 import pathlib
@@ -6,6 +6,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+
+from benchmarks import bench_helpers, route_gate
 
 pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.ui
@@ -25,6 +27,37 @@ def bench():
     finally:
         sys.modules.pop("fd_run_benchmarks_ui", None)
         sys.path[:] = saved_path
+
+
+def test_static_route_waits_for_bokeh_documents(page):
+    page.set_content("<div>Ready</div>")
+    script = _BENCH_PATH.with_name("observe_route.js").read_text()
+    page.evaluate(script.replace("FIRST_SELECTOR", "'div'"))
+    page.wait_for_function("window.firstSeen")
+    assert page.evaluate("window.changed") == 0
+    page.evaluate("window.Bokeh = {}")
+    assert not page.evaluate("window.routeSettled()")
+    page.evaluate("window.Bokeh.documents = [{is_idle: true}]")
+    page.wait_for_function("window.routeSettled()")
+
+
+@pytest.mark.parametrize("project", ["wind_energy", "climate"])
+def test_routes_send_content_and_settle_in_chromium(browser, project):
+    cache = bench_helpers.cache_external_resources()
+    with route_gate.worker(_BENCH_PATH.parents[1], project) as pipe:
+        paths = pipe.recv()
+        for name in paths:
+            pipe.send(name)
+            metrics = pipe.recv()
+            assert metrics["models"] > 0
+            assert metrics["document bytes"] > 0
+            assert metrics["patch bytes"] > 0
+        pipe.send(None)
+        port = pipe.recv()
+        for name, path in paths.items():
+            url = f"http://127.0.0.1:{port}{path}"
+            times = route_gate.browser_sample(browser, cache, url, name)
+            assert 0 < times["first ms"] <= times["settled ms"]
 
 
 def _load_twice(bench):
