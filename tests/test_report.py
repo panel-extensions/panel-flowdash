@@ -698,6 +698,12 @@ class TestAuthoringView:
         assert [o.height for o in self._sized(solo.layout)] == [300]
         assert all(item.resize is None for item in view._edit_items if item.kind != "node")
 
+    def test_a_block_holds_its_height_until_its_view_renders(self, author):
+        view = author.report_view
+        assert view._node_wrappers["solo"].min_height == 300
+        view._resize_block(2, 420)
+        assert view._node_wrappers["solo"].min_height == 420
+
     def test_table_blocks_scroll_at_their_height_and_fit_without_one(self, author):
         view = author.report_view
         report = author.report

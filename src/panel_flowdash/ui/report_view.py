@@ -1306,18 +1306,27 @@ class ReportView(Viewer):
             FLUSH_TABLES_CLASS,
             self._node_key(instance_id),
         ]
+        # A wrapper renders its content a moment after the text around it, and
+        # is empty until then. One whose view has a fixed height holds at least
+        # that room meanwhile, so the blocks below it are placed once.
+        fixed = getattr(body, "height", None)
         if framed:
             wrapper = pn.ui.Paper(
                 *objects,
                 variant="outlined",
                 margin=0,
+                min_height=fixed,
                 sizing_mode="stretch_width",
                 sx=_FRAME_SX,
                 **sheet_params("report-fit", "report-selected", css_classes=classes),
             )
         else:
             wrapper = self._section(
-                *objects, step=3, css_classes=classes, stylesheets=[stylesheet("report-selected")]
+                *objects,
+                step=3,
+                min_height=fixed,
+                css_classes=classes,
+                stylesheets=[stylesheet("report-selected")],
             )
         if instance_id in self._compact_groups:
             # Paper and Column inherit horizontal stretching from their children.

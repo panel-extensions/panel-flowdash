@@ -253,11 +253,10 @@ def _loads_in_place(page, container, gapless=True, fonts=False, timeout=DASHBOAR
     frames = page.evaluate("() => window.__fdFrames")
 
     # One page loading: never the placeholder of the whole page, and from the
-    # first paint until the last view renders always a placeholder or a view on screen.
+    # first placeholder until the last view renders always a placeholder or a
+    # view on screen. A block may hold its room a frame before its placeholder.
     assert not any(frame["page"] for frame in frames)
-    first = next(
-        i for i, frame in enumerate(frames) if frame["page"] or frame["views"] or frame["boxes"]
-    )
+    first = next(i for i, frame in enumerate(frames) if frame["page"] or frame["views"])
     last = max(i for i, frame in enumerate(frames) if frame["views"])
     assert not gapless or all(
         frame["page"] or frame["views"] or frame["rendered"] for frame in frames[first : last + 1]
