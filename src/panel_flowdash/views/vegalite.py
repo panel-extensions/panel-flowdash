@@ -1365,22 +1365,32 @@ class VegaLite(ChartView):
     spec_fields = staticmethod(vegalite_fields)
     default_spec = staticmethod(vega_lite_default)
 
-    def _resolve_view(self, checked_spec, filtered_q, schema):
-        self.highlight_fallback = None
-        self._bins = None
-        if "layer" in checked_spec or is_compound_vegalite(checked_spec):
+    def _plan_view(self, spec, source, schema):
+        read_rows, build_rows = super()._plan_view(spec, source, schema)
+        compound = "layer" in spec or is_compound_vegalite(spec)
+        aggregate = not compound and _aggregates(spec)
+        limit = self.row_limit
+
+        def read(q):
+            bins = plan_bins(spec, q) if aggregate and isinstance(q, NarwhalsQueryable) else None
+            return bins, bins.collect(q, None, limit) if bins else read_rows(q)
+
+        def build(q, result):
             self.highlight_fallback = (
                 "Layered and multi-view charts cannot display linked highlights."
+                if compound
+                else None
             )
-        elif isinstance(filtered_q, NarwhalsQueryable) and _aggregates(checked_spec):
-            self._bins = plan_bins(checked_spec, filtered_q)
-        if self._bins is None:
-            return super()._resolve_view(checked_spec, filtered_q, schema)
-        frame = self._bins.collect(filtered_q, None, self.row_limit)
-        self._truncated = self.row_limit if len(frame) > self.row_limit else None
-        self._last_frame = frame.head(self.row_limit)
-        self._last_spec = self._bins.layers(checked_spec)
-        return self._build_pane(self._last_spec, self._last_frame, filtered_q)
+            self._bins, data = result
+            if self._bins is None:
+                return build_rows(q, data)
+            self._projected_out.clear()
+            self._truncated = limit if len(data) > limit else None
+            self._last_frame = data.head(limit)
+            self._last_spec = self._bins.layers(spec)
+            return self._build_pane(self._last_spec, self._last_frame, q)
+
+        return read, build
 
     def _highlight(self, predicates, filters):
         if self._emptied:

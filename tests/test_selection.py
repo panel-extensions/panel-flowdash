@@ -695,6 +695,56 @@ async def test_projected_lasso_queues_without_waiting_for_duckdb(query_session):
     assert chart._pane.shapes == [{"op": "mask", "values": [True]}]
 
 
+async def test_lazy_refresh_leaves_loop_free_and_builds_only_latest_pane(
+    query_session, monkeypatch
+):
+    editor, callbacks, _, tasks, _ = query_session
+    queries = SelectionQueries()
+    editor._global_filters = SimpleNamespace(
+        queries=queries, queryable_for=NarwhalsQueryable, selection_may_reach=lambda node: True
+    )
+    chart = VegaLite(
+        spec={"mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}}}
+    )
+    chart._editor = lambda: editor
+    chart._node_id = "chart"
+    loop_thread = threading.get_ident()
+    started, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    builds = []
+    build = chart._build_pane
+
+    def record(*args):
+        builds.append(threading.get_ident())
+        return build(*args)
+
+    def slow(value):
+        assert threading.get_ident() != loop_thread
+        loop.call_soon_threadsafe(started.set)
+        release.wait()
+        return value
+
+    monkeypatch.setattr(chart, "_build_pane", record)
+    with duckdb.connect() as connection:
+        connection.create_function("slow", slow, ["INTEGER"], "INTEGER", side_effects=True)
+        chart.data = connection.sql("SELECT slow(1) AS x")
+        try:
+            assert queries.pending_nodes == ("chart",)
+            await started.wait()
+            assert chart._rendered is None
+            chart.data = pd.DataFrame({"x": [2]})
+            assert not chart._error
+            assert chart._last_frame["x"].to_list() == [2]
+        finally:
+            release.set()
+            await asyncio.gather(*tasks)
+        for callback in callbacks:
+            callback()
+        assert builds == [loop_thread]
+        assert not queries.pending_nodes
+        assert chart._last_frame["x"].to_list() == [2]
+
+
 async def test_chart_refresh_shares_a_duckdb_connection_with_a_linked_read(query_session):
     editor, callbacks, _, tasks, _ = query_session
     started, release = threading.Event(), threading.Event()
@@ -715,18 +765,22 @@ async def test_chart_refresh_shares_a_duckdb_connection_with_a_linked_read(query
         queries = SelectionQueries()
         queries.submit(editor, "table", source, source.to_frame, results.append)
         assert await asyncio.to_thread(started.wait, 2)
-        # The refresh is synchronous, so the worker must finish without an event loop tick.
-        timer = threading.Timer(0.2, release.set)
-        timer.start()
+        editor._global_filters = SimpleNamespace(
+            queries=queries, queryable_for=NarwhalsQueryable, selection_may_reach=lambda node: True
+        )
+        chart._editor = lambda: editor
+        chart._node_id = "chart"
         try:
-            chart._refresh()
+            chart.__flowdash_apply_filters__({"x": Predicate("x", "eq", 1)})
+            assert queries.pending_nodes == ("table", "chart")
         finally:
             release.set()
-            timer.join()
             await asyncio.gather(*tasks)
         for callback in callbacks:
             callback()
         assert not chart._error
+        assert not queries.pending_nodes
+        assert chart._last_queryable is not None
         assert chart._last_frame["x"].to_list() == [1]
         assert results[0]["x"].to_list() == [42]
 

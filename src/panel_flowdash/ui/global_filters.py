@@ -1093,6 +1093,15 @@ class GlobalFilters(param.Parameterized):
                 hint = "; ".join(filter(None, (hint, message)))
         return chips, hint, detail
 
+    def refresh_filter_notes(self, instance_id: str, errors: Mapping[str, str]):
+        """Record an asynchronous filter result without asking the view to read again."""
+        skipped = skipped_filters(errors, self.predicates_for(instance_id))
+        if skipped:
+            self._reported[instance_id] = skipped
+        else:
+            self._reported.pop(instance_id, None)
+        self._sync_notes(instance_id)
+
     def refresh_selection_notes(self, instance_id: str, errors: Mapping[str, str]):
         """Update skipped selections when a chart changes mode with a brush active."""
         linked = self._linked.get(instance_id, ())

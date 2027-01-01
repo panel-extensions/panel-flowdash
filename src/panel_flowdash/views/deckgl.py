@@ -979,22 +979,25 @@ class DeckGL(ChartView):
     spec_fields = staticmethod(deckgl_fields)
     default_spec = staticmethod(deckgl_default)
 
-    def _resolve_view(self, checked_spec, filtered_q, schema):
-        self._points = None
-        if layer_type(checked_spec["layers"][0]) != "DatashaderLayer":
+    def _plan_view(self, spec, source, schema):
+        if layer_type(spec["layers"][0]) != "DatashaderLayer":
+            self._points = None
             if not self.selection.empty:
                 self.selection = EMPTY
-            return super()._resolve_view(checked_spec, filtered_q, schema)
+            return super()._plan_view(spec, source, schema)
         from panel_flowdash.views._points import PointMap
 
-        self._drawn_dark = None
-        self._points = PointMap(self, checked_spec, filtered_q, schema)
-        self._pane = self._points.pane
-        self._last_frame = self._points.data.frame
-        self._last_spec = checked_spec
-        if not self.selection.empty:
-            self._update_highlights()
-        return self._points.layout
+        def build(q, result):
+            self._drawn_dark = None
+            self._points = PointMap(self, spec, result)
+            self._pane = self._points.pane
+            self._last_frame = self._points.data.frame
+            self._last_spec = spec
+            if not self.selection.empty:
+                self._update_highlights()
+            return self._points.layout
+
+        return PointMap.reader(self, spec, source, schema), build
 
     def __flowdash_selects__(self) -> bool:
         """Only a DatashaderLayer map publishes selections; an invalid spec may."""
@@ -1004,7 +1007,7 @@ class DeckGL(ChartView):
         return layer_type(layers[0]) in (None, "DatashaderLayer")
 
     def _sync_container(self):
-        # A disconnected input skips _resolve_view. Release the column cache too.
+        # A disconnected input skips _plan_view. Release the column cache too.
         if self._rendered is None:
             self._points = self._pane = None
         super()._sync_container()

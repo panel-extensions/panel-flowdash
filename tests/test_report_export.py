@@ -364,6 +364,19 @@ class TestDocument:
         (parameter,) = build_document(editor).provenance.parameters
         assert parameter == ("caption", "postgresql://bob:***@db/sales")
 
+    async def test_export_waits_for_pending_view_even_with_stable_outputs(
+        self, editor, monkeypatch
+    ):
+        from panel_flowdash.export import build
+
+        queries = editor._global_filters.queries
+        pending = iter([("bars",), ()])
+        monkeypatch.setattr(
+            type(queries), "pending_nodes", property(lambda self: next(pending, ()))
+        )
+        assert await build.wait_for_outputs(editor, quiet=0)
+        assert list(pending) == []
+
     async def test_async_export_waits_for_outputs(self, editor):
         file = await export_report_async(editor, "md", timeout=2)
         assert file.filename == "Sales_review.md"

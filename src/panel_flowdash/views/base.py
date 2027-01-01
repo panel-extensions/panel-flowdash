@@ -248,6 +248,7 @@ class SpecView(Viewer):
     highlight_selections: t.ClassVar[bool] = False
     highlight_fallback: str | None = None
     _linked_selections: tuple[Selection, ...] = ()
+    _refresh_pending = False
     _global_filters = param.Dict(default={}, precedence=-1)
     _unapplied_filters = param.Dict(default={}, precedence=-1)
     _error = param.String(default="", precedence=-1)
@@ -408,7 +409,9 @@ class SpecView(Viewer):
         incoming = tuple(selections)
         if self._linked_selections != incoming:
             self._linked_selections = incoming
-            if self.highlight_selections:
+            if self._refresh_pending:
+                self._refresh(from_selections=True)
+            elif self.highlight_selections:
                 self._update_highlights()
             else:
                 self._selection_changed()
@@ -421,14 +424,21 @@ class SpecView(Viewer):
     def _update_highlights(self) -> None:
         raise NotImplementedError
 
-    def _query(self, source, fetch, apply):
+    def _query(self, source, fetch, apply, *, on_error=None):
         editor = self.editor
-        if editor is None or not isinstance(source, NarwhalsQueryable) or not source.is_lazy:
+        if (
+            editor is None
+            or not isinstance(source, NarwhalsQueryable)
+            or not source.is_lazy
+            or self.node_id() is None
+        ):
             with _duckdb_lock(source):
                 result = fetch()
             apply(result)
             return
-        editor._global_filters.queries.submit(editor, self.node_id(), source, fetch, apply)
+        editor._global_filters.queries.submit(
+            editor, self.node_id(), source, fetch, apply, on_error=on_error
+        )
 
     # Hooks for subclasses to override.
 
@@ -462,13 +472,8 @@ class SpecView(Viewer):
         """Return ``(column, descending)`` pairs to sort by before the row limit, or None."""
         return None
 
-    def _materialize(
-        self,
-        q: Queryable,
-        spec: dict[str, t.Any],
-        schema: Mapping[str, ColumnMeta],
-    ) -> nw.DataFrame[t.Any]:
-        """Materialize *q* with projection and row limit push-down."""
+    def _plan_view(self, spec, source, schema):
+        """Plan on the document thread. Only read(filtered_source) runs on the worker."""
         cols = self._needed_columns(spec, schema)
         if self.highlight_selections and cols is not None:
             # Keep brushed columns resident so moving or clearing a brush needs no fetch.
@@ -480,22 +485,30 @@ class SpecView(Viewer):
             self._projected_out = set(schema) - keep
         limit = self.row_limit
         sort = self._sort_order(spec)
-        if self._projected_out and not sort and isinstance(q, NarwhalsQueryable):
-            # Flags join by position. Check order while loading rows so a brush
-            # never waits for the connection lock to read this setting.
-            if not q.frame.implementation.is_duckdb() or q._duckdb_scalar(
-                "current_setting('preserve_insertion_order')"
-            ):
-                self._flag_source = q
-        if not limit:
-            self._truncated = None
-            return queryable_frame(q, columns=cols, limit=limit, sort=sort)
-        frame = queryable_frame(q, columns=cols, limit=limit + 1, sort=sort)
-        if len(frame) > limit:
-            self._truncated = limit
-            return frame.head(limit)
-        self._truncated = None
-        return frame
+        check_order = bool(self._projected_out) and not sort
+
+        def read(q):
+            flags = None
+            if check_order and isinstance(q, NarwhalsQueryable):
+                # Selection flags join the projected rows by position.
+                if not q.frame.implementation.is_duckdb() or q._duckdb_scalar(
+                    "current_setting('preserve_insertion_order')"
+                ):
+                    flags = q
+            return self._materialize(q, cols, limit, sort), flags
+
+        def build(q, result):
+            frame, self._flag_source = result
+            self._truncated = limit if len(frame) > limit else None
+            self._last_frame = frame.head(limit) if self._truncated else frame
+            self._last_spec = spec
+            return self._build_pane(spec, self._last_frame, q)
+
+        return read, build
+
+    @staticmethod
+    def _materialize(q, cols, limit, sort):
+        return queryable_frame(q, columns=cols, limit=limit + 1, sort=sort)
 
     @property
     def truncation_note(self) -> str | None:
@@ -522,8 +535,8 @@ class SpecView(Viewer):
             filters.extend(selection_predicates(self._linked_selections))
         return filters
 
-    def _apply_effective_filters(self, q: Queryable) -> tuple[Queryable, dict[str, str]]:
-        filters = self._effective_predicates()
+    @staticmethod
+    def _apply_effective_filters(q: Queryable, filters) -> tuple[Queryable, dict[str, str]]:
         if not filters:
             return q, {}
         filtered, unapplied = apply_predicates(q, filters)
@@ -561,6 +574,7 @@ class SpecView(Viewer):
     def _refresh(self, *_events: t.Any, from_selections: bool = False) -> None:
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
+        self._refresh_pending = False
         raw = self.data
         if raw is None or is_failure(raw):
             self._source = None
@@ -605,44 +619,62 @@ class SpecView(Viewer):
             self._last_frame = None
             self._sync_container()
             return
-        prev_unapplied = dict(self._unapplied_filters)
-        try:
-            schema = q.schema()
-            columns = schema_to_columns(schema)
-            checked = self.check_spec(self.spec or {}, columns)
-            filtered_q, reported = self._apply_effective_filters(q)
-            self._unapplied_filters = reported
-            self._last_queryable = filtered_q
-            with _duckdb_lock(filtered_q):
-                pane = self._resolve_view(checked, filtered_q, schema)
-            self._error = ""
-            self._rendered = pane
-            if self.highlight_selections and self._linked_selections:
-                self._update_highlights()
-        except Exception as exc:
+        prev_unapplied = self._unapplied_filters
+        deferred = False
+
+        def failed(exc):
+            self._refresh_pending = False
             self._error = str(exc) or type(exc).__name__
             self._rendered = None
             self._last_frame = self._last_spec = self._last_queryable = None
             self._truncated = None
-        if (
-            not from_selections
-            and self._unapplied_filters != prev_unapplied
-            and (self._global_filters or self._linked_selections)
-        ):
-            request_filters(self)
-        self._sync_container()
+            self._sync_container()
 
-    def _resolve_view(
-        self,
-        checked_spec: dict[str, t.Any],
-        filtered_q: Queryable,
-        schema: Mapping[str, ColumnMeta],
-    ) -> t.Any:
-        """Materialize data and construct the Panel view; subclasses may override for datasets."""
-        frame = self._materialize(filtered_q, checked_spec, schema)
-        self._last_frame = frame
-        self._last_spec = checked_spec
-        return self._build_pane(checked_spec, frame, filtered_q)
+        def fetch():
+            filtered, reported = self._apply_effective_filters(q, filters)
+            return filtered, reported, read(filtered)
+
+        def display(result):
+            self._refresh_pending = False
+            filtered, self._unapplied_filters, data = result
+            self._last_queryable = filtered
+            try:
+                self._rendered = build(filtered, data)
+                self._error = ""
+                if self.highlight_selections and self._linked_selections:
+                    self._update_highlights()
+            except Exception as exc:
+                failed(exc)
+                return
+            if deferred and self.editor is not None:
+                state = self.editor._global_filters
+                if self._unapplied_filters != prev_unapplied and self._global_filters:
+                    state.refresh_filter_notes(self.node_id(), self._unapplied_filters)
+                if self._linked_selections:
+                    errors = (
+                        self._highlight_errors
+                        if self.highlight_selections
+                        else self._unapplied_filters
+                    )
+                    state.refresh_selection_notes(self.node_id(), errors)
+            elif (
+                not from_selections
+                and self._unapplied_filters != prev_unapplied
+                and (self._global_filters or self._linked_selections)
+            ):
+                request_filters(self)
+            self._sync_container()
+
+        try:
+            schema = q.schema()
+            checked = self.check_spec(self.spec or {}, schema_to_columns(schema))
+            filters = self._effective_predicates()
+            read, build = self._plan_view(checked, q, schema)
+            self._refresh_pending = True
+            self._query(q, fetch, display, on_error=failed)
+            deferred = True
+        except Exception as exc:
+            failed(exc)
 
     def _empty_state(self) -> pn.viewable.Viewable:
         from panel_flowdash.ui.text import markdown_pane
