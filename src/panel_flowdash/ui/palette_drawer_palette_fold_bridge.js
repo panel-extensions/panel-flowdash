@@ -1,3 +1,5 @@
+import {deepFind} from "./_dom.js"
+
 // Looked up in Bokeh's view tree, which is far cheaper than walking every shadow root
 // on the page while relabelling.
 function findHosts(view, cls) {
@@ -8,17 +10,6 @@ function findHosts(view, cls) {
 function findHost(view, cls) {
   const hosts = findHosts(view, cls)
   return hosts.find((el) => el.isConnected && el.getClientRects().length) ?? hosts.find((el) => el.isConnected) ?? null
-}
-
-function findInput(root) {
-  if (!root) { return null }
-  const input = root.querySelector("input")
-  if (input) { return input }
-  for (const el of root.querySelectorAll("*")) {
-    const found = el.shadowRoot && findInput(el.shadowRoot)
-    if (found) { return found }
-  }
-  return null
 }
 
 function editable(target) {
@@ -77,7 +68,7 @@ export function render({ model, el, view }) {
   const focus = (target, started = performance.now()) => {
     cancelAnimationFrame(focusing)
     const node = target === "search"
-      ? findInput(host("search")?.shadowRoot)
+      ? deepFind(host("search")?.shadowRoot, "input")
       : button("unfold")
     if (node && node.getClientRects().length) {
       node.focus()

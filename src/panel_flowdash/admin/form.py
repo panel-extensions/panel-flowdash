@@ -28,7 +28,7 @@ from panel_flowdash.project import (
     SectionError,
     current_section,
 )
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
@@ -611,8 +611,11 @@ class SettingsForm(Viewer):
                 sizing_mode="stretch_width",
                 min_width=0,
                 styles=_ROW_STYLES,
-                stylesheets=[stylesheet("admin-center"), stylesheet("admin-wrap")],
-                css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
+                **sheet_params(
+                    "admin-center",
+                    "admin-wrap",
+                    css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
+                ),
             )
         self._render_text(setting)
         self._sync_disabled(setting)

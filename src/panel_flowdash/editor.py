@@ -172,7 +172,13 @@ from panel_flowdash.turns import (
 )
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.code_panel import CodePanel
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, _server, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetSheet,
+    AssetStylesheets,
+    _server,
+    sheet_params,
+    stylesheet,
+)
 from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
     DashboardBar,
@@ -3371,7 +3377,7 @@ class FlowDash(Viewer):
             f'<pre class="fd-value-repr">{html.escape(text)}</pre>',
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("data-repr")],
+            **sheet_params("data-repr"),
         )
 
     def _build_value_popup(self, title: str, subtitle: str | None, value: t.Any) -> Viewable:
@@ -4976,7 +4982,7 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             scroll="y-auto",
             min_width=0,
-            stylesheets=[stylesheet("canvas-width")],
+            **sheet_params("canvas-width"),
         )
         self._inspector = Inspector(editor=self)
         self._layout_panel = LayoutPanel(editor=self)
@@ -5879,12 +5885,9 @@ class FlowDash(Viewer):
                 min_height=320,
                 show_breakpoint_toolbar=False,
                 sizing_mode="stretch_both",
-                stylesheets=[
-                    stylesheet("grid-content"),
-                    stylesheet("grid-edit"),
-                    stylesheet("grid-drag"),
-                ],
-                css_classes=[self._grid_class],
+                **sheet_params(
+                    "grid-content", "grid-edit", "grid-drag", css_classes=[self._grid_class]
+                ),
             )
             self._tile__grid.param.watch(self._on_tile_layout, "layout")
             self._tile__grid.param.watch(self._on_tile_bands, "responsive_layouts")
@@ -9183,7 +9186,7 @@ class FlowDash(Viewer):
             body = pn.widgets.Tabulator(
                 head,
                 layout="fit_data_table",
-                stylesheets=[stylesheet("popout-table")],
+                **sheet_params("popout-table"),
                 disabled=True,
                 selectable=False,
                 show_index=False,

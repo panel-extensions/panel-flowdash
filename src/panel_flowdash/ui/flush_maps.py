@@ -149,19 +149,22 @@ def flush_framed_maps(view: Viewable, root: Model, changed: Viewable, old_models
         if changed not in children and panes.isdisjoint(children):
             continue
         maps = [_flush_map(pane, ref) for pane in children if _map_pane(pane)]
-        classes = frame.css_classes
+
         flush = any(maps)
         if flush:
             _map_frames.setdefault(root, WeakSet()).add(frame)
         elif root in _map_frames:
             _map_frames[root].discard(frame)
-        if flush == (FLUSH_MAP_CLASS in classes):
-            continue
-        frame.css_classes = (
-            [*classes, FLUSH_MAP_CLASS] if flush else [c for c in classes if c != FLUSH_MAP_CLASS]
-        )
-        # Panel has not registered the root yet on the initial render.
-        model.css_classes = frame.css_classes
+        # On the initial render Panel hasn't registered the root yet. Update the
+        # model too, without overwriting classes added when resolving its sheets.
+        for target in (frame, model):
+            classes = target.css_classes
+            if flush != (FLUSH_MAP_CLASS in classes):
+                target.css_classes = (
+                    [*classes, FLUSH_MAP_CLASS]
+                    if flush
+                    else [c for c in classes if c != FLUSH_MAP_CLASS]
+                )
 
 
 if flush_framed_maps not in Viewable._preprocessing_hooks:

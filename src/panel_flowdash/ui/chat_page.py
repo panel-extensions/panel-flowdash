@@ -22,7 +22,12 @@ from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
-from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetSheet,
+    CompiledJSComponent,
+    add_sheet,
+    sheet_params,
+)
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
@@ -109,8 +114,7 @@ class ChatBar(Viewer):
             description="Back to chats",
             size="small",
             margin=(0, 4, 0, 0),
-            stylesheets=[stylesheet("phone-only")],
-            css_classes=["fd-chat-back"],
+            **sheet_params("phone-only", css_classes=["fd-chat-back"]),
         )
         self.back.on_click(lambda _event: self._on_back and self._on_back())
         self.heading = pn.ui.Typography(
@@ -139,8 +143,7 @@ class ChatBar(Viewer):
                 "color": "text.secondary",
                 "& .MuiSvgIcon-root, & .material-icons": {"fontSize": "1rem"},
             },
-            stylesheets=[stylesheet("off-phone")],
-            css_classes=["fd-chat-rename"],
+            **sheet_params("off-phone", css_classes=["fd-chat-rename"]),
         )
         self.rename.on_click(lambda _event: self.start_rename())
         self.field = pn.ui.TextInput(
@@ -168,8 +171,7 @@ class ChatBar(Viewer):
             margin=(0, 8),
             align="center",
             sx={"color": "text.secondary", "whiteSpace": "nowrap"},
-            stylesheets=[stylesheet("off-phone")],
-            css_classes=["fd-chat-meta"],
+            **sheet_params("off-phone", css_classes=["fd-chat-meta"]),
         )
         self.privacy_badge = pn.ui.Chip(
             label="",
@@ -202,7 +204,7 @@ class ChatBar(Viewer):
         )
         if on_menu is not None:
             self.menu.on_click(on_menu)
-        make.stylesheets = [*make.stylesheets, stylesheet("off-phone")]
+        add_sheet(make, "off-phone")
         self._layout = pn.ui.Row(
             self.back,
             self.heading,
@@ -220,8 +222,7 @@ class ChatBar(Viewer):
             min_width=0,
             styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}", "align-items": "center"},
             sizing_mode="stretch_width",
-            css_classes=["fd-chat-bar"],
-            stylesheets=[stylesheet("chat-bar")],
+            **sheet_params("chat-bar", css_classes=["fd-chat-bar"]),
         )
         self._sync()
 
@@ -288,8 +289,7 @@ class ChatOutline(Viewer):
             width=240,
             margin=(24, 16, 0, 8),
             visible=False,
-            css_classes=["fd-chat-outline"],
-            stylesheets=[stylesheet("hide-below-lg")],
+            **sheet_params("hide-below-lg", css_classes=["fd-chat-outline"]),
         )
         self._sync()
 

@@ -24,7 +24,7 @@ from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
-from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, breakpoint_for_width
+from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, _parked_class, breakpoint_for_width
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests._helpers.components import COMPONENTS, SELECTOR
 from tests._helpers.fakes import FakeLocation
@@ -96,6 +96,28 @@ class TestDashboardBarSections:
             bar.overflow,
             bar.download_button,
         ]
+
+    async def test_only_the_view_mode_overflow_takes_the_view_button_look(self, editor):
+        bar = editor._dashboard_bar
+        parked = _parked_class(bar.overflow)
+        assert sorted(bar.overflow.css_classes) == sorted(["fd-more-actions", parked])
+        editor.editable = False
+        assert sorted(bar.overflow.css_classes) == sorted(
+            ["fd-more-actions", parked, "fd-view-utility"]
+        )
+        editor.editable = True
+        assert sorted(bar.overflow.css_classes) == sorted(["fd-more-actions", parked])
+
+    async def test_a_parked_empty_overflow_keeps_its_parked_class(self, editor):
+        bar = editor._dashboard_bar
+        bar.__panel__().get_root(Document())
+        editor.editable = False
+        editor.read_only = True
+        bar.sync()
+        assert bar.overflow not in bar.shown(bar._actions)
+        parked = _parked_class(bar.overflow)
+        assert f".{parked}" in "".join(str(s) for s in bar._actions.stylesheets)
+        assert parked in bar.overflow.css_classes
 
     async def test_mode_switches_keep_both_modes_rendered(self, editor):
         editor.settings.description = "Output of the plant"

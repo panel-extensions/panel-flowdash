@@ -30,7 +30,7 @@ from panel_flowdash.home import chat_scope
 from panel_flowdash.project_archive import strip_secrets
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 from panel_flowdash.ui.text import text_typography
@@ -393,7 +393,7 @@ def thumbnail_html(
 
 def _grid(cards: list) -> pn.Column:
     return pn.Column(
-        *cards, margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("launcher-grid")]
+        *cards, margin=0, sizing_mode="stretch_width", **sheet_params("launcher-grid")
     )
 
 
@@ -611,8 +611,9 @@ class Launcher(Viewer):
             sizing_mode="stretch_width",
             margin=0,
             styles=page_column("wide"),
-            stylesheets=[stylesheet("launcher-layout")],
-            css_classes=["flowdash-launcher", PAGE_COLUMN_CLASS],
+            **sheet_params(
+                "launcher-layout", css_classes=["flowdash-launcher", PAGE_COLUMN_CLASS]
+            ),
         )
         self.refresh()
 
@@ -860,8 +861,7 @@ class Launcher(Viewer):
             variant="outlined",
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[stylesheet("launcher-paper")],
-            css_classes=[css_class],
+            **sheet_params("launcher-paper", css_classes=[css_class]),
         )
 
     def _make_import_input(self, label: str) -> pn.ui.FileInput:

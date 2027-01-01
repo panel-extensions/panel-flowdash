@@ -12,7 +12,12 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.groups import component_nodes
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    sheet_params,
+)
 from panel_flowdash.ui.node_card import NodeCard
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
@@ -230,7 +235,7 @@ class StatusBar(Viewer):
                 "minHeight": 0,
                 "& .MuiButton-startIcon": {"ml": 0, "mr": "4px"},
             },
-            stylesheets=[stylesheet("phone-touch")],
+            **sheet_params("phone-touch"),
         )
         self.issues_button.on_click(self._on_issues_clicked)
         self.counts = pn.ui.Typography(
@@ -238,7 +243,7 @@ class StatusBar(Viewer):
             margin=(0, 12),
             styles={"flex": "none"},
             sx=_NOWRAP,
-            stylesheets=[stylesheet("status-counts")],
+            **sheet_params("status-counts"),
         )
         self.keys = AssetHTML(
             '<div class="fd-keys"><span><kbd>Space</kbd>drag to pan</span>'
@@ -277,7 +282,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[stylesheet("phone-touch")],
+            **sheet_params("phone-touch"),
         )
         self.minimap_toggle.link(flow, value="show_minimap", bidirectional=True)
         settings = self.editor.settings
@@ -290,7 +295,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[stylesheet("status-toggle"), stylesheet("phone-touch")],
+            **sheet_params("status-toggle", "phone-touch"),
             sx=_VIEW_TOGGLE_SX,
         )
         # Like the minimap, a view of this session only, which starts from the dashboard's setting.
@@ -313,7 +318,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[stylesheet("status-toggle"), stylesheet("phone-touch")],
+            **sheet_params("status-toggle", "phone-touch"),
             sx=_VIEW_TOGGLE_SX,
         )
         self.collapse_toggle.param.watch(self._on_collapse_toggled, "value")
