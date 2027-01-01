@@ -95,9 +95,12 @@ def test_a_dashboard_shows_its_tiles_loading_in_the_order_and_sizes_it_saved():
         # The control is not a tile: the row above the grid holds its room.
         assert len(editor._view_controls._controls) == 1
         assert editor._view_controls._row.visible
+        # Also before its placeholder renders, and no longer once the control shows.
+        assert editor._view_controls._row.min_height
         stand_in = hidden.view
         editor.load_model(_model())
         assert editor._inspect_tiles["hidden"].view is stand_in
+        assert editor._view_controls._row.min_height is None
     editor.dispose()
 
 
