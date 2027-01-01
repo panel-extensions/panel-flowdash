@@ -193,6 +193,7 @@ class ExportContext:
     width: int | None = None
     height: int | None = None
     dpi: int | None = None
+    _defer_charts: bool = field(default=False, repr=False)
 
     def __post_init__(self):
         """Take the size and resolution not given from *format*'s page."""
@@ -215,7 +216,10 @@ class ExportContext:
 
     def chart(self, spec: dict, title: str = "", caption: str = "") -> Chart | Placeholder:
         """Return a Vega or Vega-Lite *spec* as a :class:`Chart`, or a Placeholder if it cannot be drawn."""
-        block = render_chart(spec, self.format, title=title, caption=caption)
+        if self._defer_charts:
+            block = _prepare_chart(spec, title, caption)
+        else:
+            block = render_chart(spec, self.format, title=title, caption=caption)
         block.node = self.node
         return block
 
@@ -497,6 +501,24 @@ def _is_vega(spec: dict) -> bool:
     return "/vega/" in schema and "vega-lite" not in schema
 
 
+@dataclass(kw_only=True)
+class _PendingChart(Chart):
+    spec: dict
+    fallback_caption: Text | None = None
+
+
+def _prepare_chart(spec: dict, title: str, caption: str) -> _PendingChart | Placeholder:
+    if not isinstance(spec, dict) or _fetches(spec):
+        return Placeholder(REMOTE_DATA_TEXT, title=title)
+    try:
+        # Read live frames on the session thread before handing the spec to vl-convert.
+        spec = _sized(_inline_frames(spec))
+    except Exception as exc:
+        logger.warning("Could not prepare a chart for an export: %s", redact_secrets(str(exc)))
+        return Placeholder(UNDRAWN_TEXT, title=title)
+    return _PendingChart(spec=spec, title=title, caption=caption)
+
+
 def render_chart(
     spec: dict, format: str | None = None, title: str = "", caption: str = ""
 ) -> Chart | Placeholder:
@@ -504,15 +526,18 @@ def render_chart(
 
     A spec loading data from a URL is not drawn, since an export fetches nothing.
     """
+    chart = _prepare_chart(spec, title, caption)
+    return _draw_chart(chart, format) if isinstance(chart, _PendingChart) else chart
+
+
+def _draw_chart(chart: _PendingChart, format: str | None) -> Chart | Placeholder:
     try:
         import vl_convert as vlc
     except ImportError:
-        return Placeholder(NO_CHARTS_TEXT, title=title)
-    if not isinstance(spec, dict) or _fetches(spec):
-        return Placeholder(REMOTE_DATA_TEXT, title=title)
+        return Placeholder(NO_CHARTS_TEXT, title=chart.title, node=chart.node)
+    spec = chart.spec
     svg = png = None
     try:
-        spec = _sized(_inline_frames(spec))
         vega = _is_vega(spec)
         if format in (None, "html", "pdf"):
             svg = _convert(vlc.vega_to_svg if vega else vlc.vegalite_to_svg, spec)
@@ -520,8 +545,8 @@ def render_chart(
             png = _convert(vlc.vega_to_png if vega else vlc.vegalite_to_png, spec, scale=2)
     except Exception as exc:
         logger.warning("Could not draw a chart for an export: %s", redact_secrets(str(exc)))
-        return Placeholder(UNDRAWN_TEXT, title=title)
-    return Chart(svg=svg, png=png, title=title, caption=caption)
+        return Placeholder(UNDRAWN_TEXT, title=chart.title, node=chart.node)
+    return Chart(svg=svg, png=png, title=chart.title, caption=chart.caption, node=chart.node)
 
 
 # --------------------------------------------------------------------------
@@ -788,6 +813,7 @@ class _Builder:
 
         self.editor = editor
         self.format = format
+        self.defer_charts = False
         self.include_pending = include_pending
         self.max_rows = max_rows
         self.items = {item["instance_id"]: item for item in editor._tile_items}
@@ -805,6 +831,7 @@ class _Builder:
             max_rows=self.max_rows,
             node=self.names.get(instance_id),
             warnings=self.warnings,
+            _defer_charts=self.defer_charts,
             width=width,
             height=height,
         )
@@ -863,10 +890,12 @@ class _Builder:
             caption = " ".join(filter(None, [caption, f"Warning: {warning.note}"]))
         if caption:
             last = blocks[-1] if blocks else None
+            node = name if instance_id in self.compact_groups else None
             if isinstance(last, (Chart, Table, Image)) and not last.caption:
                 last.caption = caption
+                if isinstance(last, _PendingChart):
+                    last.fallback_caption = Text(f"*{markdown_text(caption)}*", node=node)
             else:
-                node = name if instance_id in self.compact_groups else None
                 blocks.append(Text(f"*{markdown_text(caption)}*", node=node))
         return blocks
 
@@ -1054,6 +1083,28 @@ def build_document(
         How many rows of each table to include.
     """
     return _Builder(editor, format, include_pending, max_rows).build()
+
+
+async def build_document_async(
+    editor: FlowDash, format: str, *, include_pending: bool = False, max_rows: int = MAX_ROWS
+) -> ExportDocument:
+    """Snapshot the report on the session thread and draw its charts on a worker."""
+    builder = _Builder(editor, format, include_pending, max_rows)
+    builder.defer_charts = True
+    document = builder.build()
+
+    def draw(blocks: list[Block]) -> None:
+        for index, block in enumerate(blocks):
+            if isinstance(block, Section):
+                draw(block.blocks)
+            elif isinstance(block, _PendingChart):
+                drawn = blocks[index] = _draw_chart(block, format)
+                if isinstance(drawn, Placeholder) and block.fallback_caption is not None:
+                    blocks.insert(index + 1, block.fallback_caption)
+
+    if any(isinstance(block, _PendingChart) for block in document.walk()):
+        await asyncio.to_thread(draw, document.blocks)
+    return document
 
 
 def _exported_nodes(editor: FlowDash) -> list[str]:
