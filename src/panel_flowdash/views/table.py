@@ -409,14 +409,15 @@ def _table_values(frame):
     return geometry_to_wkt(pdf) if is_geodataframe(pdf) else pdf
 
 
-def _page(q, page, size, order, filters):
+def _page(q, page, size, order, filters, count=None):
     if filters:
         predicates = [
             Predicate(f["field"], "contains" if f["type"] == "like" else "eq", f["value"])
             for f in filters
         ]
         q, _ = q.apply_filters(predicates)
-    count = int(q.frame.select(nw.len().alias("n")).collect()["n"][0])
+    if count is None:
+        count = int(q.frame.select(nw.len().alias("n")).collect()["n"][0])
     page = min(page, max(1, (count + size - 1) // size))
     if order:
         q = q.sorted(order)
@@ -434,6 +435,7 @@ class _PagedTable(pn.widgets.Tabulator):
 
     def __init__(self, value, count, **params):
         self.count = count
+        self.count_valid = True
         super().__init__(value, pagination="remote", **params)
 
     @property
@@ -537,14 +539,19 @@ class Table(SpecView):
         size = _page_size(table.page_size, self.row_limit)
         order = [(s["field"], s["dir"] == "desc") for s in table.sorters]
         filters = table.filters
+        # A page turn can supersede an in-flight filter or selection query.
+        if not events or any(event.name == "filters" for event in events):
+            table.count_valid = False
+        count = table.count if table.count_valid else None
 
         def fetch():
             q, errors = self._apply_effective_filters(source, predicates)
-            return q, errors, _page(q.select(cols) if cols else q, page, size, order, filters)
+            return q, errors, _page(q.select(cols) if cols else q, page, size, order, filters, count)
 
         def display(result):
             self._last_queryable, self._unapplied_filters, data = result
             self._last_frame, table.count, number = data
+            table.count_valid = True
             if self.editor is not None and self._linked_selections:
                 self.editor._global_filters.refresh_selection_notes(
                     self.node_id(), self._unapplied_filters

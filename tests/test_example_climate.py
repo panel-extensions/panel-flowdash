@@ -105,10 +105,9 @@ def test_city_and_period_filter_the_headlines(editor):
     editor.set_filter_value("region", ["Europe"])
     editor.set_filter_value("city", ["Berlin"])
     editor.set_filter_value("year", [2024, 2024])
-    stations = editor.node_component("map")._pane.object["layers"][0]["data"]
-    assert len(stations) == 1
-    assert stations[0]["city"] == "Berlin"
-    assert stations[0]["trend"] == pytest.approx(0.38)
+    stations = editor.node_component("map")._pane.get_root().data_sources[0].data
+    assert list(stations["city"]) == ["Berlin"]
+    assert stations["trend"][0] == pytest.approx(0.38)
     assert editor.node_component("hot")._resolved_value() == 20
     assert editor.node_component("anomaly")._resolved_value() == pytest.approx(2.8603)
 

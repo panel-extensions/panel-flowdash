@@ -75,6 +75,7 @@ import datetime as dt
 import math
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
+from contextvars import ContextVar
 
 import narwhals as nw
 import numpy as np
@@ -265,6 +266,9 @@ def selection_predicates(selections: Iterable[Selection]) -> tuple[Predicate, ..
     )
 
 
+_filter_request: ContextVar[t.Any] = ContextVar("filter_request", default=None)
+
+
 def request_filters(component: t.Any) -> bool:
     """Have the dashboards showing *component* read its columns again and hand it its filters anew.
 
@@ -274,7 +278,12 @@ def request_filters(component: t.Any) -> bool:
     """
     from panel_flowdash.ui.global_filters import GlobalFilters
 
-    return GlobalFilters.request(component)
+    # An explicit request can signal a change inside an otherwise identical data source.
+    token = _filter_request.set(component)
+    try:
+        return GlobalFilters.request(component)
+    finally:
+        _filter_request.reset(token)
 
 
 def skipped_selections(
