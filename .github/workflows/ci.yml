@@ -237,13 +237,15 @@ jobs:
             scripts/ui_durations.py
             tests/ui/durations.json
           sparse-checkout-cone-mode: false
-      - name: Median durations of recent main runs
+      - name: Median durations of recent runs
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          # Falls back to the committed file, e.g. when no recent run uploaded durations.
-          python3 scripts/ui_durations.py fetch --repo "${REPO}" --runs 5 -o ui_durations_plan.json \
+          # Tests no recent run timed keep their committed times; the committed
+          # file is the whole plan when no recent run uploaded durations.
+          python3 scripts/ui_durations.py fetch --repo "${REPO}" --runs 5 \
+            --fallback tests/ui/durations.json -o ui_durations_plan.json \
             || cp tests/ui/durations.json ui_durations_plan.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

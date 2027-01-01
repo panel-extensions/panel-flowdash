@@ -42,3 +42,13 @@ def test_merge_writes_the_median_and_refuses_when_nothing_was_timed(tmp_path, ca
 
     assert ui_durations.main(["merge", str(tmp_path / "none"), "-o", str(out)]) == 1
     assert "No ui_durations_Linux_* artifacts" in capsys.readouterr().err
+
+
+def test_a_fallback_file_keeps_the_times_of_tests_no_run_timed(tmp_path):
+    run = _run(tmp_path / "1", "Linux", {1: {"a::t": 1.0}})
+    fallback = tmp_path / "committed.json"
+    fallback.write_text(json.dumps({"a::t": 9.0, "new::t": 40.0}))
+    out = tmp_path / "durations.json"
+
+    assert ui_durations.main(["merge", str(run), "--fallback", str(fallback), "-o", str(out)]) == 0
+    assert json.loads(out.read_text()) == {"a::t": 1.0, "new::t": 40.0}

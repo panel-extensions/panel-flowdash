@@ -4,7 +4,8 @@ Each UI shard on CI uploads the setup + call + teardown time of its tests as a
 ``ui_durations_<OS>_<shard>`` artifact. One run's timings vary a lot with the
 runner it lands on, so this takes the median of each test over several runs.
 
-    # The median over the Linux shards of the last five CI runs on main that timed them
+    # The median over the Linux shards of the last five CI runs that timed them,
+    # on any branch, so a test added in a PR is timed from that PR's first run
     python scripts/ui_durations.py fetch --runs 5 -o tests/ui/durations.json
 
     # The median over runs already downloaded, one directory per run
@@ -63,8 +64,9 @@ def fetch_runs(
     Failed and cancelled runs count too: shards that finished still timed their
     tests, and the median absorbs a failed test's reruns.
     """
+    branch_filter = ("--branch", branch) if branch else ()
     listed = _gh(
-        "run", "list", "--repo", repo, "--branch", branch, "--workflow", workflow,
+        "run", "list", "--repo", repo, *branch_filter, "--workflow", workflow,
         "--status", "completed", "--limit", str(count * 8), "--json", "databaseId",
     )  # fmt: skip
     runs = []
@@ -98,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     fetch = sub.add_parser("fetch", help="Download and merge the artifacts of recent CI runs.")
     fetch.add_argument("--runs", type=int, default=5)
     fetch.add_argument("--repo", default=DEFAULT_REPO)
-    fetch.add_argument("--branch", default="main")
+    fetch.add_argument("--branch", default="", help="Only runs on this branch (default: any).")
     fetch.add_argument("--workflow", default="ci.yml")
     merge = sub.add_parser("merge", help="Merge runs already downloaded, one directory per run.")
     merge.add_argument("directories", nargs="+", type=Path)
@@ -106,6 +108,11 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--os", dest="os_name", default="Linux")
         command.add_argument(
             "--prefix", default=ARTIFACT_PREFIX, help="Artifact name before <OS>_<shard>."
+        )
+        command.add_argument(
+            "--fallback",
+            type=Path,
+            help="A durations file whose times are kept for tests no run timed.",
         )
         command.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -131,6 +138,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No {args.prefix}{args.os_name}_* artifacts found.", file=sys.stderr)  # noqa: T201
         return 1
     durations = median_durations(runs)
+    if args.fallback and args.fallback.is_file():
+        kept = json.loads(args.fallback.read_text(encoding="utf-8"))
+        durations = dict(sorted({**kept, **durations}.items()))
     write(durations, args.output)
     print(f"Wrote {len(durations)} tests from {len(runs)} runs to {args.output}")  # noqa: T201
     return 0
