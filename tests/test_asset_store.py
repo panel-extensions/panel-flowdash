@@ -1603,3 +1603,51 @@ def test_a_json_file_from_a_newer_release_keeps_the_fields_this_release_does_not
     with pytest.raises(asset_store.AssetStoreError, match="newer FlowDash"):
         change(store)
     assert json.loads(path.read_text()) == fields
+
+
+def _mark_newer(store, asset_id, version):
+    """Store *version* as the asset's model version, as a newer release would."""
+    if isinstance(store, RoutingAssetStore):
+        store = store.stores["shared"]
+    if isinstance(store, MemoryAssetStore):
+        store._dashboards[asset_id].version = version
+    elif isinstance(store, AssetStore):
+        with store._get_conn() as conn:
+            conn.execute("UPDATE assets SET version = ? WHERE asset_id = ?", (version, asset_id))
+        store._invalidate_cache(asset_id)
+    elif isinstance(store, JSONFolderAssetStore):
+        path = store.path / f"{asset_id}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "version": version}))
+    else:
+        import sqlalchemy as sa
+
+        c = store._assets.c
+        with store.db.begin() as conn:
+            fields = json.loads(conn.scalar(sa.select(c.model_json).where(c.asset_id == asset_id)))
+            conn.execute(
+                sa.update(store._assets)
+                .where(c.asset_id == asset_id)
+                .values(model_json=json.dumps({**fields, "version": version}))
+            )
+        store._models.discard(asset_id)
+
+
+def test_a_current_model_does_not_replace_one_a_newer_release_stored(store):
+    stored = store.create_asset("ana", "Sales")
+    _mark_newer(store, stored.asset_id, asset_store.MODEL_VERSION + 2)
+    incoming = AssetModel(
+        asset_id=stored.asset_id, user_id="ana", title="Replaced", revision=stored.revision
+    )
+    with pytest.raises(asset_store.AssetStoreError, match="newer FlowDash"):
+        store.save_asset(incoming)
+    kept = store.load_asset("ana", stored.asset_id)
+    assert (kept.title, kept.version) == ("Sales", asset_store.MODEL_VERSION + 2)
+
+
+def test_a_model_version_this_release_upgrades_is_still_saved(store):
+    stored = store.create_asset("ana", "Sales")
+    _mark_newer(store, stored.asset_id, 5)
+    model = store.load_asset("ana", stored.asset_id)
+    model.title = "Renamed"
+    store.save_asset(model)
+    assert store.load_asset("ana", stored.asset_id).title == "Renamed"

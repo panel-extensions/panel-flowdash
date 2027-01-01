@@ -152,7 +152,7 @@ def _migrate(args: argparse.Namespace) -> None:
     except Exception as exc:
         _fail(f"Could not open the database: {exc}")
     print(f"Copying into {db}")  # noqa: T201
-    migrate(
+    counts = migrate(
         source,
         db,
         usage=directory / USAGE_FILE,
@@ -161,3 +161,8 @@ def _migrate(args: argparse.Namespace) -> None:
     )
     if isinstance(source, AssetStore):
         source.close()
+    if counts["refused"]:
+        _fail(
+            f"{counts['refused']} assets were saved by a newer FlowDash and were not copied; "
+            "migrate them with that release."
+        )

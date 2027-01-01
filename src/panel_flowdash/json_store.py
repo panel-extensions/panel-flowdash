@@ -333,6 +333,7 @@ class JSONFolderAssetStore(BaseAssetStore):
                 raise AssetStoreError(
                     f"The dashboard id {dashboard.asset_id!r} is already used by another user."
                 )
+            check_model_version(dashboard, stored.get("version") if stored else None)
             revision = check_revision(dashboard, revision)
             if not stored:
                 self._delete_leftovers(dashboard.asset_id)

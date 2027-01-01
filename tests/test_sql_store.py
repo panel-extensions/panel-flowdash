@@ -33,8 +33,10 @@ from panel_flowdash.ai import ModelEntry, UsageLedger, select_model
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
+    MODEL_VERSION,
     AssetConflictError,
     AssetItem,
+    AssetModel,
     AssetStore,
     AssetStoreError,
     MemoryAssetStore,
@@ -791,6 +793,38 @@ def test_migrate_copies_a_json_folder(sql_database, tmp_path):
         ]
     )
     assert SQLAssetStore(sql_database)._load_any(model.asset_id).title == "Sales"
+
+
+def test_migrate_leaves_out_an_asset_a_newer_release_saved(sql_database, tmp_path, capsys):
+    from panel_flowdash.json_store import JSONFolderAssetStore
+
+    folder = JSONFolderAssetStore(tmp_path / "dashboards")
+    newer = folder.create_asset("ada", "Newer")
+    current = folder.create_asset("ada", "Current")
+    path = tmp_path / "dashboards" / f"{newer.asset_id}.json"
+    fields = json.loads(path.read_text())
+    path.write_text(json.dumps({**fields, "version": MODEL_VERSION + 2, "added_later": True}))
+    url = sql_database.url.render_as_string(hide_password=False)
+    args = ["store", "migrate", str(tmp_path), "--to", url, "--prefix", sql_database.prefix]
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--json-folder", str(tmp_path / "dashboards")])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert f"Left out {newer.asset_id}" in captured.out
+    assert "newer FlowDash" in captured.err
+    store = SQLAssetStore(sql_database)
+    assert store._load_any(newer.asset_id) is None
+    assert store.load_history(newer.asset_id) == []
+    assert store._load_any(current.asset_id).title == "Current"
+
+
+def test_importing_a_newer_model_is_refused(sql_database):
+    store = SQLAssetStore(sql_database)
+    model = AssetModel(asset_id="d1", user_id="ada", title="Newer", version=MODEL_VERSION + 2)
+    with pytest.raises(AssetStoreError, match="newer FlowDash"):
+        store.import_asset(model, [{"version": 1}])
+    assert store._load_any("d1") is None
+    assert store.load_history("d1") == []
 
 
 def test_migrate_needs_a_database(tmp_path, capsys):

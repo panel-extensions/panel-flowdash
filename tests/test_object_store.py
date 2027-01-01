@@ -574,8 +574,9 @@ store_routing:
         lambda store, aid: store.save_asset(store.load_asset("ana", aid)),
         lambda store, aid: store.rename_asset("ana", aid, "Renamed"),
         lambda store, aid: store.set_permission(aid, Permission(allow_users=frozenset({"ben"}))),
+        lambda store, aid: store.set_owner(aid, "ben"),
     ],
-    ids=["save", "rename", "share"],
+    ids=["save", "rename", "share", "owner"],
 )
 def test_a_model_from_a_newer_release_keeps_the_fields_this_release_does_not_know(store, change):
     aid = store.create_asset("ana", "Sales").asset_id
@@ -585,4 +586,16 @@ def test_a_model_from_a_newer_release_keeps_the_fields_this_release_does_not_kno
     store.fs.pipe_file(f"{store.root}/{aid}.json", json.dumps(fields).encode())
     with pytest.raises(AssetStoreError, match="newer FlowDash"):
         change(store, aid)
+    assert json.loads(store._read(f"{aid}.json")[0]) == fields
+
+
+def test_a_current_model_does_not_replace_one_a_newer_release_stored(store):
+    stored = store.create_asset("ana", "Sales")
+    aid = stored.asset_id
+    fields = json.loads(store._read(f"{aid}.json")[0])
+    fields.update(version=MODEL_VERSION + 2, added_later={"kept": True})
+    store.fs.pipe_file(f"{store.root}/{aid}.json", json.dumps(fields).encode())
+    incoming = AssetModel(asset_id=aid, user_id="ana", title="Replaced", revision=stored.revision)
+    with pytest.raises(AssetStoreError, match="newer FlowDash"):
+        store.save_asset(incoming)
     assert json.loads(store._read(f"{aid}.json")[0]) == fields

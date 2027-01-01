@@ -322,6 +322,7 @@ class ObjectAssetStore(BaseAssetStore):
         dashboard._check_metadata(stored._metadata() if stored else None)
         if stored is not None and stored.user_id != dashboard.user_id:
             raise AssetStoreError(f"The dashboard id {aid!r} is already used by another user.")
+        check_model_version(dashboard, stored.version if stored else None)
         if token is not None and (stored is None or dashboard.revision is None):
             raise AssetConflictError(aid, dashboard.revision, stored.revision if stored else None)
         revision = check_revision(dashboard, stored.revision if stored else None)

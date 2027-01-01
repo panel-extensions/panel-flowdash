@@ -797,18 +797,20 @@ def _migrated(version: Any) -> int:
     return version
 
 
-def check_model_version(model: AssetModel) -> None:
-    """Refuse to write *model* if a newer FlowDash stored it.
+def check_model_version(model: AssetModel, stored_version: Any = None) -> None:
+    """Refuse to write *model* if a newer FlowDash stored it or the asset it replaces.
 
     This release reads only the fields it knows, so writing such a model back would drop
-    whatever the newer release added.
+    whatever the newer release added. *stored_version* is the version of the asset
+    already stored under the same id, if any.
     """
-    if _migrated(model.version) > MODEL_VERSION:
-        raise AssetStoreError(
-            f"{model.title or model.asset_id!r} was saved by a newer FlowDash (stored model "
-            f"version {model.version}, this release writes {MODEL_VERSION}). Upgrade FlowDash "
-            "to change it."
-        )
+    for version in (model.version, stored_version):
+        if _migrated(version) > MODEL_VERSION:
+            raise AssetStoreError(
+                f"{model.title or model.asset_id!r} was saved by a newer FlowDash (stored "
+                f"model version {version}, this release writes {MODEL_VERSION}). Upgrade "
+                "FlowDash to change it."
+            )
 
 
 def _parse_sqlite_time(value: Any) -> datetime | None:
@@ -1537,6 +1539,7 @@ class MemoryAssetStore(BaseAssetStore):
         with self._lock:
             stored = self._dashboards.get(dashboard.asset_id)
             dashboard._check_metadata(stored._metadata() if stored else None)
+            check_model_version(dashboard, stored.version if stored else None)
             revision = check_revision(dashboard, None if stored is None else stored.revision)
             saved = copy.deepcopy(dashboard)
             saved._expected_metadata = None
@@ -2329,7 +2332,8 @@ class AssetStore(BaseAssetStore):
                 (dashboard.asset_id,),
             )
             row = conn.execute(
-                "SELECT revision, user_id, title, permission_json FROM assets WHERE asset_id = ?",
+                "SELECT revision, user_id, title, permission_json, version FROM assets "
+                "WHERE asset_id = ?",
                 (dashboard.asset_id,),
             ).fetchone()
             if dashboard._expected_metadata is not None:
@@ -2343,6 +2347,7 @@ class AssetStore(BaseAssetStore):
                         None,
                     )
                 )
+            check_model_version(dashboard, None if row is None else row["version"])
             revision = check_revision(dashboard, None if row is None else row["revision"])
             if row is None:
                 names = ["asset_id", "user_id", *columns, "revision"]

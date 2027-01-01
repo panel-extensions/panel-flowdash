@@ -490,6 +490,14 @@ def _as_database(db: Database | str | URL, prefix: str) -> Database:
     return db if isinstance(db, Database) else database(db, prefix)
 
 
+def _stored_version(model_json: str) -> t.Any:
+    try:
+        fields = json.loads(model_json)
+    except ValueError:
+        return None
+    return fields.get("version") if isinstance(fields, dict) else None
+
+
 class SQLAssetStore(BaseAssetStore):
     """An asset store in a database, through SQLAlchemy.
 
@@ -641,6 +649,9 @@ class SQLAssetStore(BaseAssetStore):
                         None,
                     )
                 )
+            check_model_version(
+                dashboard, None if row is None else _stored_version(row.model_json)
+            )
             revision = check_revision(dashboard, None if row is None else row.revision)
             model_json = json.dumps({**data, "revision": revision})
             now = _now()
@@ -855,6 +866,7 @@ class SQLAssetStore(BaseAssetStore):
 
         `flowdash store migrate` copies another store's assets with it.
         """
+        check_model_version(model)
         data = model.to_dict()
         permission = data.pop("permission")
         when = model.updated_at or _now()
@@ -1461,13 +1473,21 @@ def migrate(
 
     Assets whose id *db* holds already are left as they are, so running it
     again copies only what is new. The usage ledger and the audit log are
-    copied only into empty tables, so they are never counted twice. Returns
-    how many assets, history records and audit entries were copied.
+    copied only into empty tables, so they are never counted twice. Assets a
+    newer FlowDash saved are left out, since this release would drop what it
+    added; they are counted as ``refused``. Returns how many assets, history
+    records and audit entries were copied.
     """
-    counts = {"assets": 0, "skipped": 0, "history": 0, "audit": 0}
+    counts = {"assets": 0, "skipped": 0, "refused": 0, "history": 0, "audit": 0}
     if source is not None:
         target = SQLAssetStore(db)
         for model in source.all_assets(None):
+            try:
+                check_model_version(model)
+            except AssetStoreError as exc:
+                counts["refused"] += 1
+                echo(f"Left out {model.asset_id}: {exc}")
+                continue
             history = source.load_history(model.asset_id)
             if target.import_asset(model, history, source.load_comments(model.asset_id)):
                 counts["assets"] += 1
