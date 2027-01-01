@@ -4,6 +4,7 @@ import datetime as dt
 import email
 import email.policy
 import json
+import re
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -989,6 +990,8 @@ async def test_an_alert_tells_each_recipient_only_the_value_they_may_see(
     for (to,), message in smtp.emails:
         text = next(p for p in message.walk() if p.get_content_type() == "text/plain")
         texts.setdefault(to, []).append(text.get_payload(decode=True).decode())
-    assert all("42" not in text for text in texts["sam@example.com"])
+    # The "Generated HH:MM" line can itself contain 42.
+    unstamped = [re.sub(r"\*Generated .*?\*", "", text) for text in texts["sam@example.com"]]
+    assert all("42" not in text for text in unstamped)
     assert "does not hold now (None)" in texts["sam@example.com"][0]
     assert "margin.total above 10: the value is now 42.0" in texts["fiona@example.com"][0]
