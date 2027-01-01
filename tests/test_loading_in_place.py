@@ -1027,3 +1027,56 @@ async def test_the_load_hold_deadline_setting(hold, held):
     if deadline is not None:
         # Measured from the start of the load, long past here.
         await asyncio.wait_for(deadline, 1)
+
+
+async def test_a_flush_failing_past_the_deadline_still_adopts_the_last_tiles(slow_editor):
+    editor, doc = slow_editor, _SessionDoc()
+    passed = asyncio.Event()
+
+    async def flush():
+        raise ConnectionError("closed")
+
+    with set_curdoc(doc):
+        shown = _load_held(editor, _slow_gauge_model())
+        settling = asyncio.ensure_future(editor.settle_held_inputs(passed.wait(), flush=flush))
+        assert await asyncio.to_thread(SLOW_STATE["started"].wait, 30)
+        passed.set()
+        while not editor.adoptions:
+            await asyncio.sleep(0)
+        # The slow component still runs in its thread, so the load waits for it.
+        await asyncio.sleep(0)
+        assert not settling.done()
+        SLOW_STATE["release"].set()
+        with pytest.raises(ConnectionError):
+            await settling
+        assert editor.adoptions == [{"slow"}, set()]
+        _assert_adopted(editor, shown)
+        # The grid rebuilds again for the next dashboard.
+        editor.new_dashboard("fresh")
+        editor.add_component("t/chart")
+        assert len(editor._grid_ids) == 1
+
+
+async def test_pending_writes_taken_are_sent_even_if_the_load_is_cancelled(monkeypatch):
+    doc = _SessionDoc()
+    session = doc.session_context.session
+    started, release, sent = asyncio.Event(), asyncio.Event(), []
+
+    async def send(pending):
+        started.set()
+        await release.wait()
+        sent.extend(pending)
+
+    session._pending_writes = ["patch"]
+    session._send_pending_patches = send
+    with set_curdoc(doc):
+        sending = asyncio.ensure_future(app_module._send_pending_writes())
+        await started.wait()
+        sending.cancel()
+        await asyncio.sleep(0)
+        assert not sending.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+    assert sent == ["patch"]
+    assert session._pending_writes == []

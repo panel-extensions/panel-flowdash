@@ -10878,9 +10878,14 @@ class FlowDash(Viewer):
             if held is not None and self._loading_tiles is held:
                 self._drop_loading_tiles()
             return
-        if not self._grid_holds and self._grid_rebuild_held:
+        if self._grid_holds:
+            return
+        if self._grid_rebuild_held:
             self._grid_rebuild_held = False
             self._adopt_loading_tiles()
+        elif held and self._loading_tiles is held:
+            # A load that adopted tiles as they got ready stopped before its last ones.
+            self._adopt_loading_tiles(set())
 
     def _adopt_loading_tiles(self, waiting: t.AbstractSet[str] | None = None):
         """Show the loaded views in the loading tiles, in one rebuild, except the *waiting* ones.
@@ -10967,10 +10972,11 @@ class FlowDash(Viewer):
                     await asyncio.shield(run)
                     if progressive:
                         await adopt(set(deferred))
-                except asyncio.CancelledError:
+                except BaseException as exc:
                     # The thread cannot be stopped, so the component finishes before the rest is dropped.
-                    cancelled = True
-                    await run
+                    cancelled = isinstance(exc, asyncio.CancelledError)
+                    if not run.done():
+                        await asyncio.wait({run})
                     raise
         finally:
             if passed is not None:

@@ -331,7 +331,21 @@ async def _send_pending_writes():
     if not pending or send is None:
         return
     session._pending_writes = []
-    await send(pending)
+    # The Document already holds these changes, so once taken they are sent even
+    # if the load is cancelled meanwhile, as Bokeh does when it sends them itself.
+    sending = asyncio.ensure_future(send(pending))
+    cancelled = None
+    while True:
+        try:
+            await asyncio.shield(sending)
+        except asyncio.CancelledError as exc:
+            if sending.done():
+                raise
+            cancelled = exc
+        else:
+            break
+    if cancelled is not None:
+        raise cancelled
 
 
 async def _written():

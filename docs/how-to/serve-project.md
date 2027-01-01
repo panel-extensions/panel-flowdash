@@ -448,7 +448,8 @@ imported as that package instead, see below.
 After executing `__init__.py`, `flowdash serve` passes these module attributes
 to `FlowDashApp`, each documented in
 [FlowDashApp Parameters](../reference/generated/app-parameters.md). All are
-optional, and a name that is missing or set to `None` keeps its default:
+optional, and a name that is missing or set to `None` keeps its default,
+except `load_hold_deadline = None`, which disables the deadline:
 
 `add_data`, `admin_hidden_sections`, `admin_link`, `admin_section_redirects`,
 `agent`, `agent_approval_rules`, `agent_authorize`, `agent_model`,
