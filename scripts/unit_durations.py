@@ -21,6 +21,7 @@ OUT = Path(__file__).parent.parent / "tests" / "durations.json"
 
 
 def main(folder: str) -> None:
+    """Merge the durations under *folder* into tests/durations.json."""
     merged: dict[str, float] = {}
     for path in sorted(Path(folder).glob("*/unit_durations.json")):
         merged.update(json.loads(path.read_text(encoding="utf-8")))
@@ -32,7 +33,7 @@ def main(folder: str) -> None:
         sorted((nodeid, seconds) for nodeid, seconds in merged.items() if seconds >= MIN_SECONDS)
     )
     OUT.write_text(json.dumps(durations, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(durations) - 1} of {len(merged)} tests listed in {OUT}")
+    print(f"{len(durations) - 1} of {len(merged)} tests listed in {OUT}")  # noqa: T201
 
 
 if __name__ == "__main__":
