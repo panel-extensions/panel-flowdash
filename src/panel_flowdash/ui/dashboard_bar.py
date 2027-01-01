@@ -1242,11 +1242,15 @@ class DashboardBar(Viewer):
     def _sync_overflow(self):
         items = self._overflow_items()
         sheets = menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR)
+        classes = ["fd-more-actions"]
         if not self.editor.editable:
+            # The bar-actions rules may arrive through the shared shell bundle
+            # in edit mode too, so the view-mode look is keyed on the class.
+            classes.append("fd-view-utility")
             actions = stylesheet("bar-actions")
             if actions not in sheets:
                 sheets.append(actions)
-        self.overflow.param.update(items=items, stylesheets=sheets)
+        self.overflow.param.update(items=items, stylesheets=sheets, css_classes=classes)
 
     def _active_tab(self) -> str | None:
         """Return the active edit tab: Layout for a report surface, else editor.mode."""

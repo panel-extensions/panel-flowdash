@@ -664,8 +664,8 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     expect(page.locator(".bk-Canvas").first).to_be_visible(timeout=20000)
     assert page.locator(".flowdash-tile").count() >= 3
     deck_canvases = (
-        "els => els.filter(c => c.getRootNode().host?.className === "
-        "'bk-panel-models-deckgl-DeckGLPlot').length"
+        "els => els.filter(c => c.getRootNode().host?.classList.contains("
+        "'bk-panel-models-deckgl-DeckGLPlot')).length"
     )
     wait_until(
         lambda: page.locator("canvas").evaluate_all(deck_canvases) >= 2, page, timeout=20000

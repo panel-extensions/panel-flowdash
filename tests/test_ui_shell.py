@@ -97,6 +97,14 @@ class TestDashboardBarSections:
             bar.download_button,
         ]
 
+    async def test_only_the_view_mode_overflow_takes_the_view_button_look(self, editor):
+        bar = editor._dashboard_bar
+        assert bar.overflow.css_classes == ["fd-more-actions"]
+        editor.editable = False
+        assert bar.overflow.css_classes == ["fd-more-actions", "fd-view-utility"]
+        editor.editable = True
+        assert bar.overflow.css_classes == ["fd-more-actions"]
+
     async def test_mode_switches_keep_both_modes_rendered(self, editor):
         editor.settings.description = "Output of the plant"
         editor.editable = False
