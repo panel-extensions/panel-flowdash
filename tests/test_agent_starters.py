@@ -475,6 +475,9 @@ async def test_awaited_starters_are_given_up_on_another_dashboard(store, monkeyp
 async def test_awaited_starters_are_dropped_once_the_person_types_or_asks(store, monkeypatch, how):
     gate = asyncio.Event()
     app, task = await _waiting(store, monkeypatch, gate)
+    runner = app._agent_session.runner
+    ended = asyncio.Event()
+    runner.param.watch(lambda event: event.new or ended.set(), "running")
     widget = app._agent_session.drawer.chat.feed.active_widget
     # As the browser reports them; the wait is given up at once.
     widget._process_events({"value_input" if how == "typing" else "value": "Show me"})
@@ -482,7 +485,10 @@ async def test_awaited_starters_are_dropped_once_the_person_types_or_asks(store,
     gate.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    await asyncio.sleep(0.05)
+    if how == "sending":
+        # The question starts a run. Ending the test under it cancels tasks the run has not
+        # started yet, whose coroutines then fail a later test as never awaited.
+        await ended.wait()
     assert not app._agent_session.starters.shown
 
 
