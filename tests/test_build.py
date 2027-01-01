@@ -124,12 +124,12 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
 
 
 def test_a_shared_module_makes_the_bundles_importing_it_stale(package):
-    for name in compiler.COMPONENTS:
+    for name in compiler.BUNDLES:
         compiler.bundle_path(name).write_text(f"{compiler.header(name)}\nexport default {{}}\n")
     shared = package / "ui" / "material_parts.jsx"
     shared.write_text(shared.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
 
-    assert compiler.stale() == ["IconActions", "MetaLine", "PanelHeader"]
+    assert compiler.stale() == ["AppComponents"]
 
 
 def test_line_endings_do_not_make_a_bundle_stale(package):
