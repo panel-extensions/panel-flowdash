@@ -6,6 +6,7 @@ import argparse
 import json
 import multiprocessing
 import os
+import re
 import sys
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -56,26 +57,40 @@ def browser_sample(browser, cache, url, name, timeout=None):
     with browser.new_context(viewport={"width": 1440, "height": 1050}) as context:
         if timeout is not None:
             context.set_default_timeout(timeout)
-        context.route("https://**", cache)
+        # Playwright reads "https://**" as a URL and only matches paths ending in "/".
+        context.route(re.compile(r"^https://"), cache)
         page = context.new_page()
-        script = Path(__file__).with_name("observe_route.js").read_text()
-        page.add_init_script(script.replace("FIRST_SELECTOR", json.dumps(FIRST[name])))
-        page.goto(url)
-        page.locator(FIRST[name]).first.wait_for()
-        charts = page.locator(".vega-embed svg.marks")
-        if name.startswith("Fleet"):
-            charts.nth(1).wait_for()
-            page.get_by_text("Western Spirit", exact=True).filter(visible=True).first.wait_for()
-            if name == "Fleet Layout":
-                layout = page.get_by_role("button", name="Layout", exact=True)
-                layout.and_(page.locator("[aria-pressed=true]")).first.wait_for()
-        if name.startswith("Climate"):
-            charts.nth(2).wait_for()
-        if name.startswith("Fleet") or name == "Climate":
-            page.locator(".bk-panel-models-deckgl-DeckGLPlot canvas").first.wait_for()
-        page.wait_for_function("window.routeSettled()")
-        return page.evaluate("""() => ({'first ms': window.firstSeen,
-            'settled ms': Math.max(window.changed, window.firstSeen)})""")
+        errors = []
+        page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
+        try:
+            return _sample(page, url, name)
+        except Exception as error:
+            if errors:
+                error.add_note("Page errors:\n" + "\n".join(errors))
+            raise
+
+
+def _sample(page, url, name):
+    script = Path(__file__).with_name("observe_route.js").read_text()
+    page.add_init_script(script.replace("FIRST_SELECTOR", json.dumps(FIRST[name])))
+    page.goto(url)
+    page.locator(FIRST[name]).first.wait_for()
+    charts = page.locator(".vega-embed svg.marks")
+    if name.startswith("Fleet"):
+        charts.nth(1).wait_for()
+        # Wait for the table itself, not its rows: Panel's Tabulator can drop a
+        # columns change that arrives while the table is building and stay empty.
+        page.locator(".tabulator").filter(visible=True).first.wait_for()
+        if name == "Fleet Layout":
+            layout = page.get_by_role("button", name="Layout", exact=True)
+            layout.and_(page.locator("[aria-pressed=true]")).first.wait_for()
+    if name.startswith("Climate"):
+        charts.nth(2).wait_for()
+    if name.startswith("Fleet") or name == "Climate":
+        page.locator(".bk-panel-models-deckgl-DeckGLPlot canvas").first.wait_for()
+    page.wait_for_function("window.routeSettled()")
+    return page.evaluate("""() => ({'first ms': window.firstSeen,
+        'settled ms': Math.max(window.changed, window.firstSeen)})""")
 
 
 def paired(names, measure):

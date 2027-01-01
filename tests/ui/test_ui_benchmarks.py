@@ -58,7 +58,7 @@ def _without_basemap_tiles(cache):
     # which on a slow macOS runner delays the charts past the load budget.
     def handle(route):
         url = urlsplit(route.request.url)
-        if url.hostname != "basemaps.cartocdn.com":
+        if not (url.hostname or "").endswith("basemaps.cartocdn.com"):
             cache(route)
         elif url.path.endswith("/style.json"):
             route.fulfill(status=200, content_type="application/json", body=_PLAIN_BASEMAP)

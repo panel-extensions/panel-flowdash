@@ -39,6 +39,7 @@ import os
 import pathlib
 import pstats
 import random
+import re
 import shutil
 import socket
 import statistics
@@ -2470,7 +2471,7 @@ def _start_browser_load(ctx: dict[str, t.Any]) -> None:
     ctx["playwright"] = sync_playwright().start()
     ctx["browser"] = ctx["playwright"].chromium.launch()
     ctx["context"] = ctx["browser"].new_context(viewport={"width": 1440, "height": 1050})
-    ctx["context"].route("https://**", cache_external_resources())
+    ctx["context"].route(re.compile(r"^https://"), cache_external_resources())
 
 
 def _teardown_browser_load(ctx: dict[str, t.Any]) -> None:
