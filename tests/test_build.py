@@ -125,7 +125,7 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
 def test_line_endings_do_not_make_a_bundle_stale(package):
     source = compiler.source_path("Tile")
     compiler.bundle_path("Tile").write_text(f"{compiler.header('Tile')}\n")
-    source.write_bytes(source.read_bytes().replace(b"\n", b"\r\n"))
+    source.write_bytes(source.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 
     assert "Tile" not in compiler.stale()
 
@@ -292,7 +292,7 @@ def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):
     sources = [stem for group in compiler.STYLESHEETS.values() for stem in group]
     assert sorted(p.stem for p in sheet.parent.glob("*.css")) == sorted(sources)
     before = compiler.manifest()
-    sheet.write_bytes(sheet.read_bytes().replace(b"\n", b"\r\n"))
+    sheet.write_bytes(sheet.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     assert compiler.stale() == []
     sheet.write_bytes(b".k { color: red; }\r\n")
     assert compiler.main() == [out]
