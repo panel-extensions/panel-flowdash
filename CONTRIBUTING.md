@@ -32,6 +32,14 @@ Pass `--benchmarks` to pytest to run the benchmark scenarios in
 Set `FLOWDASH_ALL_SEEDS=1` to run all 12 layout and 20 history seeds instead of
 three and five. The weekly CI run enables both options.
 
+## CI on pull requests
+
+The organization runs at most 20 CI jobs at once, five of them on macOS, so a
+PR push starts only part of the matrix. Draft PRs test on Linux; ready PRs on
+Linux and Windows. macOS runs on main, in the weekly run, in the merge queue's
+batch PRs and on PRs labelled `full-ci` (add the label, then push or close and
+reopen the PR). Benchmarks and Build only run on PRs that change their inputs.
+
 ## Docs screenshots
 
 The examples gallery in the docs shows a thumbnail of each project in

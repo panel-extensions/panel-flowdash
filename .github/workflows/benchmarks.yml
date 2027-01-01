@@ -1,12 +1,14 @@
 name: Benchmarks
-# The quick suite runs on every PR that touches the code and on every push to
-# main; the full suite runs nightly. Each run compares itself with the latest
+# The quick suite runs on every PR that touches what the benchmarks run, on
+# every push to main and on the merge queue's batch branches (mq-batch-*); the
+# full suite runs nightly. A batch runs on its push rather than its PR, so it
+# runs whatever its diff touches. Each run compares itself with the latest
 # run on main of the same suite, kept as a workflow artifact, and writes the
-# comparison to the job summary. A PR fails when a counter rises more than 10%
-# or a timing more than 40% beyond noise, unless it has the `benchmark-ok`
-# label: add it, then re-run the failed job. The label is read when the
-# comparison runs, so editing labels never triggers or skips a run. See
-# benchmarks/README.md.
+# comparison to the job summary. A PR or batch fails when a counter rises more
+# than 10% or a timing more than 40% beyond noise, unless the PR has the
+# `benchmark-ok` label: add it, then re-run the failed job. The label is read
+# when the comparison runs, so editing labels never triggers or skips a run.
+# See benchmarks/README.md.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -14,6 +16,8 @@ on:
       - "src/**"
       - "benchmarks/**"
       - "examples/climate/**"
+      - "hatch_build.py"
+      - "scripts/compile_components.py"
       - "pixi.toml"
       - "pixi.lock"
       - "pyproject.toml"
@@ -22,15 +26,7 @@ on:
   push:
     branches:
       - main
-    paths:
-      - "src/**"
-      - "benchmarks/**"
-      - "examples/climate/**"
-      - "pixi.toml"
-      - "pixi.lock"
-      - "pyproject.toml"
-      - ".github/workflows/benchmarks.yml"
-      - ".github/actions/**"
+      - "mq-batch-*"
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
@@ -53,6 +49,8 @@ env:
 jobs:
   bench:
     name: ${{ matrix.suite }} suite
+    # A batch PR's run would repeat its push's run.
+    if: ${{ !startsWith(github.head_ref, 'mq-batch-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -66,7 +64,8 @@ jobs:
         suite: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["quick", "full"]' || '["quick"]') }}
     env:
       SUITE: ${{ matrix.suite }}
-      EVENT: ${{ github.event_name }}
+      # A batch push gates a merge like a PR does.
+      GATE: ${{ github.event_name == 'pull_request' || startsWith(github.ref_name, 'mq-batch-') }}
     steps:
       - name: Checkout branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,9 +129,11 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           ARGS=(--compare "baseline/${SUITE}.json" "bench/${SUITE}.json" --markdown bench/summary.md)
-          # Only a PR fails: on main the comparison reports what merged.
-          if [[ "$EVENT" == pull_request ]]; then
+          # Only a PR or batch fails: on main the comparison reports what merged.
+          if [[ "$GATE" == true ]]; then
             ARGS+=(--fail-on-regression)
+          fi
+          if [[ -n "$PR_NUMBER" ]]; then
             # The PR's labels now, not when the run started, so a re-run sees a label added since.
             acknowledged=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq 'any(.labels[]; .name == "benchmark-ok")')
             if [[ "$acknowledged" == true ]]; then
