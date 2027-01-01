@@ -29,6 +29,7 @@ from panel_flowdash.export.build import (
     ExportContext,
     ExportUnavailable,
     build_document,
+    build_document_async,
     cell_text,
     render_chart,
     table_block,
@@ -207,7 +208,7 @@ async def export_report_async(
 
     spec = check_format(format)
     await wait_for_outputs(editor, timeout=timeout)
-    document = build_document(
+    document = await build_document_async(
         editor, spec.name, include_pending=include_pending, max_rows=max_rows
     )
     dashboard = dashboard_yaml(editor) if spec.name == "ipynb" else None
@@ -237,7 +238,7 @@ def show_node(editor: FlowDash, name: str):
     names = node_names(editor._tile_items)
     for index, item in enumerate(editor._tile_items):
         if name in (names.get(item["instance_id"]), item["instance_id"]):
-            return editor._tile_objects[index]
+            return editor._tile_object(index)
     raise KeyError(f"The dashboard has no node called {name!r}.")
 
 

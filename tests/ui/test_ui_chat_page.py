@@ -23,6 +23,7 @@ from .util import AGENT_RUN_TIMEOUT, _shot
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
+PlaywrightTimeoutError = pytest.importorskip("playwright.sync_api").TimeoutError
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -122,14 +123,21 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
 
     dialog = page.locator(".fd-answer-trace .MuiDialog-container")
 
+    opened = apps[0]._editor.explore_feed._trace
+
     def open_trace():
-        # The feed re-renders its rows while it settles, which can swallow a click on a stale button.
-        if not dialog.get_by_text("The trace of this answer").is_visible():
-            trace.click()
-        expect(dialog.get_by_text("The trace of this answer")).to_be_visible(timeout=3000)
+        # The feed re-renders its rows while it settles, which can swallow a click on a stale
+        # button, so it is clicked until Python opens the dialog. A click made as the dialog
+        # opens finds the button covered; whether it opened is what counts.
+        if not opened.open:
+            try:
+                trace.click(timeout=2000)
+            except PlaywrightTimeoutError:
+                pass
+        return opened.open
 
     wait_until(open_trace, page, timeout=AGENT_RUN_TIMEOUT)
-    expect(dialog.get_by_text("The trace of this answer")).to_be_visible()
+    expect(dialog.get_by_text("The trace of this answer")).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
     expect(dialog.locator(".sv-question")).to_have_text("Write me notes")
     expect(dialog).to_have_css("opacity", "1")
     lowest, highest, final = log.evaluate(

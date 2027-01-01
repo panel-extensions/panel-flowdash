@@ -192,6 +192,55 @@ def test_the_wal_switch_does_not_retry_other_errors():
     assert conn.calls == 1
 
 
+def _refusing(monkeypatch, refusals):
+    """Make SQLite refuse the next write transactions at once, one error of *refusals* each."""
+    left = list(refusals)
+
+    class Refusing(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql == "BEGIN IMMEDIATE" and left:
+                raise left.pop(0)
+            return super().execute(sql, *args)
+
+    connect = sqlite3.connect
+    monkeypatch.setattr(
+        asset_store.sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Refusing, **kw)
+    )
+    return left
+
+
+def test_a_store_opens_and_writes_while_sqlite_refuses_its_transactions_at_once(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(asset_store.time, "sleep", lambda _: None)
+    locked = sqlite3.OperationalError("database is locked")
+    left = _refusing(monkeypatch, [locked, locked])
+    store = AssetStore(tmp_path / "assets.db")
+    assert not left
+    model = store.create_asset("alice", "Sales")
+    left.extend([locked, locked])
+    assert store.update_comments(model.asset_id, lambda document: document) is not None
+    assert not left
+    assert store.load_asset("alice", model.asset_id).title == "Sales"
+    store.close()
+
+
+def test_a_write_transaction_gives_up_after_the_busy_timeout(monkeypatch):
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(asset_store.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(asset_store.time, "sleep", lambda _: None)
+    conn = _LockedConnection([sqlite3.OperationalError("database is locked")] * 100)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        asset_store._begin_immediate(conn)
+    assert conn.calls <= BUSY_TIMEOUT / 10 + 1
+
+
+def test_a_write_transaction_does_not_retry_other_errors(tmp_path, monkeypatch):
+    _refusing(monkeypatch, [sqlite3.OperationalError("disk I/O error")])
+    with pytest.raises(sqlite3.OperationalError, match="disk"):
+        AssetStore(tmp_path / "assets.db")
+
+
 def _spend(tmp_path: Path, index: int, requests: int) -> None:
     ledger = UsageLedger(tmp_path / ".flowdash" / "usage.json")
     for _ in range(requests):

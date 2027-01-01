@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import datetime as dt
 import inspect
 import json
@@ -667,36 +668,47 @@ async def render(
     asset_id: str,
     attach: str | None = None,
     alert: Mapping[str, t.Any] | None = None,
+    *,
+    document: bool = True,
 ) -> Rendered:
     """Render the report of *asset_id* as *identity* sees it, its outputs computed afresh."""
     editor = context.make_editor(identity)
     try:
-        return await _render(editor, asset_id, context.render_timeout, attach, alert)
+        return await _render(
+            editor, asset_id, context.render_timeout, attach, alert, document=document
+        )
     finally:
         editor.dispose()
 
 
 async def _render(
     editor: FlowDash,
-    asset_id: str,
+    asset: str | AssetModel,
     timeout: float,
     attach: str | None,
     alert: Mapping[str, t.Any] | None,
+    *,
+    document: bool = True,
 ) -> Rendered:
-    from panel_flowdash.export import build_document, check_format, export_filename, write
-    from panel_flowdash.export.build import wait_for_outputs
+    from panel_flowdash.export import check_format, export_filename, write
+    from panel_flowdash.export.build import build_document_async, wait_for_outputs
     from panel_flowdash.export.html import write_html
     from panel_flowdash.export.markdown import write_markdown
     from panel_flowdash.report import output_value
 
-    editor.load(asset_id)
+    if isinstance(asset, str):
+        editor.load(asset)
+    else:
+        editor.load_model(copy.deepcopy(asset))
     await wait_for_outputs(editor, timeout=timeout)
     value = None
     if alert:
         value = output_value(editor, str(alert["node"]), str(alert["output"]))
-    document = build_document(editor, "html")
-    html = write_html(document)
-    text = write_markdown(document)
+    if not document:
+        return Rendered("", "", "", value=value)
+    report = await build_document_async(editor, "html")
+    html = write_html(report)
+    text = write_markdown(report)
     attachment = None
     if attach:
         from panel_flowdash.export import ExportFile
@@ -705,11 +717,10 @@ async def _render(
         if spec.name == "html":
             data = html.encode("utf-8")
         else:
-            data = await asyncio.to_thread(write, build_document(editor, spec.name), spec.name)
-        attachment = ExportFile(
-            data, export_filename(document.title, spec.name), spec.mime, document
-        )
-    return Rendered(document.title, html, text, attachment, value)
+            attached = await build_document_async(editor, spec.name)
+            data = await asyncio.to_thread(write, attached, spec.name)
+        attachment = ExportFile(data, export_filename(report.title, spec.name), spec.mime, report)
+    return Rendered(report.title, html, text, attachment, value)
 
 
 def _asset_info(model: AssetModel | None, schedule: Schedule) -> dict[str, t.Any]:
@@ -800,6 +811,37 @@ async def run_schedule(
     return record
 
 
+def _render_key(editor: FlowDash, model: AssetModel, identity: Identity) -> tuple | None:
+    from panel_flowdash.editor import FlowDash
+    from panel_flowdash.widgets import BUILTIN_COMPONENTS, TEXT_COMPONENTS, VIEW_COMPONENTS
+
+    # Project code can read current_dashboard().user even without a declared
+    # permission. Only share known presentation components, never arbitrary sources.
+    if (
+        type(editor) is not FlowDash
+        or not editor.read_only
+        or any(turn.run is not None for turn in model.turns)
+    ):
+        return None
+    for item in model.nodes():
+        entry = editor._component_entries.get(item.component_id)
+        if entry is None or entry.app is None:
+            return None
+        cid = entry.app_id
+        if (
+            cid not in TEXT_COMPONENTS
+            and cid not in VIEW_COMPONENTS
+            and not cid.startswith("Widgets/")
+        ):
+            return None
+        if entry.app is not BUILTIN_COMPONENTS.get(cid):
+            return None
+        meta = entry.metadata
+        if meta.allow_users or meta.deny_users or meta.authorize is not None or meta.auth_pending:
+            return None
+    return (identity.groups, frozenset(editor._restricted_ids(model, unknown=True)))
+
+
 async def _deliver(
     context: ScheduleContext,
     schedule: Schedule,
@@ -825,7 +867,7 @@ async def _deliver(
     alert_info = None
     if schedule.alert:
         a = schedule.alert
-        checked = await render(context, owner, model.asset_id, alert=a)
+        checked = await render(context, owner, model.asset_id, alert=a, document=False)
         state = crossed(checked.value, a["op"], float(a["threshold"]))
         previous = schedule.alert_state
         if state is None and reason != "manual":
@@ -862,8 +904,6 @@ async def _deliver(
         record["sent"] = [schedule.channel]
         return
     cache: dict[tuple, Rendered] = {}
-    if alert_info and not schedule.attach:
-        cache[(owner.user, owner.groups)] = checked
     errors = []
     allow = context.allow_by_default()
     for recipient in recipients:
@@ -886,12 +926,21 @@ async def _deliver(
                 {"user": recipient.user, "why": why, **({"last_seen": seen} if seen else {})}
             )
             continue
-        key = (identity.user, identity.groups)
-        if key not in cache:
-            cache[key] = await render(
-                context, identity, model.asset_id, schedule.attach, alert=schedule.alert
-            )
-        rendered = cache[key]
+        editor = context.make_editor(identity)
+        try:
+            key = _render_key(editor, model, identity)
+            if key is None:
+                rendered = await _render(
+                    editor, model.asset_id, context.render_timeout, schedule.attach, schedule.alert
+                )
+            else:
+                if key not in cache:
+                    cache[key] = await _render(
+                        editor, model, context.render_timeout, schedule.attach, schedule.alert
+                    )
+                rendered = cache[key]
+        finally:
+            editor.dispose()
         own_note, own_alert = note, alert_info
         if schedule.alert:
             # The owner's value decides whether the alert fires, but each

@@ -8,7 +8,7 @@ from panel_flowdash import FlowDash, register
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.ui.tile_layout import GRID, SIDEBAR, TOP, area_items
 
-from .util import center, serve_component, stable_box, tile_sizes_match
+from .util import center, serve_component, stable_box, stable_boxes, tile_sizes_match
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -69,6 +69,12 @@ def _published(editor) -> list[dict]:
 
 def _tile(page, text):
     return page.locator(".muuri-grid-item").filter(has_text=text)
+
+
+def _grid_settled(page):
+    """Wait until the KPI has left the grid and the tiles it shifted stop moving."""
+    expect(_tile(page, "KPI")).to_have_count(0)
+    stable_boxes(page.locator(".muuri-grid-item").all(), page)
 
 
 def _drag(page, start, end, *, steps=20, before_release=None):
@@ -274,7 +280,7 @@ def test_tiles_keep_their_sizes_when_one_moves_to_the_top_bar(page):
     page.wait_for_timeout(1500)
     page.locator(".fd-tile-options").get_by_text("Move to top bar").click()
     wait_until(lambda: _areas(editor)[TOP] == ["region", "kpi"], page, timeout=8000)
-    page.wait_for_timeout(500)
+    _grid_settled(page)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=8000)
     # The pressed button left with the tile's area, so the focus moves to the first move left.
     wait_until(lambda: "Move to" in (page.evaluate(_FOCUSED) or ""), page, timeout=8000)
@@ -299,5 +305,5 @@ def test_tiles_keep_their_sizes_when_a_component_is_removed_in_the_split(page):
     wait_until(lambda: (editor._flow.selection or {}).get("nodes") == ["kpi"], page, timeout=8000)
     page.keyboard.press("Delete")
     wait_until(lambda: "kpi" not in editor._grid_ids, page, timeout=8000)
-    page.wait_for_timeout(500)
+    _grid_settled(page)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=8000)

@@ -773,3 +773,15 @@ def test_shadowed_builtin_keeps_plain_ids_plain_when_saved(directories):
     editor.load(saved.asset_id)
     exported = yaml.safe_load(dashboard_to_yaml(editor))
     assert sorted(n["component"] for n in exported["nodes"].values()) == written
+
+
+def test_sessions_share_the_built_in_components_and_their_specs():
+    from panel_flowdash.component_spec import build_component_spec
+
+    first = component_registry({}, builtins=True)
+    second = component_registry({}, builtins=True)
+    ids = [cid for cid, entry in first.items() if entry.metadata.component]
+    assert ids
+    for cid in ids:
+        assert second[cid] is first[cid]
+        assert build_component_spec(second[cid]) is build_component_spec(first[cid])

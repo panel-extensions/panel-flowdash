@@ -7,6 +7,7 @@ import json
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 import pytest
 
@@ -451,6 +452,53 @@ async def test_email_goes_to_each_recipient_who_may_open_the_report(assets, smtp
     (logged,) = context.logged
     assert logged["kind"] == "delivery" and logged["recipients"] == 2 and logged["skipped"] == 2
     assert logged["asset"]["id"] == assets.asset_id
+
+
+async def test_quiet_alert_does_not_export_a_document(assets, smtp):
+    from panel_flowdash.export import build
+
+    context = _context(assets, smtp=smtp)
+    alert = {"node": "revenue", "output": "total", "op": ">", "threshold": 150}
+    with patch.object(build._Builder, "build", side_effect=AssertionError("unexpected export")):
+        record = await run_schedule(context, _schedule(assets, alert=alert, attach="md"))
+    assert record is None
+    assert not smtp.emails
+
+
+@pytest.mark.parametrize("case", ["shared", "restricted", "custom_source", "empty_run"])
+async def test_email_reuses_only_reports_with_the_same_rights(assets, smtp, case):
+    from panel_flowdash.export import html
+    from panel_flowdash.turns import AssetTurn
+
+    if case != "custom_source":
+        model = assets.load_asset("owner", assets.asset_id)
+        model.remove_node("revenue")
+        model.node("note").config["text"] = "Sales forecast"
+        if case == "empty_run":
+            model.turns.append(AssetTurn("t1", "agent", "2026-11-17T20:14:03Z", run=""))
+        assets.save_asset(model)
+    people = {**PEOPLE, "eve@example.com": {"groups": ["sales"]}}
+    context = _context(assets, smtp=smtp, people=people)
+    if case == "restricted":
+        make_editor = context.make_editor
+
+        def restricted(identity):
+            editor = make_editor(identity)
+            editor.authorize_component = lambda entry: identity.user != "eve@example.com"
+            return editor
+
+        context.make_editor = restricted
+    with patch.object(html, "write_html", wraps=html.write_html) as write:
+        record = await run_schedule(context, _schedule(assets))
+    assert sorted(record["sent"]) == ["alice@example.com", "carol@example.com", "eve@example.com"]
+    # Carol is also in ops. A project source can use current_dashboard().user.
+    assert write.call_count == (2 if case == "shared" else 3)
+    if case == "restricted":
+        for (to,), message in smtp.emails:
+            part = next(p for p in message.walk() if p.get_content_type() == "text/html")
+            assert (b"Sales forecast" in part.get_payload(decode=True)) == (
+                to != "eve@example.com"
+            )
 
 
 async def test_an_attachment_is_added_in_the_format_asked_for(assets, smtp):

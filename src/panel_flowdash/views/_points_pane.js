@@ -39,9 +39,10 @@ export async function render({model, el}) {
     plot?.finalize()
     basemap?.remove()
   })
-  const {default: makeLayer} = await import(model._layer_modules[0].url)
+  const modules = Object.fromEntries(model._layer_modules.map(({name, url}) => [name, url]))
+  const [{default: makeLayer}, points] = await Promise.all([import(modules.adapter), import(modules.points)])
   if (removed) return
-  const {classes: {DatashaderLayer}} = makeLayer({'@deck.gl/core': deck, '@deck.gl/layers': deck})
+  const {classes: {DatashaderLayer}} = makeLayer({'@deck.gl/core': deck, '@deck.gl/layers': deck}, points)
   const {data, ...props} = model._layers[0]
   if (data) {
     const source = model._data_sources[data.source]

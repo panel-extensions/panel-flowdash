@@ -17,6 +17,7 @@ from panel.io.state import set_curdoc
 from panel_flowdash import ai as ai_module, util as util_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.ai import provider_status
 from panel_flowdash.admin.form import using_app
 from panel_flowdash.ai import (
     KEY_CHECKS,
@@ -258,6 +259,21 @@ class TestKeysNeverReachTheBrowserOrTheFile:
         model = model_object(entry, ai)
         assert model is not None and model.model_name == "gpt-6"
         assert SECRET not in os.environ.values()
+
+    def test_ollama_status_shows_the_active_server(self, monkeypatch):
+        monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+        monkeypatch.setenv("OLLAMA_HOST", "gpu")
+        assert "<code>http://gpu:11434</code>" in provider_status({}, "ollama").detail
+        monkeypatch.setenv("OLLAMA_BASE_URL", "https://proxy.example/ollama/v1/")
+        assert "<code>https://proxy.example/ollama</code>" in provider_status({}, "ollama").detail
+        ai = {"providers": {"ollama": {"base_url": "https://project.example/v1"}}}
+        assert "<code>https://project.example</code>" in provider_status(ai, "ollama").detail
+
+    def test_ollama_status_hides_invalid_environment_credentials(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_BASE_URL", "https://user:password@gpu.example/v1")
+        status = provider_status({}, "ollama")
+        assert not status.usable
+        assert "password" not in status.detail
 
     async def test_key_check_uses_the_url_being_typed(self, sections, tmp_path, monkeypatch):
         async def check(name, key, url):
@@ -1476,7 +1492,7 @@ class TestStoredSecretsWithSignIn:
 
     @pytest.fixture
     def signed_in(self, monkeypatch):
-        monkeypatch.setattr("panel_flowdash.admin.ai.has_sign_in", lambda identity: True)
+        monkeypatch.setattr("panel_flowdash.admin.kit.has_sign_in", lambda identity: True)
 
     def test_without_sign_in_the_keyring_or_key_file_may_store(self, monkeypatch):
         monkeypatch.delenv(KEY_ENV)
@@ -1571,13 +1587,13 @@ class TestStoredSecretsWithSignIn:
         assert resolve_secret(kept["api_key"]) == SECRET
 
 
-@pytest.mark.parametrize("module", ["ai", "mcp"])
-def test_last_used_older_than_a_day_shows_the_day_without_padding(module):
+def test_last_used_older_than_a_day_shows_the_day_without_padding():
     import datetime as dt
-    import importlib
 
-    ago = importlib.import_module(f"panel_flowdash.admin.{module}")._ago
-    assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC)) == "5 Jan"
+    from panel_flowdash.value_text import ago
+
+    now = dt.datetime(2026, 3, 1, tzinfo=dt.UTC)
+    assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC), now, days=0, year=False) == "5 Jan"
 
 
 def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):

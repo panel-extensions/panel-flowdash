@@ -1655,3 +1655,17 @@ async def test_cancelling_first_add_lets_waiter_retry_through_real_add(store, mo
     assert not second.cancelled()
     assert _nodes(editor) == ["base", "twice"]
     assert len(editor.turns) == 1
+
+
+def test_exploration_editor_forwards_defer_to_base():
+    from panel_flowdash.agent.exploration import _ExplorationEditor
+
+    class Base:
+        def _instantiate_for_node(self, entry, node_state, config_state=None, *, defer=None):
+            return ("base", defer)
+
+    class Editor(_ExplorationEditor, Base):
+        pass
+
+    marker = object()
+    assert Editor()._instantiate_for_node(None, None, defer=marker) == ("base", marker)
