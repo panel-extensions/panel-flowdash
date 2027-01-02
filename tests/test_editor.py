@@ -1711,6 +1711,28 @@ class TestDisplayModes:
         assert editor._canvas_area.objects[0] is editor._flow
         assert editor._tile_grid not in editor._canvas_area.objects
 
+    async def test_entering_edit_mode_sends_the_card_handles_with_the_bridge(self):
+        editor = FlowDash(COMPONENTS, notifications=False, editable=False)
+        src = editor.add_component(SHOUTER)
+        root = editor.__panel__().get_root()
+        editor.param.update(editable=True, mode="wiring")
+        bridge = editor._card_bridge._models[root.ref["id"]][0]
+        assert src in bridge.data.handles
+
+    async def test_view_mode_mounts_no_edit_only_scripts_until_editing(self):
+        from panel_flowdash.ui.drag_guard import DragGuard
+        from panel_flowdash.ui.node_card import CardBridge
+        from panel_flowdash.ui.tile_drag import TileDrag
+
+        editor = FlowDash(COMPONENTS, notifications=False, editable=False)
+        scripts = (TileDrag, DragGuard, CardBridge)
+        assert not any(editor.__panel__().select(cls) for cls in scripts)
+        editor.editable = True
+        assert all(len(editor.__panel__().select(cls)) == 1 for cls in scripts)
+        editor.editable = False
+        editor.editable = True
+        assert all(len(editor.__panel__().select(cls)) == 1 for cls in scripts)
+
     async def test_the_hidden_ask_dock_adds_nothing_to_the_canvas_minimum_width(self, editor):
         row = editor._ask_row.get_root()
         canvas = row.children[1]
