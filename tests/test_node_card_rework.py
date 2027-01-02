@@ -617,7 +617,7 @@ def test_card_bridge_is_told_when_the_canvas_comes_back_after_loading():
     assert bridge.canvas_mounts > shown
 
 
-def test_card_bridge_sends_only_changed_handles_once_rendered():
+def test_card_bridge_sends_only_changed_handles_once_the_page_listens():
     bridge = CardBridge()
     bridge.update_handles({"a": {"in:x": {"missing": True}}})
     assert bridge.handles == {"a": {"in:x": {"missing": True}}}
@@ -625,13 +625,28 @@ def test_card_bridge_sends_only_changed_handles_once_rendered():
     model = bridge.get_root()
     sent = []
     bridge._send_msg = sent.append
+    # Rendered, but the page has not said it listens: the property carries the change.
     bridge.update_handles({"a": {"in:x": {"missing": True}}, "b": {"out:y": {}}})
-    assert sent == [{"handles": {"b": {"out:y": {}}}, "removed": []}]
+    assert sent == []
+    assert model.data.handles == {"a": {"in:x": {"missing": True}}, "b": {"out:y": {}}}
+
+    bridge._handle_msg({"ready": True})
+    assert sent == [{"handles": bridge.handles, "reset": True}]
     bridge.update_handles({"b": {"out:y": {"hidden": True}}})
     assert sent[-1] == {"handles": {"b": {"out:y": {"hidden": True}}}, "removed": ["a"]}
     bridge.update_handles({"b": {"out:y": {"hidden": True}}})
     assert len(sent) == 2
-    # The page got the changes as messages; a bridge rendered again starts from all of them.
-    assert model.data.handles == {"a": {"in:x": {"missing": True}}}
-    assert bridge.handles == {"b": {"out:y": {"hidden": True}}}
+    # The page got the change as a message; a bridge rendered again starts from all of them
+    # and waits for its page to listen before sending messages again.
+    assert model.data.handles == {"a": {"in:x": {"missing": True}}, "b": {"out:y": {}}}
     assert bridge.get_root().data.handles == bridge.handles
+    bridge.update_handles({})
+    assert len(sent) == 2
+
+
+def test_card_bridge_ready_message_is_not_an_action():
+    actions = []
+    bridge = CardBridge(on_action=actions.append)
+    bridge._send_msg = lambda msg: None
+    bridge._handle_msg({"ready": True})
+    assert actions == []

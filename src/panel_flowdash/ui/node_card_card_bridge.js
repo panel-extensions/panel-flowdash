@@ -105,12 +105,19 @@ export function render({ el, model, view }) {
   });
   const onMsg = (msg) => {
     if (!msg?.handles) return;
-    const handles = known();
-    for (const id of msg.removed ?? []) delete handles[id];
-    Object.assign(handles, msg.handles);
+    if (msg.reset) {
+      KNOWN.set(view.model, { ...msg.handles });
+    } else {
+      const handles = known();
+      for (const id of msg.removed ?? []) delete handles[id];
+      Object.assign(handles, msg.handles);
+    }
     scheduleSync();
   };
   model.on("msg:custom", onMsg);
+  // Until this arrives the server sends every change as the handles property;
+  // it answers with all of them and then sends only what changes.
+  model.send_msg({ ready: true });
 
   const locate = (ev) => {
     const path = ev.composedPath();

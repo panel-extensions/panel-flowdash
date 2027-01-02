@@ -364,16 +364,30 @@ def test_card_shrinks_once_a_shorter_table_settles(page):
     wait_until(lambda: node.bounding_box()["height"] == pytest.approx(tall, abs=1), page)
 
 
-def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
-    """A dashboard opened in view mode styles the card handles once Dataflow is shown."""
+@pytest.mark.parametrize("order", ["load_then_edit", "edit_on_load"])
+def test_handles_are_styled_when_the_canvas_mounts_after_load(page, order):
+    """A dashboard opened in view mode styles the card handles once Dataflow is shown.
+
+    Either the graph is on the page before editing starts, or, as when the app opens
+    a dashboard straight into editing, the viewer on the page loads it and enters
+    editing before the cards are placed.
+    """
     src, join = "turbines", "state_join"
+
+    def populate(editor):
+        editor.add_component("Demo/src", instance_id=src, position=(40, 40))
+        editor.add_component("Demo/join", instance_id=join, position=(360, 40))
+        editor.connect(src, "table", join, "turbines")
+
+    source = FlowDash(COMPONENTS, notifications=False)
+    populate(source)
+    dashboard = source.to_model()
     editors = []
 
     def app():
         editor = FlowDash(COMPONENTS, notifications=False, editable=False)
-        editor.add_component("Demo/src", instance_id=src, position=(40, 40))
-        editor.add_component("Demo/join", instance_id=join, position=(360, 40))
-        editor.connect(src, "table", join, "turbines")
+        if order == "load_then_edit":
+            populate(editor)
         editors.append(editor)
         return pn.ui.Page(main=[editor])
 
@@ -383,14 +397,18 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
     assert not hasattr(editor, "_card_bridge")
     expect(_node(page, join)).to_have_count(0)
 
-    # Enter editing on the server's event loop, as the Edit button does, so the
-    # bridge is mounted in the same held patch as anything sent to it.
+    # Enter editing on the server's event loop, as the Edit button and opening a
+    # dashboard do, so the bridge is mounted in the same held patch as anything sent to it.
     (root,) = (models[0] for models in editor._view._models.values())
     doc = root.document
 
     def edit():
         with set_curdoc(doc), pn.io.hold(doc):
-            editor.param.update(editable=True, mode="wiring")
+            if order == "load_then_edit":
+                editor.param.update(editable=True, mode="wiring")
+            else:
+                editor._edit_on_load = True
+                editor.load_model(dashboard)
 
     doc.add_next_tick_callback(edit)
     pop_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="population"]')
@@ -398,9 +416,9 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
     opt_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="opt_a"]')
     expect(opt_handle).to_have_class(re.compile(r"fd-handle-hidden"))
 
-    # Back to the dashboard and to Dataflow again: the canvas is hidden and shown, still styled.
+    # Back to the dashboard and to Dataflow again: the remounted canvas is styled too.
     editor.mode = "dashboard"
-    expect(_node(page, join)).to_be_hidden()
+    expect(_node(page, join)).to_have_count(0)
     editor.mode = "wiring"
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
 
