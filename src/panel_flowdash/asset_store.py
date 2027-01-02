@@ -424,6 +424,7 @@ def legacy_selection_edge(
             "Views/Grid",
             "Views/DeckGL",
             "Views/Perspective",
+            "Views/GraphicWalker",
         )
     if target is None or "view" not in target.tags:
         return False

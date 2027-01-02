@@ -326,6 +326,8 @@ async def test_the_builtins_leave_room_for_a_host_library_in_the_catalogue(store
     assert "reviews=" not in builtins and "output=" not in builtins
     assert "config(text='', placeholder='Write notes here')" in builtins
     assert len(builtins) < CATALOGUE_LIMIT / 2, len(builtins)
+    # The explorer views are placed only when asked for, so they stay out of it.
+    assert "Views/Perspective" not in builtins
     # 25 components of about 180 characters each, a typical host library.
     text = built({f"Host/table_{i}": _host_component(i) for i in range(25)})
     assert "- Host/table_24 (Host table 24): Reads table 24" in text

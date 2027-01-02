@@ -199,6 +199,33 @@ components get the same editors by marking a param with
 `metadata={"flowdash": {"widget": "format"}}` (a text param) or
 `{"widget": "thresholds"}` (a list param).
 
+### Optional explorer views
+
+Two explorer views are never picked for you, and the assistant only places
+them when asked to by name: `Views/Perspective` (a pivot table and chart grid)
+and `Views/GraphicWalker` (a drag-and-drop chart builder, `pip install
+'panel-flowdash[graphic-walker]'`). Perspective uses the `panel-perspective`
+package when it is installed and Panel's own Perspective pane otherwise; a
+view saved with one loads with the other. GraphicWalker is only offered where
+`panel-graphic-walker` is installed. Both take any
+DataFrame, Narwhals frame or Queryable on `data`, follow the dashboard's global
+filters and linked selections, and load at most `row_limit` rows (100,000 by
+default); a note under the view says when the rows were cut.
+
+Anyone who can see the dashboard can explore in them. An editor keeps what
+they built with the view's *Save view* button, which writes it to the node's
+`spec`; the dashboard is saved as usual and reloads with it. The spec only
+takes an allowlist of keys: for Perspective `plugin`, `plugin_config`,
+`columns`, `group_by`, `split_by`, `sort`, `filters`, `aggregates`,
+`expressions`, `theme`, `title`, `editable` and `selectable`; for
+GraphicWalker `charts` (the list of charts its editor exports), `theme_key`
+and `tab`. A spec with any other key is refused. GraphicWalker computes its
+charts in the browser over the rows it was sent, so no chart query from the
+browser runs on the server, and the browser cannot change its settings. In a
+report export a plain Perspective grid becomes a table of its rows; a grid with
+saved filters, sorting or expressions, a pivot, a Perspective chart and
+GraphicWalker are left out as interactive.
+
 ---
 
 ## Slow components and the event loop

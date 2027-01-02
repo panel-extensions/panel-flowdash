@@ -443,6 +443,14 @@ class SpecView(QueryableFilterTarget, Viewer):
 
     # Hooks for subclasses to override.
 
+    def _shows_spec(self) -> bool:
+        """Whether the pane on screen already shows the current spec, data and filters.
+
+        A view whose pane edits its own state returns True once it has saved that
+        state to ``spec``, so the save does not rebuild the pane.
+        """
+        return False
+
     @staticmethod
     def check_spec(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.Any]:
         """Validate *spec* against *columns*, returning a normalized copy or raising ValueError."""
@@ -568,6 +576,10 @@ class SpecView(QueryableFilterTarget, Viewer):
     def _refresh(
         self, *_events: t.Any, from_selections: bool = False, from_filters: bool = False
     ) -> None:
+        if not from_selections and not from_filters and self._shows_spec():
+            self._last_spec = copy.deepcopy(self.spec)
+            self._last_render = self._render_key()
+            return
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
         self._refresh_pending = False

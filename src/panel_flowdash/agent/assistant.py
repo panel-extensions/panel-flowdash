@@ -592,7 +592,8 @@ def catalogue(ops: DashboardOps, compact: bool = False, lookup: bool = True) -> 
 
     Inputs marked ``?`` are optional; ``[control]`` components are shown in the
     controls bar rather than as tiles. A component registered with a
-    ``summary`` is described by it rather than its description. A catalogue longer than
+    ``summary`` is described by it rather than its description, and one tagged
+    ``on-request`` is left out of the full catalogue. A catalogue longer than
     ``CATALOGUE_LIMIT``, or any with *compact*, lists only ids and titles; with
     *lookup*, the agent offers list_components and is told to look up the rest
     with it.
@@ -600,11 +601,18 @@ def catalogue(ops: DashboardOps, compact: bool = False, lookup: bool = True) -> 
     return _describe_components(ops, compact, lookup)
 
 
+#: Tag of components placed only when the user asks for them by name; the full
+#: catalogue leaves them out, and list_components still finds them.
+ON_REQUEST = "on-request"
+
+
 def _describe_components(ops: DashboardOps, compact: bool, lookup: bool) -> str:
     specs = ops._placeable_specs()
     if not compact:
         text = "Components you may place:"
         for spec in specs:
+            if ON_REQUEST in (spec.tags or ()):
+                continue
             text += "\n" + _signature(ops._component_schema(spec))
             if len(text) > CATALOGUE_LIMIT:
                 break

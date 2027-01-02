@@ -118,6 +118,8 @@ geopandas = "*"
 
 [feature.test.pypi-dependencies]
 panel-deckgl = ">=0.1.0"
+# The optional GraphicWalker view (the graphic-walker extra).
+panel-graphic-walker = ">=0.6.5"
 pytest-asyncio = ">=0.23"
 
 # Test dependencies without free-threaded (cp314t) builds, or whose conda-forge builds
