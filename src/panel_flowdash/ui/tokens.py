@@ -286,5 +286,16 @@ def css_variables() -> dict[str, str]:
     return props
 
 
+def token_stylesheet() -> str:
+    """Return the document stylesheet: every token on ``:root``, the gutter wider from md up.
+
+    ``pixi run compile`` writes it to ``css/tokens.css``, so edit the tokens
+    here rather than in that file.
+    """
+    root = "\n".join(f"  {name}: {value};" for name, value in css_variables().items())
+    wide = f"  :root {{ --fd-gutter: {GUTTER['wide']}px; }}"
+    return f":root {{\n{root}\n}}\n@media (min-width: {BREAKPOINTS['md']}px) {{\n{wide}\n}}\n"
+
+
 #: The document stylesheet as text for hosts that supply raw CSS.
 TOKEN_CSS = (Path(__file__).parents[1] / "css/tokens.css").read_text(encoding="utf-8")

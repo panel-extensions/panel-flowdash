@@ -40,6 +40,7 @@ from panel_flowdash.ui.tokens import (
     page_column,
     px,
     space,
+    token_stylesheet,
 )
 from tests import _design_lint
 
@@ -177,6 +178,10 @@ class TestStylesheet:
         assert root.startswith(":root {")
         for name, value in css_variables().items():
             assert f"  {name}: {value};" in root
+
+    def test_the_stylesheet_is_generated_from_the_tokens(self):
+        # `pixi run compile` rewrites css/tokens.css; a hand edit there would drift.
+        assert TOKEN_CSS == token_stylesheet()
 
     def test_the_gutter_widens_at_the_md_breakpoint(self):
         assert "--fd-gutter: 16px;" in TOKEN_CSS
