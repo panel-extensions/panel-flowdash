@@ -260,25 +260,38 @@ def skipped_note(stride: int, shown: int, total: int, *, line: bool = False) -> 
     return f"Showing every {_ordinal(stride)} row and column ({shown:,} of {total:,} cells)"
 
 
-def format_coordinate(value: t.Any, units: t.Any = None) -> str:
-    """Format one coordinate value for a label: readable dates, numbers with their units."""
+def _as_date(value: t.Any) -> t.Any:
     if isinstance(value, np.ndarray) and value.ndim == 0:
         value = value[()]
-    if isinstance(value, np.datetime64):
-        if np.isnat(value):
-            return "NaT"
+    if isinstance(value, np.datetime64) and not np.isnat(value):
         import pandas as pd
 
         value = pd.Timestamp(value)
-    if hasattr(value, "strftime") and hasattr(value, "hour"):
-        # datetime, pandas Timestamp and cftime dates.
-        if (value.hour, value.minute, value.second) == (0, 0, 0):
-            text = value.strftime("%Y-%m-%d")
-        elif value.second == 0:
-            text = value.strftime("%Y-%m-%d %H:%M")
-        else:
-            text = value.strftime("%Y-%m-%d %H:%M:%S")
-        return text
+    # datetime, pandas Timestamp and cftime dates.
+    return value if hasattr(value, "strftime") and hasattr(value, "hour") else None
+
+
+def date_format(values: t.Any) -> str:
+    """Return the shortest ``strftime`` format that tells *values* apart."""
+    dates = [d for d in map(_as_date, np.asarray(values).ravel()) if d is not None]
+    if any(d.second for d in dates):
+        return "%Y-%m-%d %H:%M:%S"
+    if any(d.hour or d.minute for d in dates):
+        return "%Y-%m-%d %H:%M"
+    return "%Y-%m-%d"
+
+
+def format_coordinate(value: t.Any, units: t.Any = None, dates: str | None = None) -> str:
+    """Format one coordinate value for a label: readable dates, numbers with their units.
+
+    *dates* is the ``strftime`` format for dates, by default the shortest one for *value*.
+    """
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        value = value[()]
+    if isinstance(value, np.datetime64) and np.isnat(value):
+        return "NaT"
+    if (date := _as_date(value)) is not None:
+        return date.strftime(dates or date_format([date]))
     if isinstance(value, np.timedelta64):
         import pandas as pd
 
@@ -366,6 +379,7 @@ class SliceState:
         self.da = da
         self.dims = dims
         self.index = index
+        self._formats: dict[str, str] = {}
 
     def size(self, dim: str) -> int:
         return int(self.da.sizes[dim])
@@ -380,7 +394,9 @@ class SliceState:
         i = self.index[dim] if i is None else i
         if dim in self.da.coords:
             coord = self.da.coords[dim]
-            return format_coordinate(coord.values[i], coord.attrs.get("units"))
+            if dim not in self._formats:
+                self._formats[dim] = date_format(coord.values)
+            return format_coordinate(coord.values[i], coord.attrs.get("units"), self._formats[dim])
         return f"index {i}"
 
     def position(self, dim: str) -> t.Any:
@@ -401,6 +417,9 @@ def _finite_range(values: t.Any) -> tuple[float, float] | None:
         return None
     return float(finite.min()), float(finite.max())
 
+
+#: The height of a row of dimension sliders, label included.
+SLIDER_ROW_HEIGHT = 51
 
 #: Steps per slider a shared color range is sampled from.
 RANGE_STEPS = 8
@@ -689,6 +708,9 @@ class Grid(ChartView):
                     flex_wrap="wrap",
                     gap="0 16px",
                     sizing_mode="stretch_width",
+                    # Reserve the row before the sliders mount: a plot already laid out
+                    # at the full height keeps its axes there when the row appears.
+                    min_height=SLIDER_ROW_HEIGHT,
                     margin=m(0, 1),
                     css_classes=["fd-grid-slices"],
                 )
@@ -781,7 +803,7 @@ class Grid(ChartView):
             sizing_mode="stretch_width",
             min_width=140,
             styles={"flex": "1 1 140px"},
-            margin=(0, 0, 4, 0),
+            margin=0,
         )
         ref = weakref.ref(self)
 
