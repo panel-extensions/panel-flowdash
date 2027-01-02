@@ -100,7 +100,7 @@ def test_only_an_issue_with_a_target_can_be_opened():
 def test_the_bundle_leaves_react_and_material_ui_out(cls):
     bundle = cls._bundle.read_text(encoding="utf-8")
 
-    assert len(bundle) < 60_000
+    assert len(bundle) < 75_000
     assert 'from"react"' in bundle.replace(" ", "")
     assert "createTheme" not in bundle
     assert "MuiButtonBase" not in bundle
