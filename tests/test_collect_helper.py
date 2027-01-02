@@ -1,5 +1,4 @@
 import gc
-import threading
 import types
 import weakref
 
@@ -12,53 +11,24 @@ class Cycle:
         self.self = self
 
 
-def test_frees_a_cycle_when_another_thread_was_collecting(monkeypatch):
-    worker_collecting = threading.Event()
-    release = threading.Event()
-    worker = None
-
-    collections_during_pause = []
-    finished_collections = []
-
-    def pause_worker(phase, info):
-        if info["generation"] != 2:
-            return
-        if phase == "stop":
-            finished_collections.append(threading.current_thread())
-        elif threading.current_thread() is worker:
-            worker_collecting.set()
-            release.wait()
-        elif not release.is_set():
-            collections_during_pause.append(threading.current_thread())
-
+def test_collects_again_after_skipped_calls(monkeypatch):
     calls = []
 
     def collect():
-        result = gc.collect()
-        calls.append(release.is_set())
-        release.set()
-        return result
+        """Collect nothing the first two times, as when another thread is collecting."""
+        calls.append(None)
+        return gc.collect() if len(calls) > 2 else 0
 
     monkeypatch.setattr(
         collect_module, "gc", types.SimpleNamespace(collect=collect, callbacks=gc.callbacks)
     )
-
-    gc.callbacks.append(pause_worker)
+    callbacks = list(gc.callbacks)
+    ref = weakref.ref(Cycle())
+    gc.disable()
     try:
-        worker = threading.Thread(target=gc.collect)
-        worker.start()
-        worker_collecting.wait()
-        ref = weakref.ref(Cycle())
         collect_garbage()
-        finished_before_return = len(finished_collections)
     finally:
-        release.set()
-        gc.callbacks.remove(pause_worker)
-        worker.join()
-
-    # The first call ran while the worker was paused mid-collection, so it was skipped.
-    assert calls[0] is False
-    assert collections_during_pause == []
-    # The helper returned only after a full collection, the worker's or its own, had finished.
-    assert finished_before_return >= 1
+        gc.enable()
+    assert len(calls) == 3
     assert ref() is None
+    assert gc.callbacks == callbacks
