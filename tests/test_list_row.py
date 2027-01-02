@@ -123,8 +123,8 @@ def test_the_browser_cannot_change_what_a_row_shows():
 
     group = ListGroup([{"name": "a", "title": "A"}])
     model = group.get_root(Document())
-    model.data.items = [{"name": "b", "title": "B", "clickable": True}]
-    assert group.items == [{"name": "a", "title": "A"}]
+    model.data.rows = [{"name": "b", "title": "B", "clickable": True}]
+    assert group.rows == [{"name": "a", "title": "A"}]
 
 
 def test_a_group_calls_back_for_clickable_rows_and_their_actions():

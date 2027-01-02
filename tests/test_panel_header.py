@@ -36,6 +36,7 @@ def test_the_components_are_public():
             {"text": "orders.csv", "mono": True, "chip": True},
             {"text": "orders.csv", "mono": True, "chip": True},
         ),
+        ({"text": "Connected", "newline": True}, {"text": "Connected", "newline": True}),
     ],
 )
 def test_meta_items_take_strings_pairs_and_dicts(item, expected):

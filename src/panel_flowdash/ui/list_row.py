@@ -235,7 +235,7 @@ class ListGroup(_Clickable, CompiledComponent):
     have one.
     """
 
-    items = Rows(default=[], doc="The rows, as dicts.")
+    rows = Rows(default=[], doc="The rows, as dicts.")
 
     frame = param.Selector(
         default="none",
@@ -257,7 +257,7 @@ class ListGroup(_Clickable, CompiledComponent):
         doc="Whether rows are inset from the sides; if None, when framed.",
     )
 
-    _owned = ("items",)
+    _owned = ("rows",)
 
     _bundle = DIST_PATH / "AppComponents.bundle.js"
 
@@ -265,10 +265,10 @@ class ListGroup(_Clickable, CompiledComponent):
 
     _esm_shared = _SHARED
 
-    def __init__(self, items: Iterable[dict] = (), **params):
+    def __init__(self, rows: Iterable[dict] = (), **params):
         params.setdefault("margin", 0)
         params.setdefault("sizing_mode", "stretch_width")
-        super().__init__(items=items, **params)
+        super().__init__(rows=rows, **params)
         self._action_callbacks: list[Callable[[str, str], t.Any]] = []
 
     def on_click(self, callback: Callable[[str], t.Any]):
@@ -280,7 +280,7 @@ class ListGroup(_Clickable, CompiledComponent):
         self._action_callbacks.append(callback)
 
     def _row(self, name: t.Any) -> dict[str, t.Any] | None:
-        return next((row for row in self.items if row["name"] == name), None)
+        return next((row for row in self.rows if row["name"] == name), None)
 
     def click(self, name: str):
         """Act as if the person activated row *name*, if it is clickable."""

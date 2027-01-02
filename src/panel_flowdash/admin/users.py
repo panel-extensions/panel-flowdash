@@ -452,7 +452,7 @@ class UsersAdmin(AdminSection):
     def _deny(self):
         """Show that this session isn't an admin (any more): empty the views and close the dialogs."""
         self.show_problems("Only admins can manage users.")
-        self._summary.items = []
+        self._summary.rows = []
         self._invites.object = []
         self._people.object = []
         self._invite_button.disabled = self._change.disabled = True
@@ -489,9 +489,7 @@ class UsersAdmin(AdminSection):
         self._show_summary(mode, rest)
 
     def _show_summary(self, mode: str, rest: str):
-        self._summary.items = [
-            {"name": "mode", "icon": "lock", "title": mode, "description": rest}
-        ]
+        self._summary.rows = [{"name": "mode", "icon": "lock", "title": mode, "description": rest}]
 
     def _render(self):
         if not self._guard():

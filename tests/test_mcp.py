@@ -59,6 +59,7 @@ from panel_flowdash.mcp import (
     url_origin,
     validate_server_name,
 )
+from panel_flowdash.ui.list_row import ListRow
 from tests._helpers.mcp import ME, _app
 
 # Absolute on every platform: "/opt/mcp" has no drive, so Windows treats it as relative.
@@ -728,6 +729,18 @@ class TestMCPSettingsAndHostHooks:
         assert saved["command"] == DOCS_SERVER
         assert saved["args"] == ["--readonly", "--timeout", "10"]
         assert saved["env"] == {"DOCS_API_KEY": "${FLOWDASH_MCP_DOCS_KEY}"}
+
+    def test_a_card_puts_the_status_on_a_line_of_its_own(self, sections, tmp_path):
+        app = _app(tmp_path, mcp_stdio_commands=[])
+        view = MCPSettings(app._settings_project(), editable=True, app=app)
+        server = MCPServerConfig(
+            name="files", transport="stdio", command="uvx", args=["mcp-server-files", "/srv/data"]
+        )
+        (head,) = view._card(server, (), frozenset(), ()).select(ListRow)
+        command, status = head.detail
+        assert command == {"text": "uvx mcp-server-files /srv/data", "mono": True}
+        assert "disabled by server policy" in status["text"]
+        assert status["newline"] is True
 
     def test_mcp_checks_are_isolated_per_project(self, sections, tmp_path):
         dir_a = tmp_path / "proj_a"

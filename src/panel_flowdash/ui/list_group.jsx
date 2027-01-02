@@ -8,7 +8,7 @@ const CARD = {
 }
 
 export function render({model}) {
-  const [items] = model.useState("items")
+  const [rows] = model.useState("rows")
   const [frame] = model.useState("frame")
   const [dividers] = model.useState("dividers")
   const [size] = model.useState("size")
@@ -17,22 +17,21 @@ export function render({model}) {
   const outlined = frame === "outlined"
   const cards = frame === "cards"
   // Rows without an icon keep its room when others have one, so their text lines up.
-  const leads = items.filter((row) => row.icon || row.initial)
+  const leads = rows.filter((row) => row.icon || row.initial)
   const lead = leads.length ? (leads.some((row) => (row.avatar ?? "none") !== "none") ? "tile" : "icon") : false
-  if (!items.length) {
+  if (!rows.length) {
     return null
   }
   return (
     <Box
       component="ul"
-      className={`fd-list-group fd-list-group-${frame}`}
       sx={{
         listStyle: "none", m: 0, p: 0, width: "100%", boxSizing: "border-box",
         ...(outlined ? {border: 1, borderColor: "divider", borderRadius: "4px", overflow: "hidden"} : {}),
         ...(cards ? {display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 2, alignItems: "start"} : {}),
       }}
     >
-      {items.map((row, index) => (
+      {rows.map((row, index) => (
         <Box
           component="li"
           key={row.name}

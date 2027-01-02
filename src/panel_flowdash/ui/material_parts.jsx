@@ -89,7 +89,7 @@ function MetaItem({item, wrap}) {
   if (item.chip) {
     return (
       <Chip
-        className={item.status ? `fd-meta-chip fd-meta-chip-${item.status}` : "fd-meta-chip"}
+        className="fd-meta-chip"
         label={item.text}
         icon={item.icon ? <MIcon sx={{fontSize: "1rem"}}>{item.icon}</MIcon> : undefined}
         size="small"
@@ -157,8 +157,8 @@ export function MetaLineView({items, tone = "secondary", wrap = false, size = "s
       }}
     >
       {items.map((item, index) => (
-        <Box component="span" key={index}>
-          {index > 0 && (item.chip && items[index - 1].chip ? " " : <Separator />)}
+        <Box component="span" key={index} sx={item.newline ? {display: "block"} : undefined}>
+          {index > 0 && !item.newline && (item.chip && items[index - 1].chip ? " " : <Separator />)}
           <MetaItem item={item} wrap={wrap} />
         </Box>
       ))}
@@ -297,38 +297,27 @@ const ROW_INSET = 2
 function RowLead({row, size, lead}) {
   const s = ROW_SIZE[size] ?? ROW_SIZE.md
   const avatar = row.avatar ?? "none"
+  const bare = avatar === "none"
+  const px = bare ? s.icon : s.tile
   if (!row.icon && !row.initial) {
     return <Box aria-hidden="true" sx={{flex: "none", width: lead === "tile" ? s.tile : s.icon}} />
   }
-  if (avatar === "none") {
-    return (
-      <Box
-        className="fd-list-row-icon"
-        aria-hidden="true"
-        sx={{
-          display: "flex", flex: "none", width: s.icon, height: s.icon, alignItems: "center", justifyContent: "center",
-          color: row.muted ? "text.secondary" : "var(--mui-palette-primary-text, var(--mui-palette-primary-main))",
-          typography: "body2", fontWeight: 500,
-        }}
-      >
-        {row.icon ? <MIcon sx={{fontSize: s.icon}}>{row.icon}</MIcon> : row.initial}
-      </Box>
-    )
-  }
-  const solid = avatar === "solid"
+  const primary = "var(--mui-palette-primary-text, var(--mui-palette-primary-main))"
   return (
     <Box
-      className={`fd-list-row-avatar fd-list-row-avatar-${avatar}`}
+      className={bare ? undefined : `fd-list-row-avatar fd-list-row-avatar-${avatar}`}
       aria-hidden="true"
       sx={{
-        display: "flex", flex: "none", width: s.tile, height: s.tile, alignItems: "center", justifyContent: "center",
-        borderRadius: "8px", typography: "body1", fontWeight: 500,
-        ...(solid
-          ? {bgcolor: row.color || "grey.700", color: "#fff"}
-          : {bgcolor: "action.selected", color: "var(--mui-palette-primary-text, var(--mui-palette-primary-main))"}),
+        display: "flex", flex: "none", width: px, height: px, alignItems: "center", justifyContent: "center",
+        fontWeight: 500,
+        ...(bare
+          ? {color: row.muted ? "text.secondary" : primary, typography: "body2"}
+          : avatar === "solid"
+            ? {borderRadius: "8px", typography: "body1", bgcolor: row.color || "grey.700", color: "#fff"}
+            : {borderRadius: "8px", typography: "body1", bgcolor: "action.selected", color: primary}),
       }}
     >
-      {row.icon ? <MIcon sx={{fontSize: s.tileIcon}}>{row.icon}</MIcon> : row.initial}
+      {row.icon ? <MIcon sx={{fontSize: bare ? s.icon : s.tileIcon}}>{row.icon}</MIcon> : row.initial}
     </Box>
   )
 }
@@ -350,7 +339,7 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
   const body = (
     <>
       {(lead || row.icon || row.initial) && <RowLead row={row} size={size} lead={lead} />}
-      <Box className="fd-list-row-text" sx={{flex: "1 1 auto", minWidth: 0, textAlign: "left"}}>
+      <Box sx={{flex: "1 1 auto", minWidth: 0, textAlign: "left"}}>
         <Typography
           component="div"
           id={`${id}-title`}
@@ -372,7 +361,6 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
           <Typography
             component="div"
             id={`${id}-desc`}
-            className="fd-list-row-description"
             sx={{
               color: "text.secondary", fontSize: "var(--fd-text-md, 0.8125rem)", lineHeight: "18px",
               letterSpacing: "0.2px", overflowWrap: "anywhere", mt: 0.25,
@@ -393,16 +381,15 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
     display: "flex", alignItems: lines ? "flex-start" : "center", gap: ROW_GAP[density] ?? ROW_GAP.comfortable,
     flex: "1 1 auto", minWidth: 0, py, pl: px, pr: actions.length ? 1 : px, boxSizing: "border-box",
   }
-  const mainClass = row.class ? `fd-list-row-main ${row.class}` : "fd-list-row-main"
   return (
     <Box
-      className={`fd-list-row${row.muted ? " fd-muted" : ""}${onClick ? " fd-clickable" : ""}`}
+      className={onClick ? "fd-list-row fd-clickable" : "fd-list-row"}
       data-name={row.name}
       sx={{display: "flex", alignItems: "center", width: "100%", minWidth: 0, color: "text.primary"}}
     >
       {onClick ? (
         <ButtonBase
-          className={mainClass}
+          className={row.class}
           aria-labelledby={row.label ? undefined : `${id}-title`}
           aria-label={row.label || undefined}
           aria-describedby={describedBy || undefined}
@@ -416,7 +403,7 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
           {body}
         </ButtonBase>
       ) : (
-        <Box className={mainClass} sx={mainSx}>{body}</Box>
+        <Box className={row.class} sx={mainSx}>{body}</Box>
       )}
       {actions.length > 0 && (
         <Box sx={{flex: "none", pr: inset ? 1 : 0, py: 0.5}}>

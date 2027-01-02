@@ -22,7 +22,7 @@ TONES = ("secondary", "primary")
 
 _SHARED = {"material_parts": pathlib.Path(__file__).with_name("material_parts.jsx")}
 
-_META_KEYS = frozenset({"text", "icon", "status", "chip", "mono", "tone"})
+_META_KEYS = frozenset({"text", "icon", "status", "chip", "mono", "tone", "newline"})
 
 _ACTION_KEYS = frozenset({"name", "icon", "label", "danger", "disabled", "menu", "pin", "class"})
 
@@ -34,7 +34,8 @@ def meta_items(items: Iterable[MetaItem]) -> list[dict[str, t.Any]]:
 
     An item is a string, an ``(icon, text)`` pair or a dict with ``text`` and
     any of ``icon``, ``status`` (one of :data:`STATUSES`, drawn as a dot in
-    its colour), ``chip``, ``mono`` and ``tone``. Empty strings are left out.
+    its colour), ``chip``, ``mono``, ``tone`` and ``newline`` (the item starts
+    a line of its own in a wrapping line). Empty strings are left out.
     """
     out = []
     for item in items:

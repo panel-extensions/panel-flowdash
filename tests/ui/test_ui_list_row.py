@@ -166,3 +166,29 @@ def test_a_wrapping_detail_keeps_an_icon_on_the_line_of_its_text(page, detail):
         }"""
     )
     assert abs(icon_top - text_top) < 8
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_newline_detail_item_starts_its_own_line(page, width):
+    status = "Stdio MCP servers are disabled by server policy"
+    row = ListRow(
+        title="files",
+        initial="F",
+        avatar="solid",
+        detail=[
+            {"text": "uvx mcp-server-files /srv/data", "mono": True},
+            {"text": status, "newline": True},
+        ],
+    )
+    page.set_viewport_size({"width": width, "height": 600})
+    serve_component(page, pn.ui.Page(main=[row]))
+
+    detail = page.locator(".fd-list-row-detail")
+    expect(detail).to_contain_text(status, timeout=TIMEOUT)
+    expect(detail).not_to_contain_text("·")
+    command, status_box = (
+        detail.get_by_text(text).bounding_box()
+        for text in ("uvx mcp-server-files /srv/data", status)
+    )
+    assert status_box["y"] >= command["y"] + command["height"] - 1
+    assert status_box["x"] <= command["x"] + 1

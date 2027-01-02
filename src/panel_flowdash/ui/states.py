@@ -848,7 +848,7 @@ class UnsavedChangesDialog(Viewer):
         if not rows:
             lost = "Your changes since the last save are lost if you leave."
             rows = [{"name": "lost", "title": lost, "muted": True, "wrap": True}]
-        self._changes.items = rows
+        self._changes.rows = rows
         self.dialog.open = True
 
     def __panel__(self):

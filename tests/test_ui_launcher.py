@@ -697,7 +697,7 @@ class TestLauncher:
         _dashboard(app, "Mine")
         launcher = app._build_launcher()
         pages = _section(launcher, "flowdash-launcher-pages")
-        titles = [row["title"] for row in pages[1].items]
+        titles = [row["title"] for row in pages[1].rows]
         assert "Overview" in titles
         assert "Chart" not in titles
 

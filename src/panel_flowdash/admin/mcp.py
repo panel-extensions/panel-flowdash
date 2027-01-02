@@ -556,7 +556,7 @@ class MCPSettings(AdminSection):
                     count = len(server.env)
                     detail.append(("lock", f"{count} env var{'' if count == 1 else 's'}"))
         if status.detail and (self.editable or server.is_oauth or not status.error):
-            detail.append(status.detail)
+            detail.append({"text": status.detail, "newline": True})
 
         check = self._check(server)
         tools_html = ""
