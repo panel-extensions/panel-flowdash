@@ -1284,7 +1284,7 @@ class TestPlacement:
         app._load_dashboard_sync(model.asset_id)
         agent = Agent(
             scripted(
-                ("add_node", {"component": QUERY, "name": "q", "config": {"sql": "SELECT PAUSE"}})
+                ("add_node", {"component": QUERY, "name": "q", "config": {"sql": "SELECT 1"}})
             ),
             deps_type=FlowDashDeps,
             toolsets=[dashboard_toolset()],
@@ -1292,23 +1292,11 @@ class TestPlacement:
         session = AgentSession(app, agent)
         await session.runner.run("Build")
         (artifact,) = session.runner.state.artifacts
-        ticks = 0
-
-        async def tick():
-            nonlocal ticks
-            while True:
-                await asyncio.sleep(0.01)
-                ticks += 1
-
-        ticker = asyncio.ensure_future(tick())
-        try:
-            # The check sleeps 0.3 s in a worker thread, so the loop keeps ticking meanwhile.
-            assert await session.apply_version(artifact, artifact.versions[-1])
-            await asyncio.gather(*session._checks)
-        finally:
-            ticker.cancel()
-        assert ticks >= 10
-        assert DashboardOps(app._editor).node_config("q") == {"sql": "SELECT PAUSE"}
+        THREADS.clear()
+        assert await session.apply_version(artifact, artifact.versions[-1])
+        await asyncio.gather(*session._checks)
+        assert THREADS and all(n.startswith("flowdash-config-check") for n in THREADS)
+        assert DashboardOps(app._editor).node_config("q") == {"sql": "SELECT 1"}
 
 
 class TestPool:
