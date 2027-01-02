@@ -13,10 +13,14 @@ The probe wraps a handful of library entry points for the duration of a
   the subscribers of a document a client is connected to (changes before a
   client connects travel in the document it pulls, not as patches). Bokeh and
   Panel both deliver changes through it, including the ones a hold releases,
-  whichever path dispatches them. After the block
-  each one is serialized as the ``PATCH-DOC`` message a Bokeh server sends per
-  event, which gives ``bokeh_patches`` and ``ws_patch_bytes`` (content,
-  metadata and binary buffers; the header only carries a message id). The
+  whichever path dispatches them. Each one is serialized as it is delivered,
+  as the ``PATCH-DOC`` message a Bokeh server sends per event, which gives
+  ``bokeh_patches`` and ``ws_patch_bytes`` (content, metadata and binary
+  buffers; the header only carries a message id). Serializing then, before
+  the next change, matters: a model is sent in full until a patch has sent
+  it, and by id afterwards, and a model removed since its change would be
+  sent in full again. This is a server-side estimate, not the traffic a
+  browser receives: Panel may batch several events into one message. The
   bytes match a live session only if the document's models count as synced
   to the client, as after its ``PULL-DOC-REPLY``: see
   ``run_benchmarks.connect_client``.
@@ -64,6 +68,10 @@ WATCHER_ENTRY = (
     else "_execute_watcher"
 )
 
+# How ``bokeh_patches`` and ``ws_patch_bytes`` are counted, recorded with each
+# run so the gate only compares patch counts taken the same way.
+PATCH_COUNTING = "at-delivery"
+
 COUNTER_KEYS = (
     "bokeh_patches",
     "ws_patch_bytes",
@@ -82,13 +90,13 @@ _QUERY_METHODS = ("to_frame", "distinct_values", "column_span", "apply_filters")
 class CounterProbe:
     """Count the work done inside a ``with`` block, then read the counts with :meth:`collect`.
 
-    The block only records; :meth:`collect` serializes the recorded patches,
-    so a caller measuring memory can read it before that allocates.
+    Serializing the patches takes time and allocates, so the block shouldn't
+    also be timed or have its memory measured.
     """
 
     def __init__(self) -> None:
         self.counts: dict[str, int] = dict.fromkeys(COUNTER_KEYS, 0)
-        self._events: list[DocumentPatchedEvent] = []
+        self._protocol = Protocol()
         self._restore: list[tuple[t.Any, str, t.Any]] = []
         self._connections: list[sqlite3.Connection] = []
 
@@ -100,7 +108,7 @@ class CounterProbe:
     def __enter__(self) -> CounterProbe:
         """Wrap the counted entry points."""
         counts = self.counts
-        events = self._events
+        send = self._send
 
         def delivered(original):
             @functools.wraps(original)
@@ -113,7 +121,7 @@ class CounterProbe:
                 # Recorded by the first subscriber only, so each delivered change counts once.
                 def record(event):
                     if isinstance(event, DocumentPatchedEvent):
-                        events.append(event)
+                        send(event)
                     return first(event)
 
                 return (record, *rest)
@@ -207,7 +215,7 @@ class CounterProbe:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        """Restore what the probe wrapped; the recorded patches wait for :meth:`collect`."""
+        """Restore what the probe wrapped."""
         for owner, name, original in reversed(self._restore):
             setattr(owner, name, original)
         self._restore.clear()
@@ -218,14 +226,14 @@ class CounterProbe:
                 pass
         self._connections.clear()
 
+    def _send(self, event: DocumentPatchedEvent) -> None:
+        """Serialize *event* as the ``PATCH-DOC`` message a Bokeh server sends for it, and count it."""
+        with patch_curdoc(event.document):
+            message = self._protocol.create("PATCH-DOC", [event])
+        self.counts["bokeh_patches"] += 1
+        self.counts["ws_patch_bytes"] += message_bytes(message)
+
     def collect(self) -> dict[str, int]:
-        """Serialize each recorded change as the PATCH-DOC message a Bokeh server sends; return the counts."""
-        protocol = Protocol()
-        for event in self._events:
-            with patch_curdoc(event.document):
-                message = protocol.create("PATCH-DOC", [event])
-            self.counts["bokeh_patches"] += 1
-            self.counts["ws_patch_bytes"] += message_bytes(message)
-        self._events.clear()
+        """Return the counts."""
         self.counts["queries"] = self.counts["queryable_reads"] + self.counts["store_statements"]
         return dict(self.counts)
