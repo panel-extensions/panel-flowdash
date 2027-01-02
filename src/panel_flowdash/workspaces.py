@@ -22,9 +22,10 @@ import datetime as dt
 import importlib.metadata
 import json
 import logging
+import os
 import shutil
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -184,8 +185,17 @@ class ServerComponents:
                 f"The workspace {entry.key!r} lists the namespace {missing[0]!r}, which no "
                 "component directory or library offers."
             )
-        view = self.components.view(entry.namespaces)
-        return view.filter(lambda e: e.metadata.component or e.namespace == entry.namespace)
+        # Filtered before the ids are chosen, so a page the workspace doesn't take
+        # can't claim the plain id of a component it does.
+        entries = [
+            e
+            for ns in entry.namespaces
+            for e in self.components.entries.values()
+            if e.namespace == ns and (e.metadata.component or ns == entry.namespace)
+        ]
+        present = {e.namespace for e in entries}
+        sources = {ns: self.components.sources[ns] for ns in entry.namespaces if ns in present}
+        return ComponentView(entries, sources=sources)
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +282,7 @@ class WorkspaceRuntime:
         from panel_flowdash.command.serve import project_options
 
         self.entry = entry
+        self._server = server
         self.key = entry.key
         self.directory = entry.directory
         self.state_dir = server.config.state_dir(entry.key)
@@ -288,11 +299,11 @@ class WorkspaceRuntime:
         for name in self.IGNORED_OPTIONS:
             options.pop(name, None)
         try:
-            has_database = "database" in load_project(self.project_file, lazy=True)
+            section = load_project(self.project_file, lazy=True).raw("database")
         except ProjectError as exc:
             raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
-        if not has_database:
-            options["database_url"] = f"sqlite:///{self.state_dir / STATE_DB}"
+        if not _names_database(section):
+            options["database_url"] = sqlite_url(self.state_dir / STATE_DB)
         self.params: dict[str, Any] = dict(
             project=self.project_file,
             project_dir=self.directory,
@@ -303,18 +314,23 @@ class WorkspaceRuntime:
         )
         if self.params["auth_config"] is None:
             del self.params["auth_config"]
+        previous = self._restrictions()
         try:
             self.app: FlowDashApp = FlowDashApp._without_session(self.components, **self.params)
-        except (ProjectError, ValueError, ComponentLibraryError) as exc:
-            self._lift_env()
-            raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
-        seed = getattr(init_mod, "seed", None)
-        if first_start:
-            if callable(seed) and self.app.store is not None:
-                with self.app._app_scope():
-                    seeded = seed(self.app.store, resolve_identity().user)
-                logger.info("Seeded the workspace %r: %s", self.key, seeded)
-            _mark_seeded(self.state_dir)
+            seed = getattr(init_mod, "seed", None)
+            if first_start:
+                if callable(seed) and self.app.store is not None:
+                    with self.app._app_scope():
+                        seeded = seed(self.app.store, resolve_identity().user)
+                    logger.info("Seeded the workspace %r: %s", self.key, seeded)
+                _mark_seeded(self.state_dir)
+        except BaseException as exc:
+            # Put back the restrictions another workspace on the same directory had.
+            self._release_database()
+            self._restore(previous)
+            if isinstance(exc, (ProjectError, ValueError, ComponentLibraryError)):
+                raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
+            raise
 
     @property
     def store(self):
@@ -341,13 +357,16 @@ class WorkspaceRuntime:
         from panel_flowdash.app import FlowDashApp
 
         self._scheduler = FlowDashApp.start_schedules(registry=self.components, **self.params)
+        # The scheduler's app restricted the directories anew, with the same allowlist:
+        # keep the runtime's restriction so that `close` finds and lifts it.
+        self._restore(dict.fromkeys(self._paths(), self.app._environ))
         return self._scheduler
 
     def build_routes(self, **params) -> dict[str, Any]:
         """Return the workspace's routes, see `FlowDashApp.build_routes`, e.g. with its ``mount``."""
         from panel_flowdash.app import FlowDashApp
 
-        return FlowDashApp.build_routes(registry=self.components, **self.params, **params)
+        return FlowDashApp.build_routes(registry=self.components, **{**self.params, **params})
 
     def close(self) -> None:
         """Stop the schedules and release the databases and the environment it opened."""
@@ -363,34 +382,101 @@ class WorkspaceRuntime:
                 pn.state.cancel_task(scheduler.name)
             except KeyError:
                 pass
-        url = self.params.get("database_url")
-        if url is not None:
-            _release_database(url)
+        self._release_database()
         self._lift_env()
 
+    def _paths(self) -> tuple[Path, Path]:
+        return (self.directory.resolve(), self.state_dir.resolve())
+
+    def _others(self) -> list[WorkspaceRuntime]:
+        return [
+            other
+            for other in self._server.runtimes().values()
+            if other is not self and isinstance(other, WorkspaceRuntime) and not other._closed
+        ]
+
+    def _restrictions(self) -> dict[Path, Any]:
+        from panel_flowdash.project import _ENV_LOCK, _RESTRICTED
+
+        with _ENV_LOCK:
+            return {path: _RESTRICTED.get(path) for path in self._paths()}
+
+    def _restore(self, restrictions: Mapping[Path, Any]) -> None:
+        from panel_flowdash.project import _ENV_LOCK, _RESTRICTED
+
+        with _ENV_LOCK:
+            for path, environ in restrictions.items():
+                if environ is None:
+                    _RESTRICTED.pop(path, None)
+                else:
+                    _RESTRICTED[path] = environ
+
     def _lift_env(self) -> None:
+        """Lift this workspace's restrictions, handing a shared directory to a workspace still open."""
         from panel_flowdash.project import _ENV_LOCK, _RESTRICTED
 
         environ = getattr(getattr(self, "app", None), "_environ", None)
+        if environ is None:
+            return
+        others = self._others()
         with _ENV_LOCK:
-            for path in (self.directory.resolve(), self.state_dir.resolve()):
-                if environ is None or _RESTRICTED.get(path) is environ:
+            for path in self._paths():
+                if _RESTRICTED.get(path) is not environ:
+                    continue
+                successor = next(
+                    (
+                        other.app._environ
+                        for other in others
+                        if path in other._paths() and other.app._environ is not None
+                    ),
+                    None,
+                )
+                if successor is None:
                     _RESTRICTED.pop(path, None)
+                else:
+                    _RESTRICTED[path] = successor
+
+    def _release_database(self) -> None:
+        """Release the database the app opened, unless another open workspace uses it too."""
+        stores = getattr(getattr(self, "app", None), "_database", None)
+        if stores is None:
+            return
+        db = stores[0].db
+        for other in self._others():
+            other_stores = getattr(other.app, "_database", None)
+            if other_stores is not None and other_stores[0].db is db:
+                return
+        _release_database(db)
 
     def __repr__(self) -> str:  # noqa: D105
         return f"WorkspaceRuntime({self.key!r}, state_dir={str(self.state_dir)!r})"
 
 
-def _release_database(url: str) -> None:
-    """Drop this process's stores of the database at *url* and close its connections."""
+def sqlite_url(path: Path) -> str:
+    """Return the URL of the SQLite database at *path*, whatever characters the path has."""
+    from sqlalchemy.engine import URL
+
+    return URL.create("sqlite", database=str(path)).render_as_string(hide_password=False)
+
+
+def _names_database(section: Any) -> bool:
+    """Whether a project file's ``database`` section names a database of its own."""
+    if isinstance(section, str):
+        return bool(section.strip())
+    return isinstance(section, Mapping) and bool(section.get("url"))
+
+
+def _release_database(db: Database) -> None:
+    """Drop this process's stores kept in *db* and close its connections."""
     from panel_flowdash import database, sql_store
 
     with database._STORES_LOCK:
-        for key in [k for k in database._STORES if k[0] == url]:
+        for key in [k for k, v in database._STORES.items() if v[0].db is db]:
             database._STORES.pop(key)
     with sql_store._DATABASES_LOCK:
-        for key in [k for k in sql_store._DATABASES if k[0] == url]:
-            sql_store._DATABASES.pop(key).dispose()
+        for key in [k for k, v in sql_store._DATABASES.items() if v is db]:
+            sql_store._DATABASES.pop(key)
+    db.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -439,7 +525,7 @@ class ServerDatabase:
                     title=entry.title,
                     description=entry.description or None,
                     source="config",
-                    settings_json=json.dumps(entry.settings(), sort_keys=True),
+                    settings_json=json.dumps(entry.settings(), sort_keys=True, allow_nan=False),
                     archived_at=None,
                 )
                 if key in existing:
@@ -485,6 +571,10 @@ class ServerDatabase:
             "created_by": row.created_by,
             "created_at": row.created_at,
         }
+
+    def close(self) -> None:
+        """Close the database's connections and drop it from this process."""
+        _release_database(self.db)
 
     def roles(self, role: str = "admin") -> list[str]:
         """Return the ids of the users granted the server-wide *role*."""
@@ -558,11 +648,9 @@ class WorkspaceServer:
     @property
     def database_url(self) -> str:
         """The URL of the server database."""
-        import os
-
         from panel_flowdash.users import USERS_DATABASE_ENV
 
-        return os.environ.get(USERS_DATABASE_ENV) or f"sqlite:///{self.config.server.database}"
+        return os.environ.get(USERS_DATABASE_ENV) or sqlite_url(self.config.server.database)
 
     @property
     def database(self) -> ServerDatabase:
@@ -592,12 +680,15 @@ class WorkspaceServer:
             return dict(self._runtimes)
 
     def close(self, keys: Iterable[str] | None = None) -> None:
-        """Close the runtimes of *keys*, by default all of them."""
+        """Close the runtimes of *keys*; by default all of them and the server database."""
         with self._lock:
             for key in list(self._runtimes if keys is None else keys):
                 runtime = self._runtimes.pop(key, None)
                 if runtime is not None:
                     runtime.close()
+            if keys is None and self._database is not None:
+                self._database.close()
+                self._database = None
 
 
 __all__ = [

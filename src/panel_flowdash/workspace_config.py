@@ -31,6 +31,10 @@ for building what the file describes.
 
 from __future__ import annotations
 
+import ast
+import importlib.machinery
+import importlib.util
+import math
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -40,11 +44,12 @@ from typing import Any
 
 from panel_flowdash.namespaces import (
     CORE,
+    NAMESPACE_ATTRIBUTE,
     RESERVED,
     NamespaceError,
     check_namespace,
     directory_namespace,
-    is_namespace,
+    slug,
     split_library,
 )
 from panel_flowdash.project import (
@@ -173,14 +178,18 @@ class WorkspacesConfig:
 
 
 def workspace_state_dir(state: Path, key: str) -> Path:
-    """Return ``<state>/<key>``, refusing a key that is not a slug or a path that leaves *state*."""
+    """Return ``<state>/<key>``, refusing a key that is not a slug or a link.
+
+    A link could lead outside *state* or into another workspace's state directory.
+    """
     if not is_workspace_key(key):
         raise ValueError(f"{key!r} is not a workspace key.")
     root = Path(state).resolve()
-    path = (root / key).resolve()
-    if path.parent != root:
+    path = root / key
+    if path.is_symlink() or path.resolve() != path:
         raise ValueError(
-            f"The state directory of the workspace {key!r} leads outside {root}: it is a link."
+            f"The state directory of the workspace {key!r} in {root} is a link: it must be a "
+            "directory of its own."
         )
     return path
 
@@ -233,6 +242,7 @@ class _Checker:
         if (
             isinstance(value, bool)
             or not isinstance(value, kinds)
+            or not math.isfinite(value)
             or value < (1 if positive else 0)
         ):
             what = "whole number" if whole else "number"
@@ -280,7 +290,11 @@ class _Checker:
         def expand(match: re.Match) -> str:
             return os.environ.get(match.group(1), match.group(2) or "")
 
-        path = Path(_ENV_REFERENCE.sub(expand, text)).expanduser()
+        expanded = _ENV_REFERENCE.sub(expand, text).strip()
+        if not expanded:
+            self.problem(keys, "is empty once its environment variables are read.")
+            return None
+        path = Path(expanded).expanduser()
         return (path if path.is_absolute() else self.base / path).resolve()
 
     def references(self, value: Any, keys: Sequence) -> None:
@@ -438,30 +452,35 @@ def _directory(
     return name
 
 
-def _declares(directory: Path) -> bool:
-    """Whether the directory's ``__init__.py`` assigns ``namespace``, read without running it."""
-    import ast
-
+def _assigned(path: Path, name: str) -> ast.expr | None:
+    """Return the value the module at *path* assigns to *name* at its top level, read without running it."""
     try:
-        tree = ast.parse((directory / "__init__.py").read_text(encoding="utf-8"))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
-        return False
-    return any(
-        isinstance(node, (ast.Assign, ast.AnnAssign))
-        and any(
-            isinstance(t, ast.Name) and t.id == "namespace"
-            for t in (node.targets if isinstance(node, ast.Assign) else [node.target])
-        )
-        for node in tree.body
-    )
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
+            return value
+    return None
+
+
+def _declares(directory: Path) -> bool:
+    """Whether the directory's ``__init__.py`` assigns ``namespace``, as `directory_namespace` reads it."""
+    return _assigned(directory / "__init__.py", "namespace") is not None
 
 
 def _library_namespaces(check: _Checker, libraries: list[str]) -> dict[str, str]:
-    """Return the namespace of each library a name or a module can tell without importing it.
+    """Return the namespace of each library, as `library_namespace` names it, without importing it.
 
-    An explicit ``name=module`` is taken as written; otherwise the module's
-    top-level package names it, and the module's ``__flowdash_namespace__``
-    is only known once it is imported (`ServerComponents`).
+    An explicit ``name=module`` is taken as written; otherwise the
+    ``__flowdash_namespace__`` the module's source assigns, else its
+    top-level package as a slug.
     """
     namespaces = {}
     for i, name in enumerate(libraries):
@@ -471,42 +490,48 @@ def _library_namespaces(check: _Checker, libraries: list[str]) -> dict[str, str]
         if not module or not re.fullmatch(r"[A-Za-z_][\w.]*(:[A-Za-z_][\w.]*)?", spec):
             check.problem(where, "must be a module name, 'module:attribute' or 'name=module'.")
             continue
-        if explicit is not None:
-            try:
-                namespaces[name] = check_namespace(explicit, "the namespace")
-            except NamespaceError as exc:
-                check.problem(where, str(exc).removeprefix("the namespace: "))
-            continue
-        declared = _declared_library_namespace(module)
-        namespaces[name] = declared or re.sub(r"[^a-z0-9_]+", "_", module.split(".")[0].lower())
+        namespace = explicit
+        if namespace is None:
+            namespace = _declared_library_namespace(module) or slug(module.split(".")[0])
+        try:
+            namespaces[name] = check_namespace(namespace, "the namespace")
+        except NamespaceError as exc:
+            hint = "" if explicit is not None else " Give the library another with 'name=module'."
+            check.problem(where, str(exc).removeprefix("the namespace: ") + hint)
     return namespaces
+
+
+def _module_source(module: str) -> Path | None:
+    """Return the source file of *module*, found without importing it or its parent packages."""
+    # A top-level package is found by every finder, editable installs' too, without running it;
+    # its submodules are found on its path alone, since `find_spec` would import their parents.
+    top, *parts = module.split(".")
+    try:
+        spec = importlib.util.find_spec(top)
+    except (ImportError, ValueError):
+        return None
+    search = spec.submodule_search_locations if spec is not None else None
+    for part in parts:
+        if spec is None or search is None:
+            return None
+        try:
+            spec = importlib.machinery.PathFinder.find_spec(part, list(search))
+        except (ImportError, ValueError):
+            return None
+        if spec is None:
+            return None
+        search = spec.submodule_search_locations
+    if spec is None or not spec.origin or not spec.origin.endswith(".py"):
+        return None
+    return Path(spec.origin)
 
 
 def _declared_library_namespace(module: str) -> str | None:
     """Return the ``__flowdash_namespace__`` a library's source assigns, read without importing it."""
-    import ast
-    import importlib.util
-
-    from panel_flowdash.namespaces import NAMESPACE_ATTRIBUTE
-
-    try:
-        spec = importlib.util.find_spec(module)
-    except (ImportError, ValueError):
-        return None
-    if spec is None or not spec.origin or not spec.origin.endswith(".py"):
-        return None
-    try:
-        tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, ValueError):
-        return None
-    for node in tree.body:
-        if (
-            isinstance(node, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == NAMESPACE_ATTRIBUTE for t in node.targets)
-            and isinstance(node.value, ast.Constant)
-            and is_namespace(node.value.value)
-        ):
-            return node.value.value
+    source = _module_source(module)
+    value = _assigned(source, NAMESPACE_ATTRIBUTE) if source is not None else None
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return value.value
     return None
 
 
@@ -535,6 +560,8 @@ def _workspaces(
             )
             continue
         entry = check.mapping(value, where, _WORKSPACE_KEYS)
+        if value is not None and not isinstance(value, Mapping):
+            continue
         if value is None:
             check.problem(where, "needs a `directory`.", key=True)
             continue
