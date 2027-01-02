@@ -770,6 +770,18 @@ class FlowDashApp(Viewer):
         `panel_flowdash.freshness`.""",
     )
 
+    freshness_log = param.ClassSelector(
+        default=None,
+        class_=freshness.FreshnessLog,
+        allow_None=True,
+        doc="""
+        Where this app's data sources' refresh times are kept, a
+        `panel_flowdash.freshness.FreshnessLog`, when `source_registry`
+        sets no ``freshness_log`` of its own. None, the default, uses the
+        process's default log. Each workspace of a process serving several
+        has its own, so a source of one does not look refreshed in another.""",
+    )
+
     refresh_schedules = param.Boolean(
         default=True,
         doc="""
@@ -1317,7 +1329,7 @@ class FlowDashApp(Viewer):
         registry = self._registry
         # Code running in this session reads this app's refresh times and environment.
         doc = pn.state.curdoc
-        freshness.bind_document(doc, freshness.log_for(self.source_registry))
+        freshness.bind_document(doc, self._freshness_log())
         bind_environ(doc, self._environ)
         self._schedule_refreshes()
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
@@ -1701,10 +1713,17 @@ class FlowDashApp(Viewer):
         """Return a block in which ``${NAME}`` references read this app's environment."""
         return contextlib.nullcontext() if self._environ is None else use_environ(self._environ)
 
+    def _freshness_log(self) -> freshness.FreshnessLog:
+        """Return the log of this app's refresh times, see `freshness_log`."""
+        own = getattr(self.source_registry, "freshness_log", None)
+        if own is None and self.freshness_log is not None:
+            return self.freshness_log
+        return freshness.log_for(self.source_registry)
+
     @contextlib.contextmanager
     def _app_scope(self) -> t.Iterator[None]:
         """Run the block as this app outside a session: its environment and its refresh times."""
-        with self._env_scope(), freshness.use_log(freshness.log_for(self.source_registry)):
+        with self._env_scope(), freshness.use_log(self._freshness_log()):
             yield
 
     @classmethod
@@ -2189,7 +2208,7 @@ class FlowDashApp(Viewer):
                     "settings_class": app.settings_class,
                     **app._project_editor_options,
                     **options,
-                    "freshness_log": freshness.log_for(app.source_registry),
+                    "freshness_log": app._freshness_log(),
                     "notifications": False,
                     "read_only": True,
                 },
@@ -3727,7 +3746,7 @@ class FlowDashApp(Viewer):
                 "asset_kinds": [kind for kind in KINDS if self._kind_on(kind)],
                 **self._project_editor_options,
                 **options,
-                "freshness_log": freshness.log_for(self.source_registry),
+                "freshness_log": self._freshness_log(),
                 "toolbar_extra": toolbar_extra,
             },
         )

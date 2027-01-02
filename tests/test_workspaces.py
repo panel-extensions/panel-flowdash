@@ -29,6 +29,13 @@ ENERGY = EXAMPLES / "energy_transition"
 WIND = EXAMPLES / "wind_energy"
 SECRET = "s3cr3t-cookie-value"
 
+SECRET_STORE = """\
+stores:
+  s: {type: json, path: "${PANEL_OAUTH_SECRET}"}
+store_routing:
+  - {default: s}
+"""
+
 MAP = """
 from panel_flowdash import register
 
@@ -402,7 +409,7 @@ def test_a_reference_outside_the_allowlist_is_refused_without_its_value(env, tmp
     directory = _project(
         tmp_path,
         "a",
-        {PROJECT_FILE: "database:\n  url: postgresql://u:${PANEL_OAUTH_SECRET}@db/x\n"},
+        {PROJECT_FILE: SECRET_STORE},
     )
     path = _config(tmp_path, f"a:\n  directory: {directory}\n  env: [SALES_DIR]\n")
     with pytest.raises(WorkspaceError, match="PANEL_OAUTH_SECRET") as info:
@@ -477,25 +484,43 @@ def test_closing_one_runtime_leaves_the_other_working(env, tmp_path, servers):
     assert [m.asset_id for m in again.store.all_assets()] == ["y"]
 
 
-def test_a_project_database_is_released_on_close(env, tmp_path, servers):
-    one = _project(
-        tmp_path, "one", {PROJECT_FILE: f"database:\n  url: sqlite:///{tmp_path / 'own.db'}\n"}
-    )
+@pytest.mark.parametrize(
+    "section", ["{}", "null", "{prefix: custom_}", "\n  url: sqlite:///{tmp}/own.db"]
+)
+def test_a_project_database_section_is_refused(env, tmp_path, servers, section):
+    text = f"title: One\ndatabase: {section.replace('{tmp}', str(tmp_path))}\n"
+    one = _project(tmp_path, "one", {PROJECT_FILE: text})
     server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
-    runtime = server.runtime("one")
-    db = runtime.store.db
-    assert "database_url" not in runtime.params
-    assert str(db.url.database) == str(tmp_path / "own.db")
+    with pytest.raises(WorkspaceError) as info:
+        server.runtime("one")
+    message = str(info.value)
+    assert f"state/one/{PROJECT_FILE}:2:1: database:" in message
+    assert "the server decides" in message
+    assert not (tmp_path / "own.db").exists()
+    assert not (tmp_path / "state" / "one" / STATE_DB).exists()
+
+
+def test_workspaces_keep_their_data_apart_across_a_reopen(env, tmp_path, servers):
+    from panel_flowdash import AssetModel
+
+    one, two = _project(tmp_path, "one"), _project(tmp_path, "two")
+    path = _config(tmp_path, f"one:\n  directory: {one}\ntwo:\n  directory: {two}\n")
+    server = servers(path)
+    for key in ("one", "two"):
+        runtime = server.runtime(key)
+        runtime.store.save_asset(
+            AssetModel.from_dict({"asset_id": f"{key}-a", "title": key, "user_id": "me"})
+        )
+        runtime.ledger.add("m", 1.0, user=f"{key}-user")
+        runtime.audit.record("tool_call", person=f"{key}-user")
     server.close()
-    assert db not in sql_store._DATABASES.values()
-
-
-@pytest.mark.parametrize("section", ["{}", "null", "{prefix: custom_}"])
-def test_a_database_section_without_url_keeps_the_state_database(env, tmp_path, servers, section):
-    one = _project(tmp_path, "one", {PROJECT_FILE: f"database: {section}\n"})
-    runtime = servers(_config(tmp_path, f"one:\n  directory: {one}\n")).runtime("one")
-    assert runtime.store is not None
-    assert str(runtime.store.db.url.database) == str(runtime.state_dir / STATE_DB)
+    server = servers(path)
+    for key, other in (("one", "two"), ("two", "one")):
+        runtime = server.runtime(key)
+        assert [m.asset_id for m in runtime.store.all_assets()] == [f"{key}-a"]
+        assert set(runtime.ledger.people_spent("m")) == {f"{key}-user"}
+        assert {e["person"] for e in runtime.audit.entries()} == {f"{key}-user"}
+        assert runtime.store.db is not server.runtime(other).store.db
 
 
 def test_a_state_path_with_a_question_mark_stays_a_path(env, tmp_path, servers):
@@ -505,26 +530,6 @@ def test_a_state_path_with_a_question_mark_stays_a_path(env, tmp_path, servers):
     runtime = servers(_config(root, f"one:\n  directory: {one}\n")).runtime("one")
     assert str(runtime.store.db.url.database) == str(runtime.state_dir / STATE_DB)
     assert (runtime.state_dir / STATE_DB).is_file()
-
-
-def test_two_workspaces_on_one_database_keep_it_open(env, tmp_path, servers):
-    url = f"sqlite:///{tmp_path / 'shared.db'}"
-    one = _project(tmp_path, "one", {PROJECT_FILE: f"database:\n  url: {url}\n"})
-    two = _project(tmp_path, "two", {PROJECT_FILE: f"database:\n  url: {url}\n  prefix: two_\n"})
-    three = _project(tmp_path, "three", {PROJECT_FILE: f"database:\n  url: {url}\n"})
-    server = servers(
-        _config(
-            tmp_path,
-            f"one:\n  directory: {one}\ntwo:\n  directory: {two}\nthree:\n  directory: {three}\n",
-        )
-    )
-    first, second, third = (server.runtime(k) for k in ("one", "two", "three"))
-    assert first.store.db is third.store.db and first.store.db is not second.store.db
-    server.close(["one"])
-    # The same database and prefix stays open for `three`; another prefix is not touched.
-    assert third.store.db in sql_store._DATABASES.values()
-    assert second.store.db in sql_store._DATABASES.values()
-    assert third.store.all_assets() == []
 
 
 def test_a_failed_build_keeps_the_restriction_of_a_shared_directory(env, tmp_path, servers):
@@ -546,9 +551,7 @@ def test_a_failed_build_keeps_the_restriction_of_a_shared_directory(env, tmp_pat
     assert restricted is eu.app._environ
     # `us` fails to build: its project file reads a variable outside its allowlist.
     (tmp_path / "state" / "us").mkdir(parents=True)
-    (tmp_path / "state" / "us" / PROJECT_FILE).write_text(
-        "database:\n  url: postgresql://u:${PANEL_OAUTH_SECRET}@db/x\n"
-    )
+    (tmp_path / "state" / "us" / PROJECT_FILE).write_text(SECRET_STORE)
     with pytest.raises(WorkspaceError, match="PANEL_OAUTH_SECRET"):
         server.runtime("us")
     assert project_module._RESTRICTED[shared.resolve()] is restricted
@@ -779,3 +782,206 @@ def test_two_directories_with_one_namespace_are_a_problem(tmp_path):
         "workspaces.two.directory: another directory already has the namespace 'x'" in p
         for p in _problems(path)
     )
+
+
+# ---------------------------------------------------------------------------
+# What each runtime keeps to itself, and closing
+# ---------------------------------------------------------------------------
+
+COMPLEX = EXAMPLES / "complex_dataflow"
+
+
+def test_runtimes_keep_their_own_refresh_times(env, tmp_path, servers):
+    import datetime as dt
+
+    from panel_flowdash import freshness
+    from panel_flowdash.app import FlowDashApp
+
+    east, west = _project(tmp_path, "east"), _project(tmp_path, "west")
+    server = servers(
+        _config(tmp_path, f"east:\n  directory: {east}\nwest:\n  directory: {west}\n")
+    )
+    e, w = server.runtime("east"), server.runtime("west")
+    x, y = e.start_schedules(), w.start_schedules()
+    assert x is not None and y is not None and x is not y
+    when = dt.datetime(2026, 3, 1, tzinfo=dt.UTC)
+    with x.context.scope():
+        freshness.record_refresh("sales", at=when)
+    with y.context.scope():
+        assert freshness.last_refreshed("sales") is None
+    with x.context.scope():
+        assert freshness.last_refreshed("sales") == when
+    assert freshness.default_log().last_refreshed("sales") is None
+    # A session's app keeps the workspace's times too.
+    assert FlowDashApp(registry=e.components, **e.params)._freshness_log() is e.freshness_log
+    server.close(["east"])
+    with y.context.scope():
+        assert freshness.last_refreshed("sales") is None
+
+
+@pytest.mark.parametrize("order", [("charts", "annual"), ("annual", "charts")])
+def test_only_the_owner_registers_its_pages(env, tmp_path, servers, order):
+    from panel_flowdash.app import FlowDashApp
+
+    annual = _project(tmp_path, "annual")
+    path = _config(
+        tmp_path,
+        f"""
+        charts:
+          directory: {COMPLEX}
+        annual:
+          directory: {annual}
+          namespaces: [annual, complex_dataflow]
+        """,
+    )
+    server = servers(path)
+    runtimes = {key: server.runtime(key) for key in order}
+    pages = {
+        key: set(FlowDashApp(registry=r.components, **r.params)._page_entries)
+        for key, r in runtimes.items()
+    }
+    assert "Components/state_filter" in pages["charts"]
+    assert pages["annual"] == set()
+    shared = runtimes["annual"].components["Components/state_filter"]
+    assert shared.metadata.component and not shared.metadata.page
+    assert runtimes["charts"].components["Components/state_filter"].metadata.page
+
+
+def _state_databases(state_dir) -> list:
+    from panel_flowdash import database
+
+    target = str((state_dir / STATE_DB).resolve())
+    found = [k for k in sql_store._DATABASES if target in k[0]]
+    return found + [k for k in database._STORES if target in str(k[0])]
+
+
+def test_a_failed_build_releases_the_database_it_opened(env, tmp_path, servers):
+    from panel_flowdash import AssetModel
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    runtime.store.save_asset(
+        AssetModel.from_dict({"asset_id": "a", "title": "A", "user_id": "me"})
+    )
+    server.close()
+    assert _state_databases(runtime.state_dir) == []
+    # The database holds assets, so routing them to a named store is refused after it opened.
+    (runtime.state_dir / PROJECT_FILE).write_text(
+        "stores:\n  local: {type: json, path: ./local}\nstore_routing:\n  - {default: local}\n"
+    )
+    with pytest.raises(WorkspaceError, match="already contains assets"):
+        server.runtime("one")
+    server.close()
+    assert _state_databases(runtime.state_dir) == []
+    assert project_module._RESTRICTED == {}
+
+
+@pytest.mark.parametrize("mount", ["/w/june", "not a mount"])
+def test_building_routes_keeps_the_environment_releasable(env, tmp_path, servers, mount):
+    june, july = _project(tmp_path, "june"), _project(tmp_path, "july")
+    server = servers(
+        _config(tmp_path, f"june:\n  directory: {june}\njuly:\n  directory: {july}\n")
+    )
+    runtime = server.runtime("june")
+    server.runtime("july")
+    try:
+        runtime.build_routes(mount=mount)
+    except ValueError:
+        assert mount == "not a mount"
+    server.close(["june"])
+    assert june.resolve() not in project_module._RESTRICTED
+    assert runtime.state_dir not in project_module._RESTRICTED
+    assert july.resolve() in project_module._RESTRICTED
+    server.close()
+    assert project_module._RESTRICTED == {}
+
+
+def test_closing_goes_on_past_a_failure(env, tmp_path, servers):
+    class Broken:
+        def __init__(self, entry, server):
+            self.state_dir = server.config.state_dir(entry.key)
+
+        def close(self):
+            raise RuntimeError("cannot close")
+
+    register_kind("broken", Broken)
+    try:
+        one = _project(tmp_path, "one")
+        path = _config(
+            tmp_path,
+            f"bad:\n  directory: {tmp_path}\n  kind: broken\none:\n  directory: {one}\n",
+        )
+        server = servers(path)
+        server.runtime("bad")
+        runtime = server.runtime("one")
+        database = server.database
+        with pytest.raises(RuntimeError, match="cannot close"):
+            server.close()
+    finally:
+        unregister_kind("broken")
+    assert runtime._closed
+    assert _state_databases(runtime.state_dir) == []
+    assert database.db not in sql_store._DATABASES.values()
+    assert project_module._RESTRICTED == {}
+    assert server.runtimes() == {}
+
+
+def test_a_runtime_closed_directly_is_built_again(env, tmp_path, servers):
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    runtime.close()
+    runtime.close()
+    again = server.runtime("one")
+    assert again is not runtime and not again.closed
+    assert again.store.all_assets() == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_seeding_creates_private_state(env, tmp_path, servers):
+    import stat
+
+    one = _project(tmp_path, "one", {PROJECT_FILE: "title: One\n", "logo.svg": "<svg/>"})
+    (one / PROJECT_FILE).write_text("title: One\ntheme:\n  logo: logo.svg\n")
+    one.chmod(0o700)
+    (one / PROJECT_FILE).chmod(0o600)
+    (one / "logo.svg").chmod(0o644)
+    previous = os.umask(0o002)
+    try:
+        runtime = servers(_config(tmp_path, f"one:\n  directory: {one}\n")).runtime("one")
+    finally:
+        os.umask(previous)
+
+    def mode(path):
+        return stat.S_IMODE(path.stat().st_mode)
+
+    assert mode(tmp_path / "state") == 0o700
+    assert mode(runtime.state_dir) == 0o700
+    assert mode(runtime.state_dir / SEEDED_MARKER.parent) == 0o700
+    assert mode(runtime.state_dir / PROJECT_FILE) == 0o600
+    assert mode(runtime.state_dir / "logo.svg") == 0o600
+
+
+def test_check_refuses_a_null_directory(env, tmp_path, capsys):
+    path = _config(tmp_path, "one:\n  directory: null\n")
+    with pytest.raises(SystemExit) as info:
+        main(["workspaces", "check", str(path)])
+    assert info.value.code == 1
+    assert "workspaces.yaml:5:" in (err := capsys.readouterr().err)
+    assert "workspaces.one.directory: needs a path." in err
+    assert sorted(os.listdir(tmp_path)) == ["workspaces.yaml"]
+
+
+def test_check_refuses_a_state_directory_that_is_a_file(env, tmp_path, capsys):
+    one = _project(tmp_path, "one")
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "store").write_text("x")
+    path = _config(tmp_path, f"store:\n  directory: {one}\n")
+    with pytest.raises(SystemExit) as info:
+        main(["workspaces", "check", str(path)])
+    assert info.value.code == 1
+    err = capsys.readouterr().err
+    assert "workspaces.yaml:4:" in err and "workspaces.store:" in err and "is a file" in err
+    assert sorted(os.listdir(tmp_path / "state")) == ["store"]
+    assert (tmp_path / "state" / "store").read_text() == "x"

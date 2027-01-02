@@ -18,12 +18,12 @@ the runtime factory registered for the kind, with `register_kind` or the
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import importlib.metadata
 import json
 import logging
 import os
-import shutil
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -187,12 +187,20 @@ class ServerComponents:
             )
         # Filtered before the ids are chosen, so a page the workspace doesn't take
         # can't claim the plain id of a component it does.
-        entries = [
-            e
-            for ns in entry.namespaces
-            for e in self.components.entries.values()
-            if e.namespace == ns and (e.metadata.component or ns == entry.namespace)
-        ]
+        entries = []
+        for ns in entry.namespaces:
+            for e in self.components.entries.values():
+                if e.namespace != ns:
+                    continue
+                if ns == entry.namespace:
+                    entries.append(e)
+                elif e.metadata.component:
+                    # Copied, so the owner's entry keeps its page.
+                    if e.metadata.page:
+                        e = dataclasses.replace(
+                            e, metadata=dataclasses.replace(e.metadata, page=False)
+                        )
+                    entries.append(e)
         present = {e.namespace for e in entries}
         sources = {ns: self.components.sources[ns] for ns in entry.namespaces if ns in present}
         return ComponentView(entries, sources=sources)
@@ -209,18 +217,18 @@ def seed_state(directory: Path, state_dir: Path) -> bool:
     The project file is copied, or an empty one is written so the admin
     view saves into the state directory, with the theme's logo and favicon
     when they are files next to it. A file already in *state_dir* is kept,
-    and a state directory seeded once is never seeded again.
+    and a state directory seeded once is never seeded again. Directories
+    and files created here are private to the server's account.
     """
     marker = state_dir / SEEDED_MARKER
     if marker.exists():
         return False
-    state_dir.mkdir(parents=True, exist_ok=True)
+    _private_dirs(state_dir)
     source, target = directory / PROJECT_FILE, state_dir / PROJECT_FILE
-    if not target.exists():
-        if source.is_file():
-            shutil.copyfile(source, target)
-        else:
-            target.write_text("", encoding="utf-8")
+    if source.is_file():
+        _private_copy(source, target)
+    else:
+        _private_write(target, b"")
     if source.is_file():
         try:
             theme = load_project(source, lazy=True).raw("theme") or {}
@@ -231,6 +239,39 @@ def seed_state(directory: Path, state_dir: Path) -> bool:
                 directory, state_dir, theme.get(name) if isinstance(theme, dict) else None
             )
     return True
+
+
+def _private_dirs(path: Path) -> None:
+    """Make *path* and its missing parents, each new one readable by this account only."""
+    missing = []
+    while not path.exists():
+        missing.append(path)
+        path = path.parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        else:
+            # mkdir's mode is narrowed by the umask only, which can't widen it.
+            os.chmod(directory, 0o700)
+    if missing and not missing[0].is_dir():
+        raise WorkspaceError(f"{missing[0]} is not a directory.")
+
+
+def _private_write(target: Path, data: bytes, mode: int = 0o600) -> None:
+    """Write *data* to the new file *target*, readable by this account only; keep an existing file."""
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
+def _private_copy(source: Path, target: Path) -> None:
+    """Copy *source* to the new file *target*, no more readable than either 0600 or *source*."""
+    _private_write(target, source.read_bytes(), source.stat().st_mode & 0o600)
 
 
 def _copy_within(directory: Path, state_dir: Path, value: Any) -> None:
@@ -245,15 +286,28 @@ def _copy_within(directory: Path, state_dir: Path, value: Any) -> None:
     if not source.is_relative_to(root) or not source.is_file():
         return
     target = state_dir / source.relative_to(root)
-    if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+    _private_dirs(target.parent)
+    _private_copy(source, target)
 
 
 def _mark_seeded(state_dir: Path) -> None:
     marker = state_dir / SEEDED_MARKER
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(dt.datetime.now(dt.UTC).isoformat(), encoding="utf-8")
+    _private_dirs(marker.parent)
+    _private_write(marker, dt.datetime.now(dt.UTC).isoformat().encode())
+
+
+def _close_all(steps: Iterable[Callable[[], Any]]) -> None:
+    """Run every step, then raise what failed: the error itself, or a group of several."""
+    errors = []
+    for step in steps:
+        try:
+            step()
+        except Exception as exc:
+            errors.append(exc)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise ExceptionGroup("Closing the workspaces failed", errors)
 
 
 class WorkspaceRuntime:
@@ -261,10 +315,11 @@ class WorkspaceRuntime:
 
     Its project directory is read-only: components, data and the seed of
     its state. The state directory holds the project file the admin view
-    writes, the assets, ledger and audit log (``flowdash.db``, unless the
-    project file names a ``database``), schedules and OAuth tokens. The
-    project file reads only the environment variables the entry's ``env``
-    allows, and the shared AI keys.
+    writes, the assets, ledger and audit log (always ``flowdash.db``: a
+    project file naming a ``database`` is refused, since the server decides
+    where a workspace's data lives), schedules and OAuth tokens. Its data
+    sources' refresh times are its own. The project file reads only the
+    environment variables the entry's ``env`` allows, and the shared AI keys.
 
     The project directory's ``__init__.py`` gives the app's options as for
     ``flowdash serve``, except ``store``, ``database_url`` and
@@ -280,12 +335,16 @@ class WorkspaceRuntime:
         from panel_flowdash.app import FlowDashApp
         from panel_flowdash.auth import AuthConfig, resolve_identity
         from panel_flowdash.command.serve import project_options
+        from panel_flowdash.freshness import FreshnessLog
 
         self.entry = entry
         self._server = server
         self.key = entry.key
         self.directory = entry.directory
-        self.state_dir = server.config.state_dir(entry.key)
+        try:
+            self.state_dir = server.config.state_dir(entry.key)
+        except ValueError as exc:
+            raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
         self.components = server.components.view(entry)
         self._scheduler = None
         self._closed = False
@@ -299,11 +358,17 @@ class WorkspaceRuntime:
         for name in self.IGNORED_OPTIONS:
             options.pop(name, None)
         try:
-            section = load_project(self.project_file, lazy=True).raw("database")
+            project = load_project(self.project_file, lazy=True)
         except ProjectError as exc:
             raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
-        if not _names_database(section):
-            options["database_url"] = sqlite_url(self.state_dir / STATE_DB)
+        if "database" in project.data:
+            problem = project.problem(
+                ("database",),
+                "database: a workspace keeps its assets, ledger and audit log in its state "
+                "directory, where the server decides: remove this section.",
+                key=True,
+            )
+            raise WorkspaceError(f"Workspace {self.key!r}: {problem}")
         self.params: dict[str, Any] = dict(
             project=self.project_file,
             project_dir=self.directory,
@@ -311,6 +376,8 @@ class WorkspaceRuntime:
             auth_config=AuthConfig.from_module(init_mod) if init_mod is not None else None,
             settings_sources=dict.fromkeys(options, "__init__.py"),
             **options,
+            database_url=sqlite_url(self.state_dir / STATE_DB),
+            freshness_log=FreshnessLog(),
         )
         if self.params["auth_config"] is None:
             del self.params["auth_config"]
@@ -325,12 +392,19 @@ class WorkspaceRuntime:
                     logger.info("Seeded the workspace %r: %s", self.key, seeded)
                 _mark_seeded(self.state_dir)
         except BaseException as exc:
-            # Put back the restrictions another workspace on the same directory had.
-            self._release_database()
-            self._restore(previous)
+            try:
+                self._release_database()
+            finally:
+                # Put back the restrictions another workspace on the same directory had.
+                self._restore(previous)
             if isinstance(exc, (ProjectError, ValueError, ComponentLibraryError)):
                 raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
             raise
+
+    @property
+    def closed(self) -> bool:
+        """Whether `close` was called."""
+        return self._closed
 
     @property
     def store(self):
@@ -341,6 +415,11 @@ class WorkspaceRuntime:
     def source_registry(self):
         """The workspace's data sources."""
         return self.app.source_registry
+
+    @property
+    def freshness_log(self):
+        """When the workspace's data sources were last refreshed."""
+        return self.params["freshness_log"]
 
     @property
     def ledger(self):
@@ -357,9 +436,6 @@ class WorkspaceRuntime:
         from panel_flowdash.app import FlowDashApp
 
         self._scheduler = FlowDashApp.start_schedules(registry=self.components, **self.params)
-        # The scheduler's app restricted the directories anew, with the same allowlist:
-        # keep the runtime's restriction so that `close` finds and lifts it.
-        self._restore(dict.fromkeys(self._paths(), self.app._environ))
         return self._scheduler
 
     def build_routes(self, **params) -> dict[str, Any]:
@@ -369,11 +445,19 @@ class WorkspaceRuntime:
         return FlowDashApp.build_routes(registry=self.components, **{**self.params, **params})
 
     def close(self) -> None:
-        """Stop the schedules and release the databases and the environment it opened."""
+        """Stop the schedules and release the databases and the environment it opened.
+
+        Every step is tried; the first failure is raised after the rest.
+        The server forgets the runtime, so asking for it again builds it anew.
+        """
         if self._closed:
             return
         self._closed = True
-        scheduler = self._scheduler
+        self._server._forget(self)
+        _close_all((self._stop_schedules, self._release_database, self._lift_env))
+
+    def _stop_schedules(self) -> None:
+        scheduler, self._scheduler = self._scheduler, None
         if scheduler is not None:
             import panel as pn
 
@@ -382,8 +466,6 @@ class WorkspaceRuntime:
                 pn.state.cancel_task(scheduler.name)
             except KeyError:
                 pass
-        self._release_database()
-        self._lift_env()
 
     def _paths(self) -> tuple[Path, Path]:
         return (self.directory.resolve(), self.state_dir.resolve())
@@ -412,41 +494,41 @@ class WorkspaceRuntime:
                     _RESTRICTED[path] = environ
 
     def _lift_env(self) -> None:
-        """Lift this workspace's restrictions, handing a shared directory to a workspace still open."""
-        from panel_flowdash.project import _ENV_LOCK, _RESTRICTED
+        """Lift the restrictions on this workspace's directories, handing a shared one to a workspace still open.
 
-        environ = getattr(getattr(self, "app", None), "_environ", None)
-        if environ is None:
-            return
-        others = self._others()
-        with _ENV_LOCK:
-            for path in self._paths():
-                if _RESTRICTED.get(path) is not environ:
-                    continue
-                successor = next(
+        Every app built for the workspace (its sessions', its routes' and
+        its schedules') restricts the same directories anew, so the
+        restriction found is lifted whichever app set it.
+        """
+        self._restore(
+            {
+                path: next(
                     (
                         other.app._environ
-                        for other in others
+                        for other in self._others()
                         if path in other._paths() and other.app._environ is not None
                     ),
                     None,
                 )
-                if successor is None:
-                    _RESTRICTED.pop(path, None)
-                else:
-                    _RESTRICTED[path] = successor
+                for path in self._paths()
+            }
+        )
 
     def _release_database(self) -> None:
-        """Release the database the app opened, unless another open workspace uses it too."""
-        stores = getattr(getattr(self, "app", None), "_database", None)
-        if stores is None:
-            return
-        db = stores[0].db
-        for other in self._others():
-            other_stores = getattr(other.app, "_database", None)
-            if other_stores is not None and other_stores[0].db is db:
-                return
-        _release_database(db)
+        """Release the workspace's database, opened or left open by a failed build."""
+        from sqlalchemy.engine import make_url
+
+        from panel_flowdash import sql_store
+
+        target = (self.state_dir / STATE_DB).resolve()
+        with sql_store._DATABASES_LOCK:
+            found = []
+            for (url, _prefix, _pid), db in sql_store._DATABASES.items():
+                parsed = make_url(url)
+                if parsed.get_backend_name() == "sqlite" and parsed.database:
+                    if Path(parsed.database).resolve() == target:
+                        found.append(db)
+        _close_all([lambda db=db: _release_database(db) for db in found])
 
     def __repr__(self) -> str:  # noqa: D105
         return f"WorkspaceRuntime({self.key!r}, state_dir={str(self.state_dir)!r})"
@@ -457,13 +539,6 @@ def sqlite_url(path: Path) -> str:
     from sqlalchemy.engine import URL
 
     return URL.create("sqlite", database=str(path)).render_as_string(hide_password=False)
-
-
-def _names_database(section: Any) -> bool:
-    """Whether a project file's ``database`` section names a database of its own."""
-    if isinstance(section, str):
-        return bool(section.strip())
-    return isinstance(section, Mapping) and bool(section.get("url"))
 
 
 def _release_database(db: Database) -> None:
@@ -657,16 +732,19 @@ class WorkspaceServer:
         """The server database, with the workspaces of the file written to it."""
         with self._lock:
             if self._database is None:
-                self.config.server.state.mkdir(parents=True, exist_ok=True)
+                _private_dirs(self.config.server.state)
                 database = ServerDatabase.open(self.database_url)
                 database.sync_config(self.config)
                 self._database = database
             return self._database
 
     def runtime(self, key: str) -> Any:
-        """Return the runtime of the workspace *key*, built the first time."""
+        """Return the runtime of the workspace *key*, built the first time or once it was closed."""
         with self._lock:
             runtime = self._runtimes.get(key)
+            if runtime is not None and getattr(runtime, "closed", False):
+                del self._runtimes[key]
+                runtime = None
             if runtime is None:
                 entry = self.config.workspaces.get(key)
                 if entry is None:
@@ -679,16 +757,30 @@ class WorkspaceServer:
         with self._lock:
             return dict(self._runtimes)
 
-    def close(self, keys: Iterable[str] | None = None) -> None:
-        """Close the runtimes of *keys*; by default all of them and the server database."""
+    def _forget(self, runtime: Any) -> None:
+        """Drop *runtime*, closed by itself, so the next `runtime` call builds its workspace anew."""
         with self._lock:
-            for key in list(self._runtimes if keys is None else keys):
-                runtime = self._runtimes.pop(key, None)
-                if runtime is not None:
-                    runtime.close()
+            for key, value in list(self._runtimes.items()):
+                if value is runtime:
+                    del self._runtimes[key]
+
+    def close(self, keys: Iterable[str] | None = None) -> None:
+        """Close the runtimes of *keys*; by default all of them and the server database.
+
+        Every runtime is closed, and the server database too, even when one
+        fails; then the failure is raised.
+        """
+        with self._lock:
+            runtimes = [
+                runtime
+                for key in list(self._runtimes if keys is None else keys)
+                if (runtime := self._runtimes.pop(key, None)) is not None
+            ]
+            steps = [runtime.close for runtime in runtimes]
             if keys is None and self._database is not None:
-                self._database.close()
-                self._database = None
+                database, self._database = self._database, None
+                steps.append(database.close)
+            _close_all(steps)
 
 
 __all__ = [

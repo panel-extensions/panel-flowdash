@@ -8,7 +8,7 @@ The file has three sections::
       idle_minutes: 30
       threads: 8
       ai:
-        providers: {openrouter: {api_key: ${OPENROUTER_API_KEY}}}
+        providers: {openrouter: {api_key: '${OPENROUTER_API_KEY}'}}
         monthly_cap: 500
     components:
       libraries: [lumen.flowdash, anndata=lumen_anndata.flowdash.app:COMPONENT_LIBRARY]
@@ -191,6 +191,11 @@ def workspace_state_dir(state: Path, key: str) -> Path:
             f"The state directory of the workspace {key!r} in {root} is a link: it must be a "
             "directory of its own."
         )
+    if path.exists() and not path.is_dir():
+        raise ValueError(
+            f"The state directory of the workspace {key!r} in {root} is a file: it must be a "
+            "directory."
+        )
     return path
 
 
@@ -275,6 +280,9 @@ class _Checker:
         return names
 
     def path(self, value: Any, keys: Sequence) -> Path | None:
+        if value is None:
+            self.problem(keys, "needs a path.")
+            return None
         text = self.text(value, keys)
         if text is None:
             return None
@@ -331,7 +339,7 @@ def parse_workspaces(text: str, path: str | os.PathLike) -> WorkspacesConfig:
     server = _server(check, data.get("server"))
     libraries, directories = _components(check, data.get("components"))
     library_namespaces = _library_namespaces(check, libraries)
-    workspaces = _workspaces(check, data, directories, library_namespaces)
+    workspaces = _workspaces(check, data, directories, library_namespaces, server.state)
     taken = set(library_namespaces.values())
     for directory in directories.values():
         if directory.namespace in taken:
@@ -371,7 +379,8 @@ def load_workspaces(path: str | os.PathLike) -> WorkspacesConfig:
 def _server(check: _Checker, value: Any) -> ServerSettings:
     keys = ("server",)
     section = check.mapping(value, keys, _SERVER_KEYS)
-    state = check.path(section.get("state"), (*keys, "state")) if "state" in section else None
+    raw = section.get("state")
+    state = check.path(raw, (*keys, "state")) if raw is not None else None
     if state is None:
         state = check.base / "state"
     elif state.exists() and not state.is_dir():
@@ -540,6 +549,7 @@ def _workspaces(
     data: Mapping[str, Any],
     directories: dict[Path, ComponentDirectory],
     library_namespaces: Mapping[str, str],
+    state: Path,
 ) -> dict[str, WorkspaceEntry]:
     if "workspaces" not in data:
         check.problem((), "has no `workspaces` section.")
@@ -548,6 +558,7 @@ def _workspaces(
     if not listed and (data["workspaces"] is None or isinstance(data["workspaces"], Mapping)):
         check.problem(("workspaces",), "lists no workspace.")
     drafts = []
+    state_dirs: dict[Path, str] = {}
     for key, value in listed.items():
         where = ("workspaces", key)
         if not is_workspace_key(key):
@@ -559,6 +570,19 @@ def _workspaces(
                 key=True,
             )
             continue
+        try:
+            state_dir = workspace_state_dir(state, key).resolve()
+        except ValueError as exc:
+            check.problem(where, str(exc), key=True)
+            continue
+        if state_dir in state_dirs:
+            check.problem(
+                where,
+                f"its state directory {state_dir} is also that of {state_dirs[state_dir]!r}.",
+                key=True,
+            )
+            continue
+        state_dirs[state_dir] = key
         entry = check.mapping(value, where, _WORKSPACE_KEYS)
         if value is not None and not isinstance(value, Mapping):
             continue
