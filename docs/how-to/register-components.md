@@ -201,10 +201,13 @@ components get the same editors by marking a param with
 
 ### Optional explorer views
 
-Two views join the built-in ones only when their package is installed, and are
-never picked for you: `Views/Perspective` (a pivot table and chart grid,
-activated by `panel-perspective`) and `Views/GraphicWalker` (a drag-and-drop
-chart builder, `pip install 'panel-flowdash[graphic-walker]'`). Both take any
+Two explorer views are never picked for you, and the assistant only places
+them when asked to by name: `Views/Perspective` (a pivot table and chart grid)
+and `Views/GraphicWalker` (a drag-and-drop chart builder, `pip install
+'panel-flowdash[graphic-walker]'`). Perspective uses the `panel-perspective`
+package when it is installed and Panel's own Perspective pane otherwise; a
+view saved with one loads with the other. GraphicWalker is only offered where
+`panel-graphic-walker` is installed. Both take any
 DataFrame, Narwhals frame or Queryable on `data`, follow the dashboard's global
 filters and linked selections, and load at most `row_limit` rows (100,000 by
 default); a note under the view says when the rows were cut.

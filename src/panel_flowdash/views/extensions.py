@@ -4,7 +4,8 @@ Standalone Panel extensions (such as ``panel-perspective``,
 ``panel-graphic-walker``, ``panel-vizzu`` and ``panel-vtk``) stay completely
 decoupled from ``panel-flowdash``. Optional curated node wrappers live here and
 activate lazily only when the underlying package is importable in the
-environment.
+environment. ``Views/Perspective`` falls back on Panel's own Perspective pane
+when ``panel-perspective`` is not installed.
 """
 
 from __future__ import annotations
@@ -28,6 +29,11 @@ class OptionalViewSpec:
     component_id: str
     package: str
     factory: Callable[[], type[Viewer]]
+    #: Replaces the import check on *package* when the view has another backend.
+    available: Callable[[], bool] | None = None
+
+    def is_available(self) -> bool:
+        return self.available() if self.available is not None else _is_available(self.package)
 
 
 logger = logging.getLogger("panel_flowdash")
@@ -80,11 +86,16 @@ def register_optional_view(
     component_id: str,
     package: str,
     factory: Callable[[], type[Viewer]],
+    available: Callable[[], bool] | None = None,
 ) -> None:
-    """Register an optional view wrapper activated only when *package* can be imported."""
+    """Register an optional view wrapper activated only when *package* can be imported.
+
+    Pass *available* to decide activation some other way, for a view that falls
+    back on a component outside *package*.
+    """
     if any(spec.component_id == component_id for spec in _OPTIONAL_VIEWS):
         return
-    spec = OptionalViewSpec(component_id, package, factory)
+    spec = OptionalViewSpec(component_id, package, factory, available)
     _OPTIONAL_VIEWS.append(spec)
     _activate_late(spec)
 
@@ -93,7 +104,7 @@ def _activate_late(spec: OptionalViewSpec) -> None:
     """Add *spec*'s view to the built-in registries when FlowDash has already built them."""
     widgets = sys.modules.get("panel_flowdash.widgets")
     builtins = getattr(widgets, "BUILTIN_COMPONENTS", None)
-    if builtins is None or not _is_available(spec.package):
+    if builtins is None or not spec.is_available():
         return
     try:
         view = spec.factory()
@@ -116,7 +127,7 @@ def optional_extension_views() -> dict[str, type[Viewer]]:
     """Return optional extension view components whose backing packages are installed."""
     views: dict[str, type[Viewer]] = {}
     for spec in _OPTIONAL_VIEWS:
-        if not _is_available(spec.package):
+        if not spec.is_available():
             continue
         try:
             views[spec.component_id] = spec.factory()
@@ -132,21 +143,34 @@ def _interactive_placeholder(ctx: t.Any, kind: str) -> t.Any:
     return Placeholder(INTERACTIVE_TEXT.format(kind=kind), node=ctx.node)
 
 
+def _perspective_class() -> type | None:
+    """Return panel-perspective's pane if it imports, else Panel's own, else None."""
+    try:
+        return importlib.import_module("panel_perspective").Perspective
+    except ImportError:
+        pass
+    import panel.ui
+
+    return getattr(panel.ui, "Perspective", None)
+
+
 def _build_perspective_view() -> type[Viewer]:
     from panel_flowdash.views._explorer import ExplorerView
     from panel_flowdash.views.base import register_view, spec_param
 
-    pp = importlib.import_module("panel_perspective")
-    perspective_cls = pp.Perspective
+    perspective_cls = _perspective_class()
+    if perspective_cls is None:
+        raise ImportError("Neither panel-perspective nor Panel provides a Perspective pane.")
 
     @register_view(
         title="Perspective",
         icon="pivot_table_chart",
         description=(
             "Interactive Perspective pivot and grid view over any Narwhals frame or Queryable "
-            "(up to the row limit, all columns), activated when panel-perspective is installed."
+            "(up to the row limit, all columns)."
         ),
         summary="Interactive pivot grid; only if the user asks for it.",
+        tags=["on-request"],
         default_size={"height": 420},
         min_size={"height": 220},
     )
@@ -247,6 +271,7 @@ def _build_graphic_walker_view() -> type[Viewer]:
             "Queryable, up to the row limit, activated when panel-graphic-walker is installed."
         ),
         summary="Drag-and-drop chart explorer; only if the user asks for it.",
+        tags=["on-request"],
         default_size={"height": 560},
         min_size={"height": 320},
     )
@@ -319,7 +344,12 @@ def _build_graphic_walker_view() -> type[Viewer]:
     return GraphicWalkerView
 
 
-register_optional_view("Views/Perspective", "panel_perspective", _build_perspective_view)
+register_optional_view(
+    "Views/Perspective",
+    "panel_perspective",
+    _build_perspective_view,
+    available=lambda: _perspective_class() is not None,
+)
 register_optional_view("Views/GraphicWalker", "panel_gwalker", _build_graphic_walker_view)
 
 __all__ = [

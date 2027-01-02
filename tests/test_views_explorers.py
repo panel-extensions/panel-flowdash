@@ -27,12 +27,24 @@ def walker_view():
     return ext._build_graphic_walker_view()
 
 
-@pytest.fixture
-def perspective_view(monkeypatch):
-    stub = types.ModuleType("panel_perspective")
-    stub.Perspective = pn.ui.Perspective
-    monkeypatch.setitem(sys.modules, "panel_perspective", stub)
+class PackagePerspective(pn.ui.Perspective):
+    """Stands in for panel-perspective's pane, which the test environments don't install."""
+
+
+def _use_perspective(monkeypatch, backend):
+    if backend == "panel_perspective":
+        stub = types.ModuleType("panel_perspective")
+        stub.Perspective = PackagePerspective
+        monkeypatch.setitem(sys.modules, "panel_perspective", stub)
+    else:
+        # A None entry makes ``import panel_perspective`` raise ImportError.
+        monkeypatch.setitem(sys.modules, "panel_perspective", None)
     return ext._build_perspective_view()
+
+
+@pytest.fixture(params=["panel_perspective", "panel"])
+def perspective_view(request, monkeypatch):
+    return _use_perspective(monkeypatch, request.param)
 
 
 def _dashboard(view_cls, component_id, spec=None, **params):
@@ -275,6 +287,56 @@ class TestGraphicWalkerSave:
         editor.preview = True
         assert not view._rendered.objects[0].visible
         editor.dispose()
+
+
+class TestPerspectiveBackend:
+    @pytest.mark.parametrize(
+        ("backend", "pane_cls"),
+        [("panel_perspective", PackagePerspective), ("panel", pn.ui.Perspective)],
+    )
+    def test_it_uses_panel_perspective_and_falls_back_on_panels_pane(
+        self, monkeypatch, backend, pane_cls
+    ):
+        view = _use_perspective(monkeypatch, backend)(data=DF)
+        assert type(view._pane) is pane_cls
+
+    def test_it_is_offered_without_panel_perspective(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "panel_perspective", None)
+        assert "Views/Perspective" in ext.optional_extension_views()
+
+    def test_it_is_hidden_when_neither_pane_exists(self, monkeypatch):
+        import panel.ui
+
+        monkeypatch.setitem(sys.modules, "panel_perspective", None)
+        monkeypatch.delattr(panel.ui, "Perspective")
+        assert "Views/Perspective" not in ext.optional_extension_views()
+
+    @pytest.mark.parametrize(
+        ("saved_with", "loaded_with"),
+        [("panel_perspective", "panel"), ("panel", "panel_perspective")],
+    )
+    async def test_a_view_saved_with_one_pane_loads_with_the_other(
+        self, monkeypatch, saved_with, loaded_with
+    ):
+        saving = _use_perspective(monkeypatch, saved_with)
+        editor, view = _dashboard(saving, "Views/Perspective")
+        view._pane.param.update(group_by=["state"], columns=["capacity"], plugin="d3_y_bar")
+        assert await view.save_view()
+        model = editor.to_model("Explorer")
+
+        loading = _use_perspective(monkeypatch, loaded_with)
+        loaded = FlowDash(
+            {"Test/Src": source_of(DF, "Explorer Source"), "Views/Perspective": loading},
+            notifications=False,
+        )
+        loaded.load_model(model)
+        restored = next(i for i in loaded._component_instances.values() if isinstance(i, loading))
+        assert restored.spec == view.spec
+        assert restored._pane.group_by == ["state"]
+        assert restored._pane.columns == ["capacity"]
+        assert restored._pane.plugin == "d3_y_bar"
+        editor.dispose()
+        loaded.dispose()
 
 
 class TestPerspectiveView:

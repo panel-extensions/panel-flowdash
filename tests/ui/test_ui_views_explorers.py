@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import sys
-import types
 
 import pandas as pd
 import panel as pn
@@ -39,9 +38,8 @@ def walker_view():
 
 @pytest.fixture
 def perspective_view(monkeypatch):
-    stub = types.ModuleType("panel_perspective")
-    stub.Perspective = pn.ui.Perspective
-    monkeypatch.setitem(sys.modules, "panel_perspective", stub)
+    # Panel's own Perspective pane, which the view uses without panel-perspective.
+    monkeypatch.setitem(sys.modules, "panel_perspective", None)
     return ext._build_perspective_view()
 
 
