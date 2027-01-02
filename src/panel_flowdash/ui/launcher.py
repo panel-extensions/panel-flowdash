@@ -24,7 +24,6 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
 )
 from panel_flowdash.auth import Permission
-from panel_flowdash.component_spec import _ports_from_metadata
 from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
 from panel_flowdash.project_archive import strip_secrets
@@ -39,7 +38,6 @@ from panel_flowdash.value_text import ago
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.registry import RegistryEntry
     from panel_flowdash.turns import AssetTurn
 
 # The app's component catalog route; not imported from the app, which imports this module.
@@ -191,25 +189,6 @@ def send_download(
         callback=lambda: io.StringIO(payload), filename=export_filename(model.title, extension)
     )
     downloader.transfer(download=True)
-
-
-def _role(entry: RegistryEntry) -> str:
-    meta = entry.metadata
-    spec = entry.spec
-    if spec is None:
-        outputs, inputs = _ports_from_metadata(meta)
-    else:
-        outputs, inputs = spec.outputs, spec.inputs
-    ports_known = spec is not None or bool(meta.provides or meta.requires)
-    return roles.component_role(entry, inputs, outputs, ports_known=ports_known)
-
-
-def component_icon(entry: RegistryEntry) -> str | None:
-    """Return a component's declared icon, else the icon of its role when that is known."""
-    if entry.metadata.icon:
-        return entry.metadata.icon
-    role = _role(entry)
-    return None if role == "other" else roles.ROLE_ICONS[role]
 
 
 def _wiring_roles(model: AssetModel) -> dict[str, str]:
@@ -593,20 +572,8 @@ class Launcher(Viewer):
         self._browser.link(self, **links, bidirectional=True)
         self._browser.on_action(self._on_action)
         self._browser.on_new(self._on_new)
-        self._import_input = self._make_import_input("Choose a file")
-        self._import_dialog = make_dialog(
-            pn.ui.Typography(
-                "A dashboard or report file, as Download as file or Download as YAML writes it.",
-                variant="body2",
-                sx={"color": "text.secondary"},
-                margin=(0, 0, 12, 0),
-            ),
-            self._import_input,
-            title="Import a file",
-            size="small",
-            close_on_click=True,
-            css_classes=["flowdash-import-dialog"],
-        )
+        self._import_dialog_obj: pn.ui.Dialog | None = None
+        self._import_input_obj: pn.ui.FileInput | None = None
         self._layout = pn.Column(
             sizing_mode="stretch_width",
             margin=0,
@@ -620,6 +587,32 @@ class Launcher(Viewer):
     def __panel__(self):
         """Render the launcher."""
         return self._layout
+
+    @property
+    def _import_dialog(self) -> pn.ui.Dialog:
+        """The import dialog, built and mounted the first time it is asked for."""
+        if self._import_dialog_obj is None:
+            self._import_input_obj = self._make_import_input("Choose a file")
+            self._import_dialog_obj = make_dialog(
+                pn.ui.Typography(
+                    "A dashboard or report file, as Download as file or Download as YAML writes it.",
+                    variant="body2",
+                    sx={"color": "text.secondary"},
+                    margin=(0, 0, 12, 0),
+                ),
+                self._import_input_obj,
+                title="Import a file",
+                size="small",
+                close_on_click=True,
+                css_classes=["flowdash-import-dialog"],
+            )
+            self._layout.append(self._import_dialog_obj)
+        return self._import_dialog_obj
+
+    @property
+    def _import_input(self) -> pn.ui.FileInput:
+        _ = self._import_dialog
+        return self._import_input_obj
 
     # ------------------------------------------------------------------
     # Data
@@ -698,7 +691,10 @@ class Launcher(Viewer):
         return counts
 
     def _component_icons(self) -> dict[str, str | None]:
-        return {cid: component_icon(entry) for cid, entry in self._app._component_entries.items()}
+        return {
+            cid: roles.entry_icon(entry, entry.spec)
+            for cid, entry in self._app._component_entries.items()
+        }
 
     # ------------------------------------------------------------------
     # Page structure
@@ -709,7 +705,8 @@ class Launcher(Viewer):
         pages = None if self.fixed_kind else self._pages_section()
         if pages is not None:
             sections.append(pages)
-        sections.append(self._import_dialog)
+        if self._import_dialog_obj is not None:
+            sections.append(self._import_dialog_obj)
         return sections
 
     def _empty(self) -> dict[str, str]:
@@ -884,7 +881,8 @@ class Launcher(Viewer):
         filename = file_input.filename or "dashboard.json"
         content = event.new
         file_input.clear()
-        self._import_dialog.open = False
+        if self._import_dialog_obj is not None:
+            self._import_dialog_obj.open = False
         self._app._import_dashboard_file(filename, content)
 
     # ------------------------------------------------------------------

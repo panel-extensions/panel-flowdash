@@ -97,11 +97,8 @@ For names that no longer work, see [Removed between release candidates](#removed
 
 | Deprecated | Use instead | Warning |
 | --- | --- | --- |
-| `panel_flowdash.DashboardModel` and `panel_flowdash.DashboardStore` | `panel_flowdash.AssetModel` and `panel_flowdash.AssetStore` | `DeprecationWarning` |
-| Reading `AssetModel.dashboard_id` | `AssetModel.asset_id` | `DeprecationWarning` |
-| Calling the store methods `save_dashboard` and `delete_dashboard` | `save_asset` and `delete_asset` | `DeprecationWarning` |
 | `/dash/<id>` links | `/asset/<id>` | `FutureWarning` |
-| The `/admin/dashboards` route, and `dashboards` in `admin_hidden_sections` and `admin_section_redirects` | `/admin/assets`, `assets` | `FutureWarning` |
+| The `/admin/dashboards` route | `/admin/assets` | `FutureWarning` |
 | `flowdash serve` opening a project's `dashboards.db` when it has no `assets.db` | Rename the file to `assets.db`, or pass `--db-path dashboards.db` | `FutureWarning` |
 | `FlowDash(surface="workspace")`, and setting `surface` to `"workspace"` | `surface="canvas"` | `DeprecationWarning` |
 | `general.edit_workspace` in the project file (**Edit workspace** in Admin) | `general.edit_canvas` (**Edit view** in Admin) | `FutureWarning` |
@@ -205,7 +202,7 @@ Serving and API:
 
 #### Removed between release candidates
 
-- Replace `panel_flowdash.dashboard_store` and the old class imports from `asset_store`, `json_store` and `turns` with the `Asset` names from `panel_flowdash`. The [asset migration table](#upgrading-dashboards-and-chats-are-assets) lists the replacements for store methods, attributes and keywords. Use `asset_id` when assigning a model's ID.
+- Replace `panel_flowdash.dashboard_store`, `panel_flowdash.DashboardModel`, `panel_flowdash.DashboardStore` and the old class imports from `asset_store`, `json_store` and `turns` with the `Asset` names from `panel_flowdash`, `AssetModel.dashboard_id` with `asset_id`, and the store methods `save_dashboard` and `delete_dashboard` with `save_asset` and `delete_asset`. Name the Assets section `assets` in `admin_hidden_sections` and `admin_section_redirects`. The [asset migration table](#upgrading-dashboards-and-chats-are-assets) lists the replacements for store methods, attributes and keywords. Use `asset_id` when assigning a model's ID.
 - The agent tool `arrange_layout` is now `arrange_tiles` in both `DashboardOps.arrange_tiles()` and `dashboard_toolset(["arrange_tiles"])`. The editor method is still `FlowDash.arrange_layout()`.
 - Replace `FlowDash(mode="split")` with `FlowDash(mode="dashboard", split=True)`. Existing project settings still load.
 - In `AgentTools`, replace `surfaces="assistant"` with `surfaces=("dashboard_edit", "report_edit", "report_insert")`. `surfaces="explore"` now selects only Explore. To include chat, pass `surfaces=("chat", "explore")`.
@@ -226,7 +223,7 @@ Apps served under a path no longer pick up a split position stored by pre-releas
 
 ### Upgrading: dashboards and chats are assets
 
-Dashboards and chats are one stored model told apart by its `kind`, and their umbrella name is now *asset*, all the way down to storage. "Dashboard" still names a dashboard: the editor (`FlowDash`, `new_dashboard`, `export_dashboard`, `current_dashboard`, `dashboard_context`), `DashboardOps`, `DashboardSettings`, `DashboardParameter`, `DashboardGroup`, the YAML functions and the assistant's tools keep their names, since they work on dashboards. Of the old Python names below, only the top-level imports `panel_flowdash.DashboardModel` and `panel_flowdash.DashboardStore`, reads of `AssetModel.dashboard_id` and calls to `save_dashboard` and `delete_dashboard` still work (see [Deprecations](#deprecations)).
+Dashboards and chats are one stored model told apart by its `kind`, and their umbrella name is now *asset*, all the way down to storage. "Dashboard" still names a dashboard: the editor (`FlowDash`, `new_dashboard`, `export_dashboard`, `current_dashboard`, `dashboard_context`), `DashboardOps`, `DashboardSettings`, `DashboardParameter`, `DashboardGroup`, the YAML functions and the assistant's tools keep their names, since they work on dashboards. None of the old Python names below still work (see [Removed between release candidates](#removed-between-release-candidates)).
 
 | Old | New |
 | --- | --- |
@@ -243,7 +240,7 @@ Dashboards and chats are one stored model told apart by its `kind`, and their um
 
 Custom stores must implement the new methods. For example, overriding `save_dashboard` no longer implements the abstract `save_asset` method. Rename overrides of `_all_dashboards` to `_all_assets` too.
 
-`/dash/<id>` links redirect to `/asset/<id>`, which is also the route layout hooks and section callbacks now see. `dashboards` still names the Assets section in `/admin/dashboards`, `admin_hidden_sections` and `admin_section_redirects`. The Assets section filters by kind with a Kind select, which replaces its Show chats switch.
+`/dash/<id>` links redirect to `/asset/<id>`, which is also the route layout hooks and section callbacks now see. `/admin/dashboards` redirects to `/admin/assets`; name the section `assets` in `admin_hidden_sections` and `admin_section_redirects`. The Assets section filters by kind with a Kind select, which replaces its Show chats switch.
 
 Stores migrate in place, and the stored model stays at version 4: `AssetStore` renames the `dashboards` and `dashboard_history` tables and their `dashboard_id` columns to `assets`, `asset_history` and `asset_id` in one transaction when it opens an older database; `JSONFolderAssetStore` reads `dashboard_id` or `asset_id` and writes `asset_id` from a file's first write, so read-only folders stay as they are; `.flowdash/usage.json` reads its `dashboards` keys as `assets`. New projects get `assets.db`, while a project folder with a `dashboards.db` keeps using it until 0.2.0. Model version 3 stores and files from 0.1.0rc2 still load. Once migrated, a database cannot be opened by an earlier release.
 

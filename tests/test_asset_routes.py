@@ -8,6 +8,7 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import MemoryAssetStore
+from panel_flowdash._deprecated import reset_warnings
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, DASH_ROUTE_PREFIX, FlowDashApp
 from tests._helpers.fakes import FakeLocation as _Location
 
@@ -65,6 +66,7 @@ def test_routes_define_the_point_map_models_first(monkeypatch, tmp_path, missing
 
 
 async def test_an_old_dash_link_opens_the_asset_at_its_new_route(tmp_path, location):
+    reset_warnings()
     store = MemoryAssetStore()
     app = FlowDashApp(project_dir=tmp_path, store=store)
     model = store.create_asset(app._user_id, "Fleet")
@@ -86,13 +88,13 @@ async def test_the_sidebar_links_use_the_asset_route(tmp_path, location):
 
 
 @pytest.mark.parametrize("section", ["dashboards", "assets"])
-async def test_a_redirect_of_the_old_section_name_covers_both_routes(tmp_path, location, section):
-    with pytest.warns(FutureWarning, match="admin section name 'dashboards'.*'assets'"):
-        app = FlowDashApp(
-            project_dir=tmp_path,
-            store=MemoryAssetStore(),
-            admin_section_redirects={"dashboards": "/elsewhere"},
-        )
+async def test_a_redirect_of_the_assets_section_covers_its_old_route(tmp_path, location, section):
+    reset_warnings()
+    app = FlowDashApp(
+        project_dir=tmp_path,
+        store=MemoryAssetStore(),
+        admin_section_redirects={"assets": "/elsewhere"},
+    )
     navigated = []
     app._navigate_url = lambda url, replace=False: navigated.append((url, replace))
     location.pathname = f"/admin/{section}"

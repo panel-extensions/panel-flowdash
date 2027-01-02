@@ -261,7 +261,12 @@ class AISettings(AdminSection):
     def __init__(self, project: Project, editable: bool = True, **params):
         super().__init__(project, editable, **params)
         self._alert.margin = (0, 0, 8, 0)
-        self._status = AssetHTML("", margin=0, stylesheets=[AssetSheet("admin-connection")])
+        self._status = AssetHTML(
+            "",
+            margin=0,
+            stylesheets=[AssetSheet("admin-status")],
+            styles={"align-self": "flex-end"},
+        )
         self._cards = pn.ui.FlexBox(
             margin=0,
             sizing_mode="stretch_width",
@@ -464,7 +469,7 @@ class AISettings(AdminSection):
             f'<span class="line"><span class="muted small">{esc(status.source)}</span>'
             f"{chip(status.chip, status.tone)}</span></span></div>"
             f'<div class="detail">{status.detail or "&nbsp;"}</div>',
-            stylesheets=[AssetSheet("admin-provider")],
+            stylesheets=[AssetSheet("admin-card"), AssetSheet("admin-provider")],
         )
         setup = not provider.local and status.source == "Not set up"
         replace = pn.ui.Button(
@@ -1006,7 +1011,9 @@ class AISettings(AdminSection):
         self._key_provider: str | None = None
         self._key_was_stored = False
         self._key_rejected = False
-        self._key_head = cell("", stylesheets=[AssetSheet("admin-provider")])
+        self._key_head = cell(
+            "", stylesheets=[AssetSheet("admin-card"), AssetSheet("admin-provider")]
+        )
         self._use_env = pn.ui.Switch(
             label="Read the key from an environment variable", value=True, margin=0
         )

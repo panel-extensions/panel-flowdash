@@ -479,14 +479,6 @@ def gc_unfrozen():
         gc.unfreeze()
 
 
-@pytest.fixture(autouse=True)
-def deprecations_warn_again():
-    """Let each test see the deprecation warnings that warn only once per process."""
-    from panel_flowdash import _deprecated
-
-    _deprecated.reset_warnings()
-
-
 # Server ids owned by module-scoped fixtures that survive function-scoped server_cleanup.
 _PERSISTENT_SERVERS: set[str] = set()
 

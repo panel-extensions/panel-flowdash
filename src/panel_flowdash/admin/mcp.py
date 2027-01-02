@@ -616,7 +616,7 @@ class MCPSettings(AdminSection):
             f'<span class="who"><b>{esc(server.name)}</b>'
             f'<span class="line">{chips_html}</span></span></div>'
             f"{desc_html}{detail_html}{tools_html}",
-            stylesheets=[AssetSheet("admin-server")],
+            stylesheets=[AssetSheet("admin-card"), AssetSheet("admin-server")],
         )
 
         card_items: list[t.Any] = [body]

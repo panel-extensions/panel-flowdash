@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -300,8 +301,13 @@ def stale() -> list[str]:
         with bundle.open(encoding="utf-8") as f:
             if f.readline().rstrip("\n") != header(name):
                 names.append(name)
+    tokens = PACKAGE / "css" / "tokens.css"
+    if not tokens.is_file() or tokens.read_text(encoding="utf-8") != token_stylesheet():
+        names.append("tokens.css")
     for name in STYLESHEETS:
         out = PACKAGE / DIST / "css" / name
+        if name in names:
+            continue
         if (
             not out.is_file()
             or out.read_bytes().split(b"\n", 1)[0] != _css_header(css_source(name)).encode()
@@ -416,8 +422,32 @@ def compile_component(name: str) -> pathlib.Path:
     return out
 
 
+def token_stylesheet() -> str:
+    """Render ``css/tokens.css`` from ``panel_flowdash.ui.tokens`` without importing the package."""
+    path = PACKAGE / "ui" / "tokens.py"
+    spec = importlib.util.spec_from_file_location("_panel_flowdash_tokens", path)
+    module = importlib.util.module_from_spec(spec)
+    # dataclass looks its module up in sys.modules.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module.token_stylesheet()
+
+
+def write_tokens() -> None:
+    """Rewrite ``css/tokens.css`` when the tokens in ``ui/tokens.py`` have changed."""
+    path = PACKAGE / "css" / "tokens.css"
+    css = token_stylesheet()
+    if not path.is_file() or path.read_text(encoding="utf-8") != css:
+        path.write_text(css, encoding="utf-8", newline="\n")
+        sys.stdout.write(f"{path}: regenerated from ui/tokens.py\n")
+
+
 def main(force: bool = False) -> list[pathlib.Path]:
     """Build stale assets, or all entries with *force*, and refresh the manifest."""
+    write_tokens()
     outs = []
     for name in [*BUNDLES, *STYLESHEETS] if force else stale():
         if name in STYLESHEETS:

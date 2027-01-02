@@ -26,7 +26,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.auth import Identity, Permission, can_administer, can_edit, is_authorized
 from panel_flowdash.groups import DashboardGroup, decode_groups
 from panel_flowdash.parameters import DashboardParameter, decode_parameters
@@ -503,12 +502,6 @@ class AssetModel:
         for item in self.items:
             if not item.uid:
                 item.uid = default_node_uid(self.asset_id, item.instance_id)
-
-    @property
-    def dashboard_id(self) -> str:
-        """Deprecated alias of :attr:`asset_id`."""
-        warn_deprecated("AssetModel.dashboard_id", "asset_id")
-        return self.asset_id
 
     @property
     def owner(self) -> str:
@@ -1130,16 +1123,6 @@ class BaseAssetStore(ABC):
         different overrides this.
         """
         return not self.random_ids or _RANDOM_ID.fullmatch(asset_id) is None
-
-    def save_dashboard(self, dashboard: AssetModel) -> None:
-        """Use :meth:`save_asset` instead."""
-        warn_deprecated(f"{type(self).__name__}.save_dashboard", "save_asset")
-        self.save_asset(dashboard)
-
-    def delete_dashboard(self, user_id: str, asset_id: str) -> bool:
-        """Use :meth:`delete_asset` instead."""
-        warn_deprecated(f"{type(self).__name__}.delete_dashboard", "delete_asset")
-        return self.delete_asset(user_id, asset_id)
 
     @abstractmethod
     def save_asset(self, dashboard: AssetModel) -> None:

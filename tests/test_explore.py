@@ -1103,6 +1103,16 @@ def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor, monkeypatch):
     assert ("c1", "run-7", feed) in seen
 
 
+def test_trace_dialog_is_built_when_first_opened(editor):
+    feed = _feed(editor, _Runner())
+    assert feed._trace_obj is None
+    assert not any(isinstance(o, pn.ui.Dialog) for o in feed._layout.objects)
+    feed._open_trace("run-7")
+    assert feed._trace_obj.open and feed._trace_obj in feed._layout.objects
+    feed.sync()
+    assert feed._trace_obj in feed._layout.objects
+
+
 def test_trace_dialog_stays_mounted_outside_chat(editor):
     runner = _Runner()
     feed = _feed(editor, runner)

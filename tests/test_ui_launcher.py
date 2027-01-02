@@ -4,6 +4,7 @@ import json
 import sys
 from datetime import UTC, datetime, timedelta
 
+import panel as pn
 import pytest
 
 from panel_flowdash import register
@@ -29,7 +30,6 @@ from panel_flowdash.ui.launcher import (
     _tile_boxes,
     chat_meta,
     chat_thumbnail,
-    component_icon,
     copy_dashboard,
     parse_dashboard_file,
     relative_time,
@@ -37,6 +37,7 @@ from panel_flowdash.ui.launcher import (
     thumbnail_tiles,
     unique_title,
 )
+from panel_flowdash.ui.roles import entry_icon
 
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
@@ -389,12 +390,12 @@ class TestComponentIcon:
     )
     def test_declared_ports_and_tags(self, metadata, icon):
         entry = _entry(**metadata)
-        assert component_icon(entry) == icon
+        assert entry_icon(entry, None) == icon
 
     def test_unknown_ports_get_no_icon(self):
         entry = _entry()
-        assert component_icon(entry) is None
-        assert component_icon(_entry(icon="map")) == "map"
+        assert entry_icon(entry, None) is None
+        assert entry_icon(_entry(icon="map"), None) == "map"
 
 
 class TestLauncher:
@@ -494,6 +495,17 @@ class TestLauncher:
         assert not launcher._import_dialog.open
         _new(launcher, "Import a file")
         assert launcher._import_dialog.open
+
+    async def test_the_import_dialog_is_built_when_first_opened(self, app):
+        launcher = app._build_launcher()
+        assert launcher._import_dialog_obj is None
+        assert not any(isinstance(o, pn.ui.Dialog) for o in launcher._layout.objects)
+        _new(launcher, "Import a file")
+        dialog = launcher._import_dialog_obj
+        assert dialog is not None and dialog.open
+        assert dialog in launcher._layout.objects
+        launcher.refresh()
+        assert dialog in launcher._layout.objects
 
     async def test_a_disabled_menu_item_does_not_run(self, app, monkeypatch):
         model = _dashboard(app, "Sales")

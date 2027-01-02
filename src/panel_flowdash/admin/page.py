@@ -148,7 +148,7 @@ class AdminPage(Viewer):
             "",
             margin=m(t=4, r=3),
             stylesheets=[AssetSheet("admin-status")],
-            styles={"flex": "0 0 auto"},
+            styles={"flex": "0 0 auto", "align-self": "flex-start"},
         )
         self._discard_button = pn.ui.Button(
             label="Discard",

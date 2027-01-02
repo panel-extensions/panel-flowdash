@@ -29,6 +29,9 @@ attach the class and load the bundle. Reserve `unscoped` for selectors that
 already identify their target. A single-source bundle, such as document
 tokens or a Bokeh toolbar sheet, needs no host class.
 
+`css/tokens.css` is generated: change the tokens in `ui/tokens.py` and
+`pixi run compile` rewrites the stylesheet from them.
+
 An sdist ships the bundles, so building from it needs no esbuild or npm, and
 `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda
 recipe; a build that would package no bundles fails instead.
