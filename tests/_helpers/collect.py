@@ -2,33 +2,42 @@
 
 import gc
 import threading
-
-_ATTEMPTS = 100_000
+import time
 
 
 def collect_garbage() -> None:
-    """Run a full collection in this thread, so what nothing references is freed.
+    """Return once a full collection has run from start to finish, so what nothing references is freed.
 
     ``gc.collect()`` returns without collecting while another thread is
     collecting, e.g. a preview renderer or a server thread an earlier test
     left running. On free-threaded Python that happens often, so a test that
     collects once and then checks a weak reference could fail although
-    nothing holds the object. This calls ``gc.collect()`` until a full
-    collection started by this thread has finished.
+    nothing holds the object. A full collection whose start this function
+    observed began after the caller dropped its references, whichever thread
+    ran it, so its end is the completion condition. A collection that was
+    already running when this started doesn't count. A hang is left to
+    pytest's timeout.
     """
-    me = threading.get_ident()
+    started = threading.Event()
     done = threading.Event()
 
-    def finished(phase, info):
-        if phase == "stop" and info["generation"] == 2 and threading.get_ident() == me:
+    def observe(phase, info):
+        if info["generation"] != 2:
+            return
+        if phase == "start":
+            started.set()
+        elif started.is_set():
             done.set()
 
-    gc.callbacks.append(finished)
+    gc.callbacks.append(observe)
     try:
-        for _ in range(_ATTEMPTS):
+        while True:
             gc.collect()
             if done.is_set():
                 return
+            if started.is_set():
+                done.wait()
+                return
+            time.sleep(0)  # yield to the thread that is collecting
     finally:
-        gc.callbacks.remove(finished)
-    raise AssertionError(f"Another thread kept collecting through {_ATTEMPTS} gc.collect() calls.")
+        gc.callbacks.remove(observe)
