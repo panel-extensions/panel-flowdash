@@ -25,6 +25,7 @@ from panel.io.resources import (
     imported_stylesheet,
     notebook_extension_url,
     set_resource_mode,
+    stylesheet_scope,
 )
 from panel.io.save import save
 from panel.io.state import state
@@ -396,3 +397,13 @@ class CompiledComponent(_Compiled, MaterialUIComponent):
         while path.startswith("../"):
             path = path[3:]
         return prefixed(path, doc)
+
+    def _with_bundle_css(self, stylesheets: list, doc: Document | None, comm: Comm | None) -> list:
+        # panel-material-ui adds a new sheet of its bundle to each compiled component's
+        # model; share one per Document, as Panel does with the sheets it resolves.
+        url = self._shared_css_url(doc, comm)
+        with stylesheet_scope(doc):
+            sheet = imported_stylesheet(url)
+        if doc is not None:
+            state._stylesheets.setdefault(doc, {}).setdefault(url, sheet)
+        return [*stylesheets, sheet]

@@ -7,7 +7,6 @@ import io
 import typing as t
 import uuid
 from datetime import UTC, datetime
-from functools import partial
 from html import escape
 
 import panel as pn
@@ -29,8 +28,9 @@ from panel_flowdash.home import chat_scope
 from panel_flowdash.project_archive import strip_secrets
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
+from panel_flowdash.ui.compiled import sheet_params
 from panel_flowdash.ui.dialogs import make_dialog
+from panel_flowdash.ui.list_row import ListGroup
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
@@ -368,12 +368,6 @@ def thumbnail_html(
         for tile in tiles
     )
     return f'<div class="thumb" aria-hidden="true"><div class="inner">{blocks}</div></div>'
-
-
-def _grid(cards: list) -> pn.Column:
-    return pn.Column(
-        *cards, margin=0, sizing_mode="stretch_width", **sheet_params("launcher-grid")
-    )
 
 
 def _tile_icon(icons: dict[str, str | None], component_id: str, role: str | None) -> str:
@@ -804,16 +798,23 @@ class Launcher(Viewer):
         )
         if not entries:
             return None
-        cards = [
-            self._item_card(
-                entry.metadata.icon or "article",
-                entry.title,
-                entry.section.replace("_", " "),
-                partial(self._app._request_navigation, entry.page_path),
-                css_class="flowdash-page-card",
-            )
-            for entry in entries
-        ]
+        cards = ListGroup(
+            [
+                {
+                    "name": entry.page_path,
+                    "title": entry.title,
+                    "icon": entry.metadata.icon or "article",
+                    "avatar": "tinted",
+                    "meta": [entry.section.replace("_", " ")],
+                    "clickable": True,
+                    "class": "flowdash-page-card",
+                }
+                for entry in entries
+            ],
+            frame="cards",
+            css_classes=["flowdash-page-cards"],
+        )
+        cards.on_click(self._app._request_navigation)
         return pn.Column(
             self._section_heading(
                 "Pages",
@@ -824,7 +825,7 @@ class Launcher(Viewer):
                     margin=0,
                 ),
             ),
-            _grid(cards),
+            cards,
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["flowdash-launcher-pages"],
@@ -840,25 +841,6 @@ class Launcher(Viewer):
             align="center",
             margin=m(t=7, b=4),
             sizing_mode="stretch_width",
-        )
-
-    def _item_card(self, icon: str, title: str, caption: str, on_click, css_class: str):
-        html = AssetHTML(
-            f'<div class="item"><span class="icon">{_icon(icon)}</span>'
-            f'<div class="text"><div class="name">{escape(title)}</div>'
-            f'<div class="caption">{escape(caption)}</div></div></div>',
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[AssetSheet("launcher-icon"), AssetSheet("launcher-item")],
-        )
-        clickable = pn.ui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
-        clickable.on_click(lambda *_: on_click())
-        return pn.ui.Paper(
-            clickable,
-            variant="outlined",
-            sizing_mode="stretch_width",
-            margin=0,
-            **sheet_params("launcher-paper", css_classes=[css_class]),
         )
 
     def _make_import_input(self, label: str) -> pn.ui.FileInput:

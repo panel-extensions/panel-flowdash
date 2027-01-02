@@ -28,14 +28,10 @@ import panel as pn
 from panel_flowdash.admin.access import session_is_local
 from panel_flowdash.admin.kit import (
     CAPTION_SX,
-    KEY_SVG,
-    LINK_SVG,
-    LOCK_SVG,
     AdminSection,
     _text,
     caption,
     cell,
-    chip,
     clear_text,
     edit_drawer,
     esc,
@@ -105,7 +101,9 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.compiled import AssetSheet
+from panel_flowdash.ui.list_row import ListRow, chip_item
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.panel_header import MetaItem
 from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m
 from panel_flowdash.value_text import ago, error_text, redact_secrets
@@ -530,51 +528,35 @@ class MCPSettings(AdminSection):
             oauth_info=oauth_info,
             oauth_blocked=oauth_blocked,
         )
-        color = _TRANSPORT_COLORS.get(server.transport, "#455a64")
         badge_text = "HTTP" if server.transport == "http" else "STDIO"
-        chips_html = chip(badge_text, "outlined")
+        chips = [chip_item(badge_text)]
         if server.is_oauth:
-            chips_html += chip("OAuth", "outlined")
-        chips_html += chip(status.chip, status.tone)
+            chips.append(chip_item("OAuth"))
+        chips.append(chip_item(status.chip, status.tone))
         if server.locked:
-            chips_html += chip("In code", "outlined")
+            chips.append(chip_item("In code"))
         if self.editable and self._show_access and not server.access.is_empty:
-            chips_html += chip("Restricted", "warning")
+            chips.append(chip_item("Restricted", "warning"))
 
-        desc_html = (
-            f'<div class="desc">{esc(server.description)}</div>' if server.description else ""
-        )
-
-        detail_html = ""
+        detail: list[MetaItem] = []
         if self.editable:
             if server.transport == "http" and server.url:
-                parts = [f"{LINK_SVG}<code>{esc(redact_secrets(server.url))}</code>"]
+                detail.append({"icon": "link", "text": redact_secrets(server.url), "mono": True})
                 if server.is_oauth and server.auth is not None:
                     scope_str = ", ".join(server.auth.scopes) if server.auth.scopes else "default"
-                    parts.append(f"{LOCK_SVG}<span>OAuth (scopes: {esc(scope_str)})</span>")
+                    detail.append(("lock", f"OAuth (scopes: {scope_str})"))
                 elif server.token is not None:
-                    parts.append(
-                        f"{KEY_SVG}<span>token: {esc(_secret_summary(server.token))}</span>"
-                    )
+                    detail.append(("key", f"token: {_secret_summary(server.token)}"))
                 if server.headers:
-                    parts.append(
-                        f"{LOCK_SVG}<span>{len(server.headers)} header"
-                        f"{'' if len(server.headers) == 1 else 's'}</span>"
-                    )
-                detail_html = f'<div class="detail">{" · ".join(parts)}</div>'
+                    count = len(server.headers)
+                    detail.append(("lock", f"{count} header{'' if count == 1 else 's'}"))
             elif server.transport == "stdio" and server.command:
-                cmd_str = " ".join([server.command, *server.args])
-                parts = [f"<code>{esc(cmd_str)}</code>"]
+                detail.append({"text": " ".join([server.command, *server.args]), "mono": True})
                 if server.env:
-                    parts.append(
-                        f"{LOCK_SVG}<span>{len(server.env)} env var"
-                        f"{'' if len(server.env) == 1 else 's'}</span>"
-                    )
-                detail_html = f'<div class="detail">{" · ".join(parts)}</div>'
+                    count = len(server.env)
+                    detail.append(("lock", f"{count} env var{'' if count == 1 else 's'}"))
         if status.detail and (self.editable or server.is_oauth or not status.error):
-            detail_html += (
-                f'<div class="detail"><span class="small muted">{esc(status.detail)}</span></div>'
-            )
+            detail.append(status.detail)
 
         check = self._check(server)
         tools_html = ""
@@ -610,16 +592,20 @@ class MCPSettings(AdminSection):
                 "</span></div>"
             )
 
-        body = cell(
-            f'<div class="card-head">'
-            f'<span class="avatar" style="background:{color}">{esc(server.name[0].upper())}</span>'
-            f'<span class="who"><b>{esc(server.name)}</b>'
-            f'<span class="line">{chips_html}</span></span></div>'
-            f"{desc_html}{detail_html}{tools_html}",
-            stylesheets=[AssetSheet("admin-card"), AssetSheet("admin-server")],
+        head = ListRow(
+            title=server.name,
+            initial=server.name[0].upper(),
+            avatar="solid",
+            color=_TRANSPORT_COLORS.get(server.transport, "#455a64"),
+            meta=chips,
+            description=server.description or "",
+            detail=detail,
+            density="flush",
+            inset=False,
         )
-
-        card_items: list[t.Any] = [body]
+        card_items: list[t.Any] = [head]
+        if tools_html:
+            card_items.append(cell(tools_html, stylesheets=[AssetSheet("admin-server")]))
         if server.is_oauth and server.enabled:
             needs_connect = oauth_info is None or oauth_info.status != "active"
             buttons: list[t.Any] = []
@@ -683,6 +669,8 @@ class MCPSettings(AdminSection):
                 variant="text",
                 size="small",
                 margin=0,
+                # Pushed to the end of the row, where a spacer would be one more model per card.
+                styles={"margin-left": "auto"},
                 css_classes=["flowdash-mcp-edit"],
             )
             edit_btn.on_click(lambda _event, name=server.name: self.open_server(name))
@@ -699,7 +687,6 @@ class MCPSettings(AdminSection):
             card_items.append(
                 toolbar(
                     enabled_switch,
-                    pn.layout.HSpacer(),
                     edit_btn,
                     test_btn,
                     margin=(12, 0, 0, 0),

@@ -264,17 +264,22 @@ class TestKeysNeverReachTheBrowserOrTheFile:
     def test_ollama_status_shows_the_active_server(self, monkeypatch):
         monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
         monkeypatch.setenv("OLLAMA_HOST", "gpu")
-        assert "<code>http://gpu:11434</code>" in provider_status({}, "ollama").detail
+
+        def urls(ai):
+            return [item["text"] for item in provider_status(ai, "ollama").detail]
+
+        detail = provider_status({}, "ollama").detail
+        assert detail == [{"icon": "link", "text": "http://gpu:11434", "mono": True}]
         monkeypatch.setenv("OLLAMA_BASE_URL", "https://proxy.example/ollama/v1/")
-        assert "<code>https://proxy.example/ollama</code>" in provider_status({}, "ollama").detail
+        assert urls({}) == ["https://proxy.example/ollama"]
         ai = {"providers": {"ollama": {"base_url": "https://project.example/v1"}}}
-        assert "<code>https://project.example</code>" in provider_status(ai, "ollama").detail
+        assert urls(ai) == ["https://project.example"]
 
     def test_ollama_status_hides_invalid_environment_credentials(self, monkeypatch):
         monkeypatch.setenv("OLLAMA_BASE_URL", "https://user:password@gpu.example/v1")
         status = provider_status({}, "ollama")
         assert not status.usable
-        assert "password" not in status.detail
+        assert "password" not in repr(status.detail)
 
     async def test_key_check_uses_the_url_being_typed(self, sections, tmp_path, monkeypatch):
         async def check(name, key, url):

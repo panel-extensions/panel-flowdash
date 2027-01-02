@@ -697,9 +697,9 @@ class TestLauncher:
         _dashboard(app, "Mine")
         launcher = app._build_launcher()
         pages = _section(launcher, "flowdash-launcher-pages")
-        html = " ".join(card[0].object.object for card in pages[1])
-        assert "Overview" in html
-        assert "Chart" not in html
+        titles = [row["title"] for row in pages[1].items]
+        assert "Overview" in titles
+        assert "Chart" not in titles
 
     async def test_pages_section_appears_only_on_browse_not_reports_or_chats(self, app):
         _dashboard(app, "Mine")

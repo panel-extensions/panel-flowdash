@@ -1,9 +1,9 @@
-// The pieces PanelHeader, MetaLine and IconActions draw with, so a header shows
-// its meta line and actions exactly as the standalone components do.
+// The pieces PanelHeader, MetaLine, IconActions, ListRow and ListGroup draw with, so a
+// header or a row shows its meta line and actions exactly as the standalone components do.
 import * as React from "react"
-import {useLayoutEffect, useRef, useState} from "react"
+import {useId, useLayoutEffect, useRef, useState} from "react"
 import {
-  Box, Chip, Divider, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Tooltip, Typography,
+  Box, ButtonBase, Chip, Divider, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Tooltip, Typography,
 } from "@mui/material"
 
 // Spelled out, as the shadow root of a compiled component lacks the
@@ -26,6 +26,8 @@ export const STATUS_COLOR = {
 }
 
 const TONE_COLOR = {secondary: "text.secondary", primary: "text.primary"}
+
+const CHIP_COLOR = {ok: "success", warning: "warning", error: "error", running: "info"}
 
 // The button and icon pitch of each action size; sm matches a close button in a panel's bar.
 const ACTION_SIZE = {sm: {box: 28, icon: 18}, md: {box: 36, icon: 20}}
@@ -87,11 +89,12 @@ function MetaItem({item}) {
   if (item.chip) {
     return (
       <Chip
-        className="fd-meta-chip"
+        className={item.status ? `fd-meta-chip fd-meta-chip-${item.status}` : "fd-meta-chip"}
         label={item.text}
         icon={item.icon ? <MIcon sx={{fontSize: "1rem"}}>{item.icon}</MIcon> : undefined}
         size="small"
         variant="outlined"
+        color={CHIP_COLOR[item.status] ?? "default"}
         sx={{height: 20, fontSize: "inherit", verticalAlign: "middle", fontFamily: item.mono ? MONO : undefined}}
       />
     )
@@ -273,6 +276,142 @@ export function useWidth(ref) {
     return () => observer.disconnect()
   }, [])
   return width
+}
+
+// A row's icon and avatar pitch, and its vertical padding and gap in theme spacing units.
+const ROW_SIZE = {sm: {icon: 18, tile: 32, tileIcon: 18}, md: {icon: 24, tile: 40, tileIcon: 20}}
+const ROW_PADDING = {flush: 0, compact: 0.5, comfortable: 1.5}
+const ROW_GAP = {flush: 1.5, compact: 1, comfortable: 1.5}
+const ROW_INSET = 2
+
+function RowLead({row, size, lead}) {
+  const s = ROW_SIZE[size] ?? ROW_SIZE.md
+  const avatar = row.avatar ?? "none"
+  if (!row.icon && !row.initial) {
+    return <Box aria-hidden="true" sx={{flex: "none", width: lead === "tile" ? s.tile : s.icon}} />
+  }
+  if (avatar === "none") {
+    return (
+      <Box
+        className="fd-list-row-icon"
+        aria-hidden="true"
+        sx={{
+          display: "flex", flex: "none", width: s.icon, height: s.icon, alignItems: "center", justifyContent: "center",
+          color: row.muted ? "text.secondary" : "var(--mui-palette-primary-text, var(--mui-palette-primary-main))",
+          typography: "body2", fontWeight: 500,
+        }}
+      >
+        {row.icon ? <MIcon sx={{fontSize: s.icon}}>{row.icon}</MIcon> : row.initial}
+      </Box>
+    )
+  }
+  const solid = avatar === "solid"
+  return (
+    <Box
+      className={`fd-list-row-avatar fd-list-row-avatar-${avatar}`}
+      aria-hidden="true"
+      sx={{
+        display: "flex", flex: "none", width: s.tile, height: s.tile, alignItems: "center", justifyContent: "center",
+        borderRadius: "8px", typography: "body1", fontWeight: 500,
+        ...(solid
+          ? {bgcolor: row.color || "grey.700", color: "#fff"}
+          : {bgcolor: "action.selected", color: "var(--mui-palette-primary-text, var(--mui-palette-primary-main))"}),
+      }}
+    >
+      {row.icon ? <MIcon sx={{fontSize: s.tileIcon}}>{row.icon}</MIcon> : row.initial}
+    </Box>
+  )
+}
+
+// One row: lead, title, meta line, description and detail, then its actions. A clickable
+// row's lead and text are one button, named by its title and described by the lines below.
+// With *lead* ("icon" or "tile") a row without an icon keeps that much room, so its text
+// lines up with the rows that have one.
+export function ListRowView({row, size = "md", density = "comfortable", inset = true, lead = true, onClick, onAction}) {
+  const id = useId()
+  const meta = row.meta ?? []
+  const detail = row.detail ?? []
+  const actions = row.actions ?? []
+  const py = ROW_PADDING[density] ?? ROW_PADDING.comfortable
+  const px = inset ? ROW_INSET : 0
+  const lines = Boolean(row.description || detail.length)
+  const describedBy = [meta.length && `${id}-meta`, row.description && `${id}-desc`, detail.length && `${id}-detail`]
+    .filter(Boolean).join(" ")
+  const body = (
+    <>
+      {(lead || row.icon || row.initial) && <RowLead row={row} size={size} lead={lead} />}
+      <Box className="fd-list-row-text" sx={{flex: "1 1 auto", minWidth: 0, textAlign: "left"}}>
+        <Typography
+          component="div"
+          id={`${id}-title`}
+          className="fd-list-row-title"
+          variant="body2"
+          sx={{
+            ...(row.wrap ? {overflowWrap: "anywhere"} : ELLIPSIS), lineHeight: "20px",
+            ...(row.muted ? {color: "text.secondary"} : {color: "text.primary", fontWeight: 500}),
+          }}
+        >
+          {row.title}
+        </Typography>
+        {meta.length > 0 && (
+          <Box id={`${id}-meta`}><MetaLineView items={meta} className="fd-list-row-meta" /></Box>
+        )}
+        {row.description && (
+          <Typography
+            component="div"
+            id={`${id}-desc`}
+            className="fd-list-row-description"
+            sx={{
+              color: "text.secondary", fontSize: "var(--fd-text-md, 0.8125rem)", lineHeight: "18px",
+              letterSpacing: "0.2px", overflowWrap: "anywhere", mt: 0.25,
+            }}
+          >
+            {row.description}
+          </Typography>
+        )}
+        {detail.length > 0 && (
+          <Box id={`${id}-detail`} sx={{mt: 0.5}}>
+            <MetaLineView items={detail} wrap className="fd-list-row-detail" />
+          </Box>
+        )}
+      </Box>
+    </>
+  )
+  const mainSx = {
+    display: "flex", alignItems: lines ? "flex-start" : "center", gap: ROW_GAP[density] ?? 1.5,
+    flex: "1 1 auto", minWidth: 0, py, pl: px, pr: actions.length ? 1 : px, boxSizing: "border-box",
+  }
+  return (
+    <Box
+      className={`fd-list-row${row.muted ? " fd-muted" : ""}${onClick ? " fd-clickable" : ""}`}
+      data-name={row.name}
+      sx={{display: "flex", alignItems: "center", width: "100%", minWidth: 0, color: "text.primary"}}
+    >
+      {onClick ? (
+        <ButtonBase
+          className={`fd-list-row-main ${row.class ?? ""}`}
+          aria-labelledby={row.label ? undefined : `${id}-title`}
+          aria-label={row.label || undefined}
+          aria-describedby={describedBy || undefined}
+          onClick={onClick}
+          sx={{
+            ...mainSx, justifyContent: "flex-start", font: "inherit", color: "inherit",
+            "&:hover": {bgcolor: "action.hover"},
+            "&.Mui-focusVisible": {outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px"},
+          }}
+        >
+          {body}
+        </ButtonBase>
+      ) : (
+        <Box className={`fd-list-row-main ${row.class ?? ""}`} sx={mainSx}>{body}</Box>
+      )}
+      {actions.length > 0 && (
+        <Box sx={{flex: "none", pr: inset ? 1 : 0, py: 0.5}}>
+          <IconActionsView actions={actions} size="sm" onAction={onAction} />
+        </Box>
+      )}
+    </Box>
+  )
 }
 
 export {Box, Divider, MONO, ELLIPSIS, Typography, DESCRIPTION_DELAY}

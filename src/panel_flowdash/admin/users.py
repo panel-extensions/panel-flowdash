@@ -40,9 +40,9 @@ from panel_flowdash.admin.sections import project_admins
 from panel_flowdash.project import Project, register_section, sections
 from panel_flowdash.routing import route_url
 from panel_flowdash.ui.access_page import provider_name
-from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.list_row import ListGroup
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import ago
@@ -73,12 +73,6 @@ PEOPLE_COLUMNS = [
     {"key": "menu", "label": "", "width": "48px", "kind": "actions", "sortable": False},
 ]
 
-
-_LOCK_ICON = (
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6'
-    "c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2m-6 9c-1.1 0-2-.9-2-2s.9-2 "
-    '2-2 2 .9 2 2-.9 2-2 2m3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1z"/></svg>'
-)
 
 _MODE_SUMMARY = {
     users.INVITED: ("Invited people only.", 'Other accounts see a "not invited" page.'),
@@ -175,9 +169,7 @@ class UsersAdmin(AdminSection):
         )
         #: Shown in the admin page's header, at the right of the section's title.
         self.header_actions = [self._invite_button]
-        self._summary = cell(
-            "", stylesheets=[AssetSheet("admin-users")], css_classes=["flowdash-users-mode"]
-        )
+        self._summary = ListGroup(frame="outlined", css_classes=["flowdash-users-mode"])
         self._change = pn.ui.Button(
             label="Change",
             variant="text",
@@ -460,7 +452,7 @@ class UsersAdmin(AdminSection):
     def _deny(self):
         """Show that this session isn't an admin (any more): empty the views and close the dialogs."""
         self.show_problems("Only admins can manage users.")
-        self._summary.object = ""
+        self._summary.items = []
         self._invites.object = []
         self._people.object = []
         self._invite_button.disabled = self._change.disabled = True
@@ -486,22 +478,20 @@ class UsersAdmin(AdminSection):
 
     def _render_summary(self, settings: users.AccessSettings | None):
         if settings is None:
-            self._summary.object = (
-                f'<div class="k">{_LOCK_ICON}<div><span class="mode">Who can sign in '
-                "can't be read.</span> Only admins get in until it can.</div></div>"
+            self._show_summary(
+                "Who can sign in can't be read.", "Only admins get in until it can."
             )
             return
         mode, rest = _MODE_SUMMARY[settings.mode]
         mode = mode.format(domains=", ".join(settings.domains) or "no domains yet")
-        sign_in = (
-            ""
-            if pn.config.oauth_provider
-            else '<span class="sep">·</span> Sign-in isn\'t set up, so this applies once it is'
-        )
-        self._summary.object = (
-            f'<div class="k">{_LOCK_ICON}<div><span class="mode">{esc(mode)}</span> {esc(rest)} '
-            f"{sign_in}</div></div>"
-        )
+        if not pn.config.oauth_provider:
+            rest += " · Sign-in isn't set up, so this applies once it is"
+        self._show_summary(mode, rest)
+
+    def _show_summary(self, mode: str, rest: str):
+        self._summary.items = [
+            {"name": "mode", "icon": "lock", "title": mode, "description": rest}
+        ]
 
     def _render(self):
         if not self._guard():
