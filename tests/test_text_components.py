@@ -36,6 +36,7 @@ from panel_flowdash.text_components import (
 )
 from panel_flowdash.ui.roles import component_role
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
+from tests._helpers.collect import collect_garbage
 from tests.untrusted_payloads import PAYLOADS
 
 
@@ -486,7 +487,6 @@ class TestNotes:
         assert not editor.dirty
 
     def test_does_not_keep_the_editor_alive(self):
-        import gc
         import weakref
 
         editor = FlowDash({}, notifications=False)
@@ -494,7 +494,7 @@ class TestNotes:
         ref = weakref.ref(editor)
         editor.dispose()
         del editor
-        gc.collect()
+        collect_garbage()
         assert ref() is None
         assert not notes.editing
 

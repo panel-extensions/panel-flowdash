@@ -65,6 +65,7 @@ from panel_flowdash.queryable import (
 )
 from panel_flowdash.transforms import Column, Filter, Group, Head, Sort, apply_transform
 from panel_flowdash.ui.global_filters import FilterBar
+from tests._helpers.collect import collect_garbage
 
 BASE_ROWS: dict[str, list[Any]] = {
     "state": ["TX", "OK", "TX", "CA", None],
@@ -1547,7 +1548,6 @@ def test_a_table_widgets_own_number_refuses_a_queryable():
 
 
 def test_port_delivery_cache_does_not_keep_a_class_alive():
-    import gc
     import weakref
 
     class Ports(param.Parameterized):
@@ -1556,7 +1556,7 @@ def test_port_delivery_cache_does_not_keep_a_class_alive():
     deliver_inputs(Ports(), {"lazy": NarwhalsQueryable(pd.DataFrame({"n": [1]}))})
     ref = weakref.ref(Ports)
     del Ports
-    gc.collect()
+    collect_garbage()
     assert ref() is None
 
 

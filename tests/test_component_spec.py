@@ -5,6 +5,7 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import PanelAppMetadata, RegistryEntry, build_component_spec, register
+from tests._helpers.collect import collect_garbage
 from tests._helpers.components import make_entry
 
 
@@ -639,7 +640,6 @@ class TestMetadataLookup:
         assert PanelAppMetadata.from_app(Registered).provides == ["picks"]
 
     async def test_fallback_entry_is_pruned_when_collected(self):
-        import gc
 
         from panel_flowdash import registry
 
@@ -654,7 +654,7 @@ class TestMetadataLookup:
         assert obj_id in registry._APP_METADATA_BY_ID
         assert PanelAppMetadata.from_app(obj).provides == ["picks"]
         del obj
-        gc.collect()
+        collect_garbage()
         assert obj_id not in registry._APP_METADATA_BY_ID
 
 

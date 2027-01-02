@@ -21,6 +21,7 @@ pytest.importorskip("datashader_rs")
 pytest.importorskip("panel_deckgl")
 
 from panel_flowdash.views import _points
+from tests._helpers.collect import collect_garbage
 
 
 def _frame():
@@ -70,7 +71,7 @@ def _map(data, spec):
 
 
 def _released(store):
-    gc.collect()
+    collect_garbage()
     return not store._live and store.reserved == 0
 
 
@@ -171,7 +172,7 @@ def test_a_new_version_builds_again_and_the_old_one_is_released(spec, store):
     old = weakref.ref(view._points.data.points)
     view.data = _relation(("ais", 2))
     assert not view._error and view._points.data.points is not old()
-    gc.collect()
+    collect_garbage()
     assert old() is None and len(store._live) == 1
 
 
@@ -258,7 +259,7 @@ def test_share_data_declarations():
     idents = {id(frame), id(relation)}
     assert idents <= declared.keys()
     del frame, relation
-    gc.collect()
+    collect_garbage()
     assert not idents & declared.keys()
 
 

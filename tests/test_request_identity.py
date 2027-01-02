@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import gc
 import json
 import logging
 import time
@@ -35,6 +34,7 @@ from panel_flowdash import (
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import wrap_auth_provider
 from panel_flowdash.users import AccessGate, install_gate, installed_gate, open_directory
+from tests._helpers.collect import collect_garbage
 
 SECRET = "test-project-cookie-secret"
 PREFIX = "/team"
@@ -298,7 +298,7 @@ class TestRequestIdentity(_HostTestCase):
 
     def test_collected_session_is_removed_without_a_destroy_callback(self):
         del self.session
-        gc.collect()
+        collect_garbage()
         assert self.fetch("/team/file", headers={"Cookie": self.cookie}).code == 403
         assert not self.resolver._sessions
 
