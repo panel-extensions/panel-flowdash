@@ -44,18 +44,6 @@ LOCK_SVG = (
     '1.39 3.1 3.1z"/></svg>'
 )
 
-KEY_SVG = (
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 '
-    "0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4zM7 14c-1.1 0-2-.9-2-2s.9-2 "
-    '2-2 2 .9 2 2-.9 2-2 2"/></svg>'
-)
-
-LINK_SVG = (
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 16l-4-4V8.82C14.16 8.4 15 7.3 15 '
-    "6c0-1.66-1.34-3-3-3S9 4.34 9 6c0 1.3.84 2.4 2 2.82V12l-4 4H3v5h5v-3.05l4-4.2 4 4.2V21h5v-5z"
-    '"/></svg>'
-)
-
 
 def esc(value: t.Any) -> str:
     """Return *value* as escaped text."""

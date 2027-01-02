@@ -93,3 +93,39 @@ def test_a_solid_avatar_draws_its_colour_and_rows_line_up_past_the_icon(page):
     titles = page.locator(".fd-list-row-title")
     left = [titles.nth(i).bounding_box()["x"] for i in range(2)]
     assert left[0] == pytest.approx(left[1], abs=1)
+
+
+def test_a_clipped_meta_line_in_a_clickable_row_takes_no_focus_stop(page):
+    row = ListRow(
+        title="Orders",
+        icon="table_chart",
+        meta=[f"column {i} of a long table" for i in range(12)],
+        actions=REMOVE,
+    )
+    row.on_click(lambda: None)
+    plain = ListRow(title="Sales", meta=[f"column {i} of a long table" for i in range(12)])
+    page.set_viewport_size({"width": 390, "height": 600})
+    serve_component(page, pn.ui.Page(main=[row, plain]))
+
+    orders = page.get_by_role("button", name="Orders", exact=True)
+    expect(orders).to_be_visible(timeout=TIMEOUT)
+    # The plain row's clipped meta line stays a stop, so its tooltip can be read.
+    expect(page.locator(".fd-list-row:not(.fd-clickable) .fd-list-row-meta")).to_have_attribute(
+        "tabindex", "0", timeout=TIMEOUT
+    )
+    orders.focus()
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="Remove")).to_be_focused()
+
+
+def test_a_wrapping_meta_line_keeps_every_chip_in_view(page):
+    chips = [{"text": text, "chip": True} for text in ("HTTP", "OAuth", "Connected", "In code")]
+    row = ListRow(
+        title="docs", meta=[*chips, {"text": "Restricted", "chip": True}], meta_wrap=True
+    )
+    page.set_viewport_size({"width": 240, "height": 600})
+    serve_component(page, pn.ui.Page(main=[row]))
+
+    restricted = page.locator(".fd-meta-chip", has_text="Restricted")
+    expect(restricted).to_be_in_viewport(ratio=1, timeout=TIMEOUT)
+    expect(page.locator(".fd-list-row-meta")).not_to_contain_text("·")

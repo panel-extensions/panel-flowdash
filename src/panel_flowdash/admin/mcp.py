@@ -598,6 +598,7 @@ class MCPSettings(AdminSection):
             avatar="solid",
             color=_TRANSPORT_COLORS.get(server.transport, "#455a64"),
             meta=chips,
+            meta_wrap=True,
             description=server.description or "",
             detail=detail,
             density="flush",

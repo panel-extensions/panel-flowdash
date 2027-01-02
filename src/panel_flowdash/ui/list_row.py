@@ -29,7 +29,7 @@ _COLOR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?")
 _ROW_KEYS = frozenset(
     {
         "name", "title", "icon", "initial", "avatar", "color", "meta", "description", "detail",
-        "actions", "clickable", "label", "muted", "wrap", "class",
+        "actions", "clickable", "label", "muted", "wrap", "meta_wrap", "class",
     }
 )  # fmt: skip
 
@@ -49,8 +49,8 @@ def chip_item(text: str, tone: str = "") -> dict[str, t.Any]:
     return item
 
 
-def _check_color(color: str) -> str:
-    if color and not _COLOR.fullmatch(color):
+def _check_color(color: t.Any) -> str:
+    if not isinstance(color, str) or (color and not _COLOR.fullmatch(color)):
         raise ValueError(f"A row's color is a hex colour like '#455a64', not {color!r}")
     return color
 
@@ -66,11 +66,14 @@ def row_items(rows: Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
     on one line, the detail wraps), ``description`` (text that wraps),
     ``actions`` (see :func:`~panel_flowdash.ui.panel_header.action_items`),
     ``clickable``, ``label`` (the accessible name when clickable, the title
-    by default), ``muted``, ``wrap`` (the title wraps instead of being cut short) and
+    by default), ``muted``, ``wrap`` (the title wraps instead of being cut short),
+    ``meta_wrap`` (the meta line wraps instead of being cut short) and
     ``class`` (CSS classes on the row's button, or its body when not clickable).
     """
     out, names = [], set()
     for row in rows:
+        if not isinstance(row, dict):
+            raise TypeError(f"A row is a dict, not {type(row).__name__}")
         unknown = set(row) - _ROW_KEYS
         if unknown:
             raise ValueError(f"Unknown row keys {sorted(unknown)}")
@@ -91,6 +94,15 @@ def row_items(rows: Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
             entry["actions"] = action_items(entry["actions"])
         out.append(entry)
     return out
+
+
+class _HexColor(param.String):
+    """A hex colour such as ``#455a64``, or empty; checked before it is set."""
+
+    __slots__ = []
+
+    def __set__(self, obj, val):
+        super().__set__(obj, _check_color(val))
 
 
 class Rows(param.List):
@@ -141,7 +153,7 @@ class ListRow(_Clickable, _Actionable, CompiledComponent):
         default="none", objects=list(AVATARS), doc="A bare icon, a tinted tile or a tile in color."
     )
 
-    color = param.String(default="", doc="The solid avatar's hex colour.")
+    color = _HexColor(default="", doc="The solid avatar's hex colour.")
 
     meta = MetaItems(default=[], doc="A meta line under the title, see meta_items.")
 
@@ -159,6 +171,10 @@ class ListRow(_Clickable, _Actionable, CompiledComponent):
 
     wrap = param.Boolean(default=False, doc="Whether the title wraps instead of being cut short.")
 
+    meta_wrap = param.Boolean(
+        default=False, doc="Whether the meta line wraps instead of being cut short."
+    )
+
     size = param.Selector(
         default="md", objects=["sm", "md"], doc="The icon and avatar scale: 18/32 or 24/40 px."
     )
@@ -173,7 +189,7 @@ class ListRow(_Clickable, _Actionable, CompiledComponent):
 
     _owned = (
         "title", "icon", "initial", "avatar", "color", "meta", "description", "detail",
-        "actions", "label", "clickable", "muted", "wrap",
+        "actions", "label", "clickable", "muted", "wrap", "meta_wrap",
     )  # fmt: skip
 
     _bundle = DIST_PATH / "AppComponents.bundle.js"
@@ -185,12 +201,7 @@ class ListRow(_Clickable, _Actionable, CompiledComponent):
     def __init__(self, **params):
         params.setdefault("margin", 0)
         params.setdefault("sizing_mode", "stretch_width")
-        _check_color(params.get("color", ""))
         super().__init__(**params)
-
-    @param.depends("color", watch=True)
-    def _validate_color(self):
-        _check_color(self.color)
 
     def on_click(self, callback: Callable[[], t.Any]):
         """Make the row a button that calls ``callback()`` when activated."""

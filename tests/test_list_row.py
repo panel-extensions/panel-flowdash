@@ -1,6 +1,7 @@
 """ListRow and ListGroup: their parameters, checks and callbacks."""
 
 import pytest
+from bokeh.document import Document
 
 import panel_flowdash.ui as ui
 from panel_flowdash.ui.list_row import ListGroup, ListRow, chip_item, row_items
@@ -41,8 +42,38 @@ def test_a_row_color_is_a_hex_colour():
     row = ListRow(color="#10a37f")
     with pytest.raises(ValueError, match="hex colour"):
         row.color = "url(evil)"
+    assert row.color == "#10a37f"
     with pytest.raises(ValueError, match="hex colour"):
         ListRow(color="blue")
+
+
+@pytest.mark.parametrize("color", [123, None, "red"])
+def test_a_group_row_color_is_a_hex_colour(color):
+    with pytest.raises(ValueError, match="hex colour"):
+        row_items([{"name": "a", "color": color}])
+
+
+@pytest.mark.parametrize("row", ["abc", ["name", "a"], None])
+def test_a_row_is_a_dict(row):
+    with pytest.raises(TypeError, match="A row is a dict"):
+        row_items([row])
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"avatar": "round"},
+        {"size": "lg"},
+        {"density": "tight"},
+        {"meta": [{"text": "a", "bold": True}]},
+        {"detail": [42]},
+        {"actions": [{"name": "x"}]},
+    ],
+    ids=["avatar", "size", "density", "meta", "detail", "actions"],
+)
+def test_a_row_checks_its_parameters(params):
+    with pytest.raises((ValueError, TypeError)):
+        ListRow(**params)
 
 
 @pytest.mark.parametrize(
@@ -83,15 +114,17 @@ def test_a_row_calls_back_with_its_offered_actions_only():
 
 
 def test_the_browser_cannot_change_what_a_row_shows():
-    row = ListRow(title="Orders", clickable=False)
-    props = row._process_property_change(
-        {"title": "Hacked", "clickable": True, "actions": ACTIONS}
-    )
-    assert "title" not in props and "clickable" not in props and "actions" not in props
+    row = ListRow(title="Orders", actions=ACTIONS)
+    model = row.get_root(Document())
+    model.data.title = "Hacked"
+    model.data.clickable = True
+    model.data.actions = []
+    assert (row.title, row.clickable, row.actions) == ("Orders", False, ACTIONS)
+
     group = ListGroup([{"name": "a", "title": "A"}])
-    assert "items" not in group._process_property_change(
-        {"items": [{"name": "b", "clickable": True}]}
-    )
+    model = group.get_root(Document())
+    model.data.items = [{"name": "b", "title": "B", "clickable": True}]
+    assert group.items == [{"name": "a", "title": "A"}]
 
 
 def test_a_group_calls_back_for_clickable_rows_and_their_actions():
@@ -116,3 +149,32 @@ def test_a_group_calls_back_for_clickable_rows_and_their_actions():
         group._handle_msg(msg)
     assert clicks == ["a"]
     assert actions == [("a", "remove")]
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        {"type": "click", "row": 123},
+        {"type": "action", "row": "a", "name": 123},
+        {"type": "action", "row": "a", "name": "off"},
+        {"type": "unknown", "row": "a"},
+        "click",
+        None,
+    ],
+)
+def test_a_group_ignores_malformed_messages_and_disabled_actions(msg):
+    group = ListGroup(
+        [
+            {
+                "name": "a",
+                "title": "A",
+                "clickable": True,
+                "actions": [{"name": "off", "icon": "x", "label": "Off", "disabled": True}],
+            }
+        ]
+    )
+    calls = []
+    group.on_click(calls.append)
+    group.on_action(lambda row, name: calls.append((row, name)))
+    group._handle_msg(msg)
+    assert calls == []

@@ -2,7 +2,7 @@ import {ListRowView} from "./material_parts"
 
 export function render({model}) {
   const row = {}
-  for (const key of ["title", "icon", "initial", "avatar", "color", "meta", "description", "detail", "actions", "label", "muted", "wrap"]) {
+  for (const key of ["title", "icon", "initial", "avatar", "color", "meta", "description", "detail", "actions", "label", "muted", "wrap", "meta_wrap"]) {
     [row[key]] = model.useState(key)
   }
   const [clickable] = model.useState("clickable")

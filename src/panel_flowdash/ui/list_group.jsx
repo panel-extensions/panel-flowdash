@@ -29,7 +29,7 @@ export function render({model}) {
       sx={{
         listStyle: "none", m: 0, p: 0, width: "100%", boxSizing: "border-box",
         ...(outlined ? {border: 1, borderColor: "divider", borderRadius: "4px", overflow: "hidden"} : {}),
-        ...(cards ? {display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 2} : {}),
+        ...(cards ? {display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 2, alignItems: "start"} : {}),
       }}
     >
       {items.map((row, index) => (

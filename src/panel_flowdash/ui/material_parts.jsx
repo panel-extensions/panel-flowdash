@@ -116,6 +116,8 @@ function MetaItem({item}) {
         />
       )}
       {item.icon && <MIcon sx={{fontSize: "1rem", mr: 0.5, verticalAlign: "-0.2em"}}>{item.icon}</MIcon>}
+      {/* A word joiner keeps a wrapping line from breaking between the icon and its text. */}
+      {item.icon && "\u2060"}
       {item.text}
     </Box>
   )
@@ -125,8 +127,10 @@ function Separator() {
   return <Box component="span" aria-hidden="true" sx={{mx: 1, color: "text.disabled"}}>·</Box>
 }
 
-// Secondary text in one line, ellipsised with the full text as a tooltip, or wrapped.
-export function MetaLineView({items, tone = "secondary", wrap = false, size = "sm", className = "", sx}) {
+// Secondary text in one line, ellipsised with the full text as a tooltip, or wrapped. A clipped
+// line is a focus stop so keyboard users can read the tooltip, unless *focusable* is false
+// because the line sits inside a button.
+export function MetaLineView({items, tone = "secondary", wrap = false, size = "sm", focusable = true, className = "", sx}) {
   const ref = useRef(null)
   const clipped = useClipped(ref, !wrap, [items])
   if (!items.length) {
@@ -136,7 +140,7 @@ export function MetaLineView({items, tone = "secondary", wrap = false, size = "s
     <Box
       ref={ref}
       className={`fd-meta-line ${className}`}
-      tabIndex={clipped ? 0 : undefined}
+      tabIndex={clipped && focusable ? 0 : undefined}
       sx={{
         minWidth: 0,
         color: TONE_COLOR[tone],
@@ -148,7 +152,7 @@ export function MetaLineView({items, tone = "secondary", wrap = false, size = "s
     >
       {items.map((item, index) => (
         <Box component="span" key={index}>
-          {index > 0 && <Separator />}
+          {index > 0 && (item.chip && items[index - 1].chip ? " " : <Separator />)}
           <MetaItem item={item} />
         </Box>
       ))}
@@ -156,7 +160,7 @@ export function MetaLineView({items, tone = "secondary", wrap = false, size = "s
   )
   const full = items.map((item) => item.text).filter(Boolean).join(" · ")
   return (
-    <Tooltip title={full} arrow disableInteractive disableHoverListener={!clipped} disableFocusListener={!clipped}>
+    <Tooltip title={full} arrow disableInteractive disableHoverListener={!clipped} disableFocusListener={!clipped || !focusable}>
       {line}
     </Tooltip>
   )
@@ -354,7 +358,9 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
           {row.title}
         </Typography>
         {meta.length > 0 && (
-          <Box id={`${id}-meta`}><MetaLineView items={meta} className="fd-list-row-meta" /></Box>
+          <Box id={`${id}-meta`}>
+            <MetaLineView items={meta} wrap={row.meta_wrap} focusable={!onClick} className="fd-list-row-meta" />
+          </Box>
         )}
         {row.description && (
           <Typography
@@ -378,9 +384,10 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
     </>
   )
   const mainSx = {
-    display: "flex", alignItems: lines ? "flex-start" : "center", gap: ROW_GAP[density] ?? 1.5,
+    display: "flex", alignItems: lines ? "flex-start" : "center", gap: ROW_GAP[density] ?? ROW_GAP.comfortable,
     flex: "1 1 auto", minWidth: 0, py, pl: px, pr: actions.length ? 1 : px, boxSizing: "border-box",
   }
+  const mainClass = row.class ? `fd-list-row-main ${row.class}` : "fd-list-row-main"
   return (
     <Box
       className={`fd-list-row${row.muted ? " fd-muted" : ""}${onClick ? " fd-clickable" : ""}`}
@@ -389,7 +396,7 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
     >
       {onClick ? (
         <ButtonBase
-          className={`fd-list-row-main ${row.class ?? ""}`}
+          className={mainClass}
           aria-labelledby={row.label ? undefined : `${id}-title`}
           aria-label={row.label || undefined}
           aria-describedby={describedBy || undefined}
@@ -403,7 +410,7 @@ export function ListRowView({row, size = "md", density = "comfortable", inset = 
           {body}
         </ButtonBase>
       ) : (
-        <Box className={`fd-list-row-main ${row.class ?? ""}`} sx={mainSx}>{body}</Box>
+        <Box className={mainClass} sx={mainSx}>{body}</Box>
       )}
       {actions.length > 0 && (
         <Box sx={{flex: "none", pr: inset ? 1 : 0, py: 0.5}}>
