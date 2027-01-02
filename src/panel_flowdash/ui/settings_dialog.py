@@ -220,12 +220,6 @@ class SettingsDialog(param.Parameterized):
         self._initial_everyone = True
         self._requested: tuple[str, str | None, str] | None = None
         self._opening = False
-        self._refresh_began: float | None = None
-        self._refresh_duration: float | None = None
-        # Registered before any component subscribes, so the first watcher runs
-        # before every component's and the last one after all of them.
-        editor.param.watch(self._on_refresh_start, "refresh")
-        editor.param.watch(self._on_refresh_end, "refresh", precedence=10**6)
 
         self._subtitle = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=(0, 0, 8, 0)
@@ -628,14 +622,6 @@ class SettingsDialog(param.Parameterized):
             self._refresh_choice.value = refresh_choice(event.new)
         self._update_refresh_info()
 
-    def _on_refresh_start(self, _event):
-        self._refresh_began = time.monotonic()
-
-    def _on_refresh_end(self, _event):
-        if self._refresh_began is not None:
-            self._refresh_duration = time.monotonic() - self._refresh_began
-            self._refresh_began = None
-
     def _next_refresh(self) -> float | None:
         """Return when the running refresh timer fires next, if it runs."""
         editor = self._editor
@@ -661,8 +647,8 @@ class SettingsDialog(param.Parameterized):
                 parts.append(
                     f"Next refresh at {time.strftime('%H:%M', time.localtime(upcoming))}."
                 )
-        if self._refresh_duration is not None:
-            parts.append(f"Last refresh took {_seconds(self._refresh_duration)}.")
+        if (duration := self._editor._refresh_duration) is not None:
+            parts.append(f"Last refresh took {_seconds(duration)}.")
         self._refresh_info.param.update(
             object=escape_markdown(" ".join(parts)), visible=bool(parts)
         )

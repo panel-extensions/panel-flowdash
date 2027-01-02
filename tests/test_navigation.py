@@ -477,6 +477,113 @@ class TestStaleNavigation:
         await asyncio.wait_for(first, 1)
 
 
+def _count_grid_builds(editor, monkeypatch) -> list[bool]:
+    """Record whether the editor is editable at each build of the tile grid.
+
+    Each build asks `take_views_later` once.
+    """
+    builds = []
+    take = editor.take_views_later
+
+    def counted(view):
+        if view == "grid":
+            builds.append(editor.editable)
+        return take(view)
+
+    monkeypatch.setattr(editor, "take_views_later", counted)
+    return builds
+
+
+class TestEditLoadBuildsGridOnce:
+    """An edit link builds the tile grid once, in edit mode, as a view link does in view mode.
+
+    A build in view mode that edit mode then repeats would render every slow
+    view at once instead of one by one, see `FlowDash.take_views_later`.
+    """
+
+    async def test_direct_edit_load_builds_the_grid_once(self, app, monkeypatch):
+        dash = _dashboard(app, "Dash", "Analytics/chart")
+        builds = _count_grid_builds(app._editor, monkeypatch)
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}?edit=true&view=layout")
+
+        assert app._editor._tile_grid.editable
+        assert builds == [True]
+
+    async def test_direct_edit_load_of_the_dataflow_builds_no_grid(self, app, monkeypatch):
+        dash = _dashboard(app, "Dash", "Analytics/chart")
+        builds = _count_grid_builds(app._editor, monkeypatch)
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}?edit=true&view=dataflow")
+
+        assert app._editor.editable
+        assert builds == []
+
+    async def test_direct_view_load_builds_the_grid_once(self, app, monkeypatch):
+        dash = _dashboard(app, "Dash", "Analytics/chart")
+        builds = _count_grid_builds(app._editor, monkeypatch)
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")
+
+        assert builds == [False]
+
+    async def test_entering_edit_mode_from_view_mode_builds_the_grid_editable(
+        self, app, monkeypatch
+    ):
+        dash = _dashboard(app, "Dash", "Analytics/chart")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")
+        builds = _count_grid_builds(app._editor, monkeypatch)
+
+        app._show_edit_mode("layout")
+
+        assert app._editor._tile_grid.editable
+        assert builds == [True]
+
+    async def test_edit_link_after_view_mode_builds_the_grid_once(self, app, monkeypatch):
+        first = _dashboard(app, "First", "Analytics/selector")
+        second = _dashboard(app, "Second", "Analytics/chart")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{first.asset_id}")
+        builds = _count_grid_builds(app._editor, monkeypatch)
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{second.asset_id}?edit=true&view=layout")
+
+        assert app._current_dashboard.asset_id == second.asset_id
+        assert app._editor._tile_grid.editable
+        assert builds == [True]
+
+    async def test_edit_link_does_not_repeat_the_previous_dashboards_notices(
+        self, app, monkeypatch
+    ):
+        broken = _dashboard(app, "Broken", "NoSuch/comp")
+        clean = _dashboard(app, "Clean", "Analytics/chart")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{broken.asset_id}")
+        notices = []
+        monkeypatch.setattr(
+            app._editor, "_notify", lambda severity, message, duration=0: notices.append(message)
+        )
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{clean.asset_id}?edit=true&view=layout")
+
+        assert app._editor.editable
+        assert notices == []
+
+    @pytest.mark.parametrize("earlier", ["layout", "split"])
+    @pytest.mark.parametrize("view, grids", [("layout", [True]), ("dataflow", [])])
+    async def test_edit_link_after_editing_another_dashboard_builds_only_its_own_grid(
+        self, app, monkeypatch, earlier, view, grids
+    ):
+        first = _dashboard(app, "First", "Analytics/selector")
+        second = _dashboard(app, "Second", "Analytics/chart")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{first.asset_id}?edit=true&view={earlier}")
+        app._show_view_mode()
+        builds = _count_grid_builds(app._editor, monkeypatch)
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{second.asset_id}?edit=true&view={view}")
+
+        assert app._current_dashboard.asset_id == second.asset_id
+        assert builds == grids
+
+
 class _Timer:
     def __init__(self, period):
         self.period = period
@@ -737,7 +844,7 @@ class TestNavSide:
     async def test_the_rail_never_makes_the_drawer(self, app):
         assert app.nav_variant == "rail"
         app._close_nav_drawer()
-        assert app._nav_drawer_view is None
+        assert app._nav_drawer_obj is None
 
     async def test_right_anchors_drawer_right(self, right_nav_app):
         assert right_nav_app._nav_drawer.anchor == "right"

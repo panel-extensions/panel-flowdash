@@ -4,6 +4,7 @@ import pytest
 
 from panel_flowdash import AssetItem, AssetModel, MemoryAssetStore, Permission
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.settings_dialog import (
@@ -304,3 +305,90 @@ class TestDialog:
         view._save_button.clicks += 1
         assert store._load_any(other.asset_id).title == "Renamed"
         assert app._current_dashboard.title == "Current"
+
+    async def test_app_defers_edit_panels_dialogs_and_unused_nav_drawer(self, monkeypatch):
+        store = MemoryAssetStore()
+        dash = store.create_asset("alice", "Overview")
+        app = _app(store, ALICE, monkeypatch)
+        editor = app._editor
+
+        assert app._nav_drawer_obj is None
+        assert editor._settings_view_obj is None
+        assert editor._palette_panel_obj is None
+        assert editor._inspector_obj is None
+        assert editor._layout_panel_obj is None
+        assert editor._status_bar_obj is None
+        assert not editor._phone_sheets_built
+        assert editor._clear_dialog_obj is None
+        assert editor._import_dialog_obj is None
+        assert editor._move_dialog_obj is None
+        assert editor._transform_offer_obj is None
+        assert editor._inspect_dialog_obj is None
+        assert editor._report_export_obj is None
+        assert editor._start_card_obj is None
+        assert editor._dashboard_bar.health_popover._pipeline is None
+
+        # Opening a dashboard in view mode keeps edit-only UI and dialogs unbuilt.
+        app._load_dashboard_sync(dash.asset_id, edit=False)
+        assert editor._settings_view_obj is None
+        assert editor._palette_panel_obj is None
+        assert editor._inspector_obj is None
+        assert editor._layout_panel_obj is None
+        assert editor._status_bar_obj is None
+        assert editor._dashboard_bar.health_popover._pipeline is None
+
+        # Opening Settings builds the settings dialog and mounts it in both hosts.
+        app._open_share_dialog(dash.asset_id, "Overview")
+        assert editor._settings_view_obj is not None
+        assert editor._settings_dialog in editor._dialogs.objects
+        assert editor._settings_dialog in app._share_dialog_host.objects
+
+        # Entering edit mode builds the edit-mode chrome cleanly.
+        app._show_edit_mode("dataflow")
+        assert editor._palette_panel_obj is not None
+        assert editor._inspector_obj is not None
+        assert editor._status_bar_obj is not None
+
+    @pytest.mark.parametrize("nav_variant", ["rail", "menubar", "left"])
+    async def test_asset_kind_changes_refresh_the_navigation_in_every_variant(
+        self, nav_variant, monkeypatch
+    ):
+        app = _app(MemoryAssetStore(), ALICE, monkeypatch, nav_variant=nav_variant)
+        refreshed = []
+        monkeypatch.setattr(app, "_refresh_sidebar_dashboards", lambda: refreshed.append(True))
+        app._use_asset_kinds(frozenset({DASHBOARD_KIND}))
+        assert refreshed == [True]
+
+    async def test_a_saved_bottom_dock_lays_out_the_inspector_built_on_entering_edit_mode(self):
+        editor = FlowDash(editable=False)
+        editor._split_view.preferences.load({"code_dock": "bottom"})
+        editor._on_split_preferences_loaded()
+        assert editor._inspector_obj is None
+
+        editor.editable = True
+        inspector = editor._inspector
+        assert inspector.bottom and inspector.visible
+        assert editor._canvas_row.sx == {"flexDirection": "column"}
+        assert "fd-docked" in editor._flow.css_classes
+        assert editor._view.styles.get("min-height") == "0"
+
+    async def test_the_sidecar_budget_reads_saved_preferences_before_the_inspector_exists(self):
+        editor = FlowDash(editable=False)
+        editor._split_view.preferences.load({"code_dock": "bottom", "sidecar_width": 500})
+        editor._split_view.storage.window_width = 1200
+        fold = editor._sidecar
+        assert fold.room() == 1200
+        assert not fold.folded()
+        assert editor._inspector_obj is None
+
+    async def test_loaded_presets_leave_an_unbuilt_palette_unbuilt(self, monkeypatch):
+        app = _app(MemoryAssetStore(), ALICE, monkeypatch)
+        await app._load_preset_components(set())
+        assert app._editor._palette_panel_obj is None
+        app._editor._palette_panel  # noqa: B018
+        refreshed = []
+        monkeypatch.setattr(
+            app._editor._palette_panel_obj, "refresh", lambda: refreshed.append(True)
+        )
+        await app._load_preset_components(set())
+        assert refreshed == [True]

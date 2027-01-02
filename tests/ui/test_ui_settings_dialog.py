@@ -279,3 +279,44 @@ def test_delete_asks_for_the_typed_name(page, tmp_path):
     confirm.get_by_label("Type the name to confirm").fill("Plant")
     confirm.get_by_role("button", name="Delete dashboard").click()
     wait_until(lambda: store._all_assets() == [], page)
+
+
+def test_lazy_dialogs_and_edit_chrome_build_on_first_use(page, tmp_path):
+    store = MemoryAssetStore()
+    dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
+    dashboard.items = [AssetItem(instance_id="m1", component_id="Test/meter")]
+    store.save_asset(dashboard)
+    apps = _serve_edit(page, tmp_path, store, dashboard, suffix=f"/asset/{dashboard.asset_id}")
+
+    expect(page.get_by_text("meter tile")).to_be_visible()
+    editor = apps[-1]._editor
+    assert editor._settings_view_obj is None
+    assert editor._palette_panel_obj is None
+    assert editor._inspector_obj is None
+    assert editor._status_bar_obj is None
+    assert editor._dashboard_bar.health_popover._pipeline is None
+
+    # Opening the health popover populates its body lazily.
+    page.locator(".fd-health-chip").get_by_role("button").click()
+    health_dialog = page.get_by_role("dialog", name="Dashboard health")
+    expect(health_dialog).to_be_visible()
+    expect(health_dialog.get_by_text("Every tile shows current data.")).to_be_visible()
+    assert editor._dashboard_bar.health_popover._pipeline is not None
+    page.keyboard.press("Escape")
+    expect(health_dialog).to_be_hidden()
+
+    # Opening Settings builds and opens the dialog on demand.
+    page.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Settings").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_be_visible()
+    assert editor._settings_view_obj is not None
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+
+    # Entering edit mode builds the inspector, status bar and palette on demand.
+    page.get_by_role("button", name="Edit").click()
+    expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=10000)
+    assert editor.editable
+    assert editor._inspector_obj is not None
+    assert editor._status_bar_obj is not None

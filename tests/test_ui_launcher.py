@@ -666,7 +666,8 @@ class TestLauncher:
     async def test_share_dialog_is_mounted_on_the_launcher(self, app, location):
         location.pathname = "/"
         await app._load_page_layout()
-        assert app._share_dialog in app._page.main
+        assert app._share_dialog_host in app._page.main
+        assert app._share_dialog in app._share_dialog_host
 
     async def test_menu_delete_opens_delete_dialog(self, app):
         model = _dashboard(app, "Mine")

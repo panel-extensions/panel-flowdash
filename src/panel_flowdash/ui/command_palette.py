@@ -598,8 +598,9 @@ class CommandPaletteController:
                     "keywords": "collapse expand fold unfold all nodes cards canvas dataflow",
                 }
             )
-        if editor._side_panel.visible:
-            folded = not editor._palette_drawer.open
+        drawer = getattr(editor, "_palette_drawer_obj", None)
+        if drawer is not None and drawer.panel.visible:
+            folded = not drawer.open
             items.append(
                 {
                     "id": "action:palette",

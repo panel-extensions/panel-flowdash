@@ -241,6 +241,8 @@ def test_loading_does_not_sync_the_toolbar_for_partial_canvases(reader, monkeypa
 
 
 def test_failed_canvas_patch_updates_the_empty_hint(reader, monkeypatch):
+    # Only an editable canvas shows the start card as its empty hint.
+    reader.editable = True
     model = _dashboard()
     model.items = [AssetItem("replacement", "T/reading")]
     model.tile_layout = []

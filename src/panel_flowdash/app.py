@@ -1436,10 +1436,12 @@ class FlowDashApp(Viewer):
         self._editor.param.watch(self._sync_comments, "dashboard")
         self._editor.param.watch(self._sync_comments_button, "editable")
         self._menu_bar = None
-        self._nav_menu = self._build_nav_menu()
-        # Only the left and right navigation mount the drawer; made on first use.
-        self._nav_drawer_view: pn.ui.Drawer | None = None
-        self._nav_row = pn.Row(sizing_mode="stretch_both")
+        self._menu_list_obj = None
+        self._nav_drawer_obj = None
+        self._nav_row_obj = None
+        self._last_menu_path: str | None = None
+        if self.nav_variant in ("left", "right"):
+            self._ensure_nav_drawer()
         if self.nav_variant == "menubar":
             self._build_nav_bar()
         self._menubar_mode = self.nav_variant == "menubar"
@@ -1890,7 +1892,7 @@ class FlowDashApp(Viewer):
         )
         bar.refresh_related()
         self._set_sections(self.sections)
-        if getattr(self, "_menu_list", None) is not None:
+        if hasattr(self, "_shell"):
             self._refresh_sidebar_dashboards()
 
     def _resolved_title(self) -> str:
@@ -3243,7 +3245,7 @@ class FlowDashApp(Viewer):
                 self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
-                self._share_dialog,
+                self._share_dialog_host,
             ]
 
         task = asyncio.create_task(_show_after_delay())
@@ -3263,30 +3265,6 @@ class FlowDashApp(Viewer):
         if wrapper is None or len(wrapper.objects) != 1 or wrapper.objects[0] is not content:
             wrapper = self._content_wrapper = pn.ui.Column(content, sizing_mode="stretch_width")
         return wrapper
-
-    @property
-    def _nav_drawer(self) -> pn.ui.Drawer:
-        """The docked drawer holding the navigation menu, made on first use."""
-        if self._nav_drawer_view is None:
-            self._nav_drawer_view = pn.ui.Drawer(
-                pn.ui.Typography(
-                    "Navigation",
-                    variant="overline",
-                    margin=(8, 16, 0, 16),
-                    styles={"opacity": "0.6", "letter-spacing": "0.08em"},
-                ),
-                pn.ui.Divider(margin=(4, 0, 4, 0)),
-                self._nav_menu,
-                anchor="left" if self.nav_variant == "left" else "right",
-                inline=True,
-                variant="docked",
-                width_policy="fixed",
-            )
-        return self._nav_drawer_view
-
-    def _close_nav_drawer(self):
-        if self._nav_drawer_view is not None:
-            self._nav_drawer_view.open = False
 
     def _nav_content(self, content):
         """Wrap page content with the navigation rail or docked nav drawer.
@@ -3445,12 +3423,13 @@ class FlowDashApp(Viewer):
         if all(entry.metadata.auth_pending for entry in self._pending_pages):
             return
         self._pending_pages = [e for e in self._pending_pages if e.metadata.auth_pending]
-        menu_items = self._build_nav_menu_items()
-        self._menu_list.param.update(
-            items=menu_items,
-            expanded=list(range(len(menu_items))),
-            active=self._initial_menu_active(menu_items),
-        )
+        if self._menu_list_obj is not None:
+            menu_items = self._build_nav_menu_items()
+            self._menu_list.param.update(
+                items=menu_items,
+                expanded=list(range(len(menu_items))),
+                active=self._initial_menu_active(menu_items),
+            )
         self._refresh_menu_bar()
 
     def _admin_groups(self) -> frozenset[str]:
@@ -3739,6 +3718,7 @@ class FlowDashApp(Viewer):
             **{
                 "include_builtin_components": self.include_builtin_components,
                 "breakpoints": self.breakpoints,
+                "editable": False,
                 "notifications": self.notifications,
                 "controls_position": self.controls_position,
                 "header_layout": self.header_layout,
@@ -4420,14 +4400,21 @@ class FlowDashApp(Viewer):
                 self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
-                self._share_dialog,
+                self._share_dialog_host,
             ]
             return None
         self._refused_asset = None
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
-        self._editor.load_model(dashboard)
+        # Tiles built in view mode would be built again for edit mode, losing the
+        # progressive swap-in of their views, see `FlowDash.take_views_later`.
+        # `_show_edit_mode` picks the edit view once the dashboard is shown.
+        self._editor._edit_on_load = edit and not self._editor.read_only
+        try:
+            self._editor.load_model(dashboard)
+        finally:
+            self._editor._edit_on_load = False
         return asset_id, dashboard, edit
 
     def _editor_on_page(self) -> bool:
@@ -5083,7 +5070,7 @@ class FlowDashApp(Viewer):
                 self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
-                self._share_dialog,
+                self._share_dialog_host,
             ]
         return True
 
@@ -5113,10 +5100,11 @@ class FlowDashApp(Viewer):
         return True
 
     def _refresh_sidebar_dashboards(self):
-        dash_items = self._get_dashboard_menu_items()
-        items = list(self._menu_list.items)
-        items[-1] = {**items[-1], "items": dash_items}
-        self._menu_list.items = items
+        if self._menu_list_obj is not None:
+            dash_items = self._get_dashboard_menu_items()
+            items = list(self._menu_list.items)
+            items[-1] = {**items[-1], "items": dash_items}
+            self._menu_list.items = items
         self._refresh_menu_bar()
         if self._shell is not None:
             if self._kind_on(DASHBOARD_KIND):
@@ -5411,7 +5399,7 @@ class FlowDashApp(Viewer):
                 self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
-                self._share_dialog,
+                self._share_dialog_host,
             ]
             return
 
@@ -5499,7 +5487,7 @@ class FlowDashApp(Viewer):
                 self._action_dialogs,
                 *self._page_dialogs,
                 self._overlay,
-                *([self._share_dialog] if isinstance(content, Launcher) else []),
+                *([self._share_dialog_host] if isinstance(content, Launcher) else []),
             ]
             self._shown_page = (
                 section.id if matched_section is not None else None,
@@ -5543,7 +5531,7 @@ class FlowDashApp(Viewer):
             loop = asyncio.get_running_loop()
         except RuntimeError:
             self._editor.ensure_components_loaded(pending)
-            self._editor._palette_panel.refresh()
+            self._refresh_palette()
             return
         self._preset_loading |= pending
         task = loop.create_task(self._load_preset_components(pending))
@@ -5555,7 +5543,12 @@ class FlowDashApp(Viewer):
             await self._ensure_components_loaded(component_ids)
         finally:
             self._preset_loading -= component_ids
-        self._editor._palette_panel.refresh()
+        self._refresh_palette()
+
+    def _refresh_palette(self):
+        """Refresh the palette if it is built; a later build reads the loaded presets itself."""
+        if self._editor._palette_panel_obj is not None:
+            self._editor._palette_panel_obj.refresh()
 
     def _sync_share_entry(self, event):
         """Let a phone's overflow menu share the dashboard while the Share button shows."""
@@ -5857,6 +5850,10 @@ class FlowDashApp(Viewer):
         """Build the hidden download behind "Download as file", mounted on every page."""
         self._downloader = build_downloader()
         return self._downloader
+
+    def _close_nav_drawer(self):
+        if self._nav_drawer_obj is not None:
+            self._nav_drawer_obj.open = False
 
     def _edit_dashboard(self, asset_id: str):
         self._close_nav_drawer()
@@ -6269,16 +6266,31 @@ class FlowDashApp(Viewer):
         """Give the editor's settings dialog the sharing, rename and delete actions.
 
         Share and Settings open the same dialog, so ``_share_dialog`` is the
-        editor's ``_settings_dialog``.
+        editor's ``_settings_dialog``. The dialog itself is built lazily on first
+        open and mounted in ``_share_dialog_host`` for routes without the editor.
         """
-        self._editor._settings_view.param.update(
-            delete=self._open_delete_dialog,
-            rename=self._rename_from_settings,
-            save_sharing=self._save_sharing,
-            sharing=self._sharing_access,
-        )
-        self._share_dialog = self._editor._settings_dialog
-        return self._share_dialog
+        callbacks = {
+            "delete": self._open_delete_dialog,
+            "rename": self._rename_from_settings,
+            "save_sharing": self._save_sharing,
+            "sharing": self._sharing_access,
+        }
+        self._editor._settings_callbacks.update(callbacks)
+        if self._editor._settings_view_obj is not None:
+            self._editor._settings_view_obj.param.update(**callbacks)
+        self._share_dialog_host = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
+        self._editor._on_settings_dialog = self._mount_share_dialog
+        if self._editor._settings_view_obj is not None:
+            self._mount_share_dialog(self._editor._settings_view_obj.dialog)
+        return self._share_dialog_host
+
+    def _mount_share_dialog(self, dialog):
+        if dialog not in self._share_dialog_host:
+            self._share_dialog_host.append(dialog)
+
+    @property
+    def _share_dialog(self):
+        return self._editor._settings_dialog
 
     # ------------------------------------------------------------------
     # Comments
@@ -6673,7 +6685,7 @@ class FlowDashApp(Viewer):
             self._action_dialogs,
             *self._page_dialogs,
             self._overlay,
-            self._share_dialog,
+            self._share_dialog_host,
         ]
         self._end_navigation(request)
 
@@ -6726,19 +6738,23 @@ class FlowDashApp(Viewer):
             return
         self._request_navigation(route, search=search, replace=replace)
 
-    def _sync_menu_active(self, path: str, search: str = ""):
-        if self._shell is not None:
-            self._shell.sync(path, search)
-        items = self._menu_list.items
+    @staticmethod
+    def _menu_active_for_path(items: list[dict], path: str):
         for si, section in enumerate(items):
             if section.get("path") == path:
-                self._menu_list.active = (si,)
-                return
+                return (si,)
             for pi, item in enumerate(section.get("items", [])):
                 if item.get("path") == path:
-                    self._menu_list.active = (si, pi)
-                    return
-        self._menu_list.active = None
+                    return (si, pi)
+        return None
+
+    def _sync_menu_active(self, path: str, search: str = ""):
+        self._last_menu_path = path
+        if self._shell is not None:
+            self._shell.sync(path, search)
+        if self._menu_list_obj is None:
+            return
+        self._menu_list.active = self._menu_active_for_path(self._menu_list.items, path)
 
     def _confirm_unsaved(
         self,
@@ -6855,15 +6871,60 @@ class FlowDashApp(Viewer):
                 return
         self._request_navigation(path)
 
+    def _ensure_nav_drawer(self):
+        if self._nav_drawer_obj is not None:
+            return
+        menu = self._build_nav_menu()
+        self._nav_drawer_obj = pn.ui.Drawer(
+            pn.ui.Typography(
+                "Navigation",
+                variant="overline",
+                margin=(8, 16, 0, 16),
+                styles={"opacity": "0.6", "letter-spacing": "0.08em"},
+            ),
+            pn.ui.Divider(margin=(4, 0, 4, 0)),
+            menu,
+            anchor="left" if self.nav_variant == "left" else "right",
+            inline=True,
+            variant="docked",
+            width_policy="fixed",
+        )
+        self._nav_row_obj = pn.ui.Row(sizing_mode="stretch_both")
+
+    @property
+    def _menu_list(self):
+        self._ensure_nav_drawer()
+        return self._menu_list_obj
+
+    @property
+    def _nav_menu(self):
+        self._ensure_nav_drawer()
+        return self._menu_list_obj
+
+    @property
+    def _nav_drawer(self):
+        self._ensure_nav_drawer()
+        return self._nav_drawer_obj
+
+    @property
+    def _nav_row(self):
+        self._ensure_nav_drawer()
+        return self._nav_row_obj
+
     def _build_nav_menu(self):
         menu_items = self._build_nav_menu_items()
 
-        self._menu_list = pn.ui.MenuList(
+        active = (
+            self._menu_active_for_path(menu_items, self._last_menu_path)
+            if self._last_menu_path is not None
+            else self._initial_menu_active(menu_items)
+        )
+        self._menu_list_obj = pn.ui.MenuList(
             items=menu_items,
             on_click=self._on_nav_click,
             dense=True,
             expanded=list(range(len(menu_items))),
-            active=self._initial_menu_active(menu_items),
+            active=active,
             width_policy="max",
         )
 
@@ -6875,9 +6936,9 @@ class FlowDashApp(Viewer):
         # "Create" lives on the fixed "New Dashboard" row, not in the action tuples.
         keys = dict.fromkeys([*(self._action_key(action) for action in actions), "Create"])
         for key in keys:
-            self._menu_list.on_action(key, partial(self._on_nav_menu_action, key))
+            self._menu_list_obj.on_action(key, partial(self._on_nav_menu_action, key))
 
-        return self._menu_list
+        return self._menu_list_obj
 
     def _build_menu_bar_items(self) -> list[dict]:
         """MenuBar equivalent of the nav tree, with dashboard management submenus.
