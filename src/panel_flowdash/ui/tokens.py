@@ -93,9 +93,10 @@ SHADOW = MappingProxyType({"overlay": 8, "dialog": 24})
 #: never darker; on light mode's white paper the mix changes nothing.
 SURFACE_LIFT = MappingProxyType({"card": 5, "overlay": 12})
 
-# The --fd-* colour aliases that components define for themselves today, with
-# the same values, so CSS outside those components can use them too. Keep in
-# sync with css/node-card.css and inspector._CHART_CSS.
+# The --fd-* colour aliases, so CSS anywhere on a FlowDash page can use them.
+# css/node-card.css and css/inspector-chart.css declare the ones they use
+# again, with these values, for editors embedded in a page without the token
+# stylesheet; tests/test_tokens.py checks that the values match.
 _ALIASES = {
     "--fd-text": "var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f))",
     "--fd-muted": "var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95))",

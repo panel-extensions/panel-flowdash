@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import panel as pn
 import pytest
@@ -178,6 +179,14 @@ class TestStylesheet:
         assert root.startswith(":root {")
         for name, value in css_variables().items():
             assert f"  {name}: {value};" in root
+
+    @pytest.mark.parametrize("sheet", ["node-card", "inspector-chart"])
+    def test_components_declare_the_colour_aliases_with_the_token_values(self, sheet):
+        css = (Path(tokens.__file__).parents[1] / "css" / f"{sheet}.css").read_text()
+        declared = dict(re.findall(r"^\s*(--fd-[a-z-]+):\s*(.+?);$", css, flags=re.M))
+        aliases = {name: value for name, value in declared.items() if name in tokens._ALIASES}
+        assert aliases
+        assert aliases == {name: tokens._ALIASES[name] for name in aliases}
 
     def test_the_stylesheet_is_generated_from_the_tokens(self):
         # `pixi run compile` rewrites css/tokens.css; a hand edit there would drift.
