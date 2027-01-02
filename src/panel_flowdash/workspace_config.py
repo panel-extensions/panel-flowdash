@@ -185,6 +185,8 @@ def workspace_state_dir(state: Path, key: str) -> Path:
     if not is_workspace_key(key):
         raise ValueError(f"{key!r} is not a workspace key.")
     root = Path(state).resolve()
+    if root.exists() and not root.is_dir():
+        raise ValueError(f"The state directory {root} is a file: it must be a directory.")
     path = root / key
     if path.is_symlink() or path.resolve() != path:
         raise ValueError(
@@ -383,8 +385,8 @@ def _server(check: _Checker, value: Any) -> ServerSettings:
     state = check.path(raw, (*keys, "state")) if raw is not None else None
     if state is None:
         state = check.base / "state"
-    elif state.exists() and not state.is_dir():
-        check.problem((*keys, "state"), "is not a directory.")
+    if state.exists() and not state.is_dir():
+        check.problem((*keys, "state"), f"{state} is not a directory.")
     ai = check.mapping(section.get("ai"), (*keys, "ai"), _AI_KEYS)
     providers = check.mapping(ai.get("providers"), (*keys, "ai", "providers"))
     for name, settings in providers.items():

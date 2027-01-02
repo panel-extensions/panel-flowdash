@@ -361,14 +361,7 @@ class WorkspaceRuntime:
             project = load_project(self.project_file, lazy=True)
         except ProjectError as exc:
             raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
-        if "database" in project.data:
-            problem = project.problem(
-                ("database",),
-                "database: a workspace keeps its assets, ledger and audit log in its state "
-                "directory, where the server decides: remove this section.",
-                key=True,
-            )
-            raise WorkspaceError(f"Workspace {self.key!r}: {problem}")
+        self._refuse_storage(project)
         self.params: dict[str, Any] = dict(
             project=self.project_file,
             project_dir=self.directory,
@@ -400,6 +393,27 @@ class WorkspaceRuntime:
             if isinstance(exc, (ProjectError, ValueError, ComponentLibraryError)):
                 raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
             raise
+
+    def _refuse_storage(self, project=None) -> None:
+        """Refuse the project sections that choose where assets, ledger and audit log live.
+
+        The server decides: they are in the workspace's state database.
+        Read again whenever the project is, as the file may have changed.
+        """
+        if project is None:
+            try:
+                project = load_project(self.project_file, lazy=True)
+            except ProjectError as exc:
+                raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
+        for section in _STORAGE_SECTIONS:
+            if section in project.data:
+                problem = project.problem(
+                    (section,),
+                    f"{section}: a workspace keeps its assets, ledger and audit log in its "
+                    "state directory, where the server decides: remove this section.",
+                    key=True,
+                )
+                raise WorkspaceError(f"Workspace {self.key!r}: {problem}")
 
     @property
     def closed(self) -> bool:
@@ -435,6 +449,7 @@ class WorkspaceRuntime:
         """Run the workspace's scheduled reports in this process; see `FlowDashApp.start_schedules`."""
         from panel_flowdash.app import FlowDashApp
 
+        self._refuse_storage()
         self._scheduler = FlowDashApp.start_schedules(registry=self.components, **self.params)
         return self._scheduler
 
@@ -442,6 +457,7 @@ class WorkspaceRuntime:
         """Return the workspace's routes, see `FlowDashApp.build_routes`, e.g. with its ``mount``."""
         from panel_flowdash.app import FlowDashApp
 
+        self._refuse_storage()
         return FlowDashApp.build_routes(registry=self.components, **{**self.params, **params})
 
     def close(self) -> None:
@@ -450,11 +466,12 @@ class WorkspaceRuntime:
         Every step is tried; the first failure is raised after the rest.
         The server forgets the runtime, so asking for it again builds it anew.
         """
-        if self._closed:
-            return
-        self._closed = True
-        self._server._forget(self)
-        _close_all((self._stop_schedules, self._release_database, self._lift_env))
+        with self._server._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._server._forget(self)
+            _close_all((self._stop_schedules, self._release_database, self._lift_env))
 
     def _stop_schedules(self) -> None:
         scheduler, self._scheduler = self._scheduler, None
@@ -515,23 +532,25 @@ class WorkspaceRuntime:
         )
 
     def _release_database(self) -> None:
-        """Release the workspace's database, opened or left open by a failed build."""
+        """Release the database the workspace acquired, also when its build failed after that."""
         from sqlalchemy.engine import make_url
 
         from panel_flowdash import sql_store
 
-        target = (self.state_dir / STATE_DB).resolve()
+        key = (
+            make_url(self.params["database_url"]).render_as_string(hide_password=False),
+            sql_store.DEFAULT_PREFIX,
+            os.getpid(),
+        )
         with sql_store._DATABASES_LOCK:
-            found = []
-            for (url, _prefix, _pid), db in sql_store._DATABASES.items():
-                parsed = make_url(url)
-                if parsed.get_backend_name() == "sqlite" and parsed.database:
-                    if Path(parsed.database).resolve() == target:
-                        found.append(db)
+            found = [db] if (db := sql_store._DATABASES.get(key)) is not None else []
         _close_all([lambda db=db: _release_database(db) for db in found])
 
     def __repr__(self) -> str:  # noqa: D105
         return f"WorkspaceRuntime({self.key!r}, state_dir={str(self.state_dir)!r})"
+
+
+_STORAGE_SECTIONS = ("database", "stores", "store_routing")
 
 
 def sqlite_url(path: Path) -> str:

@@ -7,7 +7,12 @@ import textwrap
 
 import pytest
 
-from panel_flowdash import app as app_module, project as project_module, sql_store
+from panel_flowdash import (
+    app as app_module,
+    project as project_module,
+    sql_store,
+    workspaces as workspaces_module,
+)
 from panel_flowdash.command import main
 from panel_flowdash.namespaces import forget_directory
 from panel_flowdash.project import PROJECT_FILE, ProjectError
@@ -21,6 +26,7 @@ from panel_flowdash.workspaces import (
     WorkspaceServer,
     register_kind,
     seed_state,
+    sqlite_url,
     unregister_kind,
 )
 
@@ -30,10 +36,9 @@ WIND = EXAMPLES / "wind_energy"
 SECRET = "s3cr3t-cookie-value"
 
 SECRET_STORE = """\
-stores:
-  s: {type: json, path: "${PANEL_OAUTH_SECRET}"}
-store_routing:
-  - {default: s}
+ai:
+  providers:
+    openrouter: {api_key: "${PANEL_OAUTH_SECRET}"}
 """
 
 MAP = """
@@ -855,7 +860,7 @@ def _state_databases(state_dir) -> list:
     return found + [k for k in database._STORES if target in str(k[0])]
 
 
-def test_a_failed_build_releases_the_database_it_opened(env, tmp_path, servers):
+def test_a_failed_build_releases_the_database_it_opened(env, tmp_path, servers, monkeypatch):
     from panel_flowdash import AssetModel
 
     one = _project(tmp_path, "one")
@@ -866,11 +871,14 @@ def test_a_failed_build_releases_the_database_it_opened(env, tmp_path, servers):
     )
     server.close()
     assert _state_databases(runtime.state_dir) == []
-    # The database holds assets, so routing them to a named store is refused after it opened.
-    (runtime.state_dir / PROJECT_FILE).write_text(
-        "stores:\n  local: {type: json, path: ./local}\nstore_routing:\n  - {default: local}\n"
-    )
-    with pytest.raises(WorkspaceError, match="already contains assets"):
+
+    # A failure after the database was acquired releases it too.
+    def fail(state_dir):
+        raise RuntimeError("cannot mark")
+
+    monkeypatch.setattr(workspaces_module, "_mark_seeded", fail)
+    (runtime.state_dir / SEEDED_MARKER).unlink()
+    with pytest.raises(RuntimeError, match="cannot mark"):
         server.runtime("one")
     server.close()
     assert _state_databases(runtime.state_dir) == []
@@ -985,3 +993,115 @@ def test_check_refuses_a_state_directory_that_is_a_file(env, tmp_path, capsys):
     assert "workspaces.yaml:4:" in err and "workspaces.store:" in err and "is a file" in err
     assert sorted(os.listdir(tmp_path / "state")) == ["store"]
     assert (tmp_path / "state" / "store").read_text() == "x"
+
+
+STORAGE_SECTIONS = [
+    "database:\n  prefix: custom_\n",
+    "stores:\n  local: {type: json, path: ./local}\n",
+    "store_routing:\n  - {default: local}\n",
+    "stores:\n  local: {type: json, path: ./local}\nstore_routing:\n  - {default: local}\n",
+]
+
+
+@pytest.mark.parametrize("section", STORAGE_SECTIONS)
+def test_a_project_cannot_choose_where_assets_live(env, tmp_path, servers, section):
+    one = _project(tmp_path, "one", {PROJECT_FILE: "title: One\n" + section})
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    with pytest.raises(WorkspaceError, match=rf"one/{PROJECT_FILE}:2:1: \w+:.*the server decides"):
+        server.runtime("one")
+    assert (
+        not (tmp_path / "local").exists() and not (tmp_path / "state" / "one" / "local").exists()
+    )
+    assert not (tmp_path / "state" / "one" / STATE_DB).exists()
+
+    # The same on a reload: routes and schedules read the project file again.
+    (tmp_path / "state" / "one" / PROJECT_FILE).write_text("title: One\n")
+    runtime = server.runtime("one")
+    (runtime.state_dir / PROJECT_FILE).write_text("title: One\n" + section)
+    with pytest.raises(WorkspaceError, match="the server decides"):
+        runtime.build_routes(mount="/w/one")
+    with pytest.raises(WorkspaceError, match="the server decides"):
+        runtime.start_schedules()
+    assert not (runtime.state_dir / "local").exists()
+
+
+def test_closing_leaves_an_independent_pool_on_the_same_file(env, tmp_path, servers):
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    other = sql_store.database(sqlite_url(runtime.state_dir / STATE_DB), "other_")
+    key = next(k for k, v in sql_store._DATABASES.items() if v is other)
+    server.close()
+    assert sql_store._DATABASES.get(key) is other
+    sql_store._DATABASES.pop(key)
+    other.dispose()
+
+
+def test_a_failed_build_leaves_an_independent_pool_on_the_same_file(
+    env, tmp_path, servers, monkeypatch
+):
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    state = server.config.state_dir("one")
+    state.mkdir(parents=True)
+    other = sql_store.database(sqlite_url(state / STATE_DB), "other_")
+    key = next(k for k, v in sql_store._DATABASES.items() if v is other)
+
+    def fail(state_dir):
+        raise RuntimeError("cannot mark")
+
+    monkeypatch.setattr(workspaces_module, "_mark_seeded", fail)
+    with pytest.raises(RuntimeError, match="cannot mark"):
+        server.runtime("one")
+    assert sql_store._DATABASES.get(key) is other
+    sql_store._DATABASES.pop(key)
+    other.dispose()
+
+
+def test_a_direct_close_does_not_tear_down_its_replacement(env, tmp_path, servers, monkeypatch):
+    import threading
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    inside, release = threading.Event(), threading.Event()
+    stop = type(runtime)._stop_schedules
+
+    def paused(self):
+        if self is runtime:
+            inside.set()
+            assert release.wait(30)
+        stop(self)
+
+    monkeypatch.setattr(type(runtime), "_stop_schedules", paused)
+    closer = threading.Thread(target=runtime.close)
+    closer.start()
+    assert inside.wait(30)
+    replacement = []
+    opener = threading.Thread(target=lambda: replacement.append(server.runtime("one")))
+    opener.start()
+    # The lookup waits for the teardown: no replacement exists until it is done.
+    opener.join(0.01)
+    assert replacement == []
+    release.set()
+    closer.join(30)
+    opener.join(30)
+    (again,) = replacement
+    assert again is not runtime and not again.closed
+    again.store.all_assets()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_check_refuses_a_file_as_the_state_root(env, tmp_path, capsys, explicit):
+    one = _project(tmp_path, "one")
+    (tmp_path / "state").write_text("x")
+    text = "server:\n  state: state\n" if explicit else ""
+    path = tmp_path / "workspaces.yaml"
+    path.write_text(text + f"workspaces:\n  one:\n    directory: {one}\n")
+    with pytest.raises(SystemExit) as info:
+        main(["workspaces", "check", str(path)])
+    assert info.value.code == 1
+    assert "workspaces.yaml:" in (err := capsys.readouterr().err) and "is not a directory" in err
+    assert (tmp_path / "state").read_text() == "x"
+    with pytest.raises(ValueError, match="is a file"):
+        workspace_state_dir(tmp_path / "state", "one")
