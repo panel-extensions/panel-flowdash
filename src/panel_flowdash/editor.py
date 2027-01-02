@@ -5162,13 +5162,6 @@ class FlowDash(Viewer):
     def _build_component_view(self):
         self._dashboard_bar = bar = DashboardBar(editor=self, layout=self.settings.header_layout)
         self._view_controls = ControlsBar(editor=self, position=self.settings.controls_position)
-        self._tile_drag = TileDrag(
-            grid=self._grid_class,
-            uid=self._view_controls.uid,
-            on_move=self._on_tile_dropped,
-            on_refuse=self._on_tile_refused,
-            on_release=self._on_tile_released,
-        )
         self._save_button = bar.save_button
         self._download_button = bar.download_button
         self._refresh_button = bar.refresh_button
@@ -5262,12 +5255,6 @@ class FlowDash(Viewer):
             margin=0,
             css_classes=["fd-ask-row"],
         )
-        self._card_bridge = CardBridge(
-            canvas_class=f"fd-canvas-{id(self)}",
-            on_action=_EditorCall(self, "_on_card_bridge_action"),
-            margin=0,
-            height=0,
-        )
         self._dialogs = pn.Column(margin=0, width=0, height=0, sizing_mode="fixed")
         # In every view, so an export the assistant makes downloads wherever the user is.
         self._export_host = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
@@ -5276,13 +5263,35 @@ class FlowDash(Viewer):
             self._ask_row,
             self._sheet_host,
             self._dialogs,
-            self._tile_drag,
-            DragGuard(),
             self._split_view.storage,
-            self._card_bridge,
             self._export_host,
             sizing_mode="stretch_both",
         )
+
+    def _mount_edit_bridges(self):
+        """Put the scripts only editing uses on the page, the first time the editor is editable.
+
+        Tile and card drags, the guard against selecting text while dragging and
+        the canvas cards' bridge, so a session that only views a dashboard does
+        not create or send them.
+        """
+        if hasattr(self, "_tile_drag"):
+            return
+        self._tile_drag = TileDrag(
+            grid=self._grid_class,
+            uid=self._view_controls.uid,
+            on_move=self._on_tile_dropped,
+            on_refuse=self._on_tile_refused,
+            on_release=self._on_tile_released,
+        )
+        self._card_bridge = CardBridge(
+            canvas_class=f"fd-canvas-{id(self)}",
+            on_action=_EditorCall(self, "_on_card_bridge_action"),
+            margin=0,
+            height=0,
+        )
+        self._view.extend([self._tile_drag, DragGuard(), self._card_bridge])
+        self._sync_card_bridge()
 
     def _build_phone_sheets(self):
         """Prepare the empty sheet host and phone watchers; sheet widgets mount on first use."""
@@ -6854,6 +6863,7 @@ class FlowDash(Viewer):
     def _reconcile_mode_state(self):
         if self.editable:
             self._dataflow_graph.start_outputs()
+            self._mount_edit_bridges()
         was_split = self._split_shown
         split = self._is_split
         showing_grid = self.surface == "canvas" and (
@@ -7002,8 +7012,8 @@ class FlowDash(Viewer):
             items = self._grid_items()
             if not all(mounted(o) for o in items):
                 self._grid_mounted_editable = self._tile_grid.editable
-            elif hidden:
-                self._tile_drag.relayout()
+            elif hidden and (drag := getattr(self, "_tile_drag", None)) is not None:
+                drag.relayout()
             kept = [o for o in (flow, events) if mounted(o)] if self.editable else []
             flow.visible = False
         else:

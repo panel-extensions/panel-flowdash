@@ -24,7 +24,7 @@ from panel_flowdash.asset_store import MODEL_VERSION
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _ALIASES, _COLORS, _SUPERTYPES
 from panel_flowdash.ui import node_card as node_card_module, node_preview as node_preview_module
-from panel_flowdash.ui.node_card import NodeCard
+from panel_flowdash.ui.node_card import CardBridge, NodeCard
 from panel_flowdash.ui.node_preview import (
     HEIGHTS,
     MAX_ROWS,
@@ -584,10 +584,11 @@ def test_card_bridge_is_told_whenever_the_canvas_is_shown():
     """The bridge looks for the canvas only when it is shown, so view mode costs nothing."""
     editor = FlowDash(COMPONENTS, notifications=False, editable=False)
     editor.__panel__()
-    bridge = editor._card_bridge
-    assert bridge.canvas_mounts == 0
+    assert not editor.__panel__().select(CardBridge)
 
     editor.param.update(editable=True, mode="dashboard")
+    bridge = editor._card_bridge
+    assert editor.__panel__().select(CardBridge) == [bridge]
     assert bridge.canvas_mounts == 0
 
     editor.mode = "wiring"

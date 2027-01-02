@@ -1750,6 +1750,20 @@ class TestDisplayModes:
         assert remounted is not read_only
         assert remounted.data.editable
 
+    async def test_view_mode_mounts_no_edit_only_scripts_until_editing(self):
+        from panel_flowdash.ui.drag_guard import DragGuard
+        from panel_flowdash.ui.node_card import CardBridge
+        from panel_flowdash.ui.tile_drag import TileDrag
+
+        editor = FlowDash(COMPONENTS, notifications=False, editable=False)
+        scripts = (TileDrag, DragGuard, CardBridge)
+        assert not any(editor.__panel__().select(cls) for cls in scripts)
+        editor.editable = True
+        assert all(len(editor.__panel__().select(cls)) == 1 for cls in scripts)
+        editor.editable = False
+        editor.editable = True
+        assert all(len(editor.__panel__().select(cls)) == 1 for cls in scripts)
+
     async def test_leaving_edit_mode_drops_the_hidden_canvas(self, editor):
         editor.mode = "dashboard"
         editor.mode = "wiring"

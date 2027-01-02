@@ -378,7 +378,8 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
 
     serve_component(page, app)
     editor = editors[0]
-    assert editor._card_bridge.canvas_mounts == 0
+    # The bridge only comes with editing.
+    assert not hasattr(editor, "_card_bridge")
     expect(_node(page, join)).to_have_count(0)
 
     editor.param.update(editable=True, mode="wiring")
@@ -387,9 +388,9 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
     opt_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="opt_a"]')
     expect(opt_handle).to_have_class(re.compile(r"fd-handle-hidden"))
 
-    # Back to the dashboard and to Dataflow again: the remounted canvas is styled too.
+    # Back to the dashboard and to Dataflow again: the canvas is hidden and shown, still styled.
     editor.mode = "dashboard"
-    expect(_node(page, join)).to_have_count(0)
+    expect(_node(page, join)).to_be_hidden()
     editor.mode = "wiring"
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
 
