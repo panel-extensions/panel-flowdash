@@ -20,6 +20,7 @@ from panel_flowdash import (
     ObjectAssetStore,
     object_store,
 )
+from panel_flowdash.asset_store import MODEL_VERSION
 from panel_flowdash.auth import Permission
 from panel_flowdash.project import ProjectError, parse_project
 from panel_flowdash.routing_store import project_store
@@ -565,3 +566,36 @@ store_routing:
     assert path.is_relative_to(tmp_path.resolve())
     assert ScheduleStore(path).get(schedule.id) == router.schedules.get(schedule.id)
     router.stores["local"].close()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda store, aid: store.save_asset(store.load_asset("ana", aid)),
+        lambda store, aid: store.rename_asset("ana", aid, "Renamed"),
+        lambda store, aid: store.set_permission(aid, Permission(allow_users=frozenset({"ben"}))),
+        lambda store, aid: store.set_owner(aid, "ben"),
+    ],
+    ids=["save", "rename", "share", "owner"],
+)
+def test_a_model_from_a_newer_release_keeps_the_fields_this_release_does_not_know(store, change):
+    aid = store.create_asset("ana", "Sales").asset_id
+    data, _ = store._read(f"{aid}.json")
+    fields = json.loads(data)
+    fields.update(version=MODEL_VERSION + 2, added_later={"kept": True})
+    store.fs.pipe_file(f"{store.root}/{aid}.json", json.dumps(fields).encode())
+    with pytest.raises(AssetStoreError, match="newer FlowDash"):
+        change(store, aid)
+    assert json.loads(store._read(f"{aid}.json")[0]) == fields
+
+
+def test_a_current_model_does_not_replace_one_a_newer_release_stored(store):
+    stored = store.create_asset("ana", "Sales")
+    aid = stored.asset_id
+    fields = json.loads(store._read(f"{aid}.json")[0])
+    fields.update(version=MODEL_VERSION + 2, added_later={"kept": True})
+    store.fs.pipe_file(f"{store.root}/{aid}.json", json.dumps(fields).encode())
+    incoming = AssetModel(asset_id=aid, user_id="ana", title="Replaced", revision=stored.revision)
+    with pytest.raises(AssetStoreError, match="newer FlowDash"):
+        store.save_asset(incoming)
+    assert json.loads(store._read(f"{aid}.json")[0]) == fields

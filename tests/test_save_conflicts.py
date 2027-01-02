@@ -346,6 +346,23 @@ class TestEditorSave:
         assert len(stored.items) == 1
         assert store.load_asset("bob", created.asset_id).items == []
 
+    def test_save_as_refuses_a_newer_model_before_creating_the_copy(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        created = store.create_asset("alice", "Sales")
+        path = tmp_path / f"{created.asset_id}.json"
+        fields = json.loads(path.read_text())
+        fields.update(version=asset_store_module.MODEL_VERSION + 2, added_later=True)
+        path.write_text(json.dumps(fields))
+        editor = FlowDash(store=store, user="alice", dashboard=created.asset_id)
+        editor.add_component(WIDGET)
+
+        with pytest.raises(AssetStoreError, match="newer FlowDash"):
+            editor.save_as("Mine")
+
+        assert [m.asset_id for m in store.all_assets(None)] == [created.asset_id]
+        assert editor.dashboard.asset_id == created.asset_id
+        assert editor.dirty
+
     def test_save_as_without_a_store(self):
         editor = FlowDash()
         editor.new_dashboard("Draft")
