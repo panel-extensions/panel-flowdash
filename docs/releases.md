@@ -240,7 +240,7 @@ Dashboards and chats are one stored model told apart by its `kind`, and their um
 
 Custom stores must implement the new methods. For example, overriding `save_dashboard` no longer implements the abstract `save_asset` method. Rename overrides of `_all_dashboards` to `_all_assets` too.
 
-`/dash/<id>` links redirect to `/asset/<id>`, which is also the route layout hooks and section callbacks now see. `dashboards` still names the Assets section in `/admin/dashboards`, `admin_hidden_sections` and `admin_section_redirects`. The Assets section filters by kind with a Kind select, which replaces its Show chats switch.
+`/dash/<id>` links redirect to `/asset/<id>`, which is also the route layout hooks and section callbacks now see. `/admin/dashboards` redirects to `/admin/assets`; name the section `assets` in `admin_hidden_sections` and `admin_section_redirects`. The Assets section filters by kind with a Kind select, which replaces its Show chats switch.
 
 Stores migrate in place, and the stored model stays at version 4: `AssetStore` renames the `dashboards` and `dashboard_history` tables and their `dashboard_id` columns to `assets`, `asset_history` and `asset_id` in one transaction when it opens an older database; `JSONFolderAssetStore` reads `dashboard_id` or `asset_id` and writes `asset_id` from a file's first write, so read-only folders stay as they are; `.flowdash/usage.json` reads its `dashboards` keys as `assets`. New projects get `assets.db`, while a project folder with a `dashboards.db` keeps using it until 0.2.0. Model version 3 stores and files from 0.1.0rc2 still load. Once migrated, a database cannot be opened by an earlier release.
 

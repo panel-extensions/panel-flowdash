@@ -611,7 +611,7 @@ class Launcher(Viewer):
 
     @property
     def _import_input(self) -> pn.ui.FileInput:
-        self._import_dialog  # noqa: B018
+        _ = self._import_dialog
         return self._import_input_obj
 
     # ------------------------------------------------------------------

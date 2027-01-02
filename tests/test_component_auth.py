@@ -161,6 +161,13 @@ class TestApp:
         assert session_identity(app._editor.context) is ALICE
         assert callable(app._editor.context[SESSION_IDENTITY_KEY])
 
+    async def test_a_retired_session_reads_as_signed_out(self):
+        app = _app(ALICE)
+        app._is_admin = True
+        app._access_ended = True
+        assert session_identity(app._editor.context) is None
+        assert session_is_admin(app._editor.context) is False
+
     async def test_editor_options_may_not_replace_the_check(self):
         with pytest.raises(ValueError, match="authorize_component"):
             FlowDashApp(

@@ -1665,7 +1665,7 @@ def permission_lockout_reason(
     permission: Permission | None,
     identity: Identity | None,
     *,
-    is_admin: bool = True,
+    is_admin: bool | Callable[[], bool] = True,
 ) -> str | None:
     """Return why saving *permission* would lock out *identity*, or None if allowed."""
     if permission is None or permission.is_empty:

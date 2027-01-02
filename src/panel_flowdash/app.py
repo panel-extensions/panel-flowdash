@@ -1405,8 +1405,10 @@ class FlowDashApp(Viewer):
         self._editor.context[FEEDBACK_CONTEXT_KEY] = FeedbackService(
             user=self._user_id, audit=self._audit, context=self.feedback_context
         )
-        self._editor.context[SESSION_IDENTITY_KEY] = lambda: self.identity
-        self._editor.context[SESSION_ADMIN_KEY] = lambda: self.is_admin
+        self._editor.context[SESSION_IDENTITY_KEY] = lambda: (
+            None if self._access_ended else self.identity
+        )
+        self._editor.context[SESSION_ADMIN_KEY] = lambda: not self._access_ended and self.is_admin
         self._start_scheduler()
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar

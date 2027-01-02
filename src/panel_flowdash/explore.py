@@ -1694,7 +1694,7 @@ class ExploreFeed(Viewer):
             content = [
                 self._chat_bar,
                 self.inspector.split if self.inspector is not None else self._chat_row,
-                *(d for d in (self._add_target_obj, self._maker_obj) if d is not None),
+                *(d.dialog for d in (self._add_target_obj, self._maker_obj) if d is not None),
             ]
         if not self._in_chat():
             if self.editor.assistant:
@@ -1712,6 +1712,8 @@ class ExploreFeed(Viewer):
             content.append(self._trace_obj)
         if self._mount_snackbar:
             content.append(self.snackbar)
+        # The layout holds what a Viewer renders, so compare against that or every sync re-renders.
+        content = [obj.__panel__() if isinstance(obj, Viewer) else obj for obj in content]
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
@@ -1723,7 +1725,7 @@ class ExploreFeed(Viewer):
             self._add_target_obj = AddTargetDialog(
                 lambda: self.explorations, self._open_copy, on_done=self._after_copy
             )
-            self._mount(self._add_target_obj, chat_only=True)
+            self._mount(self._add_target_obj.dialog, chat_only=True)
         return self._add_target_obj
 
     @property
@@ -1733,7 +1735,7 @@ class ExploreFeed(Viewer):
             self._maker_obj = MakeDashboardDialog(
                 lambda: self.explorations, self._open_copy, on_done=self._after_copy
             )
-            self._mount(self._maker_obj, chat_only=True)
+            self._mount(self._maker_obj.dialog, chat_only=True)
         return self._maker_obj
 
     @property

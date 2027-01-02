@@ -391,4 +391,8 @@ async def test_the_chat_dialogs_are_built_when_first_opened(store, monkeypatch):
     assert feed._maker_obj.dialog.open
     feed.sync()
     objects = feed._layout.objects
-    assert feed.add_target.dialog in objects and feed.maker.dialog in objects
+    assert objects.count(feed.add_target.dialog) == 1 and objects.count(feed.maker.dialog) == 1
+    changes = []
+    feed._layout.param.watch(changes.append, "objects")
+    feed.sync()
+    assert changes == []
