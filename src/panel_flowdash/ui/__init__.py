@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         EDIT_COMPACT_BREAKPOINT,
         ICON_ONLY_WHEN_COMPACT,
         icon_only_below,
+        icon_only_params,
     )
     from panel_flowdash.ui.data_table import DataTable
     from panel_flowdash.ui.inspector_slot import InspectorAction
@@ -82,6 +83,7 @@ _NAMES = {
     "column_type": "column_types",
     "escape_markdown": "text",
     "icon_only_below": "dashboard_bar",
+    "icon_only_params": "dashboard_bar",
     "m": "tokens",
     "page_column": "tokens",
     "preview_context": "node_preview",
@@ -137,6 +139,7 @@ __all__ = [
     "column_type",
     "escape_markdown",
     "icon_only_below",
+    "icon_only_params",
     "m",
     "page_column",
     "preview_context",

@@ -17,7 +17,7 @@ from hatchling.builders.sdist import SdistBuilder
 from hatchling.builders.wheel import WheelBuilder
 
 from panel_flowdash.agent import camera
-from panel_flowdash.ui import compiled
+from panel_flowdash.ui import compiled, tokens
 from panel_flowdash.ui.compiled import CompiledComponent
 
 from ._components import ROOT, compiler, import_all, load, subclasses
@@ -41,6 +41,7 @@ def package(tmp_path, monkeypatch):
     for source in (
         *compiler.COMPONENTS.values(),
         "ui/_mui.jsx",
+        "ui/tokens.py",
         *compiler.JS_COMPONENTS.values(),
         *{path for shared in compiler.SHARED.values() for path in shared.values()},
         *scripts,
@@ -294,6 +295,29 @@ def test_unclosed_keyframes_identify_the_sheet(package):
     (package / "css/admin-kit.css").write_text("@keyframes pulse { 50% { opacity: .5; }")
     with pytest.raises(ValueError, match=r"Unclosed @keyframes in admin-kit\.css"):
         compiler.css_source("admin.css")
+
+
+def test_a_token_edit_regenerates_the_token_stylesheet(package):
+    sheet = package / "css" / "tokens.css"
+    out = package / compiler.DIST / "css" / "tokens.css"
+    source = package / "ui" / "tokens.py"
+    text = source.read_text(encoding="utf-8")
+    assert '"wide": 1280' in text
+    source.write_text(text.replace('"wide": 1280', '"wide": 1234'), encoding="utf-8")
+    assert "tokens.css" in compiler.stale()
+    compiler.main()
+    assert "--fd-width-wide: 1234px;" in sheet.read_text(encoding="utf-8")
+    assert b"--fd-width-wide: 1234px" in out.read_bytes()
+    assert compiler.stale() == []
+
+
+def test_a_missing_token_stylesheet_is_regenerated(package):
+    sheet = package / "css" / "tokens.css"
+    sheet.unlink()
+    assert "tokens.css" in compiler.stale()
+    compiler.main()
+    assert sheet.read_text(encoding="utf-8") == tokens.token_stylesheet()
+    assert compiler.stale() == []
 
 
 def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):

@@ -635,25 +635,19 @@ class Choice:
     description: str = ""
 
 
-def _ports(editor: t.Any, component_id: str) -> tuple[list, list]:
-    from panel_flowdash.component_spec import _ports_from_metadata
+def _ports(editor: t.Any, component_id: str) -> tuple[t.Sequence, t.Sequence]:
+    from panel_flowdash.ui.roles import entry_ports
 
-    spec = editor._component_specs.get(component_id)
-    if spec is not None:
-        return spec.outputs, spec.inputs
     entry = editor._component_entries[component_id]
-    return _ports_from_metadata(entry.metadata)
+    inputs, outputs = entry_ports(entry, editor._component_specs.get(component_id))
+    return outputs, inputs
 
 
 def _role(editor: t.Any, component_id: str) -> str:
-    from panel_flowdash.ui.roles import component_role
+    from panel_flowdash.ui.roles import entry_role
 
     entry = editor._component_entries[component_id]
-    outputs, inputs = _ports(editor, component_id)
-    known = component_id in editor._component_specs or bool(
-        entry.metadata.provides or entry.metadata.requires
-    )
-    return component_role(entry, inputs, outputs, ports_known=known)
+    return entry_role(entry, editor._component_specs.get(component_id))
 
 
 # Tags of views that show one value rather than a table.

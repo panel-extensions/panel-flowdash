@@ -181,7 +181,6 @@ from panel_flowdash.ui.home import (
 from panel_flowdash.ui.launcher import (
     Launcher,
     build_downloader,
-    component_icon,
     copy_dashboard,
     parse_dashboard_file,
     send_download,
@@ -195,6 +194,7 @@ from panel_flowdash.ui.lineage import (
 )
 from panel_flowdash.ui.navigation_progress import NavigationProgress
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
+from panel_flowdash.ui.roles import entry_icon
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
 from panel_flowdash.ui.shell import (
     DASHBOARD_EDIT_HEADER_SX,
@@ -6234,7 +6234,10 @@ class FlowDashApp(Viewer):
         self._dialog_back_button = pn.ui.Button(label="Back", variant="text", visible=False)
         self._template_picker = TemplatePicker(
             self._editor,
-            icons={cid: component_icon(entry) for cid, entry in self._component_entries.items()},
+            icons={
+                cid: entry_icon(entry, entry.spec)
+                for cid, entry in self._component_entries.items()
+            },
             visible=False,
         )
         self._template_picker.param.watch(self._on_template_picked, "selected")

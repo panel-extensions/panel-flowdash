@@ -24,7 +24,6 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
 )
 from panel_flowdash.auth import Permission
-from panel_flowdash.component_spec import _ports_from_metadata
 from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
 from panel_flowdash.project_archive import strip_secrets
@@ -39,7 +38,6 @@ from panel_flowdash.value_text import ago
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.registry import RegistryEntry
     from panel_flowdash.turns import AssetTurn
 
 # The app's component catalog route; not imported from the app, which imports this module.
@@ -191,25 +189,6 @@ def send_download(
         callback=lambda: io.StringIO(payload), filename=export_filename(model.title, extension)
     )
     downloader.transfer(download=True)
-
-
-def _role(entry: RegistryEntry) -> str:
-    meta = entry.metadata
-    spec = entry.spec
-    if spec is None:
-        outputs, inputs = _ports_from_metadata(meta)
-    else:
-        outputs, inputs = spec.outputs, spec.inputs
-    ports_known = spec is not None or bool(meta.provides or meta.requires)
-    return roles.component_role(entry, inputs, outputs, ports_known=ports_known)
-
-
-def component_icon(entry: RegistryEntry) -> str | None:
-    """Return a component's declared icon, else the icon of its role when that is known."""
-    if entry.metadata.icon:
-        return entry.metadata.icon
-    role = _role(entry)
-    return None if role == "other" else roles.ROLE_ICONS[role]
 
 
 def _wiring_roles(model: AssetModel) -> dict[str, str]:
@@ -698,7 +677,10 @@ class Launcher(Viewer):
         return counts
 
     def _component_icons(self) -> dict[str, str | None]:
-        return {cid: component_icon(entry) for cid, entry in self._app._component_entries.items()}
+        return {
+            cid: roles.entry_icon(entry, entry.spec)
+            for cid, entry in self._app._component_entries.items()
+        }
 
     # ------------------------------------------------------------------
     # Page structure

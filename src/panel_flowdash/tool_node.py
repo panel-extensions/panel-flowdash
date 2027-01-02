@@ -1793,7 +1793,7 @@ class Tool(_AutoRefresh, Viewer):
             self._stale_button,
             margin=0,
             sizing_mode="stretch_width",
-            **sheet_params("tool-result", css_classes=["fd-tool-stale"]),
+            css_classes=["fd-node-stale"],
         )
         self._approval_holder = pn.Column(margin=0, sizing_mode="stretch_width", visible=False)
         self._progress = pn.ui.LinearProgress(
@@ -1801,7 +1801,10 @@ class Tool(_AutoRefresh, Viewer):
         )
         self._body = pn.Column(margin=0, sizing_mode="stretch_width")
         self._caption = AssetHTML(
-            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+            "",
+            margin=0,
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("node-result"), AssetSheet("tool-result")],
         )
         self._run_button = pn.ui.Button(
             label="Run",
@@ -1819,7 +1822,7 @@ class Tool(_AutoRefresh, Viewer):
             on_click=lambda _e: self.revoke(),
         )
         self._note = AssetHTML(
-            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("node-result")]
         )
         self._log = AssetHTML(
             "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
@@ -1841,7 +1844,7 @@ class Tool(_AutoRefresh, Viewer):
             self._shown,
             margin=0,
             sizing_mode="stretch_width",
-            **sheet_params("tool-result", css_classes=["fd-tool-node"]),
+            **sheet_params("node-result", "tool-result", css_classes=["fd-tool-node"]),
         )
         self._shown_value = None
         self._update_view()
@@ -1957,7 +1960,7 @@ class Tool(_AutoRefresh, Viewer):
         if result is not None:
             kept = " · kept from the last run" if stale else ""
             self._caption.object = (
-                '<span class="fd-tool-caption"><span class="fd-tool-mark" aria-hidden="true">'
+                '<span class="fd-node-caption"><span class="fd-node-mark" aria-hidden="true">'
                 f"⚒</span> {html.escape(result.caption(self._title()))}{kept}</span>"
             )
         self._caption.visible = result is not None
@@ -1972,7 +1975,7 @@ class Tool(_AutoRefresh, Viewer):
             and (self.standing or {}).get("by") == self._who()
         )
         self._progress.visible = self.running
-        classes = "fd-tool-note fd-tool-error" if self.message else "fd-tool-note"
+        classes = "fd-node-note fd-node-error" if self.message else "fd-node-note"
         self._note.object = (
             f'<span class="{classes}">{html.escape(self.message)}</span>' if self.message else ""
         )

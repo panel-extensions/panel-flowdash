@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import panel as pn
 import pytest
@@ -11,7 +12,12 @@ from panel_flowdash.editor import _SIDE_PANEL_CLASS
 from panel_flowdash.ui import tokens
 from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.controls_bar import _HANDLE_LEFT, _NARROW_KNOWN, STICKY_CLASS
-from panel_flowdash.ui.dashboard_bar import LABEL_LINE_HEIGHT
+from panel_flowdash.ui.dashboard_bar import (
+    EDIT_COMPACT_BREAKPOINT,
+    LABEL_LINE_HEIGHT,
+    icon_only_below,
+    icon_only_params,
+)
 from panel_flowdash.ui.menus import MENU_ICON_COLUMN, SHORTCUT_CLASS
 from panel_flowdash.ui.report_view import COLUMN_WIDTH
 from panel_flowdash.ui.status_bar import _BAR_PADDING
@@ -40,6 +46,7 @@ from panel_flowdash.ui.tokens import (
     page_column,
     px,
     space,
+    token_stylesheet,
 )
 from tests import _design_lint
 
@@ -178,6 +185,24 @@ class TestStylesheet:
         for name, value in css_variables().items():
             assert f"  {name}: {value};" in root
 
+    def test_components_declare_the_colour_aliases_with_the_token_values(self):
+        sheets = Path(tokens.__file__).parents[1] / "css"
+        declared = {}
+        for sheet in sorted(sheets.glob("*.css")):
+            if sheet.name == "tokens.css":
+                continue
+            css = sheet.read_text(encoding="utf-8")
+            for name, value in re.findall(r"(--fd-[a-z0-9-]+)\s*:\s*([^;{}]+);", css):
+                if name in tokens._ALIASES:
+                    declared[(sheet.stem, name)] = value.strip()
+        assert {"node-card", "inspector-chart"} <= {stem for stem, _ in declared}
+        assert declared == {key: tokens._ALIASES[key[1]] for key in declared}
+
+    def test_the_stylesheet_is_generated_from_the_tokens(self):
+        # `pixi run compile` rewrites css/tokens.css; a hand edit there would drift.
+        sheet = Path(tokens.__file__).parents[1] / "css" / "tokens.css"
+        assert sheet.read_text(encoding="utf-8") == TOKEN_CSS == token_stylesheet()
+
     def test_the_gutter_widens_at_the_md_breakpoint(self):
         assert "--fd-gutter: 16px;" in TOKEN_CSS
         assert "@media (min-width: 900px) {\n  :root { --fd-gutter: 24px; }" in TOKEN_CSS
@@ -251,6 +276,38 @@ class TestBreakpoints:
         assert at_least("md") == "(min-width: 900px)"
         with pytest.raises(KeyError):
             below("tablet")
+
+
+class TestIconOnly:
+    def test_the_rules_leave_the_tooltip_sheet_to_icon_only_params(self):
+        tooltips = AssetSheet("bar-tooltips").text()
+        rules = icon_only_below(EDIT_COMPACT_BREAKPOINT, "Save first")
+        assert tooltips not in rules
+        assert '--fd-tip: "Save first";' in rules
+
+    @pytest.mark.parametrize(
+        ("tooltip", "quoted"),
+        [
+            ('Save "Sales" first', r'"Save \22 Sales\22  first"'),
+            ("a\\b", r'"a\5c b"'),
+            ("one\ntwo", r'"one\a two"'),
+            ("x</style>", r'"x\3c /style\3e "'),
+        ],
+    )
+    def test_the_disabled_tooltip_stays_one_css_string(self, tooltip, quoted):
+        rules = icon_only_below(EDIT_COMPACT_BREAKPOINT, tooltip)
+        assert f"--fd-tip: {quoted};" in rules
+
+    def test_icon_only_params_add_the_tooltip_sheet_to_the_callers(self):
+        params = icon_only_params(
+            EDIT_COMPACT_BREAKPOINT, "Save first", css_classes=["mine"], stylesheets=[".x {}"]
+        )
+        assert params["css_classes"] == ["mine", "fd-css-bar-tooltips"]
+        assert params["stylesheets"] == [
+            AssetSheet("bar-tooltips").text(),
+            ".x {}",
+            icon_only_below(EDIT_COMPACT_BREAKPOINT, "Save first"),
+        ]
 
 
 class TestShellStylesheets:

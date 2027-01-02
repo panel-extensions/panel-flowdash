@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import typing as t
 from collections.abc import Sequence
 
+from panel_flowdash.component_spec import _ports_from_metadata
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.component_spec import ComponentSpec
 
 # "other" holds components whose ports are unknown until they are imported.
 ROLES = ("source", "transform", "view", "widget", "other")
@@ -60,3 +65,36 @@ def component_role(
     if not inputs:
         return "source"
     return "transform"
+
+
+def entry_ports(entry: RegistryEntry, spec: ComponentSpec | None) -> tuple[Sequence, Sequence]:
+    """Return a component's ``(inputs, outputs)``.
+
+    Until the component is imported (*spec* is None) they come from the
+    ``provides``/``requires`` declared on ``@register``.
+    """
+    if spec is None:
+        outputs, inputs = _ports_from_metadata(entry.metadata)
+    else:
+        outputs, inputs = spec.outputs, spec.inputs
+    return inputs, outputs
+
+
+def ports_known(entry: RegistryEntry, spec: ComponentSpec | None) -> bool:
+    """Whether a component's ports are known: it is imported, or it declares them."""
+    meta = entry.metadata
+    return spec is not None or bool(meta.provides or meta.requires)
+
+
+def entry_role(entry: RegistryEntry, spec: ComponentSpec | None) -> str:
+    """Return the role of a registered component, with its ports read as :func:`entry_ports`."""
+    inputs, outputs = entry_ports(entry, spec)
+    return component_role(entry, inputs, outputs, ports_known=ports_known(entry, spec))
+
+
+def entry_icon(entry: RegistryEntry, spec: ComponentSpec | None) -> str | None:
+    """Return a component's declared icon, else the icon of its role when that is known."""
+    if entry.metadata.icon:
+        return entry.metadata.icon
+    role = entry_role(entry, spec)
+    return None if role == "other" else ROLE_ICONS[role]

@@ -85,6 +85,7 @@
       "follow-up",
       "gate",
       "model-result",
+      "node-result",
       "queued-question",
       "tool-result"
     ],
@@ -112,12 +113,12 @@
     ],
     "admin": [
       "admin-center",
-      "admin-connection",
       "admin-content",
       "admin-details",
       "admin-diff",
       "admin-icon",
       "admin-kit",
+      "admin-card",
       "admin-log",
       "admin-provider",
       "admin-server",

@@ -8,7 +8,6 @@ dicts and component stylesheets all draw from the same scale.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from types import MappingProxyType
 
 #: The spacing scale in px, indexed by step: ``SPACE[5] == 16``.
@@ -77,8 +76,8 @@ BAR_CONTAINER = "fd-bar"
 
 #: The style declaring the top bar container, for a host header that shows the
 #: bar's lead and actions (``DashboardBar.placement="header"``) or controls
-#: styled with ``icon_only_below``: in Panel ``styles`` or an sx rule. Copy it
-#: rather than change it.
+#: styled with ``icon_only_params`` or ``icon_only_below``: in Panel ``styles``
+#: or an sx rule. Copy it rather than change it.
 BAR_CONTAINER_STYLE = {"container": f"{BAR_CONTAINER} / inline-size"}
 
 #: In-page stacking; overlays use MUI's z-index scale (appBar 1100 and up).
@@ -93,9 +92,10 @@ SHADOW = MappingProxyType({"overlay": 8, "dialog": 24})
 #: never darker; on light mode's white paper the mix changes nothing.
 SURFACE_LIFT = MappingProxyType({"card": 5, "overlay": 12})
 
-# The --fd-* colour aliases that components define for themselves today, with
-# the same values, so CSS outside those components can use them too. Keep in
-# sync with css/node-card.css and inspector._CHART_CSS.
+# The --fd-* colour aliases, so CSS anywhere on a FlowDash page can use them.
+# css/node-card.css and css/inspector-chart.css declare the ones they use
+# again, with these values, for editors embedded in a page without the token
+# stylesheet; tests/test_tokens.py checks that the values match.
 _ALIASES = {
     "--fd-text": "var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f))",
     "--fd-muted": "var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95))",
@@ -286,5 +286,16 @@ def css_variables() -> dict[str, str]:
     return props
 
 
+def token_stylesheet() -> str:
+    """Return the document stylesheet: every token on ``:root``, the gutter wider from md up.
+
+    ``pixi run compile`` writes it to ``css/tokens.css``, so edit the tokens
+    here rather than in that file.
+    """
+    root = "\n".join(f"  {name}: {value};" for name, value in css_variables().items())
+    wide = f"  :root {{ --fd-gutter: {GUTTER['wide']}px; }}"
+    return f":root {{\n{root}\n}}\n@media (min-width: {BREAKPOINTS['md']}px) {{\n{wide}\n}}\n"
+
+
 #: The document stylesheet as text for hosts that supply raw CSS.
-TOKEN_CSS = (Path(__file__).parents[1] / "css/tokens.css").read_text(encoding="utf-8")
+TOKEN_CSS = token_stylesheet()
