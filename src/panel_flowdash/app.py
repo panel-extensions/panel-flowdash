@@ -299,6 +299,28 @@ def _restrict_env(
     return environ
 
 
+#: The project file sections choosing where the assets, ledger and audit log live.
+HOST_STORAGE_SECTIONS = ("database", "stores", "store_routing")
+
+
+def _refuse_host_storage(project: Project | None) -> None:
+    """Raise a `ProjectError` at each section of *project* choosing storage the host owns."""
+    if project is None:
+        return
+    problems = [
+        project.problem(
+            (section,),
+            f"{section}: the server decides where this workspace keeps its assets, "
+            "ledger and audit log (its state directory): remove this section.",
+            key=True,
+        )
+        for section in HOST_STORAGE_SECTIONS
+        if section in project.data
+    ]
+    if problems:
+        raise ProjectError(problems)
+
+
 def _project_dirs(project: t.Any, project_dir: t.Any) -> tuple[t.Any, ...]:
     """Return the directories the project file of *project* in *project_dir* is read from, before loading it."""
     if isinstance(project, Project):
@@ -1173,6 +1195,20 @@ class FlowDashApp(Viewer):
         the ``FLOWDASH_DATABASE_URL`` environment variable, else the project
         file's ``database`` section, else files in the project directory.
         A `store` given too still keeps the assets. Needs the ``sql`` extra.""",
+    )
+
+    host_storage = param.Tuple(
+        default=None,
+        length=3,
+        allow_None=True,
+        doc="""
+        The asset store, usage ledger and audit log the host opened for this
+        app, as ``(store, ledger, audit)``: a workspace's, in its state
+        directory (see `panel_flowdash.workspaces`). The app keeps its data
+        there and nowhere else: it never opens `database_url` or the stores
+        a project file names, and refuses a project file with a ``database``,
+        ``stores`` or ``store_routing`` section whenever it reads one. None,
+        the default, resolves the stores as described under `database_url`.""",
     )
 
     project_dir = param.Path(doc="Path to the project directory.")
@@ -2052,6 +2088,11 @@ class FlowDashApp(Viewer):
                 project = self._settings_project()
             except (ProjectError, OSError) as exc:
                 logger.warning("Not reading the project file's database: %s", exc)
+        if self.host_storage is not None:
+            _refuse_host_storage(project)
+            self._database = tuple(self.host_storage)
+            self.store = self.host_storage[0]
+            return
         config = database_config(self.database_url, project, project_dir=self.project_dir)
         self._database = stores(config) if config is not None else None
         if self.store is None:
@@ -7187,7 +7228,10 @@ class FlowDashApp(Viewer):
             if project is not None:
                 project = cls._load_project(project, registry, project_dir)
                 params["project"] = project
-            if params.get("store") is None and project is not None and "stores" in project:
+            if params.get("host_storage") is not None:
+                _refuse_host_storage(project)
+                params["store"] = params["host_storage"][0]
+            elif params.get("store") is None and project is not None and "stores" in project:
                 config = database_config(
                     params.get("database_url"), project, project_dir=project_dir
                 )
@@ -7403,6 +7447,8 @@ class FlowDashApp(Viewer):
             # As `_audit_trail` finds it.
             if params.get("audit_sink") is not None:
                 return trail_for(None, params["audit_sink"])
+            if params.get("host_storage") is not None:
+                return params["host_storage"][2]
             project = current_project()
             config = database_config(database_url, project, project_dir=file_dir)
             if config is not None:

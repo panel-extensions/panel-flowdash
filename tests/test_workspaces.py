@@ -502,7 +502,6 @@ def test_a_project_database_section_is_refused(env, tmp_path, servers, section):
     assert f"state/one/{PROJECT_FILE}:2:1: database:" in message
     assert "the server decides" in message
     assert not (tmp_path / "own.db").exists()
-    assert not (tmp_path / "state" / "one" / STATE_DB).exists()
 
 
 def test_workspaces_keep_their_data_apart_across_a_reopen(env, tmp_path, servers):
@@ -757,6 +756,7 @@ def test_config_wins_in_the_workspaces_table(env, tmp_path):
         ("two", "Two", "app"),
     ]
     assert rows[0]["settings"] == {"ai_budget": 20, "keep_awake": False}
+    database.close()
 
 
 def test_server_roles(tmp_path):
@@ -769,6 +769,7 @@ def test_server_roles(tmp_path):
     assert database.roles() == ["u2"]
     with pytest.raises(ValueError, match="Unknown server role"):
         database.grant("u3", "owner")
+    database.close()
 
 
 def test_the_server_database_is_in_the_state_directory(env, tmp_path, servers):
@@ -1007,55 +1008,158 @@ STORAGE_SECTIONS = [
 def test_a_project_cannot_choose_where_assets_live(env, tmp_path, servers, section):
     one = _project(tmp_path, "one", {PROJECT_FILE: "title: One\n" + section})
     server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
-    with pytest.raises(WorkspaceError, match=rf"one/{PROJECT_FILE}:2:1: \w+:.*the server decides"):
+    # Refused by the section's own loader when incomplete, else by the app.
+    refused = rf"one/{PROJECT_FILE}:2:1: .*(the server decides|requires)"
+    with pytest.raises(WorkspaceError, match=refused):
         server.runtime("one")
     assert (
         not (tmp_path / "local").exists() and not (tmp_path / "state" / "one" / "local").exists()
     )
-    assert not (tmp_path / "state" / "one" / STATE_DB).exists()
 
     # The same on a reload: routes and schedules read the project file again.
     (tmp_path / "state" / "one" / PROJECT_FILE).write_text("title: One\n")
     runtime = server.runtime("one")
     (runtime.state_dir / PROJECT_FILE).write_text("title: One\n" + section)
-    with pytest.raises(WorkspaceError, match="the server decides"):
+    with pytest.raises(WorkspaceError, match=refused):
         runtime.build_routes(mount="/w/one")
-    with pytest.raises(WorkspaceError, match="the server decides"):
-        runtime.start_schedules()
+    assert runtime.start_schedules() is None
+    with pytest.raises(ProjectError, match=refused):
+        app_module.FlowDashApp._without_session(runtime.components, **runtime.params)
     assert not (runtime.state_dir / "local").exists()
 
 
-def test_closing_leaves_an_independent_pool_on_the_same_file(env, tmp_path, servers):
-    one = _project(tmp_path, "one")
-    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
-    runtime = server.runtime("one")
-    other = sql_store.database(sqlite_url(runtime.state_dir / STATE_DB), "other_")
-    key = next(k for k, v in sql_store._DATABASES.items() if v is other)
-    server.close()
-    assert sql_store._DATABASES.get(key) is other
-    sql_store._DATABASES.pop(key)
-    other.dispose()
+@pytest.fixture
+def no_named_stores(monkeypatch):
+    """Record every attempt of the app to resolve stores from a project file."""
+    calls = []
+
+    def record(name):
+        def opened(*args, **kwargs):
+            calls.append(name)
+            raise AssertionError(f"{name} called")
+
+        return opened
+
+    for name in ("database_config", "stores", "project_store"):
+        monkeypatch.setattr(app_module, name, record(name))
+    return calls
 
 
-def test_a_failed_build_leaves_an_independent_pool_on_the_same_file(
-    env, tmp_path, servers, monkeypatch
+@pytest.mark.parametrize("section", STORAGE_SECTIONS)
+def test_a_save_between_reads_never_opens_a_named_store(
+    env, tmp_path, servers, monkeypatch, no_named_stores, section
 ):
     one = _project(tmp_path, "one")
     server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
     state = server.config.state_dir("one")
+    load = app_module.FlowDashApp._load_project.__func__
+
+    def load_then_save(cls, *args, **kwargs):
+        # Another process saves the project file just after this read.
+        project = load(cls, *args, **kwargs)
+        (state / PROJECT_FILE).write_text("title: One\n" + section)
+        return project
+
+    monkeypatch.setattr(app_module.FlowDashApp, "_load_project", classmethod(load_then_save))
+
+    def clean():
+        (state / PROJECT_FILE).write_text("title: One\n")
+
+    runtime = server.runtime("one")
+    assert runtime.app.store is runtime.store
+    clean()
+    runtime.build_routes(mount="/w/one")
+    clean()
+    # What a session or a schedule builds: the snapshot it read, with the runtime's stores.
+    app = app_module.FlowDashApp._without_session(runtime.components, **runtime.params)
+    assert app.store is runtime.store
+    assert app._usage_ledger() is runtime.ledger and app._audit_trail() is runtime.audit
+    clean()
+    assert runtime.start_schedules().context.assets is runtime.store
+    assert no_named_stores == []
+    assert not (state / "local").exists()
+
+
+@pytest.fixture
+def disposed(monkeypatch):
+    """Record the databases whose connections are closed."""
+    closed = []
+    dispose = sql_store.Database.dispose
+
+    def record(self):
+        closed.append(self)
+        dispose(self)
+
+    monkeypatch.setattr(sql_store.Database, "dispose", record)
+    return closed
+
+
+def test_closing_releases_only_the_database_the_runtime_opened(env, tmp_path, servers, disposed):
+    from panel_flowdash import database
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    state = server.config.state_dir("one")
     state.mkdir(parents=True)
-    other = sql_store.database(sqlite_url(state / STATE_DB), "other_")
-    key = next(k for k, v in sql_store._DATABASES.items() if v is other)
+    # Someone else's pool on the same file, with the default prefix.
+    other = database.stores(database.DatabaseConfig(sqlite_url(state / STATE_DB), "flowdash_"))
+    runtime = server.runtime("one")
+    assert runtime.store.db is not other[0].db
+    server.close()
+    assert disposed == [runtime.store.db]
+    assert other in database._STORES.values()
+    assert other[0].db in sql_store._DATABASES.values()
+    _forget_stores(other)
 
-    def fail(state_dir):
-        raise RuntimeError("cannot mark")
 
-    monkeypatch.setattr(workspaces_module, "_mark_seeded", fail)
-    with pytest.raises(RuntimeError, match="cannot mark"):
+def _forget_stores(stores):
+    from panel_flowdash import database
+
+    for key in [k for k, v in database._STORES.items() if v is stores]:
+        database._STORES.pop(key)
+    for key in [k for k, v in sql_store._DATABASES.items() if v is stores[0].db]:
+        sql_store._DATABASES.pop(key)
+    stores[0].db.dispose()
+
+
+def test_a_build_failing_before_the_database_releases_nothing(env, tmp_path, servers, disposed):
+    from panel_flowdash import database
+
+    one = _project(tmp_path, "one", {PROJECT_FILE: SECRET_STORE})
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    state = server.config.state_dir("one")
+    state.mkdir(parents=True)
+    other = database.stores(database.DatabaseConfig(sqlite_url(state / STATE_DB), "flowdash_"))
+    with pytest.raises(WorkspaceError, match="PANEL_OAUTH_SECRET"):
         server.runtime("one")
-    assert sql_store._DATABASES.get(key) is other
-    sql_store._DATABASES.pop(key)
-    other.dispose()
+    # Only the runtime's own database, opened before the project file was read, is closed.
+    assert other[0].db not in disposed and len(disposed) == 1
+    assert other in database._STORES.values()
+    _forget_stores(other)
+
+
+def test_a_build_failing_after_the_stores_releases_their_database(
+    env, tmp_path, servers, monkeypatch, disposed
+):
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    opened = []
+    open_storage = workspaces_module.WorkspaceRuntime._open_storage
+
+    def record(self):
+        options = open_storage(self)
+        opened.append(self._db)
+        return options
+
+    def fail(self):
+        raise RuntimeError("cannot read the permissions")
+
+    monkeypatch.setattr(workspaces_module.WorkspaceRuntime, "_open_storage", record)
+    monkeypatch.setattr(app_module.FlowDashApp, "_apply_project_permissions", fail)
+    with pytest.raises(RuntimeError, match="cannot read the permissions"):
+        server.runtime("one")
+    assert disposed == opened and len(opened) == 1
+    assert project_module._RESTRICTED == {}
 
 
 def test_a_direct_close_does_not_tear_down_its_replacement(env, tmp_path, servers, monkeypatch):
@@ -1076,18 +1180,19 @@ def test_a_direct_close_does_not_tear_down_its_replacement(env, tmp_path, server
     monkeypatch.setattr(type(runtime), "_stop_schedules", paused)
     closer = threading.Thread(target=runtime.close)
     closer.start()
-    assert inside.wait(30)
     replacement = []
-    opener = threading.Thread(target=lambda: replacement.append(server.runtime("one")))
-    opener.start()
-    # The lookup waits for the teardown: no replacement exists until it is done.
-    opener.join(0.01)
-    assert replacement == []
-    release.set()
+    try:
+        assert inside.wait(30)
+        # The teardown holds the server lock: no replacement can be built until it is done.
+        assert not server._lock.acquire(blocking=False)
+    finally:
+        release.set()
     closer.join(30)
-    opener.join(30)
+    replacement.append(server.runtime("one"))
     (again,) = replacement
     assert again is not runtime and not again.closed
+    assert again.store.db is not runtime.store.db
+    assert project_module._RESTRICTED[one.resolve()] is again.app._environ
     again.store.all_assets()
 
 
@@ -1105,3 +1210,56 @@ def test_check_refuses_a_file_as_the_state_root(env, tmp_path, capsys, explicit)
     assert (tmp_path / "state").read_text() == "x"
     with pytest.raises(ValueError, match="is a file"):
         workspace_state_dir(tmp_path / "state", "one")
+
+
+def test_a_failed_schedule_restart_keeps_the_running_scheduler(env, tmp_path, servers):
+    import panel as pn
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    scheduler = runtime.start_schedules()
+    # The project now reads a variable outside the allowlist: the restart fails.
+    (runtime.state_dir / PROJECT_FILE).write_text(SECRET_STORE)
+    assert runtime.start_schedules() is None
+    assert runtime._scheduler is scheduler
+    server.close()
+    assert not any(name.endswith(scheduler.name) for name in pn.state._scheduled)
+    assert project_module._RESTRICTED == {}
+
+
+def test_a_closed_runtime_opens_nothing_again(env, tmp_path, servers, monkeypatch):
+    import panel as pn
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    runtime.close()
+    opened = []
+    monkeypatch.setattr(sql_store.Database, "__init__", lambda self, *a, **k: opened.append(self))
+    scheduled = dict(pn.state._scheduled)
+    with pytest.raises(WorkspaceError, match="is closed"):
+        runtime.start_schedules()
+    with pytest.raises(WorkspaceError, match="is closed"):
+        runtime.build_routes(mount="/w/one")
+    assert opened == []
+    assert pn.state._scheduled == scheduled
+    assert project_module._RESTRICTED == {}
+
+
+def test_a_state_root_problem_is_reported_once_without_its_value(env, tmp_path, capsys):
+    one, two = _project(tmp_path, "one"), _project(tmp_path, "two")
+    root = tmp_path / "hidden-state-root-value"
+    root.write_text("x")
+    env.setenv("TEST_STATEDIR", str(root))
+    path = tmp_path / "workspaces.yaml"
+    path.write_text(
+        "server:\n  state: '${TEST_STATEDIR}'\n"
+        f"workspaces:\n  one:\n    directory: {one}\n  two:\n    directory: {two}\n"
+    )
+    with pytest.raises(SystemExit) as info:
+        main(["workspaces", "check", str(path)])
+    assert info.value.code == 1
+    err = capsys.readouterr().err
+    assert "hidden-state-root-value" not in err
+    assert err.count("ERROR:") == 1 and "server.state: is not a directory." in err

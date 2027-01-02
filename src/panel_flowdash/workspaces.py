@@ -315,9 +315,11 @@ class WorkspaceRuntime:
 
     Its project directory is read-only: components, data and the seed of
     its state. The state directory holds the project file the admin view
-    writes, the assets, ledger and audit log (always ``flowdash.db``: a
-    project file naming a ``database`` is refused, since the server decides
-    where a workspace's data lives), schedules and OAuth tokens. Its data
+    writes, the assets, ledger, audit log and OAuth tokens (always
+    ``flowdash.db``, opened by the runtime and handed to every app it
+    builds as `FlowDashApp.host_storage`: a project file with a
+    ``database``, ``stores`` or ``store_routing`` section is refused, since
+    the server decides where a workspace's data lives) and schedules. Its data
     sources' refresh times are its own. The project file reads only the
     environment variables the entry's ``env`` allows, and the shared AI keys.
 
@@ -348,6 +350,7 @@ class WorkspaceRuntime:
         self.components = server.components.view(entry)
         self._scheduler = None
         self._closed = False
+        self._db: Database | None = None
         init_mod = server.components.modules.get(entry.namespace) if entry.namespace else None
         first_start = seed_state(self.directory, self.state_dir)
         self.project_file = self.state_dir / PROJECT_FILE
@@ -357,11 +360,6 @@ class WorkspaceRuntime:
             raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
         for name in self.IGNORED_OPTIONS:
             options.pop(name, None)
-        try:
-            project = load_project(self.project_file, lazy=True)
-        except ProjectError as exc:
-            raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
-        self._refuse_storage(project)
         self.params: dict[str, Any] = dict(
             project=self.project_file,
             project_dir=self.directory,
@@ -369,13 +367,13 @@ class WorkspaceRuntime:
             auth_config=AuthConfig.from_module(init_mod) if init_mod is not None else None,
             settings_sources=dict.fromkeys(options, "__init__.py"),
             **options,
-            database_url=sqlite_url(self.state_dir / STATE_DB),
             freshness_log=FreshnessLog(),
         )
         if self.params["auth_config"] is None:
             del self.params["auth_config"]
         previous = self._restrictions()
         try:
+            self.params.update(self._open_storage())
             self.app: FlowDashApp = FlowDashApp._without_session(self.components, **self.params)
             seed = getattr(init_mod, "seed", None)
             if first_start:
@@ -394,26 +392,20 @@ class WorkspaceRuntime:
                 raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
             raise
 
-    def _refuse_storage(self, project=None) -> None:
-        """Refuse the project sections that choose where assets, ledger and audit log live.
+    def _open_storage(self) -> dict[str, Any]:
+        """Open the state database, owned by this runtime alone; return the app options using it."""
+        from panel_flowdash import sql_store
+        from panel_flowdash.oauth import oauth_manager_for
 
-        The server decides: they are in the workspace's state database.
-        Read again whenever the project is, as the file may have changed.
-        """
-        if project is None:
-            try:
-                project = load_project(self.project_file, lazy=True)
-            except ProjectError as exc:
-                raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
-        for section in _STORAGE_SECTIONS:
-            if section in project.data:
-                problem = project.problem(
-                    (section,),
-                    f"{section}: a workspace keeps its assets, ledger and audit log in its "
-                    "state directory, where the server decides: remove this section.",
-                    key=True,
-                )
-                raise WorkspaceError(f"Workspace {self.key!r}: {problem}")
+        self._db = db = sql_store.Database(sqlite_url(self.state_dir / STATE_DB))
+        return {
+            "host_storage": (
+                sql_store.SQLAssetStore(db),
+                sql_store.SQLUsageLedger(db),
+                sql_store.SQLAuditTrail(db),
+            ),
+            "oauth_manager": oauth_manager_for(None, store=sql_store.SQLOAuthStore(db)),
+        }
 
     @property
     def closed(self) -> bool:
@@ -446,19 +438,42 @@ class WorkspaceRuntime:
         return self.app._audit_trail()
 
     def start_schedules(self):
-        """Run the workspace's scheduled reports in this process; see `FlowDashApp.start_schedules`."""
+        """Run the workspace's scheduled reports in this process; see `FlowDashApp.start_schedules`.
+
+        Returns the running scheduler. When they can't start (the project
+        file changed and is refused, say), the scheduler already running,
+        if any, keeps running and None is returned.
+        """
         from panel_flowdash.app import FlowDashApp
 
-        self._refuse_storage()
-        self._scheduler = FlowDashApp.start_schedules(registry=self.components, **self.params)
-        return self._scheduler
+        with self._server._lock:
+            self._check_open()
+            scheduler = FlowDashApp.start_schedules(registry=self.components, **self.params)
+            if scheduler is None:
+                return None
+            if self._scheduler is not None and self._scheduler is not scheduler:
+                self._stop_schedules()
+            self._scheduler = scheduler
+            return scheduler
 
     def build_routes(self, **params) -> dict[str, Any]:
         """Return the workspace's routes, see `FlowDashApp.build_routes`, e.g. with its ``mount``."""
         from panel_flowdash.app import FlowDashApp
 
-        self._refuse_storage()
-        return FlowDashApp.build_routes(registry=self.components, **{**self.params, **params})
+        with self._server._lock:
+            self._check_open()
+            try:
+                return FlowDashApp.build_routes(
+                    registry=self.components, **{**self.params, **params}
+                )
+            except ProjectError as exc:
+                raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise WorkspaceError(
+                f"The runtime of the workspace {self.key!r} is closed: ask the server for it again."
+            )
 
     def close(self) -> None:
         """Stop the schedules and release the databases and the environment it opened.
@@ -532,25 +547,13 @@ class WorkspaceRuntime:
         )
 
     def _release_database(self) -> None:
-        """Release the database the workspace acquired, also when its build failed after that."""
-        from sqlalchemy.engine import make_url
-
-        from panel_flowdash import sql_store
-
-        key = (
-            make_url(self.params["database_url"]).render_as_string(hide_password=False),
-            sql_store.DEFAULT_PREFIX,
-            os.getpid(),
-        )
-        with sql_store._DATABASES_LOCK:
-            found = [db] if (db := sql_store._DATABASES.get(key)) is not None else []
-        _close_all([lambda db=db: _release_database(db) for db in found])
+        """Close the state database's connections, if the runtime opened it."""
+        db, self._db = self._db, None
+        if db is not None:
+            db.dispose()
 
     def __repr__(self) -> str:  # noqa: D105
         return f"WorkspaceRuntime({self.key!r}, state_dir={str(self.state_dir)!r})"
-
-
-_STORAGE_SECTIONS = ("database", "stores", "store_routing")
 
 
 def sqlite_url(path: Path) -> str:
@@ -558,19 +561,6 @@ def sqlite_url(path: Path) -> str:
     from sqlalchemy.engine import URL
 
     return URL.create("sqlite", database=str(path)).render_as_string(hide_password=False)
-
-
-def _release_database(db: Database) -> None:
-    """Drop this process's stores kept in *db* and close its connections."""
-    from panel_flowdash import database, sql_store
-
-    with database._STORES_LOCK:
-        for key in [k for k, v in database._STORES.items() if v[0].db is db]:
-            database._STORES.pop(key)
-    with sql_store._DATABASES_LOCK:
-        for key in [k for k, v in sql_store._DATABASES.items() if v is db]:
-            sql_store._DATABASES.pop(key)
-    db.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -595,10 +585,10 @@ class ServerDatabase:
 
     @classmethod
     def open(cls, url: str, prefix: str = "flowdash_") -> ServerDatabase:
-        """Return the server database at *url*, its tables created when missing."""
+        """Return the server database at *url*, its tables created when missing, owned by the caller."""
         from panel_flowdash import sql_store
 
-        return cls(sql_store.database(url, prefix))
+        return cls(sql_store.Database(url, prefix=prefix))
 
     def sync_config(self, config: WorkspacesConfig, by: str = "workspaces.yaml") -> None:
         """Write the workspaces of *config* as ``config`` rows, over any row of the same key."""
@@ -667,8 +657,8 @@ class ServerDatabase:
         }
 
     def close(self) -> None:
-        """Close the database's connections and drop it from this process."""
-        _release_database(self.db)
+        """Close the database's connections."""
+        self.db.dispose()
 
     def roles(self, role: str = "admin") -> list[str]:
         """Return the ids of the users granted the server-wide *role*."""

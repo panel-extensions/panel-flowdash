@@ -180,23 +180,24 @@ class WorkspacesConfig:
 def workspace_state_dir(state: Path, key: str) -> Path:
     """Return ``<state>/<key>``, refusing a key that is not a slug or a link.
 
-    A link could lead outside *state* or into another workspace's state directory.
+    A link could lead outside *state* or into another workspace's state
+    directory. The messages name no path: *state* may come from an
+    environment variable.
     """
     if not is_workspace_key(key):
         raise ValueError(f"{key!r} is not a workspace key.")
     root = Path(state).resolve()
     if root.exists() and not root.is_dir():
-        raise ValueError(f"The state directory {root} is a file: it must be a directory.")
+        raise ValueError("The server's state directory is a file: it must be a directory.")
     path = root / key
     if path.is_symlink() or path.resolve() != path:
         raise ValueError(
-            f"The state directory of the workspace {key!r} in {root} is a link: it must be a "
-            "directory of its own."
+            f"The state directory of the workspace {key!r} is a link: it must be a directory "
+            "of its own."
         )
     if path.exists() and not path.is_dir():
         raise ValueError(
-            f"The state directory of the workspace {key!r} in {root} is a file: it must be a "
-            "directory."
+            f"The state directory of the workspace {key!r} is a file: it must be a directory."
         )
     return path
 
@@ -386,7 +387,8 @@ def _server(check: _Checker, value: Any) -> ServerSettings:
     if state is None:
         state = check.base / "state"
     if state.exists() and not state.is_dir():
-        check.problem((*keys, "state"), f"{state} is not a directory.")
+        # No path: it may come from an environment variable.
+        check.problem((*keys, "state"), "is not a directory.")
     ai = check.mapping(section.get("ai"), (*keys, "ai"), _AI_KEYS)
     providers = check.mapping(ai.get("providers"), (*keys, "ai", "providers"))
     for name, settings in providers.items():
@@ -561,6 +563,8 @@ def _workspaces(
         check.problem(("workspaces",), "lists no workspace.")
     drafts = []
     state_dirs: dict[Path, str] = {}
+    # A state root that is not a directory is reported once, at `server.state`.
+    root_usable = not (state.exists() and not state.is_dir())
     for key, value in listed.items():
         where = ("workspaces", key)
         if not is_workspace_key(key):
@@ -572,19 +576,20 @@ def _workspaces(
                 key=True,
             )
             continue
-        try:
-            state_dir = workspace_state_dir(state, key).resolve()
-        except ValueError as exc:
-            check.problem(where, str(exc), key=True)
-            continue
-        if state_dir in state_dirs:
-            check.problem(
-                where,
-                f"its state directory {state_dir} is also that of {state_dirs[state_dir]!r}.",
-                key=True,
-            )
-            continue
-        state_dirs[state_dir] = key
+        if root_usable:
+            try:
+                state_dir = workspace_state_dir(state, key).resolve()
+            except ValueError as exc:
+                check.problem(where, str(exc), key=True)
+                continue
+            if state_dir in state_dirs:
+                check.problem(
+                    where,
+                    f"its state directory is also that of {state_dirs[state_dir]!r}.",
+                    key=True,
+                )
+                continue
+            state_dirs[state_dir] = key
         entry = check.mapping(value, where, _WORKSPACE_KEYS)
         if value is not None and not isinstance(value, Mapping):
             continue
