@@ -1,7 +1,6 @@
 """Subscriptions made by async function components are released with the component."""
 
 import asyncio
-import gc
 import weakref
 
 import panel as pn
@@ -12,6 +11,7 @@ from panel.io.state import set_curdoc
 from panel_flowdash import current_dashboard, register
 from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.editor import FlowDash
+from tests._helpers.collect import collect_garbage
 
 FIRED: list[str] = []
 SEEN: list[object] = []
@@ -98,7 +98,7 @@ async def test_removing_an_async_component_ends_its_subscriptions_and_frees_them
     editor.param.trigger("refresh")
     assert FIRED == []
     assert node not in editor._component_wiring
-    gc.collect()
+    collect_garbage()
     assert [ref() for ref in MARKERS] == [None]
 
 

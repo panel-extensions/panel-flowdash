@@ -1,6 +1,5 @@
 """Tests for DataflowGraph validation: type checking, cycle detection, single-source."""
 
-import gc
 import sys
 import weakref
 
@@ -19,6 +18,7 @@ from panel_flowdash import (
     dataflow_engine,
     register,
 )
+from tests._helpers.collect import collect_garbage
 from tests._helpers.components import make_spec
 
 
@@ -466,7 +466,7 @@ class TestEdgeDisposal:
             removed.append(weakref.ref(target))
             self.graph.remove_node(f"t{i}")
         del target
-        gc.collect()
+        collect_garbage()
 
         self.source.val = [1]
 
@@ -481,7 +481,7 @@ class TestEdgeDisposal:
         del self.source
 
         self.graph.remove_node("s")
-        gc.collect()
+        collect_garbage()
 
         assert source() is None
         assert target.val == [0]
@@ -492,7 +492,7 @@ class TestEdgeDisposal:
         for _ in range(20):
             self.graph.add_edge("s", "val", "t", "val")
             self.graph.remove_edge("s", "val", "t", "val")
-        gc.collect()
+        collect_garbage()
 
         assert _watcher_count(self.source) == baseline
 
@@ -502,7 +502,7 @@ class TestEdgeDisposal:
         for _ in range(20):
             self.graph.add_edge("s", "val", "m", "items")
             self.graph.remove_edge("s", "val", "m", "items")
-        gc.collect()
+        collect_garbage()
 
         assert _watcher_count(self.source) == baseline
         assert self.graph.get_state("m").items == []
@@ -510,7 +510,7 @@ class TestEdgeDisposal:
     async def test_changing_a_transform_does_not_accumulate_watchers(self):
         target = self.graph.add_node("t", "tgt")
         self.graph.add_edge("s", "val", "t", "val", [{"op": "head", "n": 1}])
-        gc.collect()
+        collect_garbage()
         baseline = _watcher_count(self.source)
         for i in range(20):
             self.graph.set_edge_transform("s", "val", "t", "val", [{"op": "head", "n": i % 3 + 1}])

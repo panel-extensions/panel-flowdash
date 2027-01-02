@@ -247,6 +247,29 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("updated_by", _KEY),
             sa.Column("updated_at", _TIME, nullable=False),
         ),
+        # The workspaces one server serves (see panel_flowdash.workspaces): those of
+        # workspaces.yaml, whose settings the file decides, and those made in the app.
+        "workspaces": sa.Table(
+            f"{prefix}workspaces",
+            metadata,
+            sa.Column("key", _KEY, primary_key=True),
+            sa.Column("title", sa.Text, nullable=False),
+            sa.Column("description", sa.Text),
+            sa.Column("source", sa.String(16), nullable=False),
+            sa.Column("settings_json", sa.Text, nullable=False),
+            sa.Column("created_by", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("archived_at", _TIME),
+        ),
+        # Server-wide roles granted in the app; FLOWDASH_ADMINS are never rows.
+        "server_roles": sa.Table(
+            f"{prefix}server_roles",
+            metadata,
+            sa.Column("user_id", sa.String(36), primary_key=True),
+            sa.Column("role", sa.String(16), primary_key=True),
+            sa.Column("granted_by", _KEY),
+            sa.Column("granted_at", _TIME, nullable=False),
+        ),
     }
     invites = tables["invites"]
     # At most one pending invite per address and workspace, also across hosts.

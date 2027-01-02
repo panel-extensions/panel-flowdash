@@ -1,6 +1,5 @@
 """Reuse only public, unchanged node outputs, never a session's copy."""
 
-import gc
 import pickle
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +10,7 @@ import pytest
 from panel_flowdash import _output_cache, cached_output, share_data
 from panel_flowdash.global_filters import column_options
 from panel_flowdash.queryable import NarwhalsQueryable
+from tests._helpers.collect import collect_garbage
 
 
 @pytest.fixture(autouse=True)
@@ -230,7 +230,7 @@ def test_expired_input_cannot_hit_a_derived_entry(monkeypatch):
     assert cities(original) == ["London"]
     public_rows(b"Berlin")
     public_rows(b"Reno")
-    gc.collect()
+    collect_garbage()
     assert all(isinstance(source, bytes) for _, source, _ in _output_cache._cache)
     assert cities(original) == ["London"]
     assert calls == ["London", "London"]

@@ -1,7 +1,5 @@
 """Subscriptions of async Viewer views and of awaitables sync components return end with them."""
 
-import gc
-
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -14,6 +12,7 @@ from tests._helpers.async_viewer_subscriptions import (
     MARKERS,
     _settle,
 )
+from tests._helpers.collect import collect_garbage
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +46,7 @@ async def test_removing_the_component_ends_its_subscriptions_and_frees_them(
 
     assert FIRED == []
     assert node not in editor._component_wiring
-    gc.collect()
+    collect_garbage()
     assert [ref() for ref in MARKERS] == [None]
 
 
@@ -60,7 +59,7 @@ async def test_loading_another_dashboard_ends_the_subscriptions(editor, componen
     editor.param.trigger("refresh")
 
     assert FIRED == []
-    gc.collect()
+    collect_garbage()
     assert [ref() for ref in MARKERS] == [None]
 
 
@@ -91,6 +90,6 @@ async def test_releasing_an_async_viewer_frees_its_subscriptions_even_while_the_
     editor.param.trigger("refresh")
 
     assert FIRED == []
-    gc.collect()
+    collect_garbage()
     assert [ref() for ref in MARKERS] == [None]
     assert held_view is not None

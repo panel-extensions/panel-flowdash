@@ -1,6 +1,5 @@
 """Tests for the view-mode header: description, health, refresh period, controls bar, pipeline."""
 
-import gc
 import re
 import weakref
 
@@ -19,6 +18,7 @@ from panel_flowdash.ui.dashboard_actions import format_period
 from panel_flowdash.ui.dashboard_bar import DashboardBar
 from panel_flowdash.ui.issue_banner import ISSUE_CLASS
 from panel_flowdash.ui.pipeline import Stage, pipeline_stages
+from tests._helpers.collect import collect_garbage
 from tests._helpers.components import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc
 from tests._helpers.view_header import _open_with_picker
 
@@ -236,7 +236,7 @@ class TestHealth:
         held = (graph.get_state(chart), graph.get_failures(chart))
         ref = weakref.ref(editor)
         del editor, graph
-        gc.collect()
+        collect_garbage()
         assert ref() is None
         assert None not in held
 

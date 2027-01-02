@@ -2,7 +2,6 @@
 
 import asyncio
 import datetime as dt
-import gc
 import threading
 import time
 import weakref
@@ -38,6 +37,7 @@ from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.queryable import _duckdb_lock
 from panel_flowdash.selection import DEBOUNCE, EMPTY
 from panel_flowdash.selection_queries import SelectionQueries
+from tests._helpers.collect import collect_garbage
 
 FRAME = pd.DataFrame(
     {
@@ -953,7 +953,7 @@ def test_link_selection_takes_an_explicit_source():
 def _freed(ref, attempts=10):
     # An executor thread may briefly hold an argument, so collect a few times.
     for _ in range(attempts):
-        gc.collect()
+        collect_garbage()
         if ref() is None:
             return True
         time.sleep(0.05)

@@ -1,6 +1,5 @@
 """The committed AIS sample, the derived tables and the dashboards served from them."""
 
-import gc
 import importlib
 import io
 import runpy
@@ -16,6 +15,7 @@ from panel_flowdash.agent import validate_dashboard
 from panel_flowdash.command.serve import _load_project_init
 from panel_flowdash.export import export_report
 from panel_flowdash.namespaces import forget_directory
+from tests._helpers.collect import collect_garbage
 
 pytest.importorskip("duckdb")
 
@@ -284,7 +284,7 @@ def test_closing_a_session_frees_its_shared_columns(load, monkeypatch):
     editor = load("us-waters")
     assert store._live and store.reserved > 0
     editor.dispose()
-    gc.collect()
+    collect_garbage()
     assert not store._live and store.reserved == 0
 
 
