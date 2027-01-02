@@ -48,9 +48,11 @@ from panel_flowdash.asset_store import (
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
+    NewerModelError,
     _decode_comments,
     _enable_wal,
     _ModelCache,
+    check_model_version,
     check_revision,
     decode_model,
 )
@@ -489,6 +491,14 @@ def _as_database(db: Database | str | URL, prefix: str) -> Database:
     return db if isinstance(db, Database) else database(db, prefix)
 
 
+def _stored_version(model_json: str) -> t.Any:
+    try:
+        fields = json.loads(model_json)
+    except ValueError:
+        return None
+    return fields.get("version") if isinstance(fields, dict) else None
+
+
 class SQLAssetStore(BaseAssetStore):
     """An asset store in a database, through SQLAlchemy.
 
@@ -615,6 +625,7 @@ class SQLAssetStore(BaseAssetStore):
             return conn.execute(sa.select(self._assets.c.asset_id).limit(1)).first() is not None
 
     def save_asset(self, dashboard: AssetModel) -> None:
+        check_model_version(dashboard)
         c = self._assets.c
         data = dashboard.to_dict()
         values = {
@@ -639,6 +650,9 @@ class SQLAssetStore(BaseAssetStore):
                         None,
                     )
                 )
+            check_model_version(
+                dashboard, None if row is None else _stored_version(row.model_json)
+            )
             revision = check_revision(dashboard, None if row is None else row.revision)
             model_json = json.dumps({**data, "revision": revision})
             now = _now()
@@ -860,6 +874,7 @@ class SQLAssetStore(BaseAssetStore):
         def add(conn: Connection) -> bool:
             if self._lock_asset(conn, model.asset_id):
                 return False
+            check_model_version(model)
             conn.execute(
                 sa.insert(self._assets).values(
                     asset_id=model.asset_id,
@@ -1459,15 +1474,25 @@ def migrate(
 
     Assets whose id *db* holds already are left as they are, so running it
     again copies only what is new. The usage ledger and the audit log are
-    copied only into empty tables, so they are never counted twice. Returns
-    how many assets, history records and audit entries were copied.
+    copied only into empty tables, so they are never counted twice. Assets a
+    newer FlowDash saved are left out, since this release would drop what it
+    added; they are counted as ``refused``. Returns how many assets, history
+    records and audit entries were copied.
     """
-    counts = {"assets": 0, "skipped": 0, "history": 0, "audit": 0}
+    counts = {"assets": 0, "skipped": 0, "refused": 0, "history": 0, "audit": 0}
     if source is not None:
         target = SQLAssetStore(db)
         for model in source.all_assets(None):
             history = source.load_history(model.asset_id)
-            if target.import_asset(model, history, source.load_comments(model.asset_id)):
+            try:
+                imported = target.import_asset(
+                    model, history, source.load_comments(model.asset_id)
+                )
+            except NewerModelError as exc:
+                counts["refused"] += 1
+                echo(f"Left out {model.asset_id}: {exc}")
+                continue
+            if imported:
                 counts["assets"] += 1
                 counts["history"] += len(history)
             else:

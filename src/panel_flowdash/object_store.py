@@ -22,6 +22,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
     _decode_comments,
+    check_model_version,
     check_revision,
 )
 from panel_flowdash.json_store import (
@@ -305,6 +306,7 @@ class ObjectAssetStore(BaseAssetStore):
         )
 
     def _put_model(self, model, token, expected=None, *, restore=False):
+        check_model_version(model)
         now = datetime.now(UTC)
         created = model.created_at or now
         updated = model.updated_at if restore and model.updated_at else now
@@ -320,6 +322,7 @@ class ObjectAssetStore(BaseAssetStore):
         dashboard._check_metadata(stored._metadata() if stored else None)
         if stored is not None and stored.user_id != dashboard.user_id:
             raise AssetStoreError(f"The dashboard id {aid!r} is already used by another user.")
+        check_model_version(dashboard, stored.version if stored else None)
         if token is not None and (stored is None or dashboard.revision is None):
             raise AssetConflictError(aid, dashboard.revision, stored.revision if stored else None)
         revision = check_revision(dashboard, stored.revision if stored else None)
