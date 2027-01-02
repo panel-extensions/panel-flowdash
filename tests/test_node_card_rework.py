@@ -24,7 +24,7 @@ from panel_flowdash.asset_store import MODEL_VERSION
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _ALIASES, _COLORS, _SUPERTYPES
 from panel_flowdash.ui import node_card as node_card_module, node_preview as node_preview_module
-from panel_flowdash.ui.node_card import NodeCard
+from panel_flowdash.ui.node_card import CardBridge, NodeCard
 from panel_flowdash.ui.node_preview import (
     HEIGHTS,
     MAX_ROWS,
@@ -584,10 +584,11 @@ def test_card_bridge_is_told_whenever_the_canvas_is_shown():
     """The bridge looks for the canvas only when it is shown, so view mode costs nothing."""
     editor = FlowDash(COMPONENTS, notifications=False, editable=False)
     editor.__panel__()
-    bridge = editor._card_bridge
-    assert bridge.canvas_mounts == 0
+    assert not editor.__panel__().select(CardBridge)
 
     editor.param.update(editable=True, mode="dashboard")
+    bridge = editor._card_bridge
+    assert editor.__panel__().select(CardBridge) == [bridge]
     assert bridge.canvas_mounts == 0
 
     editor.mode = "wiring"
@@ -614,3 +615,38 @@ def test_card_bridge_is_told_when_the_canvas_comes_back_after_loading():
 
     editor.hide_loading()
     assert bridge.canvas_mounts > shown
+
+
+def test_card_bridge_sends_only_changed_handles_once_the_page_listens():
+    bridge = CardBridge()
+    bridge.update_handles({"a": {"in:x": {"missing": True}}})
+    assert bridge.handles == {"a": {"in:x": {"missing": True}}}
+
+    model = bridge.get_root()
+    sent = []
+    bridge._send_msg = sent.append
+    # Rendered, but the page has not said it listens: the property carries the change.
+    bridge.update_handles({"a": {"in:x": {"missing": True}}, "b": {"out:y": {}}})
+    assert sent == []
+    assert model.data.handles == {"a": {"in:x": {"missing": True}}, "b": {"out:y": {}}}
+
+    bridge._handle_msg({"ready": True})
+    assert sent == [{"handles": bridge.handles, "reset": True}]
+    bridge.update_handles({"b": {"out:y": {"hidden": True}}})
+    assert sent[-1] == {"handles": {"b": {"out:y": {"hidden": True}}}, "removed": ["a"]}
+    bridge.update_handles({"b": {"out:y": {"hidden": True}}})
+    assert len(sent) == 2
+    # The page got the change as a message; a bridge rendered again starts from all of them
+    # and waits for its page to listen before sending messages again.
+    assert model.data.handles == {"a": {"in:x": {"missing": True}}, "b": {"out:y": {}}}
+    assert bridge.get_root().data.handles == bridge.handles
+    bridge.update_handles({})
+    assert len(sent) == 2
+
+
+def test_card_bridge_ready_message_is_not_an_action():
+    actions = []
+    bridge = CardBridge(on_action=actions.append)
+    bridge._send_msg = lambda msg: None
+    bridge._handle_msg({"ready": True})
+    assert actions == []

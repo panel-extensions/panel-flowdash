@@ -51,7 +51,6 @@ import time
 import tracemalloc
 import typing as t
 from collections.abc import Callable
-from contextlib import nullcontext
 from dataclasses import dataclass
 
 try:
@@ -75,7 +74,7 @@ import numpy as np
 import pandas as pd
 import panel as pn
 import param
-from bench_counters import CounterProbe
+from bench_counters import PATCH_COUNTING, CounterProbe
 from bench_helpers import cache_external_resources, dispose_doc, session_doc
 from bokeh.core.json_encoder import serialize_json
 from bokeh.document import Document
@@ -351,8 +350,8 @@ def _sync_client(ctx: dict[str, t.Any]) -> None:
 def serialize_document(doc: Document) -> tuple[int, int]:
     """Serialize *doc* via Bokeh's JSON encoder and return ``(model_count, byte_size)``."""
     # Document.to_json() flushes _new_models as if a client had pulled the
-    # document. Restore them so a CounterProbe that serializes its buffered
-    # patches afterwards still sends the models added since in full.
+    # document. Restore them so a CounterProbe still sends the models added
+    # since in full, as a live session would.
     pending = set(doc.models._new_models)
     try:
         payload = serialize_json(doc.to_json())
@@ -1364,14 +1363,10 @@ def _measure_memory_pass(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str
     rss_before_mb = read_rss_mb()
     # Resetting Linux's VmHWM also resets ru_maxrss, so read the process peak first.
     process_peak_before_mb = read_peak_rss_mb()
-    _sync_client(ctx)
-    probe = CounterProbe() if case.counters else None
-    with RunPeakTracker() as tracker, probe or nullcontext():
+    with RunPeakTracker() as tracker:
         res_rss, _ = case.run(ctx)
     rss_after_mb = read_rss_mb()
     peak_rss_mb = max(process_peak_before_mb, read_peak_rss_mb())
-    # Serializing the recorded patches allocates, so it waits for the readings.
-    counters = probe.collect() if probe is not None else {}
     case.cleanup_iter(ctx, res_rss)
     del res_rss
     gc.collect()
@@ -1402,12 +1397,11 @@ def _measure_memory_pass(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str
         "run_peak_rss_mb": round(tracker.peak_mb, 3),
         "run_peak_growth_mb": round(max(tracker.peak_mb - rss_before_mb, 0.0), 3),
         "run_peak_method": tracker.method,
-        "counters": counters,
     }
 
 
 def _measure_counters(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str, t.Any]:
-    """Count one run's work, for a case whose memory isn't measured."""
+    """Count the work of one run of its own, which isn't timed or measured for memory."""
     if not case.counters:
         return {}
     case.prepare(ctx)
@@ -2700,12 +2694,13 @@ def run_benchmark(
             del res
 
         if not case.memory:
-            mem = _measure_counters(case, ctx)
+            mem = {}
         elif isolate_memory:
             mem = _isolated_memory_subprocess(case.name, quick=quick)
         else:
             mem = _measure_memory_pass(case, ctx)
             mem["memory_isolated"] = False
+        mem.update(_measure_counters(case, ctx))
 
         if profile:
             case.prepare(ctx)
@@ -3114,6 +3109,7 @@ def main(argv: list[str] | None = None) -> int:
                 "warmup": 1,
                 "isolate_memory": isolate_memory,
                 "seed": 42,
+                "patch_counting": PATCH_COUNTING,
             },
             "benchmarks": results,
         }
