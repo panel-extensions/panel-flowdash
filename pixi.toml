@@ -63,7 +63,7 @@ compile = "python scripts/compile_components.py"
 # panel-splitjs are on conda-forge and could move to [dependencies].
 panel-splitjs = ">=0.4.0"
 panel_reactflow = ">=0.6.0"
-panel_tiles = ">=0.8.1"
+panel_tiles = ">=0.8.2"
 # 0.3.1 has the PendingDock above the chat input, beside the NoticeStack, for approvals, questions and queued follow-ups.
 panel-agents = ">=0.3.1"
 panel-mde = ">=0.1.0"
