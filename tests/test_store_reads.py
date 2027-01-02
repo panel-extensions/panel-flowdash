@@ -160,7 +160,6 @@ def test_every_store_write_forgets_the_reads_a_block_kept():
         and name.startswith(_WRITE_PREFIXES)
         and name not in READING_METHODS
         and not getattr(method, "_flowdash_forgets_reads", False)
-        and not name.startswith(("save_dashboard", "delete_dashboard"))
     ]
     assert unwrapped == []
     assert all(n not in READING_METHODS for n in WRITING_METHODS)

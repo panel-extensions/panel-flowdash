@@ -10,15 +10,18 @@ rc2 wrote through its own UI.
 import json
 import shutil
 import sqlite3
+import warnings
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+from panel_flowdash._deprecated import reset_warnings
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
+    DEFAULT_DB_NAME,
     LEGACY_DB_NAME,
     MODEL_VERSION,
     AssetModel,
@@ -167,12 +170,40 @@ class TestSqlite:
         assert sorted((m.asset_id, m.title) for m in assets) == sorted(before)
 
     def test_serve_keeps_a_projects_old_database(self, tmp_path):
+        reset_warnings()
         shutil.copy(DATA / "v4.db", tmp_path / LEGACY_DB_NAME)
         with pytest.warns(FutureWarning, match=r"dashboards\.db.*0\.2\.0"):
             store, description = _resolve_store(None, tmp_path, None)
         assert LEGACY_DB_NAME in description
         _check_v4(store)
         assert not (tmp_path / "assets.db").exists()
+
+    def test_serve_warns_about_an_old_database_once_per_process(self, tmp_path):
+        reset_warnings()
+        (tmp_path / LEGACY_DB_NAME).write_bytes(b"")
+        with pytest.warns(FutureWarning, match=r"dashboards\.db"):
+            _resolve_store(None, tmp_path, None)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _resolve_store(None, tmp_path, None)
+
+    def test_a_db_path_naming_dashboards_db_does_not_warn(self, tmp_path):
+        reset_warnings()
+        legacy = tmp_path / LEGACY_DB_NAME
+        legacy.write_bytes(b"")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _, description = _resolve_store(None, tmp_path, str(legacy))
+        assert str(legacy) in description
+
+    def test_a_project_with_assets_db_does_not_warn(self, tmp_path):
+        reset_warnings()
+        (tmp_path / LEGACY_DB_NAME).write_bytes(b"")
+        AssetStore(str(tmp_path / DEFAULT_DB_NAME)).close()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _, description = _resolve_store(None, tmp_path, None)
+        assert DEFAULT_DB_NAME in description
 
 
 class TestJSONFolder:

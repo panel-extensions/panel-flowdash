@@ -1574,7 +1574,7 @@ def evaluate_permission(
     permission: Permission | None,
     identity: Identity | None,
     *,
-    is_admin: bool = False,
+    is_admin: bool | Callable[[], bool] = False,
     default_allow: bool = True,
 ) -> bool:
     """Evaluate a resource *permission* against *identity* with admin bypass for allowlists.
@@ -1584,8 +1584,13 @@ def evaluate_permission(
     1. An empty or ``None`` permission defers to *default_allow*.
     2. A non-empty permission without an *identity* fails closed (False).
     3. Explicit deny (``deny_users`` / ``deny_groups``) denies, even for admins.
-    4. Admins (``is_admin=True``) pass allowlists unless denied in step 3.
-    5. Otherwise delegates to :func:`is_authorized` with *default_allow*.
+    4. :func:`is_authorized` with *default_allow* allows.
+    5. Otherwise admins pass, so an allowlist that does not name them still
+       lets them in.
+
+    *is_admin* may be a callable, asked only in step 5, so an admin check
+    that reads the project file runs only when the rules alone refuse. A
+    check that raises counts as not admin.
     """
     if permission is None or permission.is_empty:
         return default_allow
@@ -1595,16 +1600,72 @@ def evaluate_permission(
         return False
     if permission.deny_groups and identity.in_groups(permission.deny_groups):
         return False
-    if is_admin:
+    if is_authorized(permission, identity, default_allow=default_allow):
         return True
-    return is_authorized(permission, identity, default_allow=default_allow)
+    return _admin_value(is_admin)
+
+
+def _admin_value(is_admin: bool | Callable[[], bool]) -> bool:
+    """*is_admin*, called when it is a check, and False when the check raises."""
+    if not callable(is_admin):
+        return bool(is_admin)
+    try:
+        return bool(is_admin())
+    except Exception as exc:
+        logger.warning(
+            "Could not check whether this session is an admin: %s", redact_secrets(str(exc))
+        )
+        return False
+
+
+#: The ``editor.context`` keys under which `FlowDashApp` gives components the
+#: session's identity and its admin status; read them with `session_identity`
+#: and `session_is_admin`. Either may hold a value or a callable returning it.
+SESSION_IDENTITY_KEY = "flowdash.identity"
+SESSION_ADMIN_KEY = "flowdash.is_admin"
+
+
+def _session_context(context: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if context is not None:
+        return context
+    from panel_flowdash.editor import dashboard_context
+
+    return dashboard_context()
+
+
+def session_identity(context: Mapping[str, Any] | None = None) -> Identity | None:
+    """Return the identity of the session showing the current component, or None.
+
+    Reads ``context`` (by default :func:`panel_flowdash.dashboard_context`),
+    so call it where that works: while a component is created or one of its
+    outputs runs. None without an editor, an identity or when it can't be read.
+    """
+    value = _session_context(context).get(SESSION_IDENTITY_KEY)
+    if callable(value):
+        try:
+            value = value()
+        except Exception as exc:
+            logger.warning("Could not read the session identity: %s", redact_secrets(str(exc)))
+            return None
+    return value if isinstance(value, Identity) else None
+
+
+def session_is_admin(context: Mapping[str, Any] | None = None) -> bool:
+    """Whether the session showing the current component administers the project.
+
+    Reads ``context`` like :func:`session_identity`. The check is the
+    session's cached admin status, fit for deciding what it may read; a
+    privileged write should check again. False without an editor or when
+    the check fails.
+    """
+    return _admin_value(_session_context(context).get(SESSION_ADMIN_KEY, False))
 
 
 def permission_lockout_reason(
     permission: Permission | None,
     identity: Identity | None,
     *,
-    is_admin: bool = True,
+    is_admin: bool | Callable[[], bool] = True,
 ) -> str | None:
     """Return why saving *permission* would lock out *identity*, or None if allowed."""
     if permission is None or permission.is_empty:

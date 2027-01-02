@@ -64,6 +64,8 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.audit import AuditTrail, bind_session, trail_for
 from panel_flowdash.auth import (
+    SESSION_ADMIN_KEY,
+    SESSION_IDENTITY_KEY,
     AuthConfig,
     Identity,
     Permission,
@@ -1403,6 +1405,10 @@ class FlowDashApp(Viewer):
         self._editor.context[FEEDBACK_CONTEXT_KEY] = FeedbackService(
             user=self._user_id, audit=self._audit, context=self.feedback_context
         )
+        self._editor.context[SESSION_IDENTITY_KEY] = lambda: (
+            None if self._access_ended else self.identity
+        )
+        self._editor.context[SESSION_ADMIN_KEY] = lambda: not self._access_ended and self.is_admin
         self._start_scheduler()
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar
@@ -2830,8 +2836,7 @@ class FlowDashApp(Viewer):
 
     def _hidden_admin_sections(self) -> set[str]:
         """Return admin section names omitted from ``/admin`` navigation."""
-        names = set(self.admin_hidden_sections) | set(self.admin_section_redirects)
-        return {OLD_SECTION_NAMES.get(name, name) for name in names}
+        return set(self.admin_hidden_sections) | set(self.admin_section_redirects)
 
     def _allowed_stdio_commands(self) -> tuple[tuple[str, ...], ...]:
         """Return the allowlisted argv prefixes for file/UI stdio MCP servers."""
@@ -3735,19 +3740,6 @@ class FlowDashApp(Viewer):
         editor.param.watch(self._on_editor_saved, "saved")
         editor.param.watch(self._on_editor_retitled, "retitled")
         return editor
-
-    @param.depends("admin_hidden_sections", "admin_section_redirects", watch=True, on_init=True)
-    def _check_admin_section_names(self):
-        for name in OLD_SECTION_NAMES.keys() & {
-            *self.admin_hidden_sections,
-            *self.admin_section_redirects,
-        }:
-            warn_deprecated(
-                f"The admin section name {name!r} in admin_hidden_sections or "
-                "admin_section_redirects",
-                repr(OLD_SECTION_NAMES[name]),
-                category=FutureWarning,
-            )
 
     @param.depends("agent_toolsets", watch=True, on_init=True)
     def _check_agent_toolsets(self):
@@ -5434,9 +5426,6 @@ class FlowDashApp(Viewer):
             if redirect is None and section in OLD_SECTION_NAMES:
                 redirect = self.admin_section_redirects.get(OLD_SECTION_NAMES[section])
                 redirect = redirect or f"{ADMIN_ROUTE}/{OLD_SECTION_NAMES[section]}"
-            elif redirect is None:
-                old = next((o for o, n in OLD_SECTION_NAMES.items() if n == section), None)
-                redirect = self.admin_section_redirects.get(old) if old else None
             if redirect:
                 self._navigate_url(redirect, replace=True)
                 return

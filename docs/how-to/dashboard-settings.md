@@ -259,6 +259,21 @@ that, or run the code inside `with using_dashboard(editor):`, which makes `edito
 the one `current_dashboard()` and `dashboard_context()` return in the block, e.g. to
 call such a helper from a test.
 
+In an app, `FlowDashApp` also tells components who the session is.
+`panel_flowdash.auth.session_identity()` returns the signed-in `Identity`, or
+`None`, and `session_is_admin()` whether the session administers the project.
+Both read the same context, so they work in the same places. To apply a
+component's own access rules, pass the admin check along unevaluated, so it only
+runs when the rules alone refuse:
+
+```python
+from panel_flowdash.auth import evaluate_permission, session_identity, session_is_admin
+
+allowed = evaluate_permission(rule, session_identity(), is_admin=session_is_admin)
+```
+
+A check that fails counts as not admin.
+
 The editor copies the dict it is given, and each dict, list or set in it, so one
 editor replacing or adding an entry, e.g. `editor.context["lumen.sources"]["s1"] =
 source`, does not reach another editor built from the same dict. Other values, such

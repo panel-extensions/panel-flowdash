@@ -10,7 +10,14 @@ from panel_flowdash.asset_store import (
     AssetModel,
     MemoryAssetStore,
 )
-from panel_flowdash.auth import AuthConfig, Identity
+from panel_flowdash.auth import (
+    SESSION_ADMIN_KEY,
+    SESSION_IDENTITY_KEY,
+    AuthConfig,
+    Identity,
+    session_identity,
+    session_is_admin,
+)
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 
@@ -37,11 +44,19 @@ def sink(config):
     return "sink tile"
 
 
+@register(page=False, component=True, title="Who")
+def who(config):
+    SEEN.append((session_identity(), session_is_admin()))
+    return "who tile"
+
+
 CREATED: list[str] = []
+SEEN: list[tuple] = []
 
 OPEN = "Auth/open"
 SECRET = "Auth/secret"
 SINK = "Auth/sink"
+WHO = "Auth/who"
 COMPONENTS = {OPEN: open_source, SECRET: secret_source, SINK: sink}
 
 ALICE = Identity(user="alice", oauth_user="alice", groups=frozenset({"finance"}))
@@ -100,9 +115,9 @@ class TestEditor:
             editor.add_component(OPEN)
 
 
-def _app(identity, **params):
+def _app(identity, components=COMPONENTS, **params):
     app = FlowDashApp(
-        registry=normalize_components(COMPONENTS),
+        registry=normalize_components(components),
         store=MemoryAssetStore(),
         notifications=False,
         include_builtin_components=False,
@@ -123,6 +138,35 @@ class TestApp:
     async def test_components_without_rules_ignore_a_default_deny_policy(self):
         app = _app(BOB, auth_config=AuthConfig(default_allow=False))
         assert _palette_ids(app._editor) == [OPEN, SINK]
+
+    async def test_components_read_the_session_identity_and_admin_status(self):
+        SEEN.clear()
+        app = _app(ALICE, {WHO: who})
+        app._is_admin = False
+        app._editor.add_component(WHO)
+        assert SEEN == [(ALICE, False)]
+        app._identity = BOB
+        app._is_admin = True
+        app._editor.add_component(WHO)
+        assert SEEN[-1] == (BOB, True)
+
+    async def test_the_admin_check_in_the_context_is_lazy(self, monkeypatch):
+        app = _app(ALICE)
+        calls = []
+        monkeypatch.setattr(type(app), "is_admin", property(lambda self: calls.append(1) or True))
+        check = app._editor.context[SESSION_ADMIN_KEY]
+        assert callable(check) and calls == []
+        assert session_is_admin(app._editor.context) is True
+        assert calls == [1]
+        assert session_identity(app._editor.context) is ALICE
+        assert callable(app._editor.context[SESSION_IDENTITY_KEY])
+
+    async def test_a_retired_session_reads_as_signed_out(self):
+        app = _app(ALICE)
+        app._is_admin = True
+        app._access_ended = True
+        assert session_identity(app._editor.context) is None
+        assert session_is_admin(app._editor.context) is False
 
     async def test_editor_options_may_not_replace_the_check(self):
         with pytest.raises(ValueError, match="authorize_component"):

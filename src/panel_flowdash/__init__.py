@@ -2,7 +2,6 @@
 
 import importlib
 import importlib.metadata
-import sys
 import warnings
 from typing import TYPE_CHECKING
 
@@ -18,7 +17,6 @@ if pn.state.curdoc is not None and pn.config.design is None:
 if _global_design is None or _global_design is pn.ui.MaterialDesign:
     param.Parameterized.__setattr__(pn.config, "design", pn.ui.MaterialDesign)
 
-from panel_flowdash._deprecated import warn_deprecated
 
 if TYPE_CHECKING:
     from panel_flowdash._output_cache import cached_output
@@ -323,17 +321,12 @@ _LAZY: dict[str, str] = {
     "vega_lite_default": "panel_flowdash.views",
 }
 
-_OLD_NAMES = {"DashboardModel": "AssetModel", "DashboardStore": "AssetStore"}
-
 
 def __getattr__(name: str) -> object:
     if name in _LAZY:
         value = getattr(importlib.import_module(_LAZY[name]), name)
         globals()[name] = value
         return value
-    if name in _OLD_NAMES:
-        warn_deprecated(f"panel_flowdash.{name}", f"panel_flowdash.{_OLD_NAMES[name]}")
-        return getattr(sys.modules[__name__], _OLD_NAMES[name])
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

@@ -123,18 +123,21 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
 
     dialog = page.locator(".fd-answer-trace .MuiDialog-container")
 
-    opened = apps[0]._editor.explore_feed._trace
+    feed_obj = apps[0]._editor.explore_feed
 
     def open_trace():
         # The feed re-renders its rows while it settles, which can swallow a click on a stale
         # button, so it is clicked until Python opens the dialog. A click made as the dialog
-        # opens finds the button covered; whether it opened is what counts.
-        if not opened.open:
+        # opens finds the button covered; whether it opened is what counts. The dialog is
+        # built on the first click, so it is read without building it from this thread.
+        opened = feed_obj._trace_obj
+        if opened is None or not opened.open:
             try:
                 trace.click(timeout=2000)
             except PlaywrightTimeoutError:
                 pass
-        return opened.open
+            opened = feed_obj._trace_obj
+        return opened is not None and opened.open
 
     wait_until(open_trace, page, timeout=AGENT_RUN_TIMEOUT)
     expect(dialog.get_by_text("The trace of this answer")).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
