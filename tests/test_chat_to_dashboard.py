@@ -380,3 +380,15 @@ async def test_an_answer_is_not_added_elsewhere_onto_its_own_dashboard(store, mo
         await session.explorations.add_to_other(
             session.explore_runner.run_id, "twice", model.asset_id
         )
+
+
+async def test_the_chat_dialogs_are_built_when_first_opened(store, monkeypatch):
+    _, run, feed, _ = await _feed(store, monkeypatch)
+    assert feed._add_target_obj is None and feed._maker_obj is None
+    await feed.actions.invoke("add_to_dashboard", {"exploration": run, "node": "twice"})
+    assert feed._add_target_obj.dialog.open and feed._maker_obj is None
+    feed.maker.offer()
+    assert feed._maker_obj.dialog.open
+    feed.sync()
+    objects = feed._layout.objects
+    assert feed.add_target.dialog in objects and feed.maker.dialog in objects

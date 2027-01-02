@@ -572,20 +572,8 @@ class Launcher(Viewer):
         self._browser.link(self, **links, bidirectional=True)
         self._browser.on_action(self._on_action)
         self._browser.on_new(self._on_new)
-        self._import_input = self._make_import_input("Choose a file")
-        self._import_dialog = make_dialog(
-            pn.ui.Typography(
-                "A dashboard or report file, as Download as file or Download as YAML writes it.",
-                variant="body2",
-                sx={"color": "text.secondary"},
-                margin=(0, 0, 12, 0),
-            ),
-            self._import_input,
-            title="Import a file",
-            size="small",
-            close_on_click=True,
-            css_classes=["flowdash-import-dialog"],
-        )
+        self._import_dialog_obj: pn.ui.Dialog | None = None
+        self._import_input_obj: pn.ui.FileInput | None = None
         self._layout = pn.Column(
             sizing_mode="stretch_width",
             margin=0,
@@ -599,6 +587,32 @@ class Launcher(Viewer):
     def __panel__(self):
         """Render the launcher."""
         return self._layout
+
+    @property
+    def _import_dialog(self) -> pn.ui.Dialog:
+        """The import dialog, built and mounted the first time it is asked for."""
+        if self._import_dialog_obj is None:
+            self._import_input_obj = self._make_import_input("Choose a file")
+            self._import_dialog_obj = make_dialog(
+                pn.ui.Typography(
+                    "A dashboard or report file, as Download as file or Download as YAML writes it.",
+                    variant="body2",
+                    sx={"color": "text.secondary"},
+                    margin=(0, 0, 12, 0),
+                ),
+                self._import_input_obj,
+                title="Import a file",
+                size="small",
+                close_on_click=True,
+                css_classes=["flowdash-import-dialog"],
+            )
+            self._layout.append(self._import_dialog_obj)
+        return self._import_dialog_obj
+
+    @property
+    def _import_input(self) -> pn.ui.FileInput:
+        self._import_dialog  # noqa: B018
+        return self._import_input_obj
 
     # ------------------------------------------------------------------
     # Data
@@ -691,7 +705,8 @@ class Launcher(Viewer):
         pages = None if self.fixed_kind else self._pages_section()
         if pages is not None:
             sections.append(pages)
-        sections.append(self._import_dialog)
+        if self._import_dialog_obj is not None:
+            sections.append(self._import_dialog_obj)
         return sections
 
     def _empty(self) -> dict[str, str]:
@@ -866,7 +881,8 @@ class Launcher(Viewer):
         filename = file_input.filename or "dashboard.json"
         content = event.new
         file_input.clear()
-        self._import_dialog.open = False
+        if self._import_dialog_obj is not None:
+            self._import_dialog_obj.open = False
         self._app._import_dashboard_file(filename, content)
 
     # ------------------------------------------------------------------

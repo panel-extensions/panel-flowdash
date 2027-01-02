@@ -4,6 +4,7 @@ import json
 import sys
 from datetime import UTC, datetime, timedelta
 
+import panel as pn
 import pytest
 
 from panel_flowdash import register
@@ -494,6 +495,17 @@ class TestLauncher:
         assert not launcher._import_dialog.open
         _new(launcher, "Import a file")
         assert launcher._import_dialog.open
+
+    async def test_the_import_dialog_is_built_when_first_opened(self, app):
+        launcher = app._build_launcher()
+        assert launcher._import_dialog_obj is None
+        assert not any(isinstance(o, pn.ui.Dialog) for o in launcher._layout.objects)
+        _new(launcher, "Import a file")
+        dialog = launcher._import_dialog_obj
+        assert dialog is not None and dialog.open
+        assert dialog in launcher._layout.objects
+        launcher.refresh()
+        assert dialog in launcher._layout.objects
 
     async def test_a_disabled_menu_item_does_not_run(self, app, monkeypatch):
         model = _dashboard(app, "Sales")

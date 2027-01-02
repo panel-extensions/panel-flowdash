@@ -562,13 +562,9 @@ class ExploreFeed(Viewer):
             css_classes=["explore-earlier-requests"],
         )
         self._earlier.on_click(lambda _event: self.show_earlier())
-        # A chat's answers go to other dashboards, picked in these dialogs.
-        self.add_target = AddTargetDialog(
-            lambda: self.explorations, self._open_copy, on_done=self._after_copy
-        )
-        self.maker = MakeDashboardDialog(
-            lambda: self.explorations, self._open_copy, on_done=self._after_copy
-        )
+        # A chat's answers go to other dashboards, picked in dialogs built on first use.
+        self._add_target_obj: AddTargetDialog | None = None
+        self._maker_obj: MakeDashboardDialog | None = None
         self._make = pn.ui.Button(
             label="Make a dashboard",
             icon="dashboard_customize",
@@ -611,14 +607,7 @@ class ExploreFeed(Viewer):
             self._chat_column, self.outline, margin=0, sizing_mode="stretch_both"
         )
         self._trace_body = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._trace = make_dialog(
-            self._trace_body,
-            title="The trace of this answer",
-            size="large",
-            focus=False,
-            close_on_click=True,
-            css_classes=["fd-answer-trace"],
-        )
+        self._trace_obj: pn.ui.Dialog | None = None
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
         editor.param.watch(self._on_comments_offered, ["can_comment", "on_comments"])
@@ -1705,8 +1694,7 @@ class ExploreFeed(Viewer):
             content = [
                 self._chat_bar,
                 self.inspector.split if self.inspector is not None else self._chat_row,
-                self.add_target,
-                self.maker,
+                *(d for d in (self._add_target_obj, self._maker_obj) if d is not None),
             ]
         if not self._in_chat():
             if self.editor.assistant:
@@ -1720,12 +1708,53 @@ class ExploreFeed(Viewer):
             if self.inspector is not None and self.inspector.anchor in ("dock", "page"):
                 content.append(self.inspector)
         self.navigator.main_view = not self.docked
-        content.append(self._trace)
+        if self._trace_obj is not None:
+            content.append(self._trace_obj)
         if self._mount_snackbar:
             content.append(self.snackbar)
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
+
+    @property
+    def add_target(self) -> AddTargetDialog:
+        """The dialog asking where a chat's answer goes, built on first use."""
+        if self._add_target_obj is None:
+            self._add_target_obj = AddTargetDialog(
+                lambda: self.explorations, self._open_copy, on_done=self._after_copy
+            )
+            self._mount(self._add_target_obj, chat_only=True)
+        return self._add_target_obj
+
+    @property
+    def maker(self) -> MakeDashboardDialog:
+        """The dialog making a dashboard or report from a chat's answers, built on first use."""
+        if self._maker_obj is None:
+            self._maker_obj = MakeDashboardDialog(
+                lambda: self.explorations, self._open_copy, on_done=self._after_copy
+            )
+            self._mount(self._maker_obj, chat_only=True)
+        return self._maker_obj
+
+    @property
+    def _trace(self) -> pn.ui.Dialog:
+        """The dialog showing an answer's trace, built on first use."""
+        if self._trace_obj is None:
+            self._trace_obj = make_dialog(
+                self._trace_body,
+                title="The trace of this answer",
+                size="large",
+                focus=False,
+                close_on_click=True,
+                css_classes=["fd-answer-trace"],
+            )
+            self._mount(self._trace_obj)
+        return self._trace_obj
+
+    def _mount(self, dialog, chat_only: bool = False) -> None:
+        """Add a dialog built after the layout was arranged, where `sync` would have put it."""
+        if (not chat_only or self._in_chat()) and dialog not in self._layout.objects:
+            self._layout.append(dialog)
 
     def use_snackbar(self, snackbar: Snackbar) -> None:
         """Share a host-mounted *snackbar* instead of mounting a second one inside the feed."""
