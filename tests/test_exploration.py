@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import copy
 import cProfile
-import gc
 import pstats
 import threading
 import weakref
@@ -22,6 +21,7 @@ from panel_flowdash.agent.exploration import ADD_LABEL, REMOVED, ExplorationOps
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 from panel_flowdash.ui import tile_layout
 from tests._helpers.agent import _app
+from tests._helpers.collect import collect_garbage
 from tests._helpers.components import Inverse
 from tests._helpers.editors import COMPONENTS
 from tests._helpers.exploration import _agent, _exploring, _follow_up, _nodes, _open
@@ -141,7 +141,7 @@ def test_a_disposed_exploration_is_not_kept_alive_by_the_dashboard(explore):
     ref = weakref.ref(ex)
     ex.dispose()
     del ex
-    gc.collect()
+    collect_garbage()
     assert ref() is None
     ops.editor.new_dashboard("Next")
 

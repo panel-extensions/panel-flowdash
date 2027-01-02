@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import weakref
 
 import pytest
@@ -14,6 +13,7 @@ from panel_flowdash.export.build import FAILED_TEXT, ExportContext
 from panel_flowdash.export.document import Placeholder
 from panel_flowdash.views.table import TABLE_ID
 from panel_flowdash.views.vegalite import VEGALITE_ID
+from tests._helpers.collect import collect_garbage
 from tests._helpers.view_sources import source_of
 from tests._helpers.views import ROWS, Aggregated
 
@@ -126,7 +126,7 @@ def test_session_end_releases_view_and_editor(component):
     editor_ref, view_ref = weakref.ref(editor), weakref.ref(view)
     _dispose_on_session_end(editor_ref, None)
     del editor, view
-    gc.collect()
+    collect_garbage()
     assert editor_ref() is None
     assert view_ref() is None
 

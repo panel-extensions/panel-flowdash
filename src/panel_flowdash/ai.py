@@ -59,7 +59,13 @@ from urllib.parse import urlsplit
 
 from panel_flowdash import web_tables
 from panel_flowdash.netguard import EndpointBlocked, url_problem
-from panel_flowdash.project import ProjectError, SectionError, _retry_sharing, file_lock
+from panel_flowdash.project import (
+    ProjectError,
+    SectionError,
+    _retry_sharing,
+    file_lock,
+    host_storage,
+)
 from panel_flowdash.secret_store import (
     SecretError,
     SecretInfo,
@@ -1259,7 +1265,12 @@ USAGE_FILE = Path(".flowdash") / "usage.json"
 
 
 def ledger_for(directory: str | os.PathLike | None) -> UsageLedger:
-    """Return the spend ledger of the project in *directory* (in memory without one)."""
+    """Return the spend ledger of the project in *directory* (in memory without one).
+
+    A directory whose data a host keeps (`~panel_flowdash.project.host_directory`) gets the host's.
+    """
+    if (host := host_storage(directory)) is not None:
+        return host.ledger
     key = str(Path(directory).resolve() / USAGE_FILE) if directory is not None else ""
     with _LEDGERS_LOCK:
         if key not in _LEDGERS:

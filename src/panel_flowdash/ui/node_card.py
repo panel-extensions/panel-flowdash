@@ -179,13 +179,51 @@ class CardBridge(CompiledJSComponent):
         default=0, doc="Bumped whenever the canvas is shown, so cards are styled once it renders."
     )
 
-    handles = param.Dict(default={})
+    handles = param.Dict(
+        default={},
+        doc="""
+        Every card's handles by node id. Use :meth:`update_handles` to change
+        them, which sends only the cards that changed once the page listens.""",
+    )
 
     def __init__(self, *, on_action: t.Callable[[dict], None] | None = None, **params):
         self._on_action = on_action
+        self._listening = False
         super().__init__(**params)
 
+    def _get_model(self, doc, root=None, parent=None, comm=None):
+        # A new model has no listener on the page yet, so until its view says it is
+        # ready, changes go out as the synchronized ``handles`` property.
+        self._listening = False
+        return super()._get_model(doc, root, parent, comm)
+
+    def update_handles(self, handles: dict[str, dict]) -> None:
+        """Set every card's handles, sending the page only the cards that changed.
+
+        Until the page has said it listens for messages, the whole set is sent as
+        ``handles``. After, ``handles`` still follows every change, so a bridge
+        rendered again starts from all of them, but only the changed and removed
+        cards are sent, as a message the page applies to the handles it has.
+        """
+        old = self.handles
+        handles = dict(handles)
+        if handles == old:
+            return
+        if not self._listening:
+            self.handles = handles
+            return
+        changed = {nid: meta for nid, meta in handles.items() if old.get(nid) != meta}
+        removed = [nid for nid in old if nid not in handles]
+        with param.parameterized.discard_events(self):
+            self.handles = handles
+        self._send_msg({"handles": changed, "removed": removed})
+
     def _handle_msg(self, data: t.Any) -> None:
+        if isinstance(data, dict) and data.get("ready"):
+            # Whatever went out before the page listened, it now gets every card.
+            self._listening = True
+            self._send_msg({"handles": dict(self.handles), "reset": True})
+            return
         if callable(self._on_action) and isinstance(data, dict):
             self._on_action(data)
 

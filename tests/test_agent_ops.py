@@ -1,7 +1,6 @@
 """The dashboard operations API: editing through the editor, previews and the user's rights."""
 
 import asyncio
-import gc
 import weakref
 
 import pytest
@@ -10,6 +9,7 @@ import yaml
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.asset_store import AssetItem
+from tests._helpers.collect import collect_garbage
 from tests._helpers.editors import _editor, _opened
 
 
@@ -334,7 +334,7 @@ class TestPreview:
         with set_curdoc(doc):
             _SESSION_EDITORS[doc] = weakref.ref(ops.editor)
             ops.preview("flowdash: 1\nnodes:\n  n: {component: T/number}\n")
-            gc.collect()
+            collect_garbage()
             assert current_dashboard() is ops.editor
 
     def test_dataframe_samples_show_shape_columns_and_head(self):

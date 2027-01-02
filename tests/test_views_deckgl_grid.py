@@ -44,6 +44,7 @@ from panel_flowdash.views.deckgl import (
     map_summary,
 )
 from panel_flowdash.views.grid import GRID_ID, grid_fields
+from tests._helpers.collect import collect_garbage
 from tests._helpers.view_sources import source_of
 from tests._helpers.views import SpyQueryable
 
@@ -581,7 +582,6 @@ class TestDatashaderLayer:
         assert view._points.data.categories == ("Tug", "Tanker")
 
     def test_point_data_releases_the_collected_frame(self):
-        import gc
         import weakref
 
         import pyarrow as pa
@@ -593,7 +593,7 @@ class TestDatashaderLayer:
         alive = weakref.ref(table)
         data = PointData(nw.from_native(table), ("lon", "lat"), {"key": "state"})
         del table
-        gc.collect()
+        collect_garbage()
         assert alive() is None
         assert len(data.frame) == data.length == 4
         assert data.key_values([2, 0]) == ["CA", "TX"]

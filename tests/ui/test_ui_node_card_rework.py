@@ -8,6 +8,7 @@ import pandas as pd
 import panel as pn
 import param
 import pytest
+from panel.io.state import set_curdoc
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
@@ -363,25 +364,53 @@ def test_card_shrinks_once_a_shorter_table_settles(page):
     wait_until(lambda: node.bounding_box()["height"] == pytest.approx(tall, abs=1), page)
 
 
-def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
-    """A dashboard opened in view mode styles the card handles once Dataflow is shown."""
+@pytest.mark.parametrize("order", ["load_then_edit", "edit_on_load"])
+def test_handles_are_styled_when_the_canvas_mounts_after_load(page, order):
+    """A dashboard opened in view mode styles the card handles once Dataflow is shown.
+
+    Either the graph is on the page before editing starts, or, as when the app opens
+    a dashboard straight into editing, the viewer on the page loads it and enters
+    editing before the cards are placed.
+    """
     src, join = "turbines", "state_join"
+
+    def populate(editor):
+        editor.add_component("Demo/src", instance_id=src, position=(40, 40))
+        editor.add_component("Demo/join", instance_id=join, position=(360, 40))
+        editor.connect(src, "table", join, "turbines")
+
+    source = FlowDash(COMPONENTS, notifications=False)
+    populate(source)
+    dashboard = source.to_model()
     editors = []
 
     def app():
         editor = FlowDash(COMPONENTS, notifications=False, editable=False)
-        editor.add_component("Demo/src", instance_id=src, position=(40, 40))
-        editor.add_component("Demo/join", instance_id=join, position=(360, 40))
-        editor.connect(src, "table", join, "turbines")
+        if order == "load_then_edit":
+            populate(editor)
         editors.append(editor)
         return pn.ui.Page(main=[editor])
 
     serve_component(page, app)
     editor = editors[0]
-    assert editor._card_bridge.canvas_mounts == 0
+    # The bridge only comes with editing.
+    assert not hasattr(editor, "_card_bridge")
     expect(_node(page, join)).to_have_count(0)
 
-    editor.param.update(editable=True, mode="wiring")
+    # Enter editing on the server's event loop, as the Edit button and opening a
+    # dashboard do, so the bridge is mounted in the same held patch as anything sent to it.
+    (root,) = (models[0] for models in editor._view._models.values())
+    doc = root.document
+
+    def edit():
+        with set_curdoc(doc), pn.io.hold(doc):
+            if order == "load_then_edit":
+                editor.param.update(editable=True, mode="wiring")
+            else:
+                editor._edit_on_load = True
+                editor.load_model(dashboard)
+
+    doc.add_next_tick_callback(edit)
     pop_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="population"]')
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
     opt_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="opt_a"]')
@@ -398,3 +427,35 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
     editor.split = False
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
+
+
+def test_handles_of_cards_added_and_rewired_on_the_shown_canvas_are_styled(page):
+    """Only the cards that changed are sent to the page, which keeps the others' styles."""
+    src, join, added = "turbines", "state_join", "other_join"
+    editor = FlowDash(COMPONENTS, notifications=False)
+    editor.add_component("Demo/src", instance_id=src, position=(40, 40))
+    editor.add_component("Demo/join", instance_id=join, position=(360, 40))
+    editor.connect(src, "table", join, "turbines")
+    serve_component(page, editor)
+
+    def handle(node, port):
+        return _node(page, node).locator(f'.react-flow__handle-left[data-handleid="{port}"]')
+
+    expect(handle(join, "population")).to_have_class(
+        re.compile(r"fd-handle-missing"), timeout=10000
+    )
+    sent = []
+    bridge = editor._card_bridge
+    send = bridge._send_msg
+    bridge._send_msg = lambda msg: (sent.append(msg), send(msg))
+
+    editor.add_component("Demo/join", instance_id=added, position=(360, 400))
+    expect(handle(added, "turbines")).to_have_class(
+        re.compile(r"fd-handle-missing"), timeout=10000
+    )
+    assert set(sent[-1]["handles"]) == {added}
+
+    editor.connect(src, "table", added, "turbines")
+    expect(handle(added, "turbines")).not_to_have_class(re.compile(r"fd-handle-missing"))
+    expect(handle(join, "population")).to_have_class(re.compile(r"fd-handle-missing"))
+    expect(handle(join, "opt_a")).to_have_class(re.compile(r"fd-handle-hidden"))
