@@ -162,3 +162,27 @@ def test_tiles_drag_in_layout_after_entering_edit_mode_from_the_dashboard(page):
         )
 
     wait_until(resized, page, timeout=TIMEOUT)
+
+
+def test_nodes_added_moved_and_removed_in_layout_show_on_the_canvas(page):
+    page.set_viewport_size({"width": 1400, "height": 900})
+    editor = _editor()
+    serve_component(page, editor)
+    node = page.locator(".react-flow__node[data-id='note']")
+    expect(node).to_be_visible()
+    before = stable_box(node, page)
+
+    _tab(page, editor, "Layout", "dashboard")
+    editor.add_component("Demo/note", instance_id="added")
+    editor.remove_component("chart")
+    position = next(n for n in editor._flow.nodes if n["id"] == "note")["position"]
+    editor._flow.patch_node_props(
+        "note", {"position": {"x": position["x"] + 200, "y": position["y"] + 100}}
+    )
+
+    _tab(page, editor, "Dataflow", "wiring")
+    expect(page.locator(".react-flow__node[data-id='added']")).to_be_visible()
+    expect(page.locator(".react-flow__node[data-id='chart']")).to_have_count(0)
+    expect(node).to_be_visible()
+    after = stable_box(node, page)
+    assert (after["x"], after["y"]) != (before["x"], before["y"])

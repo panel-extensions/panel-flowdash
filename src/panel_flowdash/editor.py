@@ -1344,7 +1344,55 @@ def _copy_graph(source: AssetModel, target: AssetModel):
 
 
 class ReactFlow(AssetStylesheets, pr.ReactFlow):
-    """Keep the class name used by panel-reactflow's compiled bundle."""
+    """Keep the class name used by panel-reactflow's compiled bundle.
+
+    The editor keeps the canvas on the page but hidden while Layout shows the
+    tile grid. Edits made meanwhile are held rather than sent, and the page
+    gets the canvas's state once, when it is shown again.
+    """
+
+    _held_patches = ("patch_node_data", "patch_node_props", "patch_edge_data", "patch_edge_props")
+
+    def __init__(self, **params):
+        # The first change held per parameter, whose old value is what the page still has.
+        self._held: dict[str, param.parameterized.Event] = {}
+        super().__init__(**params)
+
+    @property
+    def _holding(self) -> bool:
+        return not self.visible and bool(self._models)
+
+    def _param_change(self, *events):
+        if not any(e.name == "visible" for e in events) and self._holding:
+            for event in events:
+                self._held.setdefault(event.name, event)
+            return
+        if self.visible and self._held:
+            events = (*events, *self._release_held())
+        super()._param_change(*events)
+
+    def _release_held(self):
+        held, self._held = self._held, {}
+        return [self._event(name, event.old) for name, event in held.items()]
+
+    def _event(self, name, old):
+        return param.parameterized.Event(
+            what="value",
+            name=name,
+            obj=self,
+            cls=type(self),
+            old=old,
+            new=getattr(self, name),
+            type="triggered",
+        )
+
+    def _send_msg(self, data):
+        if self._holding and isinstance(data, dict) and data.get("type") in self._held_patches:
+            # The patch is already in nodes and edges, which are sent whole on show.
+            for name in ("nodes", "edges"):
+                self._held.setdefault(name, self._event(name, getattr(self, name)))
+            return
+        super()._send_msg(data)
 
 
 class FlowDash(Viewer):
@@ -2290,6 +2338,7 @@ class FlowDash(Viewer):
         self._status_bar_obj: StatusBar | None = None
         self._phone_sheets_built = False
         self._flow = self._build_flow_canvas()
+        self._flow.param.watch(self._on_flow_shown, "visible")
         self.param.watch(
             self._update_value_popup_config,
             ["popup_trigger", "popup_hover_delay"],
@@ -3436,11 +3485,16 @@ class FlowDash(Viewer):
 
     def _sync_card_bridge(self):
         bridge = getattr(self, "_card_bridge", None)
-        if bridge is None or self._canvas_batch is not None:
+        # A hidden canvas gets its cards' handles once it is shown, see _on_flow_shown.
+        if bridge is None or self._canvas_batch is not None or self._flow._holding:
             return
         bridge.update_handles(
             {iid: card.handle_layout()[0] for iid, card in self._node_cards().items()}
         )
+
+    def _on_flow_shown(self, event):
+        if event.new:
+            self._sync_card_bridge()
 
     def _collapse_all_nodes(self, collapsed: bool):
         """Collapse or expand every card on the canvas, which like collapsing one is no edit."""

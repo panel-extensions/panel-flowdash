@@ -1793,6 +1793,52 @@ class TestDisplayModes:
         assert editor._tile_grid in editor._canvas_area.objects
         assert editor._view_controls.__panel__().visible
 
+    async def test_edits_while_the_canvas_is_hidden_are_sent_once_it_is_shown(
+        self, editor, monkeypatch
+    ):
+        import panel_reactflow as pr
+
+        sent = []
+        monkeypatch.setattr(pr.ReactFlow, "_send_msg", lambda self, msg: sent.append(msg))
+        kept = editor.add_component(SHOUTER)
+        root = editor.__panel__().get_root()
+        ref = root.ref["id"]
+        flow = editor._flow._models[ref][0]
+        bridge = editor._card_bridge._models[ref][0]
+        monkeypatch.setattr(
+            editor._card_bridge, "_send_msg", lambda msg: sent.append(("bridge", msg))
+        )
+        editor.mode = "dashboard"
+        nodes, views, handles = (
+            list(flow.data.nodes),
+            list(flow.data._views),
+            dict(bridge.data.handles),
+        )
+
+        added = editor.add_component(SHOUTER)
+        editor._flow.patch_node_props(kept, {"position": {"x": 321, "y": 123}})
+        removed = editor.add_component(SHOUTER)
+        editor.remove_component(removed)
+
+        assert sent == []
+        assert flow.data.nodes == nodes
+        assert flow.data._views == views
+        assert bridge.data.handles == handles
+
+        editor.mode = "wiring"
+        assert editor._flow._models[ref][0] is flow
+        assert [n["id"] for n in flow.data.nodes] == [n["id"] for n in editor._flow.nodes]
+        assert added in [n["id"] for n in flow.data.nodes]
+        assert removed not in [n["id"] for n in flow.data.nodes]
+        assert next(n for n in flow.data.nodes if n["id"] == kept)["position"] == {
+            "x": 321,
+            "y": 123,
+        }
+        assert len(flow.data._views) == len(editor._flow._views)
+        assert [m for m in sent if m[0] == "bridge"] == [
+            ("bridge", {"handles": {added: editor._card_bridge.handles[added]}, "removed": []})
+        ]
+
     async def test_the_hidden_ask_dock_adds_nothing_to_the_canvas_minimum_width(self, editor):
         row = editor._ask_row.get_root()
         canvas = row.children[1]
