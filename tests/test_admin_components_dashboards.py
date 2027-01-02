@@ -573,11 +573,6 @@ class TestAssetsSection:
         page = _app(tmp_path)._admin_view(f"{ADMIN_ROUTE}/dashboards")
         assert page.section == "assets"
 
-    def test_hiding_the_old_section_name_hides_assets(self, tmp_path):
-        with pytest.warns(FutureWarning, match="admin section name 'dashboards'"):
-            app = _app(tmp_path, admin_hidden_sections=["dashboards"])
-        assert "assets" not in app._admin_view(ADMIN_ROUTE).sections
-
 
 def test_every_admin_table_fills_its_columns(sections, tmp_path):
     store = MemoryAssetStore()

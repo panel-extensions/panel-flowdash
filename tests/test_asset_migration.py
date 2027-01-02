@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from panel_flowdash._deprecated import reset_warnings
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.asset_store import (
     CHAT_KIND,
@@ -167,6 +168,7 @@ class TestSqlite:
         assert sorted((m.asset_id, m.title) for m in assets) == sorted(before)
 
     def test_serve_keeps_a_projects_old_database(self, tmp_path):
+        reset_warnings()
         shutil.copy(DATA / "v4.db", tmp_path / LEGACY_DB_NAME)
         with pytest.warns(FutureWarning, match=r"dashboards\.db.*0\.2\.0"):
             store, description = _resolve_store(None, tmp_path, None)

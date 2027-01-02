@@ -1045,7 +1045,7 @@ class AssetsAdmin(AdminSection):
         return self._layout
 
 
-#: The name the Assets section had before, still accepted in links and app settings until 0.2.0.
+#: The name the Assets section had before, still accepted in links until 0.2.0.
 OLD_SECTION_NAMES = {"dashboards": "assets"}
 
 ASSETS = virtual_section(
