@@ -126,8 +126,9 @@ def test_energy_and_wind_build_side_by_side(env, tmp_path, servers):
 
     # Each its own database, in its own state directory.
     assert energy.state_dir == (tmp_path / "state" / "energy").resolve()
-    assert str(energy.store.db).endswith(f"state/energy/{STATE_DB}")
-    assert str(wind.store.db).endswith(f"state/wind/{STATE_DB}")
+    assert wind.state_dir == (tmp_path / "state" / "wind").resolve()
+    assert energy.store.db.url.database == str(energy.state_dir / STATE_DB)
+    assert wind.store.db.url.database == str(wind.state_dir / STATE_DB)
     assert energy.ledger is not wind.ledger and energy.audit is not wind.audit
     energy_ids = {p.stem for p in (ENERGY / "_dashboards").glob("*.yaml")}
     wind_ids = {p.stem for p in (WIND / "_dashboards").glob("*.json")}
@@ -500,7 +501,7 @@ def test_a_project_database_section_is_refused(env, tmp_path, servers, section):
     with pytest.raises(WorkspaceError) as info:
         server.runtime("one")
     message = str(info.value)
-    assert f"state/one/{PROJECT_FILE}:2:1: database:" in message
+    assert f"state/one/{PROJECT_FILE}:2:1: database:" in message.replace("\\", "/")
     assert "the server decides" in message
     assert not (tmp_path / "own.db").exists()
 
@@ -528,6 +529,7 @@ def test_workspaces_keep_their_data_apart_across_a_reopen(env, tmp_path, servers
         assert runtime.store.db is not server.runtime(other).store.db
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not allow ? in a file name")
 def test_a_state_path_with_a_question_mark_stays_a_path(env, tmp_path, servers):
     root = tmp_path / "dir?a=b"
     root.mkdir()
@@ -855,11 +857,13 @@ def test_only_the_owner_registers_its_pages(env, tmp_path, servers, order):
 
 
 def _state_databases(state_dir) -> list:
+    from sqlalchemy.engine import make_url
+
     from panel_flowdash import database
 
     target = str((state_dir / STATE_DB).resolve())
-    found = [k for k in sql_store._DATABASES if target in k[0]]
-    return found + [k for k in database._STORES if target in str(k[0])]
+    keys = [*sql_store._DATABASES, *database._STORES]
+    return [k for k in keys if make_url(k[0]).database == target]
 
 
 def test_a_failed_build_releases_the_database_it_opened(env, tmp_path, servers, monkeypatch):
@@ -1010,7 +1014,7 @@ async def test_a_project_cannot_choose_where_assets_live(env, tmp_path, servers,
     one = _project(tmp_path, "one", {PROJECT_FILE: "title: One\n" + section})
     server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
     # Refused by the section's own loader when incomplete, else by the app.
-    refused = rf"one/{PROJECT_FILE}:2:1: .*(the server decides|requires)"
+    refused = rf"one[\\/]{PROJECT_FILE}:2:1: .*(the server decides|requires)"
     with pytest.raises(WorkspaceError, match=refused):
         server.runtime("one")
     assert (
