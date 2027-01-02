@@ -1,7 +1,6 @@
 """The built-in widgets and views: ports, config, values and persistence."""
 
 import datetime as dt
-import gc
 import json
 
 import panel as pn
@@ -11,6 +10,7 @@ from panel_flowdash import register
 from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.editor import _INSTANTIATING, FlowDash
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, Image, safe_image_url
+from tests._helpers.collect import collect_garbage
 
 
 @register(page=False, component=True, provides=[{"key": "values", "type": "List"}])
@@ -440,7 +440,7 @@ class TestImage:
             Image()
         finally:
             _INSTANTIATING.reset(token)
-        gc.collect()
+        collect_garbage()
         assert len(editor.param.watchers.get("editable", {}).get("value", [])) == watchers
 
 

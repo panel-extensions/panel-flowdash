@@ -14,6 +14,7 @@ from panel_flowdash.editor import current_node_id, placement_context
 from panel_flowdash.export import Text, build_document, show_node
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.tile import Tile
+from tests._helpers.collect import collect_garbage
 
 
 @register(page=False, component=True, title="Reading", tags=["source"])
@@ -358,7 +359,7 @@ def test_hiding_and_showing_a_tile_keeps_its_frame_and_watchers(editor):
     tile = editor._inspect_tiles["hidden"]
     wiring = len(editor._component_wiring["hidden"])
     failure_watchers = _failure_watchers(editor)
-    gc.collect()
+    collect_garbage()
     # Tiles other tests left behind may be freed meanwhile, so the test looks
     # for tiles that did not exist before rather than comparing counts.
     before = {id(other): weakref.ref(other) for other in _tiles()}
@@ -370,7 +371,7 @@ def test_hiding_and_showing_a_tile_keeps_its_frame_and_watchers(editor):
     assert len(editor._component_wiring["hidden"]) == wiring
     if editor.propagate_failures:
         assert _failure_watchers(editor) == failure_watchers
-    gc.collect()
+    collect_garbage()
     assert [other for other in _tiles() if not _existed(other, before)] == []
 
 

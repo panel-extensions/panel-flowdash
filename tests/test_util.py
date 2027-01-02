@@ -2,7 +2,6 @@
 
 import asyncio
 import contextvars
-import gc
 import logging
 import threading
 import weakref
@@ -29,6 +28,7 @@ from panel_flowdash.util import (
     page_dialog,
     run_locked,
 )
+from tests._helpers.collect import collect_garbage
 from tests._helpers.fakes import FakeLocation as _Location
 
 from ._docs import LockedDoc
@@ -86,7 +86,7 @@ class TestPageDialog:
             page_dialog()
         ref = weakref.ref(document)
         del document
-        gc.collect()
+        collect_garbage()
         assert ref() is None
 
 

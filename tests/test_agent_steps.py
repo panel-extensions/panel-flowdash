@@ -1,6 +1,5 @@
 """Refused, failed and retried steps: how the chat shows them and what the model is told."""
 
-import gc
 import json
 import weakref
 
@@ -32,6 +31,7 @@ from panel_flowdash.agent.steps import (
     unresolved_failures,
 )
 from panel_flowdash.agent.tools import FlowDashDeps
+from tests._helpers.collect import collect_garbage
 
 
 def test_a_refusal_is_read_from_its_prefix():
@@ -184,7 +184,7 @@ def test_the_calls_of_a_rebuilt_chat_are_not_kept_alive():
     _call(state, "b", "set_config")
     old = weakref.ref(state.tool_calls["a"])
     _replay(state, list(events))
-    gc.collect()
+    collect_garbage()
     assert old() is None
 
 
@@ -194,7 +194,7 @@ def test_a_marked_state_is_not_kept_alive():
     _result(state, "a", "Refused: no.")
     ref = weakref.ref(state)
     del state
-    gc.collect()
+    collect_garbage()
     assert ref() is None
 
 

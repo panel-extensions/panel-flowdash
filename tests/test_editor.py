@@ -44,6 +44,7 @@ from panel_flowdash.ui.inspector_slot import InspectorSlot
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, _WidgetComponent
+from tests._helpers.collect import collect_garbage
 from tests._helpers.components import (
     CHART,
     COMPONENTS,
@@ -1186,7 +1187,7 @@ class TestComponentDisposal:
         ref = weakref.ref(editor)
 
         del editor
-        gc.collect()
+        collect_garbage()
 
         assert ref() is None
         for callback in doc.session_destroyed_callbacks:
@@ -2124,7 +2125,7 @@ class TestComponentWiring:
         instance = weakref.ref(editor._component_instances[dst])
 
         editor.remove_component(dst)
-        gc.collect()
+        collect_garbage()
 
         assert instance() is None
         assert not any(w for by_type in state.param.watchers.values() for w in by_type.values())

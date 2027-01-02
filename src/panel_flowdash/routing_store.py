@@ -32,6 +32,8 @@ from panel_flowdash.project import (
     Project,
     SectionError,
     expand_env,
+    host_storage,
+    refuse_host_storage,
     register_section,
     resolve_project,
 )
@@ -194,6 +196,8 @@ def project_store(
     if specs is None:
         return None
     project, base = resolve_project(project, project_dir)
+    if host_storage(base) is not None:
+        refuse_host_storage(project)
     directory = base or Path.cwd()
     database = database or database_config(project=project, project_dir=base)
     resolved = []

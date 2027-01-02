@@ -1277,6 +1277,10 @@ def directory_for(
     )
     if where is None:
         return None
+    storage = getattr(database, "storage", None)
+    if storage is not None and where == (database.url, database.prefix):
+        # The host's own database, not a second pool on it.
+        return UserDirectory(storage.db, WORKSPACE)
     try:
         import sqlalchemy  # noqa: F401
     except ImportError:

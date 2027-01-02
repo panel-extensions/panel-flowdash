@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import gc
 import getpass
 import time
 import weakref
@@ -31,6 +30,7 @@ from panel_flowdash.lineage import (
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.sources import SourceRequest
 from panel_flowdash.ui.lineage import asset_lineage_markup, used_by_icons, what_breaks_markup
+from tests._helpers.collect import collect_garbage
 from tests._helpers.stores import all_stores
 
 from .fake_sources import PASSWORD, FakeRegistry
@@ -285,7 +285,7 @@ class TestCache:
         lineage_index(store, closure)
         alive = weakref.ref(session)
         del session, closure
-        gc.collect()
+        collect_garbage()
         assert alive() is None
         assert len(lineage_module._indexes[store]) == 0
 

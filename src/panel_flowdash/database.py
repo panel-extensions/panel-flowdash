@@ -27,7 +27,7 @@ import re
 import threading
 import typing as t
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
@@ -37,6 +37,7 @@ from panel_flowdash.project import (
     current_section,
     environ_for,
     expand_env,
+    host_storage,
     register_section,
     resolve_project,
 )
@@ -80,10 +81,15 @@ SCHEMA: dict[str, t.Any] = {
 
 @dataclass(frozen=True)
 class DatabaseConfig:
-    """A database URL, its ``${NAME}`` references expanded, and the prefix of its tables."""
+    """A database URL, its ``${NAME}`` references expanded, and the prefix of its tables.
+
+    ``storage`` is the `~panel_flowdash.project.HostStorage` already open on
+    it, when a host keeps the project's data there.
+    """
 
     url: str
     prefix: str = "flowdash_"
+    storage: t.Any = field(default=None, compare=False, repr=False)
 
 
 # Table names are built from the prefix, so it is a plain SQL identifier.
@@ -177,8 +183,19 @@ def database_config(
     operator's ``FLOWDASH_DATABASE_URL``. A project in workspace mode
     (`~panel_flowdash.project.restrict_env`) never reads
     ``FLOWDASH_DATABASE_URL`` unless its allowlist names it.
+
+    A project whose directory a host keeps the data of
+    (`~panel_flowdash.project.host_directory`, a workspace's state
+    directory) always gets the host's database, whatever *url*, the
+    environment or its file say; with *fresh* its file is read again and
+    refused if it now names a database or stores.
     """
     project, directory = resolve_project(project, project_dir)
+    host = host_storage(directory)
+    if host is not None:
+        if fresh and project is not None:
+            current_section(project, DATABASE_SECTION, strict=True)
+        return host.config
     env = environ_for(directory) if environ is None else environ
     section: dict[str, t.Any] = {}
     if project is not None:
@@ -205,8 +222,11 @@ def database_config(
 def stores(config: DatabaseConfig) -> tuple[SQLAssetStore, SQLUsageLedger, SQLAuditTrail]:
     """Return the asset store, usage ledger and audit log kept in *config*'s database.
 
-    Each is made once per process and URL, so every session shares them.
+    Each is made once per process and URL, so every session shares them;
+    a host's are those it opened.
     """
+    if config.storage is not None:
+        return config.storage.stores
     try:
         from panel_flowdash import sql_store
     except ImportError as exc:
@@ -240,6 +260,8 @@ def oauth_store(config: DatabaseConfig) -> SQLOAuthStore:
             "Keeping FlowDash's OAuth tokens in a database needs SQLAlchemy: "
             "pip install 'panel-flowdash[sql]' and the database's driver."
         ) from exc
+    if config.storage is not None:
+        return sql_store.SQLOAuthStore(config.storage.db)
     return sql_store.SQLOAuthStore(sql_store.database(config.url, config.prefix))
 
 

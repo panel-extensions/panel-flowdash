@@ -123,6 +123,7 @@ from panel_flowdash.project import (
     file_present,
     file_seen,
     load_project,
+    refuse_host_storage,
     resolve_project,
     restrict_env,
     use_environ,
@@ -772,6 +773,18 @@ class FlowDashApp(Viewer):
         `panel_flowdash.freshness`.""",
     )
 
+    freshness_log = param.ClassSelector(
+        default=None,
+        class_=freshness.FreshnessLog,
+        allow_None=True,
+        doc="""
+        Where this app's data sources' refresh times are kept, a
+        `panel_flowdash.freshness.FreshnessLog`, when `source_registry`
+        sets no ``freshness_log`` of its own. None, the default, uses the
+        process's default log. Each workspace of a process serving several
+        has its own, so a source of one does not look refreshed in another.""",
+    )
+
     refresh_schedules = param.Boolean(
         default=True,
         doc="""
@@ -1165,6 +1178,22 @@ class FlowDashApp(Viewer):
         A `store` given too still keeps the assets. Needs the ``sql`` extra.""",
     )
 
+    host_storage = param.Tuple(
+        default=None,
+        length=3,
+        allow_None=True,
+        doc="""
+        The asset store, usage ledger and audit log the host opened for this
+        app, as ``(store, ledger, audit)``: a workspace's, in its state
+        directory (see `panel_flowdash.workspaces`). The app keeps its data
+        there and nowhere else: it never opens `database_url` or the stores
+        a project file names, and refuses a project file with a ``database``,
+        ``stores`` or ``store_routing`` section whenever it reads one. The
+        host runs its scheduled reports too: a session never starts them.
+        None, the default, resolves the stores as described under
+        `database_url`.""",
+    )
+
     project_dir = param.Path(doc="Path to the project directory.")
 
     project = param.ClassSelector(
@@ -1319,7 +1348,7 @@ class FlowDashApp(Viewer):
         registry = self._registry
         # Code running in this session reads this app's refresh times and environment.
         doc = pn.state.curdoc
-        freshness.bind_document(doc, freshness.log_for(self.source_registry))
+        freshness.bind_document(doc, self._freshness_log())
         bind_environ(doc, self._environ)
         self._schedule_refreshes()
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
@@ -1707,10 +1736,17 @@ class FlowDashApp(Viewer):
         """Return a block in which ``${NAME}`` references read this app's environment."""
         return contextlib.nullcontext() if self._environ is None else use_environ(self._environ)
 
+    def _freshness_log(self) -> freshness.FreshnessLog:
+        """Return the log of this app's refresh times, see `freshness_log`."""
+        own = getattr(self.source_registry, "freshness_log", None)
+        if own is None and self.freshness_log is not None:
+            return self.freshness_log
+        return freshness.log_for(self.source_registry)
+
     @contextlib.contextmanager
     def _app_scope(self) -> t.Iterator[None]:
         """Run the block as this app outside a session: its environment and its refresh times."""
-        with self._env_scope(), freshness.use_log(freshness.log_for(self.source_registry)):
+        with self._env_scope(), freshness.use_log(self._freshness_log()):
             yield
 
     @classmethod
@@ -2039,6 +2075,11 @@ class FlowDashApp(Viewer):
                 project = self._settings_project()
             except (ProjectError, OSError) as exc:
                 logger.warning("Not reading the project file's database: %s", exc)
+        if self.host_storage is not None:
+            refuse_host_storage(project)
+            self._database = tuple(self.host_storage)
+            self.store = self.host_storage[0]
+            return
         config = database_config(self.database_url, project, project_dir=self.project_dir)
         self._database = stores(config) if config is not None else None
         if self.store is None:
@@ -2195,7 +2236,7 @@ class FlowDashApp(Viewer):
                     "settings_class": app.settings_class,
                     **app._project_editor_options,
                     **options,
-                    "freshness_log": freshness.log_for(app.source_registry),
+                    "freshness_log": app._freshness_log(),
                     "notifications": False,
                     "read_only": True,
                 },
@@ -2223,7 +2264,7 @@ class FlowDashApp(Viewer):
         The context is built from a copy of this app's configuration, so the
         scheduler holds no reference to this session.
         """
-        if not self.schedule_reports or self.store is None:
+        if not self.schedule_reports or self.store is None or self.host_storage is not None:
             return None
         if pn.state.curdoc is None or pn.state.curdoc.session_context is None:
             return None
@@ -3732,7 +3773,7 @@ class FlowDashApp(Viewer):
                 "asset_kinds": [kind for kind in KINDS if self._kind_on(kind)],
                 **self._project_editor_options,
                 **options,
-                "freshness_log": freshness.log_for(self.source_registry),
+                "freshness_log": self._freshness_log(),
                 "toolbar_extra": toolbar_extra,
             },
         )
@@ -7160,7 +7201,10 @@ class FlowDashApp(Viewer):
             if project is not None:
                 project = cls._load_project(project, registry, project_dir)
                 params["project"] = project
-            if params.get("store") is None and project is not None and "stores" in project:
+            if params.get("host_storage") is not None:
+                refuse_host_storage(project)
+                params["store"] = params["host_storage"][0]
+            elif params.get("store") is None and project is not None and "stores" in project:
                 config = database_config(
                     params.get("database_url"), project, project_dir=project_dir
                 )
@@ -7376,6 +7420,8 @@ class FlowDashApp(Viewer):
             # As `_audit_trail` finds it.
             if params.get("audit_sink") is not None:
                 return trail_for(None, params["audit_sink"])
+            if params.get("host_storage") is not None:
+                return params["host_storage"][2]
             project = current_project()
             config = database_config(database_url, project, project_dir=file_dir)
             if config is not None:
