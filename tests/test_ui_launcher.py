@@ -29,7 +29,6 @@ from panel_flowdash.ui.launcher import (
     _tile_boxes,
     chat_meta,
     chat_thumbnail,
-    component_icon,
     copy_dashboard,
     parse_dashboard_file,
     relative_time,
@@ -37,6 +36,7 @@ from panel_flowdash.ui.launcher import (
     thumbnail_tiles,
     unique_title,
 )
+from panel_flowdash.ui.roles import entry_icon
 
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
@@ -389,12 +389,12 @@ class TestComponentIcon:
     )
     def test_declared_ports_and_tags(self, metadata, icon):
         entry = _entry(**metadata)
-        assert component_icon(entry) == icon
+        assert entry_icon(entry, None) == icon
 
     def test_unknown_ports_get_no_icon(self):
         entry = _entry()
-        assert component_icon(entry) is None
-        assert component_icon(_entry(icon="map")) == "map"
+        assert entry_icon(entry, None) is None
+        assert entry_icon(_entry(icon="map"), None) == "map"
 
 
 class TestLauncher:

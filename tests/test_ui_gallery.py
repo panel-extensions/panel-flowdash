@@ -146,8 +146,7 @@ class TestRoles:
 
     def test_palette_and_launcher_agree(self):
         from panel_flowdash.component_spec import build_component_spec
-        from panel_flowdash.ui.launcher import component_icon
-        from panel_flowdash.ui.roles import ROLE_ICONS
+        from panel_flowdash.ui.roles import ROLE_ICONS, entry_icon
 
         # The launcher reads the spec cached on the entry once a component is
         # imported, so check a fresh registry before and after importing.
@@ -159,7 +158,7 @@ class TestRoles:
                 role = gallery_entry(entry, spec).role
                 assert palette_entry(entry, spec).role == role, entry.app_id
                 expected = None if role == "other" else ROLE_ICONS[role]
-                assert component_icon(entry) == expected, entry.app_id
+                assert entry_icon(entry, entry.spec) == expected, entry.app_id
 
     async def test_builtin_widgets_are_widgets(self, app):
         gallery = _gallery(app)

@@ -15,10 +15,10 @@ import param
 from panel.custom import Child
 from panel.viewable import Viewer
 
-from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
+from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.compiled import CompiledJSComponent
-from panel_flowdash.ui.roles import ROLE_ICONS, component_role
+from panel_flowdash.ui.roles import ROLE_ICONS, entry_ports, entry_role
 from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD
 
 logger = logging.getLogger(__name__)
@@ -233,19 +233,14 @@ def palette_entry(
     component_id = component_id or entry.app_id
     qualified = ":" in component_id and component_id != entry.app_id
     meta = entry.metadata
-    # An undecorated port list is introspected from a Viewer on import.
-    ports_known = spec is not None or bool(meta.provides or meta.requires)
-    if spec is None:
-        outputs, inputs = _ports_from_metadata(meta)
-    else:
-        outputs, inputs = spec.outputs, spec.inputs
+    inputs, outputs = entry_ports(entry, spec)
     in_ports = tuple(PalettePort(p.label or p.name, p.type) for p in inputs)
     out_ports = tuple(PalettePort(p.label or p.name, p.type) for p in outputs)
     description = meta.description or (spec.description if spec is not None else None)
     return PaletteEntry(
         component_id=component_id,
         title=entry.title,
-        role=component_role(entry, in_ports, out_ports, ports_known=ports_known),
+        role=entry_role(entry, spec),
         icon=meta.icon,
         description=description,
         tags=tuple(str(tag) for tag in meta.tags),

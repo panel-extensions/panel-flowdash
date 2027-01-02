@@ -14,14 +14,21 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
-from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
+from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.namespaces import CORE
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.routing import navigate
 from panel_flowdash.ui.chips import chip_sx as role_chip_sx
 from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 from panel_flowdash.ui.launcher import unique_title
-from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
+from panel_flowdash.ui.roles import (
+    ROLE_ICONS,
+    ROLES,
+    entry_ports,
+    entry_role,
+    is_builtin,
+    ports_known,
+)
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -145,10 +152,7 @@ def _places(refs: Sequence[DashboardRef]) -> str:
 
 
 def _ports(spec: ComponentSpec | None, entry: RegistryEntry):
-    if spec is None:
-        outputs, inputs = _ports_from_metadata(entry.metadata)
-    else:
-        outputs, inputs = spec.outputs, spec.inputs
+    inputs, outputs = entry_ports(entry, spec)
     return (
         tuple(GalleryPort(p.name, p.type, p.label, p.required) for p in inputs),
         tuple(GalleryPort(p.name, p.type, p.label) for p in outputs),
@@ -195,19 +199,18 @@ def gallery_entry(
     component_id = component_id or entry.app_id
     qualified = ":" in component_id and component_id != entry.app_id
     meta = entry.metadata
-    ports_known = spec is not None or bool(meta.provides or meta.requires)
     inputs, outputs = _ports(spec, entry)
     return GalleryEntry(
         component_id=component_id,
         title=entry.title,
-        role=component_role(entry, inputs, outputs, ports_known=ports_known),
+        role=entry_role(entry, spec),
         icon=meta.icon,
         description=_description(entry, spec),
         module=_module_label(entry),
         tags=tuple(str(tag) for tag in meta.tags),
         inputs=inputs,
         outputs=outputs,
-        ports_known=ports_known,
+        ports_known=ports_known(entry, spec),
         builtin=is_builtin(entry),
         page_path=page_path,
         used_in=tuple(used_in),
