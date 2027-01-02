@@ -1708,59 +1708,7 @@ class TestDisplayModes:
     async def test_canvas_returns_after_the_grid(self, editor):
         editor.mode = "dashboard"
         editor.mode = "wiring"
-        assert editor._flow.visible
-        shown = [o for o in editor._canvas_area.objects if o.visible]
-        assert shown[0] is editor._flow
-        assert editor._tile_grid not in shown
-
-    async def test_switching_dataflow_and_layout_keeps_both_mounted(self, editor):
-        root = editor._canvas_area.get_root()
-        editor.mode = "dashboard"
-        flow_model = editor._flow._models[root.ref["id"]][0]
-        grid_model = editor._tile_grid._models[root.ref["id"]][0]
-        for mode in ("wiring", "dashboard", "wiring"):
-            editor.mode = mode
-            assert editor._flow._models[root.ref["id"]][0] is flow_model
-            assert editor._tile_grid._models[root.ref["id"]][0] is grid_model
-            assert editor._flow.visible is (mode == "wiring")
-            controls = editor._view_controls.__panel__()
-            assert controls.visible is (mode == "dashboard")
-
-    async def test_the_hidden_pane_adds_nothing_to_the_canvas_minimum_height(self, editor):
-        area = editor._canvas_area.get_root()
-        canvas = area.min_height
-        editor.mode = "dashboard"
-        grid = area.min_height
-        assert grid < canvas
-        editor.mode = "wiring"
-        assert area.min_height == canvas
-        editor.mode = "dashboard"
-        assert area.min_height == grid
-
-    async def test_a_grid_mounted_read_only_remounts_editable(self, editor):
-        # TileGrid installs its drag handlers only when it is rendered editable.
-        editor.editable = False
-        root = editor._canvas_area.get_root()
-        read_only = editor._tile_grid._models[root.ref["id"]][0]
-        editor.editable = True
-        assert editor.mode == "wiring"
-        assert editor._tile_grid not in editor._canvas_area.objects
-        editor.mode = "dashboard"
-        remounted = editor._tile_grid._models[root.ref["id"]][0]
-        assert remounted is not read_only
-        assert remounted.data.editable
-
-    async def test_a_canvas_never_rendered_is_not_kept_hidden(self):
-        editor = FlowDash(COMPONENTS, notifications=False, editable=False)
-        editor.param.update(editable=True, mode="wiring")
-        editor.mode = "dashboard"
-        assert editor._flow not in editor._canvas_area.objects
-        root = editor._canvas_area.get_root()
-        assert root.ref["id"] not in editor._flow._models
-
-    async def test_a_grid_never_rendered_is_not_kept_hidden(self):
-        editor = FlowDash(COMPONENTS, notifications=False, mode="dashboard")
-        editor.mode = "wiring"
+        assert editor._canvas_area.objects[0] is editor._flow
         assert editor._tile_grid not in editor._canvas_area.objects
 
     async def test_entering_edit_mode_sends_the_card_handles_with_the_bridge(self):
@@ -1784,60 +1732,6 @@ class TestDisplayModes:
         editor.editable = False
         editor.editable = True
         assert all(len(editor.__panel__().select(cls)) == 1 for cls in scripts)
-
-    async def test_leaving_edit_mode_drops_the_hidden_canvas(self, editor):
-        editor.mode = "dashboard"
-        editor.mode = "wiring"
-        editor.editable = False
-        assert editor._flow not in editor._canvas_area.objects
-        assert editor._tile_grid in editor._canvas_area.objects
-        assert editor._view_controls.__panel__().visible
-
-    async def test_edits_while_the_canvas_is_hidden_are_sent_once_it_is_shown(
-        self, editor, monkeypatch
-    ):
-        import panel_reactflow as pr
-
-        sent = []
-        monkeypatch.setattr(pr.ReactFlow, "_send_msg", lambda self, msg: sent.append(msg))
-        kept = editor.add_component(SHOUTER)
-        root = editor.__panel__().get_root()
-        ref = root.ref["id"]
-        flow = editor._flow._models[ref][0]
-        bridge = editor._card_bridge._models[ref][0]
-        monkeypatch.setattr(
-            editor._card_bridge, "_send_msg", lambda msg: sent.append(("bridge", msg))
-        )
-        editor.mode = "dashboard"
-        nodes, views, handles = (
-            list(flow.data.nodes),
-            list(flow.data._views),
-            dict(bridge.data.handles),
-        )
-
-        added = editor.add_component(SHOUTER)
-        editor._flow.patch_node_props(kept, {"position": {"x": 321, "y": 123}})
-        removed = editor.add_component(SHOUTER)
-        editor.remove_component(removed)
-
-        assert sent == []
-        assert flow.data.nodes == nodes
-        assert flow.data._views == views
-        assert bridge.data.handles == handles
-
-        editor.mode = "wiring"
-        assert editor._flow._models[ref][0] is flow
-        assert [n["id"] for n in flow.data.nodes] == [n["id"] for n in editor._flow.nodes]
-        assert added in [n["id"] for n in flow.data.nodes]
-        assert removed not in [n["id"] for n in flow.data.nodes]
-        assert next(n for n in flow.data.nodes if n["id"] == kept)["position"] == {
-            "x": 321,
-            "y": 123,
-        }
-        assert len(flow.data._views) == len(editor._flow._views)
-        assert [m for m in sent if m[0] == "bridge"] == [
-            ("bridge", {"handles": {added: editor._card_bridge.handles[added]}, "removed": []})
-        ]
 
     async def test_the_hidden_ask_dock_adds_nothing_to_the_canvas_minimum_width(self, editor):
         row = editor._ask_row.get_root()

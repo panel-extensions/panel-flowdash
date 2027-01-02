@@ -1199,20 +1199,6 @@ class _AskRow(pn.Row):
         return super()._compute_sizing_mode(children[1:], props)
 
 
-# pn.Column rather than pn.ui.Column: a plain Bokeh column, with no React
-# wrapper or shadow root for SplitEvents to walk across, like _AskRow.
-class _CanvasArea(pn.Column):
-    """The column showing the dataflow canvas or the tile grid, keeping the other hidden in it.
-
-    Panel adds every child's height to a column's minimum height, hidden or
-    not, so the hidden canvas would make the grid's column as tall as both and
-    push what is below it off screen. Only the children shown count.
-    """
-
-    def _compute_sizing_mode(self, children, props):
-        return super()._compute_sizing_mode([c for c in children if c.visible], props)
-
-
 def _plain_integer_formatters(df) -> dict[str, dict[str, str]]:
     """Show integer columns below 10,000 without thousands separators, as cards do (years, ids)."""
     import pandas as pd
@@ -1344,55 +1330,7 @@ def _copy_graph(source: AssetModel, target: AssetModel):
 
 
 class ReactFlow(AssetStylesheets, pr.ReactFlow):
-    """Keep the class name used by panel-reactflow's compiled bundle.
-
-    The editor keeps the canvas on the page but hidden while Layout shows the
-    tile grid. Edits made meanwhile are held rather than sent, and the page
-    gets the canvas's state once, when it is shown again.
-    """
-
-    _held_patches = ("patch_node_data", "patch_node_props", "patch_edge_data", "patch_edge_props")
-
-    def __init__(self, **params):
-        # The first change held per parameter, whose old value is what the page still has.
-        self._held: dict[str, param.parameterized.Event] = {}
-        super().__init__(**params)
-
-    @property
-    def _holding(self) -> bool:
-        return not self.visible and bool(self._models)
-
-    def _param_change(self, *events):
-        if not any(e.name == "visible" for e in events) and self._holding:
-            for event in events:
-                self._held.setdefault(event.name, event)
-            return
-        if self.visible and self._held:
-            events = (*events, *self._release_held())
-        super()._param_change(*events)
-
-    def _release_held(self):
-        held, self._held = self._held, {}
-        return [self._event(name, event.old) for name, event in held.items()]
-
-    def _event(self, name, old):
-        return param.parameterized.Event(
-            what="value",
-            name=name,
-            obj=self,
-            cls=type(self),
-            old=old,
-            new=getattr(self, name),
-            type="triggered",
-        )
-
-    def _send_msg(self, data):
-        if self._holding and isinstance(data, dict) and data.get("type") in self._held_patches:
-            # The patch is already in nodes and edges, which are sent whole on show.
-            for name in ("nodes", "edges"):
-                self._held.setdefault(name, self._event(name, getattr(self, name)))
-            return
-        super()._send_msg(data)
+    """Keep the class name used by panel-reactflow's compiled bundle."""
 
 
 class FlowDash(Viewer):
@@ -2094,8 +2032,6 @@ class FlowDash(Viewer):
         # Per node type, the schema a validator was built for and the validator.
         self._node_validators: dict[str, tuple[dict, t.Any]] = {}
         self._grid_populated = False
-        # Whether the tile grid in the canvas area was mounted editable, see _show_canvas_pane.
-        self._grid_mounted_editable = False
         self._edge_count = 0
         self._edge_id_map: dict[str, tuple[str, str, str, str]] = {}
         # Outlines other code draws on nodes, e.g. the assistant's changes.
@@ -2338,7 +2274,6 @@ class FlowDash(Viewer):
         self._status_bar_obj: StatusBar | None = None
         self._phone_sheets_built = False
         self._flow = self._build_flow_canvas()
-        self._flow.param.watch(self._on_flow_shown, "visible")
         self.param.watch(
             self._update_value_popup_config,
             ["popup_trigger", "popup_hover_delay"],
@@ -3485,16 +3420,11 @@ class FlowDash(Viewer):
 
     def _sync_card_bridge(self):
         bridge = getattr(self, "_card_bridge", None)
-        # A hidden canvas gets its cards' handles once it is shown, see _on_flow_shown.
-        if bridge is None or self._canvas_batch is not None or self._flow._holding:
+        if bridge is None or self._canvas_batch is not None:
             return
         bridge.update_handles(
             {iid: card.handle_layout()[0] for iid, card in self._node_cards().items()}
         )
-
-    def _on_flow_shown(self, event):
-        if event.new:
-            self._sync_card_bridge()
 
     def _collapse_all_nodes(self, collapsed: bool):
         """Collapse or expand every card on the canvas, which like collapsing one is no edit."""
@@ -5232,7 +5162,7 @@ class FlowDash(Viewer):
         self._settings_button.on_click(lambda _event: self._settings_view.show("general"))
         # No minimum inferred from its children, so wide content does not push the
         # inspector off screen or keep the dashboard wider than a phone.
-        self._canvas_area = _CanvasArea(
+        self._canvas_area = pn.Column(
             sizing_mode="stretch_both",
             scroll="y-auto",
             min_width=0,
@@ -6994,7 +6924,7 @@ class FlowDash(Viewer):
             ):
                 self._ask_row[1] = self._editor_row
             if self.surface == "canvas":
-                right, scroll = self._grid_items(), "both-auto"
+                right, scroll = self._view_controls.layout(self._tile_grid), "both-auto"
                 if self._show_split_bar:
                     right.insert(0, self._layout_panel.split_bar)
             elif self.surface == "report":
@@ -7003,7 +6933,6 @@ class FlowDash(Viewer):
             else:
                 self._stash_tile_layout()
                 right, scroll = [self.explore_feed.__panel__()], False
-            self._flow.visible = True
             self._split_view.show([self._flow], right, scroll=scroll)
             target = [self._split_view]
             if list(self._canvas_area) != target:
@@ -7014,12 +6943,18 @@ class FlowDash(Viewer):
                 self._rebuild_sidebar()
         elif showing_grid:
             self._split_view.clear()
-            self._show_canvas_pane(grid=True)
+            self._canvas_area[:] = self._view_controls.layout(self._tile_grid)
             self._rebuild_tile_grid()
         elif showing_canvas:
             self._split_view.clear()
             self._stash_tile_layout()
-            self._show_canvas_pane(grid=False)
+            # React Flow restores its last viewport on remount. Even after a
+            # detour through Layout it may be from a narrower Split pane, so
+            # let SplitEvents refit once the full Dataflow pane has settled.
+            canvas = [self._flow]
+            if self._split_view.events.active:
+                canvas.append(self._split_view.events)
+            self._canvas_area[:] = canvas
             self._rebuild_sidebar()
         else:
             self._split_view.clear()
@@ -7040,81 +6975,6 @@ class FlowDash(Viewer):
             self._report_view.sync_selection_active()
         if self._inspector_obj is not None:
             self._inspector_obj.refresh_summary()
-
-    def _grid_items(self, items: list | None = None) -> list:
-        """Return the tile grid and the controls placed around it, made visible.
-
-        Dataflow may have hidden the grid and the top bar while they sat
-        directly in the canvas area; if a sidebar came meanwhile they are now
-        inside its row, so they are shown again as well as the returned items.
-        """
-        if items is None:
-            items = self._view_controls.layout(self._tile_grid)
-        controls = self._view_controls
-        for item in (*items, controls.__panel__(), controls._left_row, self._tile_grid):
-            item.visible = True
-        return items
-
-    def _show_canvas_pane(self, grid: bool):
-        """Show the tile grid or the dataflow canvas, keeping the other mounted but hidden.
-
-        Remounting re-renders every tile and card in the browser, so switching
-        between Dataflow and Layout only toggles which one is visible. The canvas
-        stays mounted only while editing, and either is kept hidden only once
-        it has been rendered. TileGrid installs its drag handlers only when
-        mounted editable, so switching to Dataflow drops a grid mounted
-        read-only rather than hiding it, and it mounts editable when Layout
-        shows it again.
-        """
-        current = list(self._canvas_area)
-        shown = [o.visible for o in current]
-
-        def mounted(obj):
-            return any(obj is o for o in current)
-
-        flow, events = self._flow, self._split_view.events
-        if grid:
-            items = self._view_controls.layout(self._tile_grid)
-            hidden = all(mounted(o) for o in items) and not all(o.visible for o in items)
-            self._grid_items(items)
-            if not all(mounted(o) for o in items):
-                self._grid_mounted_editable = self._tile_grid.editable
-            elif hidden and (drag := getattr(self, "_tile_drag", None)) is not None:
-                drag.relayout()
-            # A canvas never rendered (Dataflow passed through before the page
-            # loaded) is dropped, so the first page does not send it hidden.
-            kept = [o for o in (flow, events) if mounted(o) and o._models] if self.editable else []
-            if any(o is flow for o in kept):
-                flow.visible = False
-        else:
-            items = self._view_controls.layout(self._tile_grid)
-            keep_grid = (
-                self._grid_mounted_editable
-                and bool(self._tile_grid._models)
-                and all(mounted(o) for o in items)
-            )
-            if keep_grid:
-                for item in items:
-                    item.visible = False
-            else:
-                items = []
-            flow.visible = True
-            if mounted(flow):
-                kept = [o for o in (flow, events) if mounted(o)]
-            else:
-                # React Flow restores its last viewport on remount. Even after a
-                # detour through Split it may be from a narrower pane, so let
-                # SplitEvents refit once the full Dataflow pane has settled.
-                kept = [flow, events] if events.active else [flow]
-        # Always in this order, so showing one never moves the other in the page.
-        target = [*items, *kept]
-        if len(target) != len(current) or not all(
-            a is b for a, b in zip(target, current, strict=True)
-        ):
-            self._canvas_area[:] = target
-        elif [o.visible for o in target] != shown:
-            # The same children, so only the area's size, from those now shown, is sent again.
-            self._canvas_area.param.trigger("objects")
 
     def _bump_canvas_mounts(self):
         """Tell the card bridge the canvas was put on the page, to style its cards once rendered."""
@@ -7621,8 +7481,7 @@ class FlowDash(Viewer):
         controls = self._view_controls
         placed = (controls.__panel__(), controls._left_row, self._tile_grid)
         rest = [o for o in self._canvas_area if not any(o is p for p in placed)]
-        self._canvas_area[:] = [*self._grid_items(), *rest]
-        self._grid_mounted_editable = self._tile_grid.editable
+        self._canvas_area[:] = [*controls.layout(self._tile_grid), *rest]
 
     @contextmanager
     def _holding_controls(self):

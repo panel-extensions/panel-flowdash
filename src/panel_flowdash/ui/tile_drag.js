@@ -324,30 +324,6 @@ export function render({model}) {
     if (drag && e.key === "Escape") { finish() }
   }
 
-  // Views that measured the grid while it was hidden, such as Vega charts drawn
-  // to their container, size themselves again once the grid has a size.
-  let sizeObserver = null
-  let resizeFrame = null
-  function relayout() {
-    sizeObserver?.disconnect()
-    const grid = walk(document, el => el.classList?.contains(model.grid))
-    if (!grid) { return }
-    sizeObserver = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width && entry.contentRect.height) {
-        sizeObserver.disconnect()
-        sizeObserver = null
-        cancelAnimationFrame(resizeFrame)
-        resizeFrame = requestAnimationFrame(() => {
-          resizeFrame = null
-          window.dispatchEvent(new Event("resize"))
-        })
-      }
-    })
-    sizeObserver.observe(grid)
-  }
-  const onMsg = (msg) => { if (msg?.relayout) { relayout() } }
-  model.on("msg:custom", onMsg)
-
   document.addEventListener("pointerdown", onDown, true)
   document.addEventListener("pointermove", onMove, true)
   document.addEventListener("pointerup", onUp, true)
@@ -355,9 +331,6 @@ export function render({model}) {
   document.addEventListener("keydown", onKey, true)
   model.on("remove", () => {
     finish()
-    sizeObserver?.disconnect()
-    cancelAnimationFrame(resizeFrame)
-    model.off("msg:custom", onMsg)
     document.removeEventListener("pointerdown", onDown, true)
     document.removeEventListener("pointermove", onMove, true)
     document.removeEventListener("pointerup", onUp, true)
