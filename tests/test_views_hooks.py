@@ -12,6 +12,7 @@ from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import _dispose_on_session_end
 from panel_flowdash.export.build import FAILED_TEXT, ExportContext
 from panel_flowdash.export.document import Placeholder
+from panel_flowdash.views._bins import Aggregate
 from panel_flowdash.views.table import TABLE_ID
 from panel_flowdash.views.vegalite import VEGALITE_ID
 from tests._helpers.view_sources import source_of
@@ -151,6 +152,7 @@ def test_failed_refresh_does_not_export_last_data(
 
         with monkeypatch.context() as patch:
             patch.setattr(view, "_materialize", fail)
+            patch.setattr(Aggregate, "collect", fail)
             view.data = ROWS.iloc[:2]
     assert view._error
     assert view.__export__(ctx) == Placeholder(FAILED_TEXT, node="view")

@@ -30,7 +30,7 @@ from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
 from panel_flowdash.ui.text import markdown_pane
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import is_finite_number
-from panel_flowdash.views._bins import Bins, plan_bins
+from panel_flowdash.views._bins import Aggregate, Bins, plan_aggregate, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
 from panel_flowdash.views._resident import highlight_rows, prepare_highlights, selection_callback
 from panel_flowdash.views.base import (
@@ -43,6 +43,7 @@ from panel_flowdash.views.base import (
     spec_param,
 )
 from panel_flowdash.views.chart_design import (
+    _DESIGN_HOOKS,
     TOP_CATEGORIES,
     YEARS,
     derived_title,
@@ -1366,6 +1367,8 @@ class VegaLite(ChartView):
         self._pane: _LinkedVega | None = None
         self._emptied = False
         self._bins: Bins | None = None
+        self._aggregate: Aggregate | None = None
+        self._extremes: dict[str, float | None] = {}
         # Whether a selection has reached the chart, which then keeps its highlight layers.
         self._selected = False
         self._layered = False
@@ -1381,10 +1384,20 @@ class VegaLite(ChartView):
         compound = "layer" in spec or is_compound_vegalite(spec)
         aggregate = not compound and _aggregates(spec)
         limit = self.row_limit
+        # Rows joined with selection flags by position keep the raw rows, as do
+        # charts restyled by design hooks that read them.
+        grouped = aggregate and not self._selectable(spec) and not _DESIGN_HOOKS
+        labels = self._labels_for(schema or ()) if grouped else {}
 
         def read(q):
-            bins = plan_bins(spec, q) if aggregate and isinstance(q, NarwhalsQueryable) else None
-            return bins, bins.collect(q, None, limit) if bins else read_rows(q)
+            if not aggregate or not isinstance(q, NarwhalsQueryable):
+                return None, read_rows(q)
+            if bins := plan_bins(spec, q):
+                return bins, bins.collect(q, None, limit)
+            plan = plan_aggregate(spec, q, labels) if grouped else None
+            if plan is not None and (result := plan.collect(q, limit)) is not None:
+                return plan, result
+            return None, read_rows(q)
 
         def build(q, result):
             self.highlight_fallback = (
@@ -1392,13 +1405,21 @@ class VegaLite(ChartView):
                 if compound
                 else None
             )
-            self._bins, data = result
-            if self._bins is None:
+            plan, data = result
+            self._bins = plan if isinstance(plan, Bins) else None
+            self._aggregate = plan if isinstance(plan, Aggregate) else None
+            if plan is None:
                 return build_rows(q, data)
             self._projected_out.clear()
+            if self._aggregate is not None:
+                data, self._extremes = data
+                self._flag_source = None
+                self._layered = False
+                self._last_spec = self._aggregate.spec
+            else:
+                self._last_spec = self._bins.layers(spec)
             self._truncated = limit if len(data) > limit else None
             self._last_frame = data.head(limit)
-            self._last_spec = self._bins.layers(spec)
             return self._build_pane(self._last_spec, self._last_frame, q)
 
         return read, build
@@ -1536,7 +1557,8 @@ class VegaLite(ChartView):
         *,
         for_export: bool = False,
     ) -> tuple[dict[str, t.Any], dict[str, t.Any] | None]:
-        drawn_spec, drawn_frame = drawn_chart(spec, frame)
+        extremes = self._extremes if self._aggregate is not None else None
+        drawn_spec, drawn_frame = drawn_chart(spec, frame, extremes)
         label_channels(drawn_spec, self._labels_for(drawn_frame.columns))
         full_spec = themed_spec(responsive_spec(drawn_spec), self._color_scheme())
         if "$schema" not in full_spec:
@@ -1544,7 +1566,7 @@ class VegaLite(ChartView):
         full_spec = _escape_field_names(full_spec, set(drawn_frame.columns))
 
         native = drawn_frame.to_native()
-        if not for_export and self._bins is None:
+        if not for_export and self._bins is None and self._aggregate is None:
             if self._truncated and not self.highlight_fallback and _aggregates(spec):
                 self.highlight_fallback = (
                     "This aggregation cannot be pushed down and exceeds the row limit."

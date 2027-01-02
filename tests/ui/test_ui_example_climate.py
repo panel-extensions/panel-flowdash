@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from panel_flowdash import FlowDash
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.command.serve import _load_project_init
 from panel_flowdash.ui.states import VIEW_LOADING_CLASS
@@ -155,3 +156,27 @@ def test_a_city_filter_updates_the_map_and_charts_in_place(page, project):
         ...Bokeh.documents[0]._all_models.values()].filter(m => /VegaPlot$/.test(m.type))
         .map(m => Bokeh.index.find_one_by_id(m.id).vega_view)[i])""")
     assert page.evaluate("window.mapsCreated - window.mapsBefore") == 0
+
+
+def test_the_month_heatmap_draws_the_mean_of_every_row(page, project):
+    """The source averages the rows, and Vega draws one cell per year and month from them."""
+    editor = FlowDash(str(EXAMPLE), store=project.store, notifications=False)
+    editor.load("city-climate")
+    monthly = editor.graph.get_state("climate").monthly
+    editor.dispose()
+    means = monthly.groupby(["year", "month"]).anomaly.mean()
+
+    _serve_climate(page, project)
+    # The bars of the annual chart are rect marks too.
+    cells = page.locator('.vega-embed svg.marks g.mark-rect path[aria-label*="Month: "]')
+    expect(cells).to_have_count(len(means), timeout=30000)
+    labels = cells.evaluate_all("paths => paths.map(p => p.getAttribute('aria-label'))")
+    drawn = {}
+    for label in labels:
+        fields = dict(part.split(": ", 1) for part in label.split("; "))
+        drawn[int(fields["Year"]), int(fields["Month"])] = float(
+            fields["Change (°C)"].replace("\u2212", "-")
+        )
+    assert drawn.keys() == set(means.index)
+    for key, mean in means.items():
+        assert drawn[key] == pytest.approx(mean, abs=0.005)

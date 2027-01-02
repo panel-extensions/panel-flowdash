@@ -419,10 +419,24 @@ def _quantities(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]) -> list[nw.S
     return columns
 
 
-def _number_format(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]) -> None:
+def _number_format(
+    spec: dict[str, t.Any],
+    frame: nw.DataFrame[t.Any],
+    extremes: Mapping[str, float | None] | None = None,
+) -> None:
     config = spec.get("config", {})
     if not isinstance(config, dict) or "numberFormat" in config:
         return
+    if extremes:
+        # Fields whose rows were aggregated by the source: the largest absolute
+        # value of the rows they came from, or None where those were not numbers.
+        quantitative = {
+            _field(channel) for channel in _channels(spec) if channel.get("type") == "quantitative"
+        }
+        if any((extremes.get(f) or 0) >= 1 for f in quantitative & extremes.keys()):
+            spec["config"] = {**config, "numberFormat": NUMBER_FORMAT}
+            return
+        frame = frame.drop(*(extremes.keys() & set(frame.columns)))
     for series in _quantities(spec, frame):
         non_null = series.drop_nulls()
         if series.dtype.is_float():
@@ -703,8 +717,16 @@ def bars_drawn(spec: dict[str, t.Any], rows: t.Any) -> int | None:
     return int(reduced[bars[0]].drop_nulls().n_unique())
 
 
-def drawn(spec: dict[str, t.Any], rows: t.Any) -> tuple[dict[str, t.Any], t.Any]:
-    """Return ``(spec, rows)`` with render-time design defaults applied without mutating *spec*."""
+def drawn(
+    spec: dict[str, t.Any],
+    rows: t.Any,
+    extremes: Mapping[str, float | None] | None = None,
+) -> tuple[dict[str, t.Any], t.Any]:
+    """Return ``(spec, rows)`` with render-time design defaults applied without mutating *spec*.
+
+    *extremes* gives, for fields holding values the source aggregated, the largest
+    absolute value among the rows they came from, so the defaults match the rows'.
+    """
     if not isinstance(spec, dict):
         return spec, rows
     was_nw = isinstance(rows, nw.DataFrame)
@@ -718,7 +740,7 @@ def drawn(spec: dict[str, t.Any], rows: t.Any) -> tuple[dict[str, t.Any], t.Any]
         _dates(spec, frame)
         _years(spec, frame)
         _months(spec, frame)
-        _number_format(spec, frame)
+        _number_format(spec, frame, extremes)
         for hook in _DESIGN_HOOKS:
             spec, frame = hook(spec, frame)
         return spec, frame if was_nw else frame.to_native()
