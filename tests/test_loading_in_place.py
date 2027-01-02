@@ -95,9 +95,12 @@ def test_a_dashboard_shows_its_tiles_loading_in_the_order_and_sizes_it_saved():
         # The control is not a tile: the row above the grid holds its room.
         assert len(editor._view_controls._controls) == 1
         assert editor._view_controls._row.visible
+        # Also before its placeholder renders, and no longer once the control shows.
+        assert editor._view_controls._row.min_height == 66
         stand_in = hidden.view
         editor.load_model(_model())
         assert editor._inspect_tiles["hidden"].view is stand_in
+        assert editor._view_controls._row.min_height is None
     editor.dispose()
 
 
@@ -183,6 +186,20 @@ def _texts(view):
     return [getattr(obj, "object", None) for obj in view._blocks.objects]
 
 
+@pytest.mark.parametrize(
+    ("top", "height"), [([None], 66), (["kpi"], 92), ([None, "kpi"], 92), ([], None)]
+)
+def test_the_top_bar_holds_the_room_of_its_tallest_placeholder_while_loading(top, height):
+    editor, doc = _editor(), _SessionDoc()
+    with set_curdoc(doc):
+        bar = editor._view_controls
+        bar.show_loading(top, [])
+        assert bar._row.min_height == height
+        bar.sync()
+        assert bar._row.min_height is None
+    editor.dispose()
+
+
 def test_a_report_shows_its_saved_blocks_while_it_loads():
     editor, doc = _editor(), _SessionDoc()
     with set_curdoc(doc):
@@ -195,10 +212,30 @@ def test_a_report_shows_its_saved_blocks_while_it_loads():
         assert "The plant runs in" in text.object
         body = node.objects[0]
         assert body.height == 280 and is_view_loading(body.objects[0])
+        # The frame holds its room until its content renders.
+        assert node.min_height == 280
         # The editor still holds the dashboard before, which the view must not show.
         blocks = list(view._blocks.objects)
         view.sync()
         assert list(view._blocks.objects) == blocks
+    editor.dispose()
+
+
+def test_a_report_holds_the_room_of_its_filters_until_they_render(monkeypatch):
+    editor, doc = _editor(), _SessionDoc()
+    kind = editor._loading_kind
+    monkeypatch.setattr(
+        editor,
+        "_loading_kind",
+        lambda item: "control" if item["instance_id"] == "unit" else kind(item),
+    )
+    with set_curdoc(doc):
+        editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
+        view = editor.report_view
+        assert len(view._controls) == 1
+        assert view._controls_row.min_height == 67
+        view._sync_controls()
+        assert view._controls_row.min_height is None
     editor.dispose()
 
 

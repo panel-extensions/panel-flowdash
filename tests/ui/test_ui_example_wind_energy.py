@@ -353,3 +353,57 @@ def test_moving_a_tile_from_the_middle_of_a_row_leaves_no_overlap(page, serve_ex
     wait_until(lambda: "kpi_checked" not in editor._grid_ids, page, timeout=20000)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=20000)
     wait_until(lambda: not _tiles_overlap(page), page, timeout=8000)
+
+
+# Sums all layout shifts without input (an upper bound on CLS).
+_LAYOUT_SHIFTS = """
+window.layoutShift = 0
+new PerformanceObserver((list) => {
+  for (const entry of list.getEntries()) {
+    if (!entry.hadRecentInput) window.layoutShift += entry.value
+  }
+}).observe({type: 'layout-shift', buffered: true})
+"""
+
+
+def test_the_overview_loads_without_moving_its_tiles(new_context, browser_name, _wind_server):
+    """The loading tiles take the boxes of the views that replace them.
+
+    The test builds its own context without the usual routes, since routing
+    turns the browser's cache off and the stylesheets each view links would
+    then arrive late and lay the grid out twice, which a user never sees. It
+    blocks the CARTO basemaps instead, so the map shows no tiles.
+    """
+    if browser_name != "chromium":
+        pytest.skip("Layout shifts are only reported by Chromium.")
+    base_url, apps = _wind_server
+    apps.clear()
+    context = new_context(viewport={"width": 1440, "height": 1050})
+    page = context.new_page()
+    cdp = context.new_cdp_session(page)
+    cdp.send("Network.enable")
+    cdp.send("Network.setBlockedURLs", {"urls": ["*cartocdn.com*"]})
+    page.add_init_script(_LAYOUT_SHIFTS)
+
+    goto_served(page, base_url, suffix="/?asset=wind-overview", wait=False)
+
+    shown = page.locator(".vega-embed svg.marks").filter(visible=True)
+    expect(shown).to_have_count(2, timeout=EXAMPLE_LOAD_TIMEOUT)
+    expect(
+        page.get_by_text("Western Spirit", exact=True).filter(visible=True).first
+    ).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
+    # The slider's label gets its value last, and the controls row may wrap it.
+    expect(
+        page.get_by_text(re.compile(r"Commissioned: \d")).filter(visible=True).first
+    ).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
+    page.wait_for_function(
+        "window.Bokeh?.documents?.[0]?.is_idle === true", timeout=EXAMPLE_LOAD_TIMEOUT
+    )
+    expect(page.locator(".MuiSkeleton-root").filter(visible=True)).to_have_count(
+        0, timeout=EXAMPLE_LOAD_TIMEOUT
+    )
+
+    # Shifts are reported after the frame they happen in.
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    shift = page.evaluate("window.layoutShift")
+    assert shift < 0.1, f"the page moved by {shift:.3f} while it loaded"

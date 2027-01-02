@@ -72,7 +72,7 @@ dependencies = [
     "panel-splitjs >=0.4.0",
     # 0.8 sizes Compact rows to the natural width of fixed and intrinsic content; 0.8.1
     # keeps tiles added outside the document lock from being dropped by the grid.
-    "panel-tiles >=0.8.1",
+    "panel-tiles >=0.8.2",
     # Parameter.metadata, read for output port declarations, arrived in 2.3; 2.5 carries
     # failures along edges (ReactiveError, rx error_mode, bind process_failures), batches
     # cascading watchers, disposes rx expressions and drops a replaced reference's watchers;
