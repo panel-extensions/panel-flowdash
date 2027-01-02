@@ -381,8 +381,9 @@ def plan_aggregate(
     count_fields: list[tuple[str, str | None]] = []
     numeric: set[str] = set()
     aggregated = []
+    dropped = ("x", "y") if mark_type == "arc" else ("theta", "radius")
     for name, value in spec["encoding"].items():
-        if name not in _CHANNELS:
+        if name not in _CHANNELS or name in dropped:
             return None
         several = name == "tooltip" and isinstance(value, list)
         entries = value if several else [value]
@@ -418,7 +419,9 @@ def plan_aggregate(
             if op in ("count", "distinct"):
                 # The channel reads a precomputed field, whose name Vega-Lite
                 # would show wherever the channel has no title of its own.
-                if "title" in channel and not isinstance(channel["title"], str):
+                if "title" in channel and not (
+                    isinstance(channel["title"], str) and channel["title"]
+                ):
                     return None
                 if op == "count":
                     column = "__fd_count" if field is None else f"__fd_count_{field}"
@@ -452,7 +455,7 @@ def plan_aggregate(
     position = _POLAR_POSITION if mark_type == "arc" else _POSITION
     drawn_by = (
         position + _STACK_BY
-        if mark_type in _STACKED and _stacks(spec["encoding"], aggregated)
+        if mark_type in _STACKED and _stacks(spec["encoding"], aggregated, mark_type)
         else position
     )
     if any(channels.isdisjoint(drawn_by) for channels in keys.values()):
@@ -471,9 +474,10 @@ def plan_aggregate(
     )
 
 
-def _stacks(encoding, aggregated) -> bool:
+def _stacks(encoding, aggregated, mark_type) -> bool:
     """Whether Vega-Lite stacks the marks, sorting each stack by its stack-by fields."""
-    measure = [c for c in ("x", "y", "theta") if c in aggregated]
+    stacked = ("theta",) if mark_type == "arc" else ("x", "y")
+    measure = [c for c in stacked if c in aggregated]
     if len(measure) != 1:
         return False
     channel = encoding[measure[0]]

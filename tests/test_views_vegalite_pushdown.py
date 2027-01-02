@@ -347,13 +347,42 @@ def test_global_filters_aggregate_only_the_rows_they_keep(backend, monkeypatch, 
             },
         },
         # Without a title, a rewritten channel would show its internal field name.
+        *(
+            {
+                "mark": "bar",
+                "encoding": _enc(
+                    {"field": "g", "type": "ordinal"},
+                    {**measure, "type": "quantitative", "title": title},
+                    color={"field": "k", "type": "nominal"},
+                ),
+            }
+            for measure in ({"aggregate": "count"}, {"field": "s", "aggregate": "distinct"})
+            for title in (None, "")
+        ),
+        # Vega-Lite drops an aggregated theta or radius from a Cartesian mark,
+        # and x or y from an arc, which then draws every row.
         {
             "mark": "bar",
-            "encoding": _enc(
-                {"field": "g"}, {"field": "s", "aggregate": "distinct", "title": None}
-            ),
+            "encoding": {
+                "x": {"field": "g", "type": "ordinal"},
+                "theta": {"field": "v", "aggregate": "sum", "type": "quantitative"},
+                "color": {"field": "k", "type": "nominal"},
+            },
         },
-        {"mark": "bar", "encoding": _enc({"field": "g"}, {"aggregate": "count", "title": None})},
+        {
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "g", "type": "ordinal"},
+                "radius": {"field": "v", "aggregate": "mean", "type": "quantitative"},
+            },
+        },
+        {
+            "mark": "arc",
+            "encoding": {
+                "theta": {"field": "g", "type": "ordinal"},
+                "x": {"field": "v", "aggregate": "mean", "type": "quantitative"},
+            },
+        },
         # One field grouped and counted, or aggregated twice.
         {"mark": "bar", "encoding": _enc({"field": "g"}, {"field": "g", "aggregate": "distinct"})},
         {
