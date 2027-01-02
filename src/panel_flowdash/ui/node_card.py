@@ -179,11 +179,37 @@ class CardBridge(CompiledJSComponent):
         default=0, doc="Bumped whenever the canvas is shown, so cards are styled once it renders."
     )
 
-    handles = param.Dict(default={})
+    handles = param.Dict(
+        default={},
+        doc="""
+        Every card's handles by node id. Once the bridge is on the page, use
+        :meth:`update_handles` to change them, which sends only the cards that
+        changed.""",
+    )
 
     def __init__(self, *, on_action: t.Callable[[dict], None] | None = None, **params):
         self._on_action = on_action
         super().__init__(**params)
+
+    def update_handles(self, handles: dict[str, dict]) -> None:
+        """Set every card's handles, sending the page only the cards that changed.
+
+        Before the bridge is rendered the whole set is its ``handles``. After,
+        ``handles`` still follows every change, so a bridge rendered again starts
+        from all of them, but only the changed and removed cards are sent, as a
+        message the page applies to the handles it has.
+        """
+        old = self.handles
+        if handles == old:
+            return
+        if not self._models:
+            self.handles = handles
+            return
+        changed = {nid: meta for nid, meta in handles.items() if old.get(nid) != meta}
+        removed = [nid for nid in old if nid not in handles]
+        with param.parameterized.discard_events(self):
+            self.handles = handles
+        self._send_msg({"handles": changed, "removed": removed})
 
     def _handle_msg(self, data: t.Any) -> None:
         if callable(self._on_action) and isinstance(data, dict):

@@ -49,8 +49,16 @@ function syncAll(root, allHandles) {
 
 const VIEW_ONLY = new Set(["toggle_collapse"]);
 
+// What the page knows of each card's handles: those the model last carried, with the
+// changes sent as messages since applied. Kept per model, so a view rendered again has them.
+const KNOWN = new WeakMap();
+
 export function render({ el, model, view }) {
   el.style.display = "none";
+  const known = () => {
+    if (!KNOWN.has(view.model)) KNOWN.set(view.model, { ...model.handles });
+    return KNOWN.get(view.model);
+  };
   let rafId = null;
   let observer = null;
   let observed = null;
@@ -67,7 +75,7 @@ export function render({ el, model, view }) {
       const root = findCanvasRoot(view, model.canvas_class);
       observe(root && (query(root, ".react-flow__nodes")[0] ?? root));
       if (root) {
-        syncAll(root, model.handles);
+        syncAll(root, known());
       } else if (performance.now() < waitUntil) {
         scheduleSync();
       }
@@ -91,7 +99,18 @@ export function render({ el, model, view }) {
 
   if (model.canvas_mounts || !model.canvas_class) onMount();
   model.on("canvas_mounts", onMount);
-  model.on("handles", scheduleSync);
+  model.on("handles", () => {
+    KNOWN.set(view.model, { ...model.handles });
+    scheduleSync();
+  });
+  const onMsg = (msg) => {
+    if (!msg?.handles) return;
+    const handles = known();
+    for (const id of msg.removed ?? []) delete handles[id];
+    Object.assign(handles, msg.handles);
+    scheduleSync();
+  };
+  model.on("msg:custom", onMsg);
 
   const locate = (ev) => {
     const path = ev.composedPath();
@@ -137,6 +156,7 @@ export function render({ el, model, view }) {
   model.on("remove", () => {
     presses.forEach((type) => window.removeEventListener(type, onPress, true));
     window.removeEventListener("click", onClick, true);
+    model.off("msg:custom", onMsg);
     if (observer) observer.disconnect();
     if (rafId !== null) cancelAnimationFrame(rafId);
   });

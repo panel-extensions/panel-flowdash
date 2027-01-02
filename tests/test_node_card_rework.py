@@ -615,3 +615,23 @@ def test_card_bridge_is_told_when_the_canvas_comes_back_after_loading():
 
     editor.hide_loading()
     assert bridge.canvas_mounts > shown
+
+
+def test_card_bridge_sends_only_changed_handles_once_rendered():
+    bridge = CardBridge()
+    bridge.update_handles({"a": {"in:x": {"missing": True}}})
+    assert bridge.handles == {"a": {"in:x": {"missing": True}}}
+
+    model = bridge.get_root()
+    sent = []
+    bridge._send_msg = sent.append
+    bridge.update_handles({"a": {"in:x": {"missing": True}}, "b": {"out:y": {}}})
+    assert sent == [{"handles": {"b": {"out:y": {}}}, "removed": []}]
+    bridge.update_handles({"b": {"out:y": {"hidden": True}}})
+    assert sent[-1] == {"handles": {"b": {"out:y": {"hidden": True}}}, "removed": ["a"]}
+    bridge.update_handles({"b": {"out:y": {"hidden": True}}})
+    assert len(sent) == 2
+    # The page got the changes as messages; a bridge rendered again starts from all of them.
+    assert model.data.handles == {"a": {"in:x": {"missing": True}}}
+    assert bridge.handles == {"b": {"out:y": {"hidden": True}}}
+    assert bridge.get_root().data.handles == bridge.handles

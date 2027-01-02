@@ -3436,9 +3436,9 @@ class FlowDash(Viewer):
         bridge = getattr(self, "_card_bridge", None)
         if bridge is None or self._canvas_batch is not None:
             return
-        handles = {iid: card.handle_layout()[0] for iid, card in self._node_cards().items()}
-        if bridge.handles != handles:
-            bridge.handles = handles
+        bridge.update_handles(
+            {iid: card.handle_layout()[0] for iid, card in self._node_cards().items()}
+        )
 
     def _collapse_all_nodes(self, collapsed: bool):
         """Collapse or expand every card on the canvas, which like collapsing one is no edit."""

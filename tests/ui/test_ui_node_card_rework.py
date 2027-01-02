@@ -399,3 +399,35 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
     editor.split = False
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
+
+
+def test_handles_of_cards_added_and_rewired_on_the_shown_canvas_are_styled(page):
+    """Only the cards that changed are sent to the page, which keeps the others' styles."""
+    src, join, added = "turbines", "state_join", "other_join"
+    editor = FlowDash(COMPONENTS, notifications=False)
+    editor.add_component("Demo/src", instance_id=src, position=(40, 40))
+    editor.add_component("Demo/join", instance_id=join, position=(360, 40))
+    editor.connect(src, "table", join, "turbines")
+    serve_component(page, editor)
+
+    def handle(node, port):
+        return _node(page, node).locator(f'.react-flow__handle-left[data-handleid="{port}"]')
+
+    expect(handle(join, "population")).to_have_class(
+        re.compile(r"fd-handle-missing"), timeout=10000
+    )
+    sent = []
+    bridge = editor._card_bridge
+    send = bridge._send_msg
+    bridge._send_msg = lambda msg: (sent.append(msg), send(msg))
+
+    editor.add_component("Demo/join", instance_id=added, position=(360, 400))
+    expect(handle(added, "turbines")).to_have_class(
+        re.compile(r"fd-handle-missing"), timeout=10000
+    )
+    assert set(sent[-1]["handles"]) == {added}
+
+    editor.connect(src, "table", added, "turbines")
+    expect(handle(added, "turbines")).not_to_have_class(re.compile(r"fd-handle-missing"))
+    expect(handle(join, "population")).to_have_class(re.compile(r"fd-handle-missing"))
+    expect(handle(join, "opt_a")).to_have_class(re.compile(r"fd-handle-hidden"))
