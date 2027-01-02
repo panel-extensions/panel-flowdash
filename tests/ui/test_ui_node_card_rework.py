@@ -8,6 +8,7 @@ import pandas as pd
 import panel as pn
 import param
 import pytest
+from panel.io.state import set_curdoc
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
@@ -382,7 +383,16 @@ def test_handles_are_styled_when_the_canvas_mounts_after_load(page):
     assert not hasattr(editor, "_card_bridge")
     expect(_node(page, join)).to_have_count(0)
 
-    editor.param.update(editable=True, mode="wiring")
+    # Enter editing on the server's event loop, as the Edit button does, so the
+    # bridge is mounted in the same held patch as anything sent to it.
+    (root,) = (models[0] for models in editor._view._models.values())
+    doc = root.document
+
+    def edit():
+        with set_curdoc(doc), pn.io.hold(doc):
+            editor.param.update(editable=True, mode="wiring")
+
+    doc.add_next_tick_callback(edit)
     pop_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="population"]')
     expect(pop_handle).to_have_class(re.compile(r"fd-handle-missing"), timeout=10000)
     opt_handle = _node(page, join).locator('.react-flow__handle-left[data-handleid="opt_a"]')

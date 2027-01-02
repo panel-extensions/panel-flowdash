@@ -213,3 +213,25 @@ def test_items_in_the_top_bar_keep_a_widgets_side_margin_from_their_view_or_wrap
     move_to_area(editor, "kpi", SIDEBAR)
     assert wrappers["kpi"].margin == 0
     assert wrappers["kpi"][0].styles == {}
+
+
+@pytest.mark.parametrize("back", ["layout", "view"])
+def test_a_sidebar_added_in_dataflow_shows_the_grid_again(back):
+    editor = _editor(controls_position="left")
+    editor.clear()
+    editor.add_component(MAP)
+    editor.mode = "dashboard"
+    editor._canvas_area.get_root()
+    controls = editor._view_controls
+    assert not controls._placed_side
+    editor.mode = "wiring"
+    assert not editor._tile_grid.visible
+    editor.add_component(FILTER)
+    if back == "layout":
+        editor.mode = "dashboard"
+    else:
+        editor.editable = False
+    assert editor._canvas_area.objects[0] is controls._left_row
+    assert controls._left_row.visible
+    assert editor._tile_grid.visible
+    assert controls.__panel__().visible

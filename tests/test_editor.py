@@ -1750,6 +1750,27 @@ class TestDisplayModes:
         assert remounted is not read_only
         assert remounted.data.editable
 
+    async def test_a_canvas_never_rendered_is_not_kept_hidden(self):
+        editor = FlowDash(COMPONENTS, notifications=False, editable=False)
+        editor.param.update(editable=True, mode="wiring")
+        editor.mode = "dashboard"
+        assert editor._flow not in editor._canvas_area.objects
+        root = editor._canvas_area.get_root()
+        assert root.ref["id"] not in editor._flow._models
+
+    async def test_a_grid_never_rendered_is_not_kept_hidden(self):
+        editor = FlowDash(COMPONENTS, notifications=False, mode="dashboard")
+        editor.mode = "wiring"
+        assert editor._tile_grid not in editor._canvas_area.objects
+
+    async def test_entering_edit_mode_sends_the_card_handles_with_the_bridge(self):
+        editor = FlowDash(COMPONENTS, notifications=False, editable=False)
+        src = editor.add_component(SHOUTER)
+        root = editor.__panel__().get_root()
+        editor.param.update(editable=True, mode="wiring")
+        bridge = editor._card_bridge._models[root.ref["id"]][0]
+        assert src in bridge.data.handles
+
     async def test_view_mode_mounts_no_edit_only_scripts_until_editing(self):
         from panel_flowdash.ui.drag_guard import DragGuard
         from panel_flowdash.ui.node_card import CardBridge

@@ -200,6 +200,7 @@ class CardBridge(CompiledJSComponent):
         message the page applies to the handles it has.
         """
         old = self.handles
+        handles = dict(handles)
         if handles == old:
             return
         if not self._models:

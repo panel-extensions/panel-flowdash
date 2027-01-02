@@ -327,6 +327,7 @@ export function render({model}) {
   // Views that measured the grid while it was hidden, such as Vega charts drawn
   // to their container, size themselves again once the grid has a size.
   let sizeObserver = null
+  let resizeFrame = null
   function relayout() {
     sizeObserver?.disconnect()
     const grid = walk(document, el => el.classList?.contains(model.grid))
@@ -335,12 +336,16 @@ export function render({model}) {
       if (entry.contentRect.width && entry.contentRect.height) {
         sizeObserver.disconnect()
         sizeObserver = null
-        requestAnimationFrame(() => window.dispatchEvent(new Event("resize")))
+        cancelAnimationFrame(resizeFrame)
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = null
+          window.dispatchEvent(new Event("resize"))
+        })
       }
     })
     sizeObserver.observe(grid)
   }
-  const onMsg = (msg) => { if (msg.relayout) { relayout() } }
+  const onMsg = (msg) => { if (msg?.relayout) { relayout() } }
   model.on("msg:custom", onMsg)
 
   document.addEventListener("pointerdown", onDown, true)
@@ -351,6 +356,7 @@ export function render({model}) {
   model.on("remove", () => {
     finish()
     sizeObserver?.disconnect()
+    cancelAnimationFrame(resizeFrame)
     model.off("msg:custom", onMsg)
     document.removeEventListener("pointerdown", onDown, true)
     document.removeEventListener("pointermove", onMove, true)

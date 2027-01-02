@@ -1199,6 +1199,8 @@ class _AskRow(pn.Row):
         return super()._compute_sizing_mode(children[1:], props)
 
 
+# pn.Column rather than pn.ui.Column: a plain Bokeh column, with no React
+# wrapper or shadow root for SplitEvents to walk across, like _AskRow.
 class _CanvasArea(pn.Column):
     """The column showing the dataflow canvas or the tile grid, keeping the other hidden in it.
 
@@ -5290,8 +5292,10 @@ class FlowDash(Viewer):
             margin=0,
             height=0,
         )
-        self._view.extend([self._tile_drag, DragGuard(), self._card_bridge])
+        # Sync before mounting: the bridge's first model then carries every
+        # handle, where a message sent in the same patch that mounts it is lost.
         self._sync_card_bridge()
+        self._view.extend([self._tile_drag, DragGuard(), self._card_bridge])
 
     def _build_phone_sheets(self):
         """Prepare the empty sheet host and phone watchers; sheet widgets mount on first use."""
@@ -6983,10 +6987,17 @@ class FlowDash(Viewer):
         if self._inspector_obj is not None:
             self._inspector_obj.refresh_summary()
 
-    def _grid_items(self) -> list:
-        """Return the tile grid and the controls placed around it, made visible."""
-        items = self._view_controls.layout(self._tile_grid)
-        for item in items:
+    def _grid_items(self, items: list | None = None) -> list:
+        """Return the tile grid and the controls placed around it, made visible.
+
+        Dataflow may have hidden the grid and the top bar while they sat
+        directly in the canvas area; if a sidebar came meanwhile they are now
+        inside its row, so they are shown again as well as the returned items.
+        """
+        if items is None:
+            items = self._view_controls.layout(self._tile_grid)
+        controls = self._view_controls
+        for item in (*items, controls.__panel__(), controls._left_row, self._tile_grid):
             item.visible = True
         return items
 
@@ -6995,9 +7006,11 @@ class FlowDash(Viewer):
 
         Remounting re-renders every tile and card in the browser, so switching
         between Dataflow and Layout only toggles which one is visible. The canvas
-        stays mounted only while editing. TileGrid installs its drag handlers
-        only when mounted editable, so a grid mounted read-only is dropped
-        rather than hidden, and mounts editable when Layout shows it again.
+        stays mounted only while editing, and either is kept hidden only once
+        it has been rendered. TileGrid installs its drag handlers only when
+        mounted editable, so switching to Dataflow drops a grid mounted
+        read-only rather than hiding it, and it mounts editable when Layout
+        shows it again.
         """
         current = list(self._canvas_area)
         shown = [o.visible for o in current]
@@ -7007,18 +7020,25 @@ class FlowDash(Viewer):
 
         flow, events = self._flow, self._split_view.events
         if grid:
-            placed = self._view_controls.layout(self._tile_grid)
-            hidden = all(mounted(o) for o in placed) and not all(o.visible for o in placed)
-            items = self._grid_items()
+            items = self._view_controls.layout(self._tile_grid)
+            hidden = all(mounted(o) for o in items) and not all(o.visible for o in items)
+            self._grid_items(items)
             if not all(mounted(o) for o in items):
                 self._grid_mounted_editable = self._tile_grid.editable
             elif hidden and (drag := getattr(self, "_tile_drag", None)) is not None:
                 drag.relayout()
-            kept = [o for o in (flow, events) if mounted(o)] if self.editable else []
-            flow.visible = False
+            # A canvas never rendered (Dataflow passed through before the page
+            # loaded) is dropped, so the first page does not send it hidden.
+            kept = [o for o in (flow, events) if mounted(o) and o._models] if self.editable else []
+            if any(o is flow for o in kept):
+                flow.visible = False
         else:
             items = self._view_controls.layout(self._tile_grid)
-            keep_grid = self._grid_mounted_editable and all(mounted(o) for o in items)
+            keep_grid = (
+                self._grid_mounted_editable
+                and bool(self._tile_grid._models)
+                and all(mounted(o) for o in items)
+            )
             if keep_grid:
                 for item in items:
                     item.visible = False

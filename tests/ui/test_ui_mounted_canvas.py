@@ -115,6 +115,8 @@ def test_charts_and_the_camera_survive_switching_between_dataflow_and_layout(pag
     page.mouse.wheel(0, 300)
     wait_until(lambda: editor._flow.viewport is not None, page, timeout=TIMEOUT)
     camera = _settled_camera(page)
+    # A resize while the grid is hidden has the chart measure an empty container.
+    page.set_viewport_size({"width": 1200, "height": 800})
 
     _tab(page, editor, "Layout", "dashboard")
     # The same Vega view, redrawn at its tile's size rather than embedded again.
@@ -149,9 +151,7 @@ def test_tiles_drag_in_layout_after_entering_edit_mode_from_the_dashboard(page):
     start = center(stable_box(handle, page))
     page.mouse.move(*start)
     page.mouse.down()
-    for k in range(1, 11):
-        page.mouse.move(start[0] + 20 * k, start[1] + 15 * k)
-        page.wait_for_timeout(20)
+    page.mouse.move(start[0] + 200, start[1] + 150, steps=10)
     page.mouse.up()
 
     def resized():
