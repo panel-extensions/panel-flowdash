@@ -190,7 +190,8 @@ class SalesTable(Viewer):
         request_filters(self)
 ```
 
-FlowDash's built-in views (VegaLite, Table, Grid, DeckGL) are filter targets
+FlowDash's built-in views (VegaLite, Table, Grid, DeckGL, and the optional
+Perspective and GraphicWalker) are filter targets
 over their `data` input and push the predicates into it through its
 `Queryable.apply_filters`. An input that filters on more columns than it
 returns, for example a query summing rows it can filter before it sums them,

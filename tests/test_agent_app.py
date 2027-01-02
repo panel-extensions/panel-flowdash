@@ -308,9 +308,14 @@ async def test_the_builtins_leave_room_for_a_host_library_in_the_catalogue(store
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import AuthConfig, Identity
     from panel_flowdash.component_library import normalize_components
+    from panel_flowdash.views.extensions import _OPTIONAL_VIEWS
+    from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
     identity = Identity(user="alice", oauth_user="alice")
     monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
+    # Optional extension views take up the host's share, like its own library.
+    for spec in _OPTIONAL_VIEWS:
+        monkeypatch.delitem(BUILTIN_COMPONENTS, spec.component_id, raising=False)
 
     def built(components):
         app = FlowDashApp(

@@ -11,7 +11,15 @@ from panel_flowdash import ai, component_settings, database, mcp, permissions
 from panel_flowdash.agent.yaml_format import dashboard_from_yaml, parse_yaml
 from panel_flowdash.command import build_parser
 from panel_flowdash.registry import register
-from panel_flowdash.widgets import BUILTIN_COMPONENTS
+from panel_flowdash.views.extensions import _OPTIONAL_VIEWS
+from panel_flowdash.widgets import BUILTIN_COMPONENTS as _ALL_BUILTINS
+
+# Optional extension views are built in only where their package is installed.
+BUILTIN_COMPONENTS = {
+    cid: c
+    for cid, c in _ALL_BUILTINS.items()
+    if cid not in {spec.component_id for spec in _OPTIONAL_VIEWS}
+}
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "generate_reference.py"
 

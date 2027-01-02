@@ -1071,12 +1071,20 @@ def cli_page() -> str:
 
 
 def builtin_components() -> dict[str, tuple[type, t.Any]]:
-    """Return each built-in component's class and spec, by component id."""
+    """Return each built-in component's class and spec, by component id.
+
+    Optional extension views are left out: they are only built in where their
+    package is installed, so the reference stays the same in every environment.
+    """
     from panel_flowdash.component_library import normalize_components
     from panel_flowdash.component_spec import build_component_spec
+    from panel_flowdash.views.extensions import _OPTIONAL_VIEWS
     from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
-    registry = normalize_components(BUILTIN_COMPONENTS)
+    optional = {spec.component_id for spec in _OPTIONAL_VIEWS}
+    registry = normalize_components(
+        {cid: c for cid, c in BUILTIN_COMPONENTS.items() if cid not in optional}
+    )
     return {cid: (entry.app, build_component_spec(entry)) for cid, entry in registry.items()}
 
 
