@@ -551,6 +551,38 @@ class TestEditLoadBuildsGridOnce:
         assert app._editor._tile_grid.editable
         assert builds == [True]
 
+    async def test_edit_link_does_not_repeat_the_previous_dashboards_notices(
+        self, app, monkeypatch
+    ):
+        broken = _dashboard(app, "Broken", "NoSuch/comp")
+        clean = _dashboard(app, "Clean", "Analytics/chart")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{broken.asset_id}")
+        notices = []
+        monkeypatch.setattr(
+            app._editor, "_notify", lambda severity, message, duration=0: notices.append(message)
+        )
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{clean.asset_id}?edit=true&view=layout")
+
+        assert app._editor.editable
+        assert notices == []
+
+    @pytest.mark.parametrize("earlier", ["layout", "split"])
+    @pytest.mark.parametrize("view, grids", [("layout", [True]), ("dataflow", [])])
+    async def test_edit_link_after_editing_another_dashboard_builds_only_its_own_grid(
+        self, app, monkeypatch, earlier, view, grids
+    ):
+        first = _dashboard(app, "First", "Analytics/selector")
+        second = _dashboard(app, "Second", "Analytics/chart")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{first.asset_id}?edit=true&view={earlier}")
+        app._show_view_mode()
+        builds = _count_grid_builds(app._editor, monkeypatch)
+
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{second.asset_id}?edit=true&view={view}")
+
+        assert app._current_dashboard.asset_id == second.asset_id
+        assert builds == grids
+
 
 class _Timer:
     def __init__(self, period):

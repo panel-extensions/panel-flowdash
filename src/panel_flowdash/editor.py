@@ -11107,6 +11107,9 @@ class FlowDash(Viewer):
         await self.ensure_components_loaded_async(self._model_component_ids(model))
         self._hydrate_model(self._shown_model(model))
 
+    #: Whether the next load enters edit mode once the canvas is reset, see `_hydrate_items`.
+    _edit_on_load: bool = False
+
     #: Whether this editor loads a chat's nodes and turns, as only a chat's exploration does.
     _loads_chat_graph: t.ClassVar[bool] = False
 
@@ -11486,6 +11489,12 @@ class FlowDash(Viewer):
             )
         with self._muted_canvas():
             self._reset_canvas()
+        if self._edit_on_load:
+            # After the reset, so no watcher acts on the previous dashboard's state, and
+            # in the wiring view, so no tile grid is built until the caller picks a view.
+            self._edit_on_load = False
+            self._restore_edit_view = False
+            self.param.update(editable=True, mode="wiring", split=False)
         self._turn_log.reset(model.turns, keep_open=keep_open_turns)
         self._parameters = copy.deepcopy(model.parameters)
         known = {turn.id for turn in model.turns}
