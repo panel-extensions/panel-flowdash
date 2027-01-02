@@ -11,14 +11,19 @@ import pytest
 
 from panel_flowdash.auth import (
     ANONYMOUS_USER,
+    SESSION_ADMIN_KEY,
+    SESSION_IDENTITY_KEY,
     AuthConfig,
     Identity,
     Permission,
     can_administer,
     entry_authorized,
+    evaluate_permission,
     is_authorized,
     make_authorize_callback,
     resolve_identity,
+    session_identity,
+    session_is_admin,
 )
 from panel_flowdash.namespaces import forget_directory, register_directory
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry, build_registry
@@ -547,3 +552,122 @@ def test_regroup_builds_the_groups_again_from_another_config():
     assert regroup(identity, fresh).groups == {"viewers", "extra"}
     given = Identity(user="kim", groups=frozenset({"ops"}))
     assert regroup(given, fresh) is given
+
+
+_ALICE = Identity(user="alice", groups=frozenset({"eng"}))
+_BOB = Identity(user="bob", groups=frozenset({"eng"}))
+_DAVE = Identity(user="dave", groups=frozenset({"sales"}))
+_EDITOR = Identity(user="erin", groups=frozenset({"writers"}))
+_EMPTY = Permission()
+_ALLOW_ENG = Permission.from_spec(allow_groups=["eng"])
+_ALLOW_ENG_DENY_BOB = Permission.from_spec(allow_groups=["eng"], deny_users=["bob"])
+_DENY_SALES = Permission.from_spec(deny_groups=["sales"])
+_EDIT_WRITERS = Permission.from_spec(allow_users=["alice"], allow_edit_groups=["writers"])
+
+
+@pytest.mark.parametrize(
+    ("permission", "identity", "admin", "default_allow", "expected"),
+    [
+        # An empty permission defers to default_allow, identity or not.
+        (None, None, False, True, True),
+        (_EMPTY, None, False, True, True),
+        (_EMPTY, _DAVE, False, False, False),
+        (_EMPTY, _DAVE, True, False, False),
+        # A rule without an identity denies, admin or not.
+        (_ALLOW_ENG, None, False, True, False),
+        (_ALLOW_ENG, None, True, True, False),
+        # Deny wins over the allowlist and over admin.
+        (_ALLOW_ENG_DENY_BOB, _BOB, False, True, False),
+        (_ALLOW_ENG_DENY_BOB, _BOB, True, True, False),
+        (_DENY_SALES, _DAVE, True, True, False),
+        # Admin passes an allowlist that does not name them.
+        (_ALLOW_ENG, _DAVE, True, True, True),
+        (_ALLOW_ENG, _DAVE, False, True, False),
+        # The allowlist decides for everyone else.
+        (_ALLOW_ENG, _ALICE, False, True, True),
+        (_ALLOW_ENG_DENY_BOB, _ALICE, False, True, True),
+        # Edit grants include viewing.
+        (_EDIT_WRITERS, _EDITOR, False, True, True),
+        (_EDIT_WRITERS, _DAVE, False, True, False),
+        # Only deny rules: default_allow decides unless admin.
+        (_DENY_SALES, _ALICE, False, True, True),
+        (_DENY_SALES, _ALICE, False, False, False),
+        (_DENY_SALES, _ALICE, True, False, True),
+    ],
+)
+def test_evaluate_permission_precedence(permission, identity, admin, default_allow, expected):
+    kwargs = {"default_allow": default_allow}
+    assert evaluate_permission(permission, identity, is_admin=admin, **kwargs) is expected
+    assert evaluate_permission(permission, identity, is_admin=lambda: admin, **kwargs) is expected
+
+
+class _AdminCheck:
+    def __init__(self, value=True, error=None):
+        self.value = value
+        self.error = error
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+
+@pytest.mark.parametrize(
+    ("permission", "identity"),
+    [
+        (None, _DAVE),
+        (_EMPTY, _DAVE),
+        (_ALLOW_ENG, None),
+        (_ALLOW_ENG_DENY_BOB, _BOB),
+        (_ALLOW_ENG, _ALICE),
+        (_EDIT_WRITERS, _EDITOR),
+        (_DENY_SALES, _ALICE),
+    ],
+)
+def test_evaluate_permission_does_not_ask_admin_when_the_rules_decide(permission, identity):
+    check = _AdminCheck()
+    evaluate_permission(permission, identity, is_admin=check)
+    assert check.calls == 0
+
+
+def test_evaluate_permission_asks_admin_once_when_the_allowlist_refuses():
+    check = _AdminCheck()
+    assert evaluate_permission(_ALLOW_ENG, _DAVE, is_admin=check) is True
+    assert check.calls == 1
+
+
+@pytest.mark.parametrize("error", [RuntimeError("project file unreadable"), KeyError("admins")])
+def test_evaluate_permission_denies_when_the_admin_check_fails(error, caplog):
+    check = _AdminCheck(error=error)
+    with caplog.at_level(logging.WARNING, logger="panel_flowdash"):
+        assert evaluate_permission(_ALLOW_ENG, _DAVE, is_admin=check) is False
+    assert check.calls == 1
+    assert "admin" in caplog.text
+
+
+def test_session_readers_without_an_editor_fail_closed():
+    assert session_identity() is None
+    assert session_is_admin() is False
+
+
+def test_session_readers_read_the_context_keys():
+    check = _AdminCheck()
+    context = {SESSION_IDENTITY_KEY: _ALICE, SESSION_ADMIN_KEY: check}
+    assert session_identity(context) is _ALICE
+    assert check.calls == 0
+    assert session_is_admin(context) is True
+    assert check.calls == 1
+
+
+def test_session_readers_follow_a_callable_identity_and_fail_closed():
+    identities = [_ALICE]
+    context = {SESSION_IDENTITY_KEY: lambda: identities[0], SESSION_ADMIN_KEY: True}
+    assert session_identity(context) is _ALICE
+    identities[0] = _BOB
+    assert session_identity(context) is _BOB
+    assert session_identity({SESSION_IDENTITY_KEY: "alice"}) is None
+    assert session_identity({SESSION_IDENTITY_KEY: _AdminCheck(error=RuntimeError())}) is None
+    assert session_is_admin({SESSION_ADMIN_KEY: _AdminCheck(error=RuntimeError())}) is False
+    assert session_is_admin({}) is False
