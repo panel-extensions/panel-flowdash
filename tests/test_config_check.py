@@ -1284,19 +1284,27 @@ class TestPlacement:
         app._load_dashboard_sync(model.asset_id)
         agent = Agent(
             scripted(
-                ("add_node", {"component": QUERY, "name": "q", "config": {"sql": "SELECT 1"}})
+                ("add_node", {"component": QUERY, "name": "q", "config": {"sql": "SELECT HANG"}})
             ),
             deps_type=FlowDashDeps,
             toolsets=[dashboard_toolset()],
         )
         session = AgentSession(app, agent)
+        HANG.set()
         await session.runner.run("Build")
         (artifact,) = session.runner.state.artifacts
+        HANG.clear()
+        CALLS.clear()
         THREADS.clear()
         assert await session.apply_version(artifact, artifact.versions[-1])
-        await asyncio.gather(*session._checks)
+        (check,) = session._checks
+        await _check_started("SELECT HANG")
+        # Had the loop waited for the check, the check would be over by the time the loop got here.
+        assert not check.done()
+        HANG.set()
+        await check
         assert THREADS and all(n.startswith("flowdash-config-check") for n in THREADS)
-        assert DashboardOps(app._editor).node_config("q") == {"sql": "SELECT 1"}
+        assert DashboardOps(app._editor).node_config("q") == {"sql": "SELECT HANG"}
 
 
 class TestPool:
