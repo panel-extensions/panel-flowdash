@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import difflib
 import typing as t
 from collections import defaultdict
@@ -12,14 +11,14 @@ import param
 
 from panel_flowdash.asset_store import legacy_selection_edge
 from panel_flowdash.component_aliases import component_aliases
-from panel_flowdash.component_spec import ComponentSpec, InputPort
+from panel_flowdash.component_spec import ComponentSpec, InputPort, parameter_patch
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
-from panel_flowdash.input_literals import check_literal
+from panel_flowdash.input_literals import check_literal, explain
 from panel_flowdash.namespaces import split_id
 from panel_flowdash.port_types import conversion
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.transforms import parse_transform
-from panel_flowdash.value_text import error_text
+from panel_flowdash.value_text import error_text, redact_secrets
 
 from .yaml_format import (
     FORMAT_VERSION,
@@ -80,12 +79,26 @@ def _suggest(name: str, options: t.Iterable[str]) -> str:
     return ""
 
 
-def _check_value(p: param.Parameter, value) -> str | None:
+def _field_errors(owner, exc: param.ValidationError) -> list[Issue]:
+    issues = []
+    for error in exc.errors:
+        name = error["loc"][0] if error["loc"] else None
+        reason = redact_secrets(error["reason"])
+        if name in owner.param and not owner.param[name].secret and error["code"] == "value_error":
+            reason = explain(owner.param[name], ValueError(reason))
+        issues.append(Issue(error["path"], reason))
+    return issues
+
+
+def _check_values(owner, values: dict) -> list[Issue]:
+    """Check a patch without constructing a component or notifying watchers."""
+    if not values:
+        return []
     try:
-        copy.copy(p)._validate(value)
-    except Exception as exc:
-        return error_text(exc)
-    return None
+        parameter_patch(owner, values)
+    except param.ValidationError as exc:
+        return _field_errors(owner, exc)
+    return []
 
 
 class _Checker:
@@ -121,6 +134,7 @@ class _Checker:
 
     def check_settings(self, settings: dict):
         params = self.settings_class.param.objects("existing")
+        known = {}
         for key, value in settings.items():
             p = params.get(key)
             if p is None or key == "name":
@@ -130,9 +144,9 @@ class _Checker:
                     + _suggest(key, [n for n in params if n != "name"]),
                 )
                 continue
-            reason = _check_value(p, value)
-            if reason:
-                self.error(f"settings.{key}", reason)
+            known[key] = value
+        for issue in _check_values(self.settings_class, known):
+            self.error(f"settings.{issue.path}", issue.message)
 
     def check_nodes(self, doc_nodes: dict):
         singletons = defaultdict(list)
@@ -173,6 +187,7 @@ class _Checker:
         params = (
             spec.config_state_class.param.objects("existing") if spec.config_state_class else {}
         )
+        known = {}
         for key, value in config.items():
             name = spec.resolve_name(key)
             if name not in fields:
@@ -184,11 +199,10 @@ class _Checker:
                     message = f"'{spec.title}' takes no config; remove '{key}'."
                 self.error(f"{path}.config.{key}", message)
                 continue
-            p = params.get(name)
-            if p is not None:
-                reason = _check_value(p, value)
-                if reason:
-                    self.error(f"{path}.config.{key}", reason)
+            if name in params:
+                known[name] = value
+        for issue in _check_values(spec.config_state_class, known):
+            self.error(f"{path}.config.{issue.path}", issue.message)
 
     def check_inputs(self, path: str, spec: ComponentSpec, inputs: dict, name: str | None = None):
         ports = {port.name: port for port in spec.inputs}

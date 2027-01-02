@@ -27,6 +27,7 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.auth import AuthConfig, wrap_auth_provider
 from panel_flowdash.command import _SERVE_HELP
 from panel_flowdash.component_library import ComponentLibraryError
+from panel_flowdash.component_spec import validate_native
 from panel_flowdash.database import (
     DATABASE_ENV,
     DatabaseConfig,
@@ -257,6 +258,7 @@ def _project_options(init_mod, project_dir: Path) -> dict:
     from panel_flowdash.app import FlowDashApp
 
     options = {}
+    invalid = False
     for name in PROJECT_OPTIONS:
         if not hasattr(init_mod, name):
             continue
@@ -266,18 +268,22 @@ def _project_options(init_mod, project_dir: Path) -> dict:
             if not (p.allow_None and p.default is not None):
                 continue
         try:
-            FlowDashApp.param[name]._validate(value)
+            validate_native(FlowDashApp.param[name], value)
         except (TypeError, ValueError) as exc:
+            invalid = True
+            reason = "Invalid secret value." if FlowDashApp.param[name].secret else str(exc)
             print(  # noqa: T201
-                f"ERROR: invalid `{name}` in {project_dir / '__init__.py'}: {exc}",
+                f"ERROR: invalid `{name}` in {project_dir / '__init__.py'}: {reason}",
                 file=sys.stderr,
             )
-            raise SystemExit(1) from None
+            continue
         if name == "editor_options" and value.get("mode") == "split":
             value = {"split": True, **value, "mode": "dashboard"}
         if name == "database_url":
             value = project_sqlite_url(value, project_dir)
         options[name] = value
+    if invalid:
+        raise SystemExit(1)
     return options
 
 
