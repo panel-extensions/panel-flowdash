@@ -848,3 +848,70 @@ def test_grid_slider_steps_keep_the_zoom_and_color_range(page):
     assert page.evaluate(mapper) == color_range
     assert grid.shown_slice() == "time 2020-01-04, level 850 hPa"
     assert "slices" not in grid.spec
+
+
+@pytest.mark.parametrize("steps", [1, 2], ids=["note", "sliders-and-note"])
+def test_grid_tile_leaves_room_for_the_sliders_and_the_note_on_first_load(page, steps):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+
+    ds = xr.Dataset(
+        {"temp": (("time", "y", "x"), np.random.default_rng(0).random((steps, 300, 900)))},
+        coords={"time": range(steps), "y": np.arange(300.0), "x": np.arange(900.0)},
+    )
+    editor = FlowDash({"Test/GridSrc": source_of(ds, "Grid Source", type="Dataset")})
+    ops = DashboardOps(editor)
+    ops.add_node("Test/GridSrc", {}, name="src")
+    spec = {"variable": "temp", "x": "x", "y": "y", "max_cells": 30_000, "title": "Temperature"}
+    ops.add_node(GRID_ID, {"spec": spec}, name="grid")
+    ops.connect("src.data", "grid.data")
+    editor.mode = "dashboard"
+    editor.preview = True
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    serve_component(page, pn.ui.Page(main=[editor]))
+    expect(page.locator(".fd-grid-note")).to_contain_text("Showing every 3rd row and column")
+    # The drawn canvas, not its container: a canvas laid out before the footer mounted
+    # keeps its full height and spills under the footer.
+    plot = stable_box(page.locator(".bk-Canvas canvas").first, page)
+    bottom = plot["y"] + plot["height"]
+    rows = [".fd-grid-note"] + ([".fd-grid-slices"] if steps > 1 else [])
+    for row in rows:
+        # A few pixels of slack for the canvas rounding up; a footer it doesn't leave room
+        # for sits a whole line (20+ px) under the plot.
+        assert bottom <= stable_box(page.locator(row), page)["y"] + 6, row
+
+
+def test_grid_value_selection_is_recomputed_after_a_slider_step(page):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    from panel_flowdash import Predicate, Selection
+    from panel_flowdash.views import Grid
+
+    values = np.arange(4 * 5 * 6, dtype=float).reshape(4, 5, 6)
+    ds = xr.Dataset(
+        {"temp": (("time", "y", "x"), values)},
+        coords={"time": [0, 1, 2, 3], "y": np.arange(5.0), "x": np.arange(6.0)},
+    )
+    grid = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y"})
+    layout = pn.ui.Column(grid, height=420, width=600)
+    serve_component(page, layout)
+    time = page.get_by_role("slider", name="time")
+    expect(time).to_be_visible()
+    # The first step has no value >= 100 and the last has ten below it.
+    peer = Selection((Predicate("temp", "ge", 100.0),), source="other")
+    doc = next(iter(layout._models.values()))[0].document
+    doc.add_next_tick_callback(lambda: grid.__flowdash_apply_selections__([peer]))
+    masked_area = """() => {
+      const mask = [...Bokeh.documents[0].all_models].find(
+        m => m.type === 'ColumnDataSource' && m.data.left)
+      const {left, right, bottom, top, alpha} = mask.data
+      let area = 0
+      for (let i = 0; i < left.length; i++)
+        if (alpha[i] > 0) area += (right[i] - left[i]) * (top[i] - bottom[i])
+      return area
+    }"""
+    wait_until(lambda: page.evaluate(masked_area) == 30, page)
+    time.focus()
+    for _ in range(3):
+        page.keyboard.press("ArrowRight")
+    wait_until(lambda: page.evaluate(masked_area) == 10, page)

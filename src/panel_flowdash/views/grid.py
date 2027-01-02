@@ -113,8 +113,8 @@ def check_grid(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, t
     if "slices" in spec and spec["slices"] is not None and not isinstance(spec["slices"], dict):
         raise ValueError("slices must map dimension names to coordinate values.")
     for dim, value in (spec.get("slices") or {}).items():
-        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-            raise ValueError(f"slices[{dim!r}] must be a number or string, got {value!r}.")
+        if isinstance(value, bool) or not (isinstance(value, str) or is_finite_number(value)):
+            raise ValueError(f"slices[{dim!r}] must be a finite number or string, got {value!r}.")
     if "max_cells" in spec and spec["max_cells"] is not None:
         mc = spec["max_cells"]
         if not isinstance(mc, int) or isinstance(mc, bool) or not 1 <= mc <= MAX_GRID_CELLS:
@@ -309,11 +309,30 @@ def format_coordinate(value: t.Any, units: t.Any = None, dates: str | None = Non
     return text
 
 
+_ISO_DATE = re.compile(
+    r"\s*(-?\d{1,4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*"
+)
+
+
+def _as_cftime(target: str, like: t.Any) -> t.Any:
+    """Parse an ISO date string into the cftime type of *like*, or return *target* unchanged."""
+    match = _ISO_DATE.fullmatch(target)
+    if match is None:
+        return target
+    fields = [int(f) for f in match.groups(default="0")]
+    try:
+        return type(like)(*fields, calendar=like.calendar)
+    except (TypeError, ValueError):
+        return target
+
+
 def _nearest_index(index: t.Any, target: t.Any) -> int | None:
     """Return the position in *index* nearest to *target*, or None if they cannot be compared."""
     n = len(index)
     if n == 0:
         return None
+    if isinstance(target, str) and hasattr(index[0], "calendar"):
+        target = _as_cftime(target, index[0])
     try:
         loc = index.get_loc(target)
     except (KeyError, TypeError, ValueError):
@@ -324,18 +343,31 @@ def _nearest_index(index: t.Any, target: t.Any) -> int | None:
         return int(range(n)[loc][0]) if len(range(n)[loc]) else None
     if isinstance(loc, np.ndarray) and loc.any():
         return int(np.flatnonzero(loc)[0])
-    try:
-        pos = int(index.get_indexer([target], method="nearest")[0])
-        if pos >= 0:
-            return pos
-    except (TypeError, ValueError, NotImplementedError):
-        pass
+    if index.is_unique:
+        try:
+            pos = int(index.get_indexer([target], method="nearest")[0])
+            if pos >= 0:
+                return pos
+        except (TypeError, ValueError, NotImplementedError):
+            pass
     values = np.asarray(index)
     try:
         if values.dtype.kind == "M":
             target = np.datetime64(target)
         distance = np.abs(values - target)
-        return int(np.argmin(distance))
+    except (TypeError, ValueError):
+        return None
+    if distance.dtype.kind == "f":
+        valid = np.isfinite(distance)
+    elif distance.dtype.kind == "m":
+        valid = ~np.isnat(distance)
+    else:
+        valid = np.array([d is not None and d == d for d in distance], dtype=bool)
+    if not valid.any():
+        return None
+    candidates = np.flatnonzero(valid)
+    try:
+        return int(candidates[np.argmin(distance[valid])])
     except (TypeError, ValueError):
         return None
 
@@ -369,7 +401,10 @@ def _start_index(da: t.Any, dim: str, value: t.Any) -> int:
     if dim in da.indexes:
         pos = _nearest_index(da.indexes[dim], value)
         return 0 if pos is None else pos
-    return min(max(int(value), -n), n - 1) % n
+    try:
+        return min(max(int(value), -n), n - 1) % n
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 class SliceState:
@@ -421,6 +456,9 @@ def _finite_range(values: t.Any) -> tuple[float, float] | None:
 #: The height of a row of dimension sliders, label included.
 SLIDER_ROW_HEIGHT = 51
 
+#: The height of the one-line caption below the grid, reserved like the slider row.
+CAPTION_ROW_HEIGHT = 20
+
 #: Steps per slider a shared color range is sampled from.
 RANGE_STEPS = 8
 
@@ -430,37 +468,42 @@ def shared_range(
 ) -> tuple[float, float] | None:
     """Return one value range for every slice of *da* along the *sliced* dimensions.
 
-    A CF ``actual_range`` or ``valid_range`` attribute is used as is. Otherwise
-    the range comes from a strided sample of at most *max_cells* values spread
-    over up to ``RANGE_STEPS`` evenly spaced steps of each sliced dimension, so
-    a lazy dataset is never read whole. Values outside the sample's range, in
-    steps the sample skipped, are drawn in the colormap's end colors.
+    A CF ``actual_range`` attribute is used as is. Otherwise the range comes
+    from a strided sample of at most *max_cells* values spread over evenly
+    spaced steps of the sliced dimensions (up to ``RANGE_STEPS`` per dimension
+    and ``RANGE_STEPS ** 2`` in all), so a lazy dataset is never read whole.
+    Values outside the sample's range, in steps the sample skipped, are drawn
+    in the colormap's end colors.
     """
-    for key in ("actual_range", "valid_range"):
-        bounds = da.attrs.get(key)
-        try:
-            low, high = (float(b) for b in np.asarray(bounds).ravel())
-        except (TypeError, ValueError):
-            continue
+    bounds = da.attrs.get("actual_range")
+    try:
+        low, high = (float(b) for b in np.asarray(bounds).ravel())
+    except (TypeError, ValueError):
+        pass
+    else:
         if math.isfinite(low) and math.isfinite(high) and low < high:
             return low, high
+    # Shorter dimensions first, so what they leave of each budget goes to longer ones.
+    combos = max(1, min(max_cells, RANGE_STEPS**2))
     picks = {}
     steps = 1
-    for dim in sliced:
+    order = sorted(sliced, key=lambda d: int(da.sizes[d]))
+    for i, dim in enumerate(order):
         n = int(da.sizes[dim])
-        count = min(n, RANGE_STEPS)
-        picks[dim] = sorted({round(i * (n - 1) / max(count - 1, 1)) for i in range(count)})
+        count = min(n, RANGE_STEPS, max(1, int(combos ** (1 / (len(order) - i)))))
+        picks[dim] = sorted({round(j * (n - 1) / max(count - 1, 1)) for j in range(count)})
         steps *= len(picks[dim])
-    cells = 1
-    for dim in plotted:
-        cells *= int(da.sizes[dim])
+        combos = max(1, combos // max(count, 1))
     budget = max(1, max_cells // steps)
-    stride = 1
-    if cells > budget:
-        stride = max(1, math.ceil((cells / budget) ** (1 / max(len(plotted), 1))))
-    sample = da.isel(
-        {**picks, **{dim: slice(None, None, stride) for dim in plotted}},
-    )
+    strides = {}
+    order = sorted(plotted, key=lambda d: int(da.sizes[d]))
+    for i, dim in enumerate(order):
+        n = int(da.sizes[dim])
+        target = max(1, int(budget ** (1 / (len(order) - i))))
+        stride = max(1, math.ceil(n / target))
+        strides[dim] = slice(None, None, stride)
+        budget = max(1, budget // max(1, math.ceil(n / stride)))
+    sample = da.isel({**picks, **strides})
     return _finite_range(sample.values)
 
 
@@ -722,6 +765,7 @@ class Grid(ChartView):
                     variant="caption",
                     color="text.secondary",
                     sizing_mode="stretch_width",
+                    min_height=CAPTION_ROW_HEIGHT,
                     margin=m(0, 1),
                     css_classes=["fd-grid-note"],
                 )
@@ -792,8 +836,10 @@ class Grid(ChartView):
         labels: dict[str, int] = {}
         for i in range(state.size(dim)):
             label = state.label(dim, i)
-            if label in labels:
-                label = f"{label} ({i + 1})"
+            base, k = label, i + 1
+            while label in labels:
+                label = f"{base} ({k})"
+                k += 1
             labels[label] = i
         slider = pn.ui.DiscreteSlider(
             label=dim,

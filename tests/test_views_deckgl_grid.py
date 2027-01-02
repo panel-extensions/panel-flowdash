@@ -986,7 +986,7 @@ class TestGridView:
         view = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y", "slices": {"time": 1}})
         assert view._error == ""
         plot, _slider = view._rendered.objects
-        assert isinstance(plot, pn.pane.HoloViews)
+        assert isinstance(plot, pn.ui.HoloViews)
         assert isinstance(view._hv_obj, hv.Image)
 
         # Export via matplotlib produces Chart block
@@ -1045,9 +1045,10 @@ class TestGridView:
         block = view.__export__(ExportContext(format="pdf", node="grid"))
         assert block is not None and seen == [200]
 
-    def test_check_grid_rejects_bad_slice_values(self):
+    @pytest.mark.parametrize("value", [[1, 2], float("nan"), float("inf"), True, None])
+    def test_check_grid_rejects_bad_slice_values(self, value):
         with pytest.raises(ValueError, match="slices"):
-            check_grid({"slices": {"time": [1, 2]}}, [])
+            check_grid({"slices": {"time": value}}, [])
 
     def test_grid_highlights_the_intersection_and_keeps_the_brush(self):
         hv = pytest.importorskip("holoviews")
@@ -1360,6 +1361,36 @@ class TestGridSlices:
         assert view._hv_obj.opts["clim"] == (-5.0, 500.0)
         assert len(reads) == 1
 
+    def test_cf_valid_range_is_not_a_color_range(self):
+        pytest.importorskip("holoviews")
+        ds = _weather()
+        ds.temp.attrs["valid_range"] = [-32767.0, 32767.0]
+        view = Grid(data=ds, spec=dict(self.SPEC))
+        values = ds.temp.values
+        assert view._hv_obj.opts["clim"] == (values.min(), values.max())
+
+    @pytest.mark.parametrize(
+        "shape,max_cells",
+        [
+            ((20, 2, 10_000), 800),
+            ((20, 1, 1_000_000), 250_000),
+            ((8, 8, 8, 8, 8, 8, 4, 4), 1_000),
+            ((30, 30, 3, 3), 5),
+        ],
+        ids=["skinny", "one-row", "many-sliced", "tiny-budget"],
+    )
+    def test_shared_range_reads_at_most_max_cells(self, shape, max_cells):
+        from panel_flowdash.views.grid import shared_range
+
+        dims = [f"d{i}" for i in range(len(shape))]
+        reads = []
+        values = np.broadcast_to(np.arange(shape[-1], dtype=float), shape)
+        ds = _lazy_dataset(values, tuple(dims), {}, reads)
+        low, _high = shared_range(ds.temp, dims[:-2], dims[-2:], max_cells)
+        (key,) = reads
+        assert np.prod([_count(k, n) for k, n in zip(key, shape, strict=True)]) <= max_cells
+        assert low == 0
+
     def test_line_keeps_one_value_axis_across_steps(self):
         pytest.importorskip("holoviews")
         view = Grid(data=_weather(), spec={"variable": "temp", "x": "x", "kind": "line"})
@@ -1428,7 +1459,7 @@ class TestGridSlices:
 
         full = Grid(data=big, spec={"variable": "z", "x": "x", "y": "y"})
         assert full._skipped is None
-        assert isinstance(full._rendered, pn.pane.HoloViews)
+        assert isinstance(full._rendered, pn.ui.HoloViews)
         assert full.__export__(ExportContext(format="html", node="grid")).caption == ""
 
     def test_export_names_the_slice(self):
@@ -1470,6 +1501,38 @@ class TestGridSlices:
         assert slider.value == index
         _move(slider, 3)
         np.testing.assert_array_equal(view._hv_obj.dimension_values(2, flat=False), values[3])
+
+    def test_nearest_index_skips_missing_values_and_parses_cftime_strings(self):
+        from panel_flowdash.views.grid import _nearest_index
+
+        assert _nearest_index(pd.Index([np.nan, 10.0, 2.0, 5.0]), 2.1) == 2
+        assert _nearest_index(pd.Index([np.nan, np.nan]), 2.1) is None
+        xr = pytest.importorskip("xarray")
+        pytest.importorskip("cftime")
+        times = xr.date_range("2000-02-27", periods=3, calendar="noleap", use_cftime=True)
+        index = xr.CFTimeIndex(times)
+        assert _nearest_index(index, "2000-02-28 11:00") == 1
+        assert _nearest_index(index, "2000-02-28T13:00:00") == 2
+        assert _nearest_index(index, "not a date") is None
+
+    @pytest.mark.parametrize("value", ["bad", float("nan"), float("inf")])
+    def test_a_bad_slice_on_a_dimension_without_coordinates_starts_at_zero(self, value):
+        from panel_flowdash.views.grid import _start_index
+
+        xr = pytest.importorskip("xarray")
+        da = xr.DataArray(np.zeros((4, 2, 3)), dims=("step", "y", "x"))
+        assert _start_index(da, "step", value) == 0
+
+    def test_duplicate_labels_keep_every_option(self):
+        xr = pytest.importorskip("xarray")
+        pytest.importorskip("holoviews")
+        ds = xr.Dataset(
+            {"temp": (("step", "y", "x"), np.zeros((3, 2, 3)))},
+            coords={"step": ["a (3)", "a", "a"], "y": [0, 1], "x": [0, 1, 2]},
+        )
+        view = Grid(data=ds, spec=dict(self.SPEC))
+        slider = _sliders(view)["step"]
+        assert sorted(slider.options.values()) == [0, 1, 2]
 
     def test_cftime_coordinates(self):
         xr = pytest.importorskip("xarray")
