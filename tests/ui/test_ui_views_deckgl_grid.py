@@ -881,6 +881,40 @@ def test_grid_tile_leaves_room_for_the_sliders_and_the_note_on_first_load(page, 
         assert bottom <= stable_box(page.locator(row), page)["y"] + 6, row
 
 
+@pytest.mark.parametrize("width", [1440, 390])
+def test_grid_footer_is_inset_on_the_tile_surface(page, width):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+
+    ds = xr.Dataset(
+        {"temp": (("time", "y", "x"), np.random.default_rng(0).random((3, 300, 900)))},
+        coords={"time": range(3), "y": np.arange(300.0), "x": np.arange(900.0)},
+    )
+    editor = FlowDash({"Test/GridSrc": source_of(ds, "Grid Source", type="Dataset")})
+    ops = DashboardOps(editor)
+    ops.add_node("Test/GridSrc", {}, name="src")
+    spec = {"variable": "temp", "x": "x", "y": "y", "max_cells": 30_000, "title": "Temperature"}
+    ops.add_node(GRID_ID, {"spec": spec}, name="grid")
+    ops.connect("src.data", "grid.data")
+    editor.mode = "dashboard"
+    editor.preview = True
+    page.set_viewport_size({"width": width, "height": 1000})
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=True))
+    expect(page.locator(".fd-grid-note")).to_contain_text("Showing every 3rd row and column")
+    tile = stable_box(page.locator(".flowdash-tile").first, page)
+    for row in (".fd-grid-slices", ".fd-grid-note"):
+        box = stable_box(page.locator(row), page)
+        assert box["x"] - tile["x"] >= 8, row
+        assert tile["x"] + tile["width"] - (box["x"] + box["width"]) >= 8, row
+    note = stable_box(page.locator(".fd-grid-note"), page)
+    assert tile["y"] + tile["height"] - (note["y"] + note["height"]) >= 8
+    # The tile's theme background shows through the plot, so plot and footer are one surface.
+    assert page.evaluate("""() => {
+      const fig = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('Figure'))
+      return [fig.background_fill_color, fig.border_fill_color]
+    }""") == [None, None]
+
+
 def test_grid_value_selection_is_recomputed_after_a_slider_step(page):
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")

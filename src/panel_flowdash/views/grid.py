@@ -670,6 +670,10 @@ class Grid(ChartView):
             fig = plot.state
             if region in fig.center:
                 return
+            dim_color = fig.background_fill_color or "white"
+            # Let the tile's theme background show through, so plot and footer are one surface.
+            fig.background_fill_color = None
+            fig.border_fill_color = None
             # Each mask's callback owns this figure's ranges and color mapper.
             mask = ColumnDataSource(
                 data=dict(left=[], right=[], bottom=[], top=[], alpha=[]), tags=self._mask_tags
@@ -696,7 +700,7 @@ class Grid(ChartView):
                 right="right",
                 bottom="bottom",
                 top="top",
-                fill_color=fig.background_fill_color or "white",
+                fill_color=dim_color,
                 fill_alpha="alpha",
                 line_alpha=0,
             )
@@ -754,7 +758,7 @@ class Grid(ChartView):
                     # Reserve the row before the sliders mount: a plot already laid out
                     # at the full height keeps its axes there when the row appears.
                     min_height=SLIDER_ROW_HEIGHT,
-                    margin=m(0, 1),
+                    margin=m(0, 3),
                     css_classes=["fd-grid-slices"],
                 )
             )
@@ -766,10 +770,11 @@ class Grid(ChartView):
                     color="text.secondary",
                     sizing_mode="stretch_width",
                     min_height=CAPTION_ROW_HEIGHT,
-                    margin=m(0, 1),
+                    margin=m(0, 3),
                     css_classes=["fd-grid-note"],
                 )
             )
+        footer[-1].margin = m(0, 3, b=3)
         return pn.ui.Column(plot, *footer, sizing_mode="stretch_both", margin=0)
 
     def _frame(self, da: t.Any) -> tuple[t.Any, str, t.Any, t.Any, t.Any]:
@@ -847,8 +852,8 @@ class Grid(ChartView):
             value=state.index[dim],
             size="small",
             sizing_mode="stretch_width",
-            min_width=140,
-            styles={"flex": "1 1 140px"},
+            min_width=180,
+            styles={"flex": "1 1 180px"},
             margin=0,
         )
         ref = weakref.ref(self)

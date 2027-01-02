@@ -1087,6 +1087,19 @@ class TestGridView:
         assert update.args["source"] is plot.handles["source"]
         assert "values" not in update.args
 
+    @pytest.mark.parametrize("kind", ["image", "line"])
+    def test_grid_plot_has_no_fill_of_its_own(self, kind):
+        hv = pytest.importorskip("holoviews")
+        view = Grid(
+            data=_sample_dataset(), spec={"variable": "temp", "kind": kind, "x": "x", "y": "y"}
+        )
+        fig = hv.render(view._hv_obj, backend="bokeh")
+        assert fig.background_fill_color is None
+        assert fig.border_fill_color is None
+        (mask,) = view._masks.intersection(fig.references())
+        (quad,) = [r for r in fig.renderers if r.data_source is mask]
+        assert quad.glyph.fill_color == "#ffffff"
+
     def test_grid_renders_do_not_share_range_callbacks(self):
         hv = pytest.importorskip("holoviews")
         view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
