@@ -4888,7 +4888,7 @@ class TestComponentExtensionDeduplication:
 
 class TestHiddenChromeIsMadeOnFirstUse:
     async def test_a_desktop_editor_makes_no_phone_sheets_until_it_is_on_a_phone(self, editor):
-        assert editor._inspector_sheet is None and editor._add_button is None
+        assert not editor._phone_sheets_built
         assert list(editor._sheet_host) == []
         editor._on_phone_changed(True)
         assert editor._add_button.visible

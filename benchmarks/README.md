@@ -60,9 +60,38 @@ Each scenario also reports its own metrics (`metrics`), such as the Bokeh models
 
 If the platform doesn't give the RSS or the peak, the run stops with a `MemoryReadError` rather than reporting zeros. `--compare` refuses runs with a different workload (`--quick` or seed), and shows `n/a` for a measurement a run doesn't have.
 
-## Reading the CI results
+## Paired routes
 
-`.github/workflows/benchmarks.yml` runs the quick suite on every PR touching `src/`, `benchmarks/` or the climate example and on every push to main, and both suites nightly on main. Each run fetches the latest results of the same suite from main, uploaded as the `benchmarks-quick-main` or `benchmarks-full-main` workflow artifact, and writes the comparison to the job summary: the regressions, then every scenario's median, Python heap peak and counters as `main → PR (change)`.
+The **Paired routes** job in `.github/workflows/benchmarks.yml` compares GitHub's PR merge commit with its first parent on the same runner. This keeps changes already on main out of the comparison even if the PR branch is behind. On pushes to main the job compares the previous and new tips and reports regressions without failing. Both checkouts use the cached `test-ui` environment and benchmark code from the newer commit, but each builds its own components and serves its own examples from fresh stores.
+
+To compare your current files with `origin/main`, run from the repository root:
+
+```bash
+base=$(mktemp -d)
+git archive origin/main | tar -x -C "$base"
+pixi run -e test-ui compile
+pixi run -e test-ui python "$base/scripts/compile_components.py"
+pixi run -e test-ui _install-ui
+pixi run -e test-ui python benchmarks/route_gate.py "$base" . --output routes.json --markdown routes.md
+```
+
+Remove the temporary checkout when you're done. The command exits with status 1 for a regression. The Markdown table shows the medians and how many individual pairs crossed the limit. The `benchmarks-routes` artifact holds the raw pairs as `routes.json` for 14 days on PRs and 90 days on main.
+
+For Browse, Fleet Overview, Fleet Layout, Saved Chat, Climate and Climate report, the job discards a warm-up and measures three pairs, alternating which checkout runs first. It times the factory, shell root and shell serialization, then loads the route with a connected client and serializes its patches. Their sum is `total ms`. It measures the complete document separately after the patches, so `to_json` and `encode` don't count twice. Sizes are UTF-8 bytes for the full document and JSON plus binary buffers for the patches, excluding message headers.
+
+Each Chromium sample uses a fresh browser context with a shared cache for external resources. First content means the first visible card, chart, chat or report text. Settled is the last DOM change (no earlier than first content) once the route's content is visible, Bokeh is idle, fonts have loaded and the DOM has been quiet for 250 ms.
+
+A metric fails only if it increases beyond **both** limits in **every** pair for the same route:
+
+- Timings: 15% and 5 ms.
+- Document and patch sizes: 2% and 1 KiB.
+- Model counts: 2% and 2 models.
+
+For an intentional regression, add `benchmark-ok` to the PR and re-run the failed job. If the repository doesn't have the label yet, create it with `gh label create benchmark-ok`. The label also covers the quick suite below. Both jobs still list the regressions and fail if the benchmarks can't run.
+
+## Reading the quick and full suite results
+
+The workflow runs the quick suite and paired routes on PRs and main pushes touching `src/`, `benchmarks/`, either example (`wind_energy` or `climate`), the environment or the workflow. It runs the quick and full suites nightly on main. Each quick or full run fetches the latest results of the same suite from main, uploaded as the `benchmarks-quick-main` or `benchmarks-full-main` workflow artifact, and writes the comparison to the job summary: the regressions, then every scenario's median, Python heap peak and counters as `main → PR (change)`.
 
 A PR fails when:
 
@@ -71,7 +100,7 @@ A PR fails when:
 
 Counters count work rather than time it, so they are the same on every machine and from run to run (within a patch or a model, where a scenario awaits the event loop) and gate strictly. Timings vary between shared runners and are only compared leniently. How much a run grows the RSS (`run_peak_growth_mb`) and the browser's load time are known to be noisy: they're reported, marked ⚠️ when more than 40% beyond the limit (10 MB of noise for the RSS), but never fail. The other RSS readings only appear in the local `--compare` table. Scenarios that one of the runs skipped or doesn't have are listed as not compared.
 
-When a regression is intended, say a feature that sends more patches, add the `benchmark-ok` label to the PR and re-run the failed job. The comparison reads the PR's labels when it runs, reports the regressions as acknowledged and passes. Adding or removing labels doesn't start a run by itself. Once the PR merges, the push to main uploads the new baseline.
+The quick suite reads `benchmark-ok` on re-runs just like paired routes. Adding or removing labels doesn't start a run by itself. Once the PR merges, the push to main uploads the new baseline.
 
 ## Updating baselines
 

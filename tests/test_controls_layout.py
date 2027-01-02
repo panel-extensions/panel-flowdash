@@ -96,7 +96,7 @@ def test_tiles_keep_their_models_across_mode_changes(position):
 def test_controls_can_sync_before_the_layout_panel_exists(monkeypatch):
     editor = _editor(mode="dashboard")
     controls = editor._view_controls
-    monkeypatch.delattr(editor, "_layout_panel")
+    monkeypatch.setattr(editor, "_layout_panel_obj", None)
     controls.sync()
     assert controls.__panel__().objects == [controls._row]
     assert controls._row.visible

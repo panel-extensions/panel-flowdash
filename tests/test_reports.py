@@ -27,6 +27,7 @@ from panel_flowdash.asset_store import (
     MemoryAssetStore,
 )
 from panel_flowdash.auth import Identity, Permission
+from panel_flowdash.editor import FlowDash
 from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.parameters import DashboardParameter
@@ -1153,3 +1154,16 @@ class TestApp:
             "rev_chart",
             "unused_chart",
         }
+
+
+def test_a_report_opened_in_view_mode_tracks_the_health_of_its_tiles():
+    from panel_flowdash.component_library import normalize_components
+    from tests._helpers.ui.breadcrumb import COMPONENTS, _store
+
+    store, (report,) = _store("Q3 Review", kind=REPORT_KIND)
+    editor = FlowDash(
+        normalize_components(COMPONENTS), store=store, editable=False, notifications=False
+    )
+    editor.load_model(store._load_any(report))
+    assert editor.surface == "report"
+    assert editor._dashboard_bar.health.tiles == ["n1"]

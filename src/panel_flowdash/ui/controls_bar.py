@@ -404,7 +404,7 @@ class ControlsBar(Viewer):
 
     def _sync_top(self):
         editor = self.editor
-        layout_panel = getattr(editor, "_layout_panel", None)
+        layout_panel = editor._layout_panel_obj
         # A width-driven preview has no band to edit, even beside the canvas.
         items = [self._row]
         if (

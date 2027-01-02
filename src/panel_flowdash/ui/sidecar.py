@@ -127,10 +127,29 @@ class SidecarFold(param.Parameterized):
     def _window(self) -> int | None:
         return self.editor._split_view.storage.window_width
 
+    def _dock(self) -> tuple[bool, int]:
+        """Return whether the inspector docks at the bottom, and its sidecar width.
+
+        Before the inspector is built these come from the saved preferences it
+        will be built with.
+        """
+        editor = self.editor
+        inspector = editor._inspector_obj
+        if inspector is not None:
+            return inspector.bottom, inspector.width
+        if not hasattr(editor, "_split_view"):
+            return False, SIDECAR_WIDTH
+        preferences = editor._split_view.preferences
+        return (
+            preferences.code_dock == "bottom" and not self._phone(),
+            preferences.sidecar_width,
+        )
+
     def _shares_slot(self) -> bool:
         width = self._window()
+        bottom, _ = self._dock()
         # Before the browser reports its width the two share a slot, the narrower case.
-        return not self.editor._inspector.bottom and (width is None or width < SHARED_SLOT_BELOW)
+        return not bottom and (width is None or width < SHARED_SLOT_BELOW)
 
     def room(self) -> int | None:
         """Return the width left to the canvas or the grid beside the open sidecar, or None if unknown."""
@@ -138,9 +157,11 @@ class SidecarFold(param.Parameterized):
         if width is None:
             return None
         editor = self.editor
-        taken = 0 if editor._inspector.bottom else editor._inspector.width
-        if editor._side_panel.visible:
-            taken += editor._side_panel.width or 0
+        bottom, sidecar_width = self._dock()
+        taken = 0 if bottom else sidecar_width
+        drawer = editor._palette_drawer_obj
+        if drawer is not None and drawer.panel.visible:
+            taken += drawer.panel.width or 0
         if self.drawer_open:
             taken += self.drawer_width
         return width - taken
@@ -170,19 +191,20 @@ class SidecarFold(param.Parameterized):
             return True
         # A drag (including a restored width) can deliberately leave only a strip
         # of canvas. The browser caps it to the room beside the palette.
-        inspector = self.editor._inspector
+        bottom, sidecar_width = self._dock()
+        inspector = self.editor._inspector_obj
         if (
-            inspector.bottom
-            or inspector.width != SIDECAR_WIDTH
-            or inspector.handle.size is not None
+            bottom
+            or sidecar_width != SIDECAR_WIDTH
+            or (inspector is not None and inspector.handle.size is not None)
         ):
             return False
         return (drawer_first or not self._override) and not self.fits()
 
     def sync(self):
         """Fold or open the sidecar as :meth:`folded` decides."""
-        inspector = self.editor._inspector
-        if not inspector.visible:
+        inspector = self.editor._inspector_obj
+        if inspector is None or not inspector.visible:
             return
         collapsed = self.folded()
         if inspector.collapsed == collapsed:

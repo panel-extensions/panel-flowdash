@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import panel as pn
 import param
@@ -248,7 +249,9 @@ def test_map_sends_compact_colors_and_preserves_tooltip_values(project):
     assert points[["r", "g", "b"]].values.tolist() == [[68, 1, 84], [253, 231, 37]]
     assert points["p_year"].tolist() == [1990, 2020]
     assert points["t_cap"].tolist() == [0, 4500]
-    assert points["xlong"].equals(turbines["xlong"])
+    assert [points[c].dtype for c in ("xlong", "ylat")] == [np.float32, np.float32]
+    np.testing.assert_allclose(points["xlong"], turbines["xlong"], atol=1e-5)
+    np.testing.assert_allclose(points["ylat"], turbines["ylat"], atol=1e-5)
     assert [points[c].dtype.itemsize for c in ("r", "g", "b", "p_year", "t_cap")] == [
         1,
         1,
@@ -312,3 +315,28 @@ def test_seeded_cards_do_not_overlap_with_previews(editor, asset_id):
         for other_x, other_y, other_height in boxes[i + 1 :]:
             if x == other_x:
                 assert y + height <= other_y or other_y + other_height <= y
+
+
+def test_turbine_map_uses_float32_coordinates(project):
+    import numpy as np
+
+    turbine_map = importlib.import_module(f"{project.__name__}.Views.turbine_map")
+    turbines = pd.DataFrame(
+        {
+            "xlong": [-101.25, -97.5],
+            "ylat": [35.5, 31.25],
+            "p_name": ["North Wind", "South Wind"],
+            "t_manu": ["GE", "Vestas"],
+            "p_year": [2010, 2021],
+            "t_cap": [1500, 3600],
+        }
+    )
+    view = turbine_map.app(turbines=turbines)
+    points = view._points(turbines)
+    assert points["xlong"].dtype == np.float32
+    assert points["ylat"].dtype == np.float32
+    assert np.allclose(points["xlong"].to_numpy(), turbines["xlong"].to_numpy(), rtol=1e-6)
+    assert np.allclose(points["ylat"].to_numpy(), turbines["ylat"].to_numpy(), rtol=1e-6)
+    spec = view._spec()
+    state = spec["initialViewState"]
+    assert all(np.isfinite([state["longitude"], state["latitude"], state["zoom"]]))
