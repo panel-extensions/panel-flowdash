@@ -129,6 +129,8 @@ pytest-asyncio = ">=0.23"
 lxml = ">=5"
 python-docx = "*"
 vl-convert-python = "*"
+# cftime._cftime re-enables the GIL on cp314t; the cftime tests skip without it.
+cftime = "*"
 
 [feature.test-gil.pypi-dependencies]
 datashader-rs = ">=0.1.0"

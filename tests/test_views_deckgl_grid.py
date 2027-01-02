@@ -985,7 +985,8 @@ class TestGridView:
 
         view = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y", "slices": {"time": 1}})
         assert view._error == ""
-        assert isinstance(view._rendered, pn.pane.HoloViews)
+        plot, _slider = view._rendered.objects
+        assert isinstance(plot, pn.ui.HoloViews)
         assert isinstance(view._hv_obj, hv.Image)
 
         # Export via matplotlib produces Chart block
@@ -1044,21 +1045,22 @@ class TestGridView:
         block = view.__export__(ExportContext(format="pdf", node="grid"))
         assert block is not None and seen == [200]
 
-    def test_check_grid_rejects_bad_slice_values(self):
+    @pytest.mark.parametrize("value", [[1, 2], float("nan"), float("inf"), True, None])
+    def test_check_grid_rejects_bad_slice_values(self, value):
         with pytest.raises(ValueError, match="slices"):
-            check_grid({"slices": {"time": [1, 2]}}, [])
+            check_grid({"slices": {"time": value}}, [])
 
     def test_grid_highlights_the_intersection_and_keeps_the_brush(self):
         hv = pytest.importorskip("holoviews")
         view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
-        stream = next(s for s in view._hv_obj._streams if isinstance(s, hv.streams.BoundsXY))
-        element = view._hv_obj
+        stream = next(s for s in view._dmap._streams if isinstance(s, hv.streams.BoundsXY))
+        element, dmap = view._hv_obj, view._dmap
         root = view._rendered.get_root()
         stream.event(bounds=(1.0, 2.0, 5.0, 12.0))
         peer = Selection((Predicate("x", "ge", 3.0),), source="map")
         view.__flowdash_apply_selections__([view.selection, peer])
         assert not view._error
-        assert view._hv_obj is element and stream.source is element
+        assert view._hv_obj is element and stream.source is dmap
         assert np.isfinite(element.dimension_values("temp")).sum() == 30
         assert view._region in root.references() and view._region.visible
         assert view._region.left == 1 and view._region.top == 12
@@ -1085,6 +1087,19 @@ class TestGridView:
         assert update.args["source"] is plot.handles["source"]
         assert "values" not in update.args
 
+    @pytest.mark.parametrize("kind", ["image", "line"])
+    def test_grid_plot_has_no_fill_of_its_own(self, kind):
+        hv = pytest.importorskip("holoviews")
+        view = Grid(
+            data=_sample_dataset(), spec={"variable": "temp", "kind": kind, "x": "x", "y": "y"}
+        )
+        fig = hv.render(view._hv_obj, backend="bokeh")
+        assert fig.background_fill_color is None
+        assert fig.border_fill_color is None
+        (mask,) = view._masks.intersection(fig.references())
+        (quad,) = [r for r in fig.renderers if r.data_source is mask]
+        assert quad.glyph.fill_color == "#ffffff"
+
     def test_grid_renders_do_not_share_range_callbacks(self):
         hv = pytest.importorskip("holoviews")
         view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
@@ -1104,7 +1119,7 @@ class TestGridView:
         view = Grid(
             data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"}, debounce=0
         )
-        stream = next(s for s in view._hv_obj._streams if isinstance(s, hv.streams.BoundsXY))
+        stream = next(s for s in view._dmap._streams if isinstance(s, hv.streams.BoundsXY))
         stream.event(bounds=(1.0, 2.0, 5.0, 12.0))
         fields = {p.field for p in view.selection.predicates}
         assert fields == {"x", "y"}
@@ -1216,3 +1231,357 @@ def test_fit_view_state_matches_the_per_row_fit(frame):
     nw_frame = nw.from_native(frame)
     expected = _fit_by_rows(nw_frame["lon"].to_list(), nw_frame["lat"].to_list())
     assert fit_view_state(spec, frame) == expected
+
+
+def _lazy_dataset(values, dims, coords, reads, attrs=None):
+    """Wrap *values* in xarray's lazy indexing, recording each read's indexer in *reads*."""
+    xr = pytest.importorskip("xarray")
+    from xarray.backends import BackendArray
+    from xarray.core import indexing
+
+    class Recorded(BackendArray):
+        def __init__(self, array):
+            self.array, self.shape, self.dtype = array, array.shape, array.dtype
+
+        def __getitem__(self, key):
+            return indexing.explicit_indexing_adapter(
+                key, self.shape, indexing.IndexingSupport.OUTER, self._read
+            )
+
+        def _read(self, key):
+            reads.append(key)
+            out = self.array
+            for axis in reversed(range(len(key))):
+                out = out[(slice(None),) * axis + (key[axis],)]
+            return out
+
+    variable = xr.Variable(dims, indexing.LazilyIndexedArray(Recorded(values)), attrs or {})
+    return xr.Dataset({"temp": variable}, coords=coords)
+
+
+def _weather(times=4, levels=3, ny=5, nx=6):
+    xr = pytest.importorskip("xarray")
+    values = np.arange(times * levels * ny * nx, dtype=float).reshape(times, levels, ny, nx)
+    return xr.Dataset(
+        {"temp": (("time", "level", "y", "x"), values, {"units": "K"})},
+        coords={
+            "time": pd.date_range("2020-01-01", periods=times, freq="D"),
+            "level": ("level", [1000, 850, 500][:levels], {"units": "hPa"}),
+            "y": np.linspace(0.0, 4.0, ny),
+            "x": np.linspace(0.0, 5.0, nx),
+        },
+    )
+
+
+def _sliders(view):
+    return {s.label: s for s in view._rendered.objects[1].objects}
+
+
+def _move(slider, index):
+    import param
+
+    slider.value = index
+    with param.edit_constant(slider):
+        slider.value_throttled = index
+
+
+class TestGridSlices:
+    SPEC: ClassVar[dict] = {"variable": "temp", "x": "x", "y": "y"}
+
+    def test_a_slider_per_unplotted_dimension_names_the_current_value(self):
+        pytest.importorskip("holoviews")
+        view = Grid(data=_weather(), spec=dict(self.SPEC, slices={"level": 850}))
+        sliders = _sliders(view)
+        assert list(sliders) == ["time", "level"]
+        assert list(sliders["time"].options) == [
+            "2020-01-01",
+            "2020-01-02",
+            "2020-01-03",
+            "2020-01-04",
+        ]
+        assert list(sliders["level"].options) == ["1000 hPa", "850 hPa", "500 hPa"]
+        assert sliders["level"].value == 1
+        assert view.shown_slice() == "time 2020-01-01, level 850 hPa"
+        assert view.__flowdash_preview__().endswith("at time 2020-01-01, level 850 hPa")
+
+    def test_moving_a_slider_redraws_in_place_and_is_not_an_edit(self):
+        pytest.importorskip("holoviews")
+        spec = dict(self.SPEC)
+        view = Grid(data=_weather(), spec=spec)
+        rendered, dmap, stream = view._rendered, view._dmap, view._stream
+        _move(_sliders(view)["time"], 2)
+        assert view._rendered is rendered and view._dmap is dmap
+        assert view._stream is stream and stream.source is dmap
+        assert view.spec == spec and "slices" not in view.spec
+        expected = _weather().temp.isel(time=2, level=0).values
+        np.testing.assert_array_equal(view._hv_obj.dimension_values(2, flat=False), expected)
+        assert dmap.last is view._hv_obj
+        assert view.shown_slice() == "time 2020-01-03, level 1000 hPa"
+
+    def test_masks_are_recomputed_for_each_step(self):
+        hv = pytest.importorskip("holoviews")
+        view = Grid(data=_weather(), spec=dict(self.SPEC))
+        plot = hv.renderer("bokeh").get_plot(view._dmap)
+        (mask,) = view._masks
+        (update,) = mask.js_property_callbacks["change:tags"]
+        assert plot.handles["source"].js_property_callbacks["change:data"] == [update]
+        still = Grid(data=_weather(times=1, levels=1), spec=dict(self.SPEC))
+        plot = hv.renderer("bokeh").get_plot(still._dmap)
+        assert "change:data" not in plot.handles["source"].js_property_callbacks
+
+    def test_a_step_reads_only_its_slice(self):
+        pytest.importorskip("holoviews")
+        base = _weather(times=20)
+        reads = []
+        ds = _lazy_dataset(base.temp.values, ("time", "level", "y", "x"), base.coords, reads)
+        view = Grid(data=ds, spec=dict(self.SPEC, max_cells=30))
+        assert not view._error
+        (first, sample) = reads
+        assert first == (0, 0, slice(None), slice(None))
+        # The shared range reads at most max_cells values, spread over the steps.
+        counts = [_count(k, n) for k, n in zip(sample, (20, 3, 5, 6), strict=True)]
+        assert counts[:2] == [8, 3] and np.prod(counts) <= 30
+        reads.clear()
+        _move(_sliders(view)["time"], 7)
+        assert reads == [(7, 0, slice(None), slice(None))]
+
+    def test_one_color_range_across_steps_unless_clim_is_set(self):
+        pytest.importorskip("holoviews")
+        view = Grid(data=_weather(), spec=dict(self.SPEC))
+        values = _weather().temp.values
+        clim = view._hv_obj.opts["clim"]
+        # Every step is sampled, as there are fewer than RANGE_STEPS of them.
+        assert clim == (values.min(), values.max())
+        _move(_sliders(view)["time"], 3)
+        assert view._hv_obj.opts["clim"] == clim
+        view.spec = dict(self.SPEC, clim=[0, 10])
+        assert view._hv_obj.opts["clim"] == (0, 10)
+        _move(_sliders(view)["time"], 1)
+        assert view._hv_obj.opts["clim"] == (0, 10)
+
+    def test_cf_actual_range_is_used_without_reading(self):
+        pytest.importorskip("holoviews")
+        base = _weather()
+        reads = []
+        ds = _lazy_dataset(
+            base.temp.values,
+            ("time", "level", "y", "x"),
+            base.coords,
+            reads,
+            attrs={"actual_range": [-5.0, 500.0]},
+        )
+        view = Grid(data=ds, spec=dict(self.SPEC))
+        assert view._hv_obj.opts["clim"] == (-5.0, 500.0)
+        assert len(reads) == 1
+
+    def test_cf_valid_range_is_not_a_color_range(self):
+        pytest.importorskip("holoviews")
+        ds = _weather()
+        ds.temp.attrs["valid_range"] = [-32767.0, 32767.0]
+        view = Grid(data=ds, spec=dict(self.SPEC))
+        values = ds.temp.values
+        assert view._hv_obj.opts["clim"] == (values.min(), values.max())
+
+    @pytest.mark.parametrize(
+        "shape,max_cells",
+        [
+            ((20, 2, 10_000), 800),
+            ((20, 1, 1_000_000), 250_000),
+            ((8, 8, 8, 8, 8, 8, 4, 4), 1_000),
+            ((30, 30, 3, 3), 5),
+        ],
+        ids=["skinny", "one-row", "many-sliced", "tiny-budget"],
+    )
+    def test_shared_range_reads_at_most_max_cells(self, shape, max_cells):
+        from panel_flowdash.views.grid import shared_range
+
+        dims = [f"d{i}" for i in range(len(shape))]
+        reads = []
+        values = np.broadcast_to(np.arange(shape[-1], dtype=float), shape)
+        ds = _lazy_dataset(values, tuple(dims), {}, reads)
+        low, _high = shared_range(ds.temp, dims[:-2], dims[-2:], max_cells)
+        (key,) = reads
+        assert np.prod([_count(k, n) for k, n in zip(key, shape, strict=True)]) <= max_cells
+        assert low == 0
+
+    def test_line_keeps_one_value_axis_across_steps(self):
+        pytest.importorskip("holoviews")
+        view = Grid(data=_weather(), spec={"variable": "temp", "x": "x", "kind": "line"})
+        assert list(_sliders(view)) == ["time", "level", "y"]
+        ylim = view._hv_obj.opts["ylim"]
+        _move(_sliders(view)["y"], 4)
+        assert view._hv_obj.opts["ylim"] == ylim
+        values = _weather().temp.values
+        assert ylim[0] < values.min() and ylim[1] > values.max()
+
+    def test_position_survives_a_refresh_and_a_filter_moves_it_to_the_nearest_value(self):
+        pytest.importorskip("holoviews")
+        ds = _weather(times=6)
+        view = Grid(data=ds, spec=dict(self.SPEC))
+        _move(_sliders(view)["time"], 2)
+        view.spec = dict(self.SPEC, cmap="magma")
+        assert _sliders(view)["time"].value == 2
+        view.data = ds.isel(time=[0, 1, 5])
+        slider = _sliders(view)["time"]
+        assert list(slider.options) == ["2020-01-01", "2020-01-02", "2020-01-06"]
+        # 2020-01-03 is gone; 2020-01-02 is nearer than 2020-01-06.
+        assert slider.value == 1
+        assert view.shown_slice().startswith("time 2020-01-02")
+        view.spec = dict(self.SPEC, slices={"time": "2020-01-06"})
+        assert _sliders(view)["time"].value == 2
+
+    def test_global_time_filter_limits_the_slider(self):
+        pytest.importorskip("holoviews")
+        GridSource = source_of(_weather(times=10), "Grid Source", type="Dataset")
+        editor = FlowDash({"Test/GridSrc": GridSource}, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("Test/GridSrc", {}, name="src")
+        ops.add_node(GRID_ID, {"spec": dict(self.SPEC)}, name="grid")
+        ops.connect("src.data", "grid.data")
+        view = editor._component_instances[ops._instance("grid")]
+        _move(_sliders(view)["time"], 8)
+        editor.set_filters(
+            [{"column": "time", "label": "Time", "value": ["2020-01-02", "2020-01-05"]}]
+        )
+        slider = _sliders(view)["time"]
+        assert list(slider.options) == ["2020-01-02", "2020-01-03", "2020-01-04", "2020-01-05"]
+        assert slider.value == 3
+        editor.dispose()
+
+    def test_skipped_cells_are_named_in_the_view_summary_and_export(self):
+        xr = pytest.importorskip("xarray")
+        pytest.importorskip("holoviews")
+        big = xr.Dataset(
+            {"z": (("y", "x"), np.zeros((100, 100)))},
+            coords={"y": np.arange(100), "x": np.arange(100)},
+        )
+        view = Grid(data=big, spec={"variable": "z", "x": "x", "y": "y", "max_cells": 400})
+        note = "Showing every 5th row and column (400 of 10,000 cells)"
+        _plot, caption = view._rendered.objects
+        assert caption.object == note
+        assert view.__flowdash_preview__().endswith(
+            "; showing every 5th row and column (400 of 10,000 cells)"
+        )
+        block = view.__export__(ExportContext(format="html", node="grid"))
+        assert block.caption == f"{note}."
+        shown = view._hv_obj.dimension_values(2)
+        assert set(shown) <= set(big.z.values.ravel())
+
+        line = Grid(data=big.isel(y=0), spec={"variable": "z", "x": "x", "max_cells": 30})
+        assert line._skipped == "Showing every 4th point (25 of 100 points)"
+
+        full = Grid(data=big, spec={"variable": "z", "x": "x", "y": "y"})
+        assert full._skipped is None
+        assert isinstance(full._rendered, pn.ui.HoloViews)
+        assert full.__export__(ExportContext(format="html", node="grid")).caption == ""
+
+    def test_export_names_the_slice(self):
+        pytest.importorskip("holoviews")
+        view = Grid(data=_weather(), spec=dict(self.SPEC))
+        _move(_sliders(view)["level"], 2)
+        block = view.__export__(ExportContext(format="html", node="grid"))
+        assert block.caption == "At time 2020-01-01, level 500 hPa."
+
+    @pytest.mark.parametrize(
+        "coord,labels,target,index",
+        [
+            ([0.0, 0.5, 3.0, 10.0], ["0", "0.5", "3", "10"], 2.9, 2),
+            ([30.0, 20.0, 10.0, 0.0], ["30", "20", "10", "0"], 11.0, 2),
+            ([2.0, 0.0, 3.0, 1.0], ["2", "0", "3", "1"], 2.8, 2),
+            (["a", "b", "c", "d"], ["a", "b", "c", "d"], "c", 2),
+            (None, ["index 0", "index 1", "index 2", "index 3"], 2, 2),
+            (
+                pd.date_range("2020-01-01 06:00", periods=4, freq="6h"),
+                ["2020-01-01 06:00", "2020-01-01 12:00", "2020-01-01 18:00", "2020-01-02 00:00"],
+                "2020-01-01T17:00",
+                2,
+            ),
+        ],
+        ids=["irregular", "descending", "unsorted", "string", "no-coordinate", "datetime"],
+    )
+    def test_coordinate_kinds(self, coord, labels, target, index):
+        xr = pytest.importorskip("xarray")
+        pytest.importorskip("holoviews")
+        values = np.arange(4 * 2 * 3, dtype=float).reshape(4, 2, 3)
+        coords = {"y": [0, 1], "x": [0, 1, 2]}
+        if coord is not None:
+            coords["step"] = coord
+        ds = xr.Dataset({"temp": (("step", "y", "x"), values)}, coords=coords)
+        view = Grid(data=ds, spec=dict(self.SPEC, slices={"step": target}))
+        assert not view._error, view._error
+        slider = _sliders(view)["step"]
+        assert list(slider.options) == labels
+        assert slider.value == index
+        _move(slider, 3)
+        np.testing.assert_array_equal(view._hv_obj.dimension_values(2, flat=False), values[3])
+
+    def test_nearest_index_skips_missing_values_and_parses_cftime_strings(self):
+        from panel_flowdash.views.grid import _nearest_index
+
+        assert _nearest_index(pd.Index([np.nan, 10.0, 2.0, 5.0]), 2.1) == 2
+        assert _nearest_index(pd.Index([np.nan, np.nan]), 2.1) is None
+        xr = pytest.importorskip("xarray")
+        pytest.importorskip("cftime")
+        times = xr.date_range("2000-02-27", periods=3, calendar="noleap", use_cftime=True)
+        index = xr.CFTimeIndex(times)
+        assert _nearest_index(index, "2000-02-28 11:00") == 1
+        assert _nearest_index(index, "2000-02-28T13:00:00") == 2
+        assert _nearest_index(index, "not a date") is None
+
+    @pytest.mark.parametrize("value", ["bad", float("nan"), float("inf")])
+    def test_a_bad_slice_on_a_dimension_without_coordinates_starts_at_zero(self, value):
+        from panel_flowdash.views.grid import _start_index
+
+        xr = pytest.importorskip("xarray")
+        da = xr.DataArray(np.zeros((4, 2, 3)), dims=("step", "y", "x"))
+        assert _start_index(da, "step", value) == 0
+
+    def test_duplicate_labels_keep_every_option(self):
+        xr = pytest.importorskip("xarray")
+        pytest.importorskip("holoviews")
+        ds = xr.Dataset(
+            {"temp": (("step", "y", "x"), np.zeros((3, 2, 3)))},
+            coords={"step": ["a (3)", "a", "a"], "y": [0, 1], "x": [0, 1, 2]},
+        )
+        view = Grid(data=ds, spec=dict(self.SPEC))
+        slider = _sliders(view)["step"]
+        assert sorted(slider.options.values()) == [0, 1, 2]
+
+    def test_cftime_coordinates(self):
+        xr = pytest.importorskip("xarray")
+        pytest.importorskip("cftime")
+        pytest.importorskip("holoviews")
+        times = xr.date_range("2000-02-27", periods=3, calendar="noleap", use_cftime=True)
+        ds = xr.Dataset(
+            {"temp": (("time", "y", "x"), np.arange(18.0).reshape(3, 2, 3))},
+            coords={"time": times, "y": [0, 1], "x": [0, 1, 2]},
+        )
+        view = Grid(data=ds, spec=dict(self.SPEC, slices={"time": "2000-02-28"}))
+        assert not view._error, view._error
+        slider = _sliders(view)["time"]
+        # A no-leap calendar has no 29 February.
+        assert list(slider.options) == ["2000-02-27", "2000-02-28", "2000-03-01"]
+        assert slider.value == 1
+        _move(slider, 2)
+        assert view.shown_slice() == "time 2000-03-01"
+
+    def test_single_valued_dimensions_are_named_without_a_slider(self):
+        pytest.importorskip("holoviews")
+        view = Grid(data=_weather(times=1), spec=dict(self.SPEC))
+        _plot, sliders, caption = view._rendered.objects
+        assert [s.label for s in sliders.objects] == ["level"]
+        assert caption.object == "time 2020-01-01"
+        only = Grid(data=_weather(times=1, levels=1), spec=dict(self.SPEC))
+        _plot, caption = only._rendered.objects
+        assert caption.object == "time 2020-01-01, level 1000 hPa"
+        assert only.__export__(ExportContext(format="html", node="g")).caption == (
+            "At time 2020-01-01, level 1000 hPa."
+        )
+
+
+def _count(key, n):
+    if isinstance(key, slice):
+        return len(range(n)[key])
+    if isinstance(key, (int, np.integer)):
+        return 1
+    return len(key)
