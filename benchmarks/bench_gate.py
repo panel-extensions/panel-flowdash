@@ -9,6 +9,11 @@ repeats (slowest minus fastest), and never by less than an absolute floor. Metri
 case marks ``noisy`` and the RSS growth of a run are reported, marked when
 beyond their limit, but never gate.
 
+Runs record how they counted patches (``meta.patch_counting``, see
+``bench_counters.PATCH_COUNTING``). When the baseline counted them another
+way, as a run on main from before the current method does, the patch counters
+are shown but not gated; the next run on main is a baseline for them again.
+
 A shared CI runner can be uniformly slower than the one that measured main:
 every case of a run then takes 30-60% longer. So when the candidate's typical
 case is slower than main's, each timing is compared with main's scaled by that
@@ -33,6 +38,7 @@ COUNTER_COLUMNS = (
     ("parameterized_created", "Params new"),
 )
 GATED_COUNTERS = tuple(key for key, _ in COUNTER_COLUMNS)
+PATCH_COUNTERS = frozenset({"bokeh_patches", "ws_patch_bytes"})
 
 COUNTER_LIMIT = 0.10
 # A counter may rise by this much regardless of its size, so 1 -> 2 patches isn't +100%.
@@ -51,13 +57,14 @@ MEMORY_FLOOR_MB = 1.0
 # runner, so it is reported against a wider floor and never fails.
 RSS_FLOOR_MB = 10.0
 
-REGRESSED, IMPROVED, OK, NOISY, NEW, MISSING = (
+REGRESSED, IMPROVED, OK, NOISY, NEW, MISSING, RECOUNTED = (
     "regressed",
     "improved",
     "ok",
     "noisy",
     "new",
     "missing",
+    "recounted",
 )
 
 
@@ -179,10 +186,20 @@ def runner_factor(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> f
     return min(RUNNER_MAX_FACTOR, max(1.0, median))
 
 
+def _patch_counting(data: dict[str, t.Any]) -> str | None:
+    return (data.get("meta") or {}).get("patch_counting")
+
+
+def patches_recounted(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> bool:
+    """Whether the two runs counted patches differently, so their patch counters can't be compared."""
+    return _patch_counting(base_data) != _patch_counting(cand_data)
+
+
 def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[Check]:
     """Return the checks of every scenario both runs measured, in the candidate's order."""
     base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
     factor = runner_factor(base_data, cand_data)
+    recounted = patches_recounted(base_data, cand_data)
     checks: list[Check] = []
     for c in cand_data.get("benchmarks", []):
         name = c["name"]
@@ -196,7 +213,11 @@ def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[C
         b_counts, c_counts = b.get("counters") or {}, c.get("counters") or {}
         for key in GATED_COUNTERS:
             if key in b_counts or key in c_counts:
-                checks.append(_counter_check(name, key, b_counts.get(key), c_counts.get(key)))
+                check = _counter_check(name, key, b_counts.get(key), c_counts.get(key))
+                if recounted and key in PATCH_COUNTERS:
+                    check.status = RECOUNTED
+                    check.limit = "not gated, counted differently on main"
+                checks.append(check)
         b_gated, c_gated = b.get("gated") or {}, c.get("gated") or {}
         for key in dict.fromkeys([*b_gated, *c_gated]):
             checks.append(_counter_check(name, key, b_gated.get(key), c_gated.get(key)))
@@ -245,10 +266,16 @@ def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[C
 
 
 def uncompared(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[str]:
-    """Return a note for each scenario one of the runs skipped or doesn't have."""
+    """Return a note for each scenario one of the runs skipped or doesn't have, and for recounted patches."""
     base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
     cand_map = {c["name"]: c for c in cand_data.get("benchmarks", [])}
     notes = []
+    if patches_recounted(base_data, cand_data):
+        notes.append(
+            "Patches and patch bytes: main counted them "
+            f"{_patch_counting(base_data) or 'after the run'}, this run "
+            f"{_patch_counting(cand_data) or 'after the run'}, so they are shown but not gated"
+        )
     for name in {**base_map, **cand_map}:
         b, c = base_map.get(name), cand_map.get(name)
         if c is None:
