@@ -15,6 +15,7 @@ __all__ = ["Serve", "build_parser", "main", "server_base_url"]
 _SERVE_HELP = "Launch the FlowDash dashboard server from a project directory."
 _PROJECT_HELP = "Export a project to an archive, or import one, e.g. to promote dev to prod."
 _STORE_HELP = "Manage where a project keeps its assets, usage ledger and audit log."
+_WORKSPACES_HELP = "Check a workspaces.yaml, which serves several workspaces from one process."
 
 
 def __getattr__(name: str):
@@ -41,6 +42,9 @@ def build_parser(*, command: str | None = None) -> argparse.ArgumentParser:
     serve_parser = subs.add_parser("serve", help=_SERVE_HELP, description=_SERVE_HELP)
     project_parser = subs.add_parser("project", help=_PROJECT_HELP)
     store_parser = subs.add_parser("store", help=_STORE_HELP, description=_STORE_HELP)
+    workspaces_parser = subs.add_parser(
+        "workspaces", help=_WORKSPACES_HELP, description=_WORKSPACES_HELP
+    )
     if command in (None, "serve"):
         from panel_flowdash.command.serve import Serve
 
@@ -53,6 +57,10 @@ def build_parser(*, command: str | None = None) -> argparse.ArgumentParser:
         from panel_flowdash.command import store
 
         store.configure_parser(store_parser)
+    if command in (None, "workspaces"):
+        from panel_flowdash.command import workspaces
+
+        workspaces.configure_parser(workspaces_parser)
     return parser
 
 

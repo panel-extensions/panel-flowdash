@@ -247,12 +247,24 @@ def _load_project_init(project_dir: Path, package: str | None):
 
 
 def _project_options(init_mod, project_dir: Path) -> dict:
+    """Return the FlowDashApp options defined in the project's ``__init__.py``, see `project_options`.
+
+    A value the parameter rejects exits with an error.
+    """
+    try:
+        return project_options(init_mod, project_dir)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
+        raise SystemExit(1) from None
+
+
+def project_options(init_mod, project_dir: Path) -> dict:
     """Return the FlowDashApp options defined in the project's ``__init__.py``.
 
     Names in ``PROJECT_OPTIONS`` that the module leaves undefined are omitted,
     and so are those set to ``None``, unless ``None`` is a value the parameter
-    accepts in place of a non-``None`` default (``load_hold_deadline``). A
-    value the parameter rejects exits with an error.
+    accepts in place of a non-``None`` default (``load_hold_deadline``).
+    Raises ``ValueError`` for a value the parameter rejects.
     """
     from panel_flowdash.app import FlowDashApp
 
@@ -268,11 +280,7 @@ def _project_options(init_mod, project_dir: Path) -> dict:
         try:
             FlowDashApp.param[name]._validate(value)
         except (TypeError, ValueError) as exc:
-            print(  # noqa: T201
-                f"ERROR: invalid `{name}` in {project_dir / '__init__.py'}: {exc}",
-                file=sys.stderr,
-            )
-            raise SystemExit(1) from None
+            raise ValueError(f"invalid `{name}` in {project_dir / '__init__.py'}: {exc}") from None
         if name == "editor_options" and value.get("mode") == "split":
             value = {"split": True, **value, "mode": "dashboard"}
         if name == "database_url":

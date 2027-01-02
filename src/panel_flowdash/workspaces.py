@@ -1,0 +1,616 @@
+"""Several workspaces in one process: their shared components, their runtimes and the server database.
+
+A `WorkspacesConfig` (``workspaces.yaml``, see `panel_flowdash.workspace_config`)
+becomes:
+
+- one `ServerComponents`: every component directory and library imported
+  once, each in its namespace; a workspace sees the namespaces it lists;
+- one `WorkspaceRuntime` per workspace, holding everything it needs (its
+  project file, asset store, ledger, audit log, sources and schedules, all in
+  its state directory) without serving anything;
+- the server database's ``workspaces`` and ``server_roles`` tables
+  (`ServerDatabase`).
+
+A workspace of a kind FlowDash can't build itself (``lumen``) is built by
+the runtime factory registered for the kind, with `register_kind` or the
+``panel_flowdash.workspace_kinds`` entry point group.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import importlib.metadata
+import json
+import logging
+import shutil
+import threading
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from panel_flowdash.component_library import ComponentLibraryError, library_components
+from panel_flowdash.namespaces import (
+    ComponentSet,
+    ComponentView,
+    NamespaceError,
+    import_directory,
+)
+from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project
+from panel_flowdash.workspace_config import (
+    FLOWDASH_KIND,
+    WorkspaceEntry,
+    WorkspacesConfig,
+)
+
+if TYPE_CHECKING:
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.sql_store import Database
+
+logger = logging.getLogger(__name__)
+
+#: The entry point group naming the runtime factory of each workspace kind.
+ENTRY_POINT_GROUP = "panel_flowdash.workspace_kinds"
+#: The database file of a workspace's assets, usage ledger and audit log, in its state directory.
+STATE_DB = "flowdash.db"
+#: Written in a state directory once it is seeded; a seeded directory is never seeded again.
+SEEDED_MARKER = Path(".flowdash") / "seeded"
+#: The theme settings naming a file next to the project file, copied along with it.
+_THEME_FILES = ("logo", "favicon")
+
+
+class WorkspaceError(RuntimeError):
+    """A workspace can't be built."""
+
+
+# ---------------------------------------------------------------------------
+# Workspace kinds
+# ---------------------------------------------------------------------------
+
+RuntimeFactory = Callable[["WorkspaceEntry", "WorkspaceServer"], Any]
+
+_KINDS: dict[str, RuntimeFactory] = {}
+_KINDS_LOCK = threading.Lock()
+
+
+def register_kind(kind: str, factory: RuntimeFactory) -> None:
+    """Build the workspaces of *kind* with ``factory(entry, server)``.
+
+    The factory returns the workspace's runtime: an object with a ``close()``
+    method releasing what it opened, like `WorkspaceRuntime`.
+    """
+    with _KINDS_LOCK:
+        _KINDS[kind] = factory
+
+
+def unregister_kind(kind: str) -> None:
+    """Forget the factory registered for *kind*."""
+    with _KINDS_LOCK:
+        _KINDS.pop(kind, None)
+
+
+def _entry_points() -> list[importlib.metadata.EntryPoint]:
+    return list(importlib.metadata.entry_points(group=ENTRY_POINT_GROUP))
+
+
+def registered_kinds(load: bool = True) -> list[str]:
+    """Return the kinds a runtime factory is registered for, ``flowdash`` first.
+
+    With *load*, the entry points are loaded and registered; without, only
+    their names are read.
+    """
+    for entry_point in _entry_points():
+        if entry_point.name in _KINDS or entry_point.name == FLOWDASH_KIND:
+            continue
+        if not load:
+            continue
+        try:
+            register_kind(entry_point.name, entry_point.load())
+        except Exception:
+            logger.exception("Could not load the workspace kind %r", entry_point.name)
+    names = {FLOWDASH_KIND, *_KINDS}
+    if not load:
+        names |= {e.name for e in _entry_points()}
+    return [FLOWDASH_KIND, *sorted(names - {FLOWDASH_KIND})]
+
+
+def _factory(kind: str) -> RuntimeFactory:
+    if kind == FLOWDASH_KIND:
+        return WorkspaceRuntime
+    if kind not in _KINDS:
+        registered_kinds()
+    factory = _KINDS.get(kind)
+    if factory is None:
+        raise WorkspaceError(
+            f"FlowDash can't build a workspace of kind {kind!r} itself, and no package "
+            f"registers it: install the package providing it (for `lumen`, Lumen with its "
+            f"workspace support), or register a factory with "
+            f"panel_flowdash.workspaces.register_kind."
+        )
+    return factory
+
+
+# ---------------------------------------------------------------------------
+# Components shared by the server
+# ---------------------------------------------------------------------------
+
+
+class ServerComponents:
+    """Every namespace the server offers, each imported once.
+
+    A component directory's ``__init__.py`` runs once, as the package
+    ``flowdash_ns.<namespace>``, and its components are scanned; a
+    library's components are imported. A workspace gets a `view` of the
+    namespaces it lists, in its order.
+    """
+
+    def __init__(self, config: WorkspacesConfig):
+        from panel_flowdash.registry import build_registry
+
+        self.components = ComponentSet()
+        self.modules: dict[str, Any] = {}
+        self.directories: dict[str, Path] = {}
+        try:
+            for directory in config.directories:
+                namespace = directory.namespace
+                self.components.claim(
+                    namespace, f"the project directory '{directory.path}'", exclusive=True
+                )
+                registry = build_registry(directory.path, namespace=namespace)
+                self.modules[namespace] = import_directory(directory.path, namespace)
+                self.directories[namespace] = directory.path
+                self.components.add(namespace, registry.values())
+            for name in config.libraries:
+                offered = library_components(name)
+                namespace = next(iter(offered.values())).namespace
+                self.components.claim(namespace, f"component library {name!r}", exclusive=False)
+                self.components.add(namespace, offered.values())
+        except (NamespaceError, ComponentLibraryError) as exc:
+            raise WorkspaceError(f"{config.path}: {exc}") from None
+
+    @property
+    def namespaces(self) -> list[str]:
+        """The namespaces offered, as added."""
+        return self.components.namespaces
+
+    def view(self, entry: WorkspaceEntry) -> ComponentView:
+        """Return the components *entry* offers: those of its namespaces, in its order.
+
+        Only the workspace's own directory adds pages; from the other
+        namespaces it takes their components.
+        """
+        missing = [ns for ns in entry.namespaces if ns not in self.components.sources]
+        if missing:
+            raise WorkspaceError(
+                f"The workspace {entry.key!r} lists the namespace {missing[0]!r}, which no "
+                "component directory or library offers."
+            )
+        view = self.components.view(entry.namespaces)
+        return view.filter(lambda e: e.metadata.component or e.namespace == entry.namespace)
+
+
+# ---------------------------------------------------------------------------
+# One workspace
+# ---------------------------------------------------------------------------
+
+
+def seed_state(directory: Path, state_dir: Path) -> bool:
+    """Seed *state_dir* from the project *directory* the first time; return whether it did.
+
+    The project file is copied, or an empty one is written so the admin
+    view saves into the state directory, with the theme's logo and favicon
+    when they are files next to it. A file already in *state_dir* is kept,
+    and a state directory seeded once is never seeded again.
+    """
+    marker = state_dir / SEEDED_MARKER
+    if marker.exists():
+        return False
+    state_dir.mkdir(parents=True, exist_ok=True)
+    source, target = directory / PROJECT_FILE, state_dir / PROJECT_FILE
+    if not target.exists():
+        if source.is_file():
+            shutil.copyfile(source, target)
+        else:
+            target.write_text("", encoding="utf-8")
+    if source.is_file():
+        try:
+            theme = load_project(source, lazy=True).raw("theme") or {}
+        except ProjectError:
+            theme = {}
+        for name in _THEME_FILES:
+            _copy_within(
+                directory, state_dir, theme.get(name) if isinstance(theme, dict) else None
+            )
+    return True
+
+
+def _copy_within(directory: Path, state_dir: Path, value: Any) -> None:
+    """Copy the file *value* names relative to *directory* to the same place in *state_dir*."""
+    if not isinstance(value, str) or not value or "://" in value or value.startswith("data:"):
+        return
+    relative = Path(value)
+    if relative.is_absolute():
+        return
+    root = directory.resolve()
+    source = (root / relative).resolve()
+    if not source.is_relative_to(root) or not source.is_file():
+        return
+    target = state_dir / source.relative_to(root)
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
+def _mark_seeded(state_dir: Path) -> None:
+    marker = state_dir / SEEDED_MARKER
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(dt.datetime.now(dt.UTC).isoformat(), encoding="utf-8")
+
+
+class WorkspaceRuntime:
+    """Everything one FlowDash workspace needs, built from its entry without serving anything.
+
+    Its project directory is read-only: components, data and the seed of
+    its state. The state directory holds the project file the admin view
+    writes, the assets, ledger and audit log (``flowdash.db``, unless the
+    project file names a ``database``), schedules and OAuth tokens. The
+    project file reads only the environment variables the entry's ``env``
+    allows, and the shared AI keys.
+
+    The project directory's ``__init__.py`` gives the app's options as for
+    ``flowdash serve``, except ``store``, ``database_url`` and
+    ``component_libraries``: the state directory and the workspace's
+    namespaces decide those. Its ``seed(store, owner)`` function, if any,
+    is called once, on the state directory's first start.
+    """
+
+    #: The options of a project ``__init__.py`` a workspace doesn't take.
+    IGNORED_OPTIONS = ("database_url", "component_libraries")
+
+    def __init__(self, entry: WorkspaceEntry, server: WorkspaceServer):
+        from panel_flowdash.app import FlowDashApp
+        from panel_flowdash.auth import AuthConfig, resolve_identity
+        from panel_flowdash.command.serve import project_options
+
+        self.entry = entry
+        self.key = entry.key
+        self.directory = entry.directory
+        self.state_dir = server.config.state_dir(entry.key)
+        self.components = server.components.view(entry)
+        self._scheduler = None
+        self._closed = False
+        init_mod = server.components.modules.get(entry.namespace) if entry.namespace else None
+        first_start = seed_state(self.directory, self.state_dir)
+        self.project_file = self.state_dir / PROJECT_FILE
+        try:
+            options = project_options(init_mod, self.directory) if init_mod is not None else {}
+        except ValueError as exc:
+            raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
+        for name in self.IGNORED_OPTIONS:
+            options.pop(name, None)
+        try:
+            has_database = "database" in load_project(self.project_file, lazy=True)
+        except ProjectError as exc:
+            raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
+        if not has_database:
+            options["database_url"] = f"sqlite:///{self.state_dir / STATE_DB}"
+        self.params: dict[str, Any] = dict(
+            project=self.project_file,
+            project_dir=self.directory,
+            env_allowlist=list(entry.env),
+            auth_config=AuthConfig.from_module(init_mod) if init_mod is not None else None,
+            settings_sources=dict.fromkeys(options, "__init__.py"),
+            **options,
+        )
+        if self.params["auth_config"] is None:
+            del self.params["auth_config"]
+        try:
+            self.app: FlowDashApp = FlowDashApp._without_session(self.components, **self.params)
+        except (ProjectError, ValueError, ComponentLibraryError) as exc:
+            self._lift_env()
+            raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
+        seed = getattr(init_mod, "seed", None)
+        if first_start:
+            if callable(seed) and self.app.store is not None:
+                with self.app._app_scope():
+                    seeded = seed(self.app.store, resolve_identity().user)
+                logger.info("Seeded the workspace %r: %s", self.key, seeded)
+            _mark_seeded(self.state_dir)
+
+    @property
+    def store(self):
+        """The workspace's asset store."""
+        return self.app.store
+
+    @property
+    def source_registry(self):
+        """The workspace's data sources."""
+        return self.app.source_registry
+
+    @property
+    def ledger(self):
+        """The workspace's usage ledger."""
+        return self.app._usage_ledger()
+
+    @property
+    def audit(self):
+        """The workspace's audit log."""
+        return self.app._audit_trail()
+
+    def start_schedules(self):
+        """Run the workspace's scheduled reports in this process; see `FlowDashApp.start_schedules`."""
+        from panel_flowdash.app import FlowDashApp
+
+        self._scheduler = FlowDashApp.start_schedules(registry=self.components, **self.params)
+        return self._scheduler
+
+    def build_routes(self, **params) -> dict[str, Any]:
+        """Return the workspace's routes, see `FlowDashApp.build_routes`, e.g. with its ``mount``."""
+        from panel_flowdash.app import FlowDashApp
+
+        return FlowDashApp.build_routes(registry=self.components, **self.params, **params)
+
+    def close(self) -> None:
+        """Stop the schedules and release the databases and the environment it opened."""
+        if self._closed:
+            return
+        self._closed = True
+        scheduler = self._scheduler
+        if scheduler is not None:
+            import panel as pn
+
+            scheduler.context = None
+            try:
+                pn.state.cancel_task(scheduler.name)
+            except KeyError:
+                pass
+        url = self.params.get("database_url")
+        if url is not None:
+            _release_database(url)
+        self._lift_env()
+
+    def _lift_env(self) -> None:
+        from panel_flowdash.project import _ENV_LOCK, _RESTRICTED
+
+        environ = getattr(getattr(self, "app", None), "_environ", None)
+        with _ENV_LOCK:
+            for path in (self.directory.resolve(), self.state_dir.resolve()):
+                if environ is None or _RESTRICTED.get(path) is environ:
+                    _RESTRICTED.pop(path, None)
+
+    def __repr__(self) -> str:  # noqa: D105
+        return f"WorkspaceRuntime({self.key!r}, state_dir={str(self.state_dir)!r})"
+
+
+def _release_database(url: str) -> None:
+    """Drop this process's stores of the database at *url* and close its connections."""
+    from panel_flowdash import database, sql_store
+
+    with database._STORES_LOCK:
+        for key in [k for k in database._STORES if k[0] == url]:
+            database._STORES.pop(key)
+    with sql_store._DATABASES_LOCK:
+        for key in [k for k in sql_store._DATABASES if k[0] == url]:
+            sql_store._DATABASES.pop(key).dispose()
+
+
+# ---------------------------------------------------------------------------
+# The server database
+# ---------------------------------------------------------------------------
+
+#: The server-wide roles the database may grant.
+SERVER_ROLES = ("admin",)
+
+
+class ServerDatabase:
+    """The server database's ``workspaces`` and ``server_roles`` tables.
+
+    The workspaces of ``workspaces.yaml`` are rows with the source
+    ``config``, written from the file at every start: the file wins for the
+    keys it defines. Workspaces made in the app (source ``app``) keep
+    their rows.
+    """
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    @classmethod
+    def open(cls, url: str, prefix: str = "flowdash_") -> ServerDatabase:
+        """Return the server database at *url*, its tables created when missing."""
+        from panel_flowdash import sql_store
+
+        return cls(sql_store.database(url, prefix))
+
+    def sync_config(self, config: WorkspacesConfig, by: str = "workspaces.yaml") -> None:
+        """Write the workspaces of *config* as ``config`` rows, over any row of the same key."""
+        import sqlalchemy as sa
+
+        table = self.db.tables["workspaces"]
+        now = dt.datetime.now(dt.UTC)
+
+        def write(conn):
+            existing = {
+                row.key: row
+                for row in conn.execute(
+                    self.db.lock(table, table.c.key.in_(list(config.workspaces)))
+                )
+            }
+            for key, entry in config.workspaces.items():
+                values = dict(
+                    title=entry.title,
+                    description=entry.description or None,
+                    source="config",
+                    settings_json=json.dumps(entry.settings(), sort_keys=True),
+                    archived_at=None,
+                )
+                if key in existing:
+                    conn.execute(sa.update(table).where(table.c.key == key).values(**values))
+                else:
+                    conn.execute(
+                        sa.insert(table).values(key=key, created_by=by, created_at=now, **values)
+                    )
+
+        self.db.run(write, retry_unique=True)
+
+    def workspaces(self, config: WorkspacesConfig | None = None) -> list[dict[str, Any]]:
+        """Return the workspaces not archived: those of *config* in its order, then the app's.
+
+        A ``config`` row whose key the file no longer has is left out, as is
+        an ``app`` row the file now defines.
+        """
+        import sqlalchemy as sa
+
+        table = self.db.tables["workspaces"]
+        rows = self.db.run(
+            lambda conn: list(conn.execute(sa.select(table).where(table.c.archived_at.is_(None)))),
+            write=False,
+        )
+        defined = list(config.workspaces) if config is not None else []
+        by_key = {row.key: row for row in rows}
+        result = [self._row(by_key[key]) for key in defined if key in by_key]
+        result += [
+            self._row(row)
+            for row in sorted(rows, key=lambda r: r.key)
+            if row.key not in defined and (row.source == "app" or config is None)
+        ]
+        return result
+
+    @staticmethod
+    def _row(row) -> dict[str, Any]:
+        return {
+            "key": row.key,
+            "title": row.title,
+            "description": row.description or "",
+            "source": row.source,
+            "settings": json.loads(row.settings_json or "{}"),
+            "created_by": row.created_by,
+            "created_at": row.created_at,
+        }
+
+    def roles(self, role: str = "admin") -> list[str]:
+        """Return the ids of the users granted the server-wide *role*."""
+        import sqlalchemy as sa
+
+        table = self.db.tables["server_roles"]
+        rows = self.db.run(
+            lambda conn: list(
+                conn.execute(sa.select(table.c.user_id).where(table.c.role == role))
+            ),
+            write=False,
+        )
+        return sorted(row.user_id for row in rows)
+
+    def grant(self, user_id: str, role: str = "admin", by: str | None = None) -> None:
+        """Grant *user_id* the server-wide *role*; granting it again changes nothing."""
+        import sqlalchemy as sa
+
+        if role not in SERVER_ROLES:
+            raise ValueError(f"Unknown server role {role!r}; known: {', '.join(SERVER_ROLES)}.")
+        table = self.db.tables["server_roles"]
+
+        def write(conn):
+            found = conn.execute(
+                sa.select(table.c.user_id).where(table.c.user_id == user_id, table.c.role == role)
+            ).first()
+            if found is None:
+                conn.execute(
+                    sa.insert(table).values(
+                        user_id=user_id,
+                        role=role,
+                        granted_by=by,
+                        granted_at=dt.datetime.now(dt.UTC),
+                    )
+                )
+
+        self.db.run(write, retry_unique=True)
+
+    def revoke(self, user_id: str, role: str = "admin") -> None:
+        """Take the server-wide *role* from *user_id*."""
+        import sqlalchemy as sa
+
+        table = self.db.tables["server_roles"]
+        self.db.run(
+            lambda conn: conn.execute(
+                sa.delete(table).where(table.c.user_id == user_id, table.c.role == role)
+            )
+        )
+
+
+# ---------------------------------------------------------------------------
+# The server
+# ---------------------------------------------------------------------------
+
+
+class WorkspaceServer:
+    """The workspaces of one ``workspaces.yaml``: shared components, server database and runtimes.
+
+    Nothing is served: `runtime` builds a workspace when first asked for.
+    The server database is ``FLOWDASH_USERS_DATABASE_URL`` if set, else
+    ``server.db`` in the state directory.
+    """
+
+    def __init__(self, config: WorkspacesConfig):
+        self.config = config
+        self.components = ServerComponents(config)
+        self._runtimes: dict[str, Any] = {}
+        self._lock = threading.RLock()
+        self._database: ServerDatabase | None = None
+
+    @property
+    def database_url(self) -> str:
+        """The URL of the server database."""
+        import os
+
+        from panel_flowdash.users import USERS_DATABASE_ENV
+
+        return os.environ.get(USERS_DATABASE_ENV) or f"sqlite:///{self.config.server.database}"
+
+    @property
+    def database(self) -> ServerDatabase:
+        """The server database, with the workspaces of the file written to it."""
+        with self._lock:
+            if self._database is None:
+                self.config.server.state.mkdir(parents=True, exist_ok=True)
+                database = ServerDatabase.open(self.database_url)
+                database.sync_config(self.config)
+                self._database = database
+            return self._database
+
+    def runtime(self, key: str) -> Any:
+        """Return the runtime of the workspace *key*, built the first time."""
+        with self._lock:
+            runtime = self._runtimes.get(key)
+            if runtime is None:
+                entry = self.config.workspaces.get(key)
+                if entry is None:
+                    raise KeyError(f"No workspace {key!r} in {self.config.path}.")
+                runtime = self._runtimes[key] = _factory(entry.kind)(entry, self)
+            return runtime
+
+    def runtimes(self) -> dict[str, Any]:
+        """Return the runtimes built so far."""
+        with self._lock:
+            return dict(self._runtimes)
+
+    def close(self, keys: Iterable[str] | None = None) -> None:
+        """Close the runtimes of *keys*, by default all of them."""
+        with self._lock:
+            for key in list(self._runtimes if keys is None else keys):
+                runtime = self._runtimes.pop(key, None)
+                if runtime is not None:
+                    runtime.close()
+
+
+__all__ = [
+    "ENTRY_POINT_GROUP",
+    "SERVER_ROLES",
+    "STATE_DB",
+    "ServerComponents",
+    "ServerDatabase",
+    "WorkspaceError",
+    "WorkspaceRuntime",
+    "WorkspaceServer",
+    "register_kind",
+    "registered_kinds",
+    "seed_state",
+    "unregister_kind",
+]
