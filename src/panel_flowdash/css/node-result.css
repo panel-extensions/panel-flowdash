@@ -1,0 +1,10 @@
+.fd-node-stale {
+  align-items: center; gap: var(--fd-space-3, 8px); flex-wrap: wrap;
+  padding: var(--fd-space-2, 4px) var(--fd-space-4, 12px); border-radius: var(--fd-radius-sm, 4px);
+  background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
+  color: var(--mui-palette-warning-dark, #b45309); font-size: var(--fd-text-lg, 0.875rem);
+}
+.fd-node-caption { color: var(--mui-palette-text-secondary, #666); font-size: var(--fd-text-sm, 0.75rem); }
+.fd-node-caption .fd-node-mark { color: var(--fd-node-accent, inherit); }
+.fd-node-note { color: var(--mui-palette-text-secondary, #666); font-size: var(--fd-text-md, 0.8125rem); }
+.fd-node-note.fd-node-error { color: var(--mui-palette-error-main, #d32f2f); }

@@ -111,6 +111,22 @@ def test_a_viewer_sees_the_stale_answer_without_regenerate(page):
     expect(tile.get_by_role("button", name="Regenerate")).to_have_count(0)
 
 
+def test_the_stale_bar_and_caption_take_the_shared_result_styles(page):
+    calls = Calls()
+    editor, source, node = _editor(calls, editable=False, read_only=True)
+    _generate(editor, node)
+    serve_component(page, editor)
+    tile = page.locator(".fd-model-node")
+    expect(tile.get_by_text("Stored answer.")).to_be_visible(timeout=15000)
+    editor._component_instances[source].subtype = "a"
+    stale = tile.locator(".fd-node-stale")
+    expect(stale).to_be_visible()
+    # The warning tint, not a transparent row.
+    expect(stale).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    # The caption's mark takes the Model node's accent.
+    expect(tile.locator(".fd-node-mark")).to_have_css("color", "rgb(124, 77, 255)")
+
+
 def test_the_report_block_shows_the_stored_answer_and_its_caption(page):
     calls = Calls()
     editor, _source, node = _editor(calls, editable=False)

@@ -623,7 +623,7 @@ async def test_a_call_over_the_time_cap_is_stopped(calls):
     assert await tool.run() is None
     assert "longer than the node's cap of 0.05 s" in tool.message
     assert audited[-1]["status"] == "failed"
-    assert "fd-tool-error" in tool._note.object
+    assert "fd-node-error" in tool._note.object
 
 
 async def test_a_failing_tool_shows_the_error_on_the_node(calls):

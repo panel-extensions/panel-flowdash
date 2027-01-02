@@ -1601,7 +1601,7 @@ class Model(_AutoRefresh, Viewer):
             self._regenerate_button,
             margin=0,
             sizing_mode="stretch_width",
-            **sheet_params("model-result", css_classes=["fd-model-stale"]),
+            css_classes=["fd-node-stale"],
         )
         self._text_pane = markdown_pane(
             "", margin=0, sizing_mode="stretch_width", css_classes=["fd-model-text"]
@@ -1614,7 +1614,10 @@ class Model(_AutoRefresh, Viewer):
             visible=False,
         )
         self._caption = AssetHTML(
-            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("model-result")]
+            "",
+            margin=0,
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("node-result"), AssetSheet("model-result")],
         )
         self._run_link = pn.ui.Button(
             label="Regenerate",
@@ -1625,7 +1628,7 @@ class Model(_AutoRefresh, Viewer):
             on_click=self._on_regenerate,
         )
         self._note = AssetHTML(
-            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("model-result")]
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("node-result")]
         )
         self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
@@ -1640,7 +1643,7 @@ class Model(_AutoRefresh, Viewer):
             self._shown,
             margin=0,
             sizing_mode="stretch_width",
-            **sheet_params("model-result", css_classes=["fd-model-node"]),
+            **sheet_params("node-result", "model-result", css_classes=["fd-model-node"]),
         )
         self._update_view()
 
@@ -1701,7 +1704,7 @@ class Model(_AutoRefresh, Viewer):
                 else result.caption()
             )
             self._caption.object = (
-                '<span class="fd-model-caption"><span class="fd-model-spark" '
+                '<span class="fd-node-caption"><span class="fd-node-mark" '
                 f'aria-hidden="true">\u2726</span> {html.escape(caption)}'
                 f"{kept}</span>"
             )
@@ -1720,7 +1723,7 @@ class Model(_AutoRefresh, Viewer):
             disabled=self.running,
         )
         self._progress.visible = self.running
-        classes = "fd-model-note fd-model-error" if self.message else "fd-model-note"
+        classes = "fd-node-note fd-node-error" if self.message else "fd-node-note"
         self._note.object = (
             f'<span class="{classes}">{html.escape(self.message)}</span>' if self.message else ""
         )
