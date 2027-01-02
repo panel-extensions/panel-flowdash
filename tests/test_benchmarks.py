@@ -394,12 +394,32 @@ def test_measuring_a_connected_document_still_sends_its_new_models_in_full(bench
         doc.add_root(column.get_root(doc))
         bench.connect_client(doc)
         with CounterProbe() as probe:
-            column.append(pn.ui.Markdown("Added paragraph " * 200))
-            bench.serialize_document(doc)
+            # Inside the hold the patch is delivered after the document is serialized.
+            with pn.io.hold(doc):
+                column.append(pn.ui.Markdown("Added paragraph " * 200))
+                bench.serialize_document(doc)
     counts = probe.collect()
     assert counts["bokeh_patches"] == 1
     # The new paragraph's text travels with its model, not as a bare id.
     assert counts["ws_patch_bytes"] > len("Added paragraph " * 200)
+    bench.dispose_doc(doc)
+
+
+def test_a_model_added_and_then_changed_in_a_hold_sends_both_patches(bench, event_loop_set):
+    from bench_counters import CounterProbe
+
+    doc = Document()
+    column = pn.ui.Column(pn.ui.Markdown("Intro"))
+    with bench.set_curdoc(doc):
+        doc.add_root(column.get_root(doc))
+        bench.connect_client(doc)
+        with CounterProbe() as probe:
+            added = pn.ui.Markdown("first")
+            column.append(added)
+            with pn.io.hold(doc):
+                added.object = "second"
+    counts = probe.collect()
+    assert counts["bokeh_patches"] == 2
     bench.dispose_doc(doc)
 
 
@@ -681,6 +701,10 @@ def test_gate_doesnt_compare_patches_counted_another_way(bench):
         "param_watchers",
     }
     assert uncompared(base, cand) == []
+
+    del cand["meta"]["patch_counting"]
+    assert _statuses(evaluate(base, cand))[("a", "bokeh_patches")] == RECOUNTED
+    assert any("not gated" in note for note in uncompared(base, cand))
 
 
 def test_gate_summary_lists_the_scenarios_it_did_not_compare(bench, tmp_path):
