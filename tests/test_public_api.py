@@ -824,6 +824,7 @@ def test_each_package_says_what_it_exports(package):
                 "chip",
                 "escape_markdown",
                 "icon_only_below",
+                "icon_only_params",
                 "page_column",
                 "preview_kinds",
                 "register_formatter",

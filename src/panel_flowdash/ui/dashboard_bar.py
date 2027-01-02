@@ -12,7 +12,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
-from panel_flowdash.ui.compiled import AssetSheet, sheet_params, stylesheet
+from panel_flowdash.ui.compiled import sheet_params, stylesheet
 from panel_flowdash.ui.dashboard_actions import DashboardActions, _tab, _view
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
@@ -77,7 +77,8 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     :mod:`panel_flowdash.ui`); without it the control never drops its label.
     The options of a toggle group show their
     names as tooltips; a button that is disabled, where its own tooltip
-    cannot show, shows *disabled_tooltip*.
+    cannot show, shows *disabled_tooltip*. The tooltips are drawn by the bar's
+    tooltip sheet, which :func:`icon_only_params` attaches with these rules.
     """
     disabled = (
         f'.MuiButton-root.Mui-disabled {{ --fd-tip: "{disabled_tooltip}"; --fd-arrow: ""; }}'
@@ -85,7 +86,6 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
         else ""
     )
     return f"""
-{AssetSheet("bar-tooltips").text()}
 @container {BAR_CONTAINER} (max-width: {width - 0.05}px) {{
   .MuiButton-root, .MuiToggleButton-root {{ font-size: 0 !important; min-width: 0 !important; }}
   .MuiButton-startIcon {{ margin: 0 !important; }}
@@ -101,6 +101,21 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
 
 
 ICON_ONLY_WHEN_COMPACT = icon_only_below(COMPACT_BREAKPOINT)
+
+
+def icon_only_params(
+    width: int, disabled_tooltip: str | None = None, *, css_classes=(), stylesheets=()
+) -> dict[str, list[str]]:
+    """Return the ``css_classes`` and ``stylesheets`` of a host control shown as its icon below *width*.
+
+    They add :func:`icon_only_below`'s rules and the bar's tooltip sheet, the
+    one FlowDash's own bar controls share, to *css_classes* and *stylesheets*.
+    Create the control in the session that shows it, as the sheet is resolved
+    for that session.
+    """
+    rules = icon_only_below(width, disabled_tooltip)
+    return sheet_params("bar-tooltips", css_classes=css_classes, stylesheets=[*stylesheets, rules])
+
 
 # Below this window width Settings leaves the edit actions for the overflow
 # menu, so the title keeps its room. The menu's entries follow Page.breakpoint,
