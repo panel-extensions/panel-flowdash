@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import functools
 import importlib.metadata
 import json
 import logging
@@ -36,7 +37,13 @@ from panel_flowdash.namespaces import (
     NamespaceError,
     import_directory,
 )
-from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project
+from panel_flowdash.project import (
+    PROJECT_FILE,
+    HostStorage,
+    ProjectError,
+    host_directory,
+    load_project,
+)
 from panel_flowdash.workspace_config import (
     FLOWDASH_KIND,
     WorkspaceEntry,
@@ -351,6 +358,9 @@ class WorkspaceRuntime:
         self._scheduler = None
         self._closed = False
         self._db: Database | None = None
+        self._host: HostStorage | None = None
+        # Sessions, routes and schedules enter under it, so none outlives `close`.
+        self._lock = threading.RLock()
         init_mod = server.components.modules.get(entry.namespace) if entry.namespace else None
         first_start = seed_state(self.directory, self.state_dir)
         self.project_file = self.state_dir / PROJECT_FILE
@@ -393,17 +403,24 @@ class WorkspaceRuntime:
             raise
 
     def _open_storage(self) -> dict[str, Any]:
-        """Open the state database, owned by this runtime alone; return the app options using it."""
+        """Open the state database, owned by this runtime alone; return the app options using it.
+
+        The state directory is registered as host-owned first, so no reader
+        of its project file resolves a database or stores of its own.
+        """
         from panel_flowdash import sql_store
         from panel_flowdash.oauth import oauth_manager_for
 
         self._db = db = sql_store.Database(sqlite_url(self.state_dir / STATE_DB))
+        self._host = host = HostStorage(
+            db,
+            sql_store.SQLAssetStore(db),
+            sql_store.SQLUsageLedger(db),
+            sql_store.SQLAuditTrail(db),
+        )
+        host_directory(self.state_dir, host)
         return {
-            "host_storage": (
-                sql_store.SQLAssetStore(db),
-                sql_store.SQLUsageLedger(db),
-                sql_store.SQLAuditTrail(db),
-            ),
+            "host_storage": host.stores,
             "oauth_manager": oauth_manager_for(None, store=sql_store.SQLOAuthStore(db)),
         }
 
@@ -446,7 +463,7 @@ class WorkspaceRuntime:
         """
         from panel_flowdash.app import FlowDashApp
 
-        with self._server._lock:
+        with self._lock:
             self._check_open()
             scheduler = FlowDashApp.start_schedules(registry=self.components, **self.params)
             if scheduler is None:
@@ -457,17 +474,33 @@ class WorkspaceRuntime:
             return scheduler
 
     def build_routes(self, **params) -> dict[str, Any]:
-        """Return the workspace's routes, see `FlowDashApp.build_routes`, e.g. with its ``mount``."""
+        """Return the workspace's routes, see `FlowDashApp.build_routes`, e.g. with its ``mount``.
+
+        Each session enters through the runtime: it starts the schedules if
+        they are not running, and is refused once the runtime is closed.
+        """
         from panel_flowdash.app import FlowDashApp
 
-        with self._server._lock:
+        with self._lock:
             self._check_open()
             try:
-                return FlowDashApp.build_routes(
+                routes = FlowDashApp.build_routes(
                     registry=self.components, **{**self.params, **params}
                 )
             except ProjectError as exc:
                 raise WorkspaceError(f"Workspace {self.key!r}: {exc}") from None
+        return {route: self._session(factory) for route, factory in routes.items()}
+
+    def _session(self, factory: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(factory)
+        def session(*args, **kwargs):
+            with self._lock:
+                self._check_open()
+                if self._scheduler is None:
+                    self.start_schedules()
+                return factory(*args, **kwargs)
+
+        return session
 
     def _check_open(self) -> None:
         if self._closed:
@@ -481,7 +514,7 @@ class WorkspaceRuntime:
         Every step is tried; the first failure is raised after the rest.
         The server forgets the runtime, so asking for it again builds it anew.
         """
-        with self._server._lock:
+        with self._server._lock, self._lock:
             if self._closed:
                 return
             self._closed = True
@@ -547,7 +580,13 @@ class WorkspaceRuntime:
         )
 
     def _release_database(self) -> None:
-        """Close the state database's connections, if the runtime opened it."""
+        """Close the state database's connections, if the runtime opened it.
+
+        The state directory stays host-owned, closed: nothing reads its
+        project file's storage sections once the runtime let go.
+        """
+        if self._host is not None:
+            self._host.closed = True
         db, self._db = self._db, None
         if db is not None:
             db.dispose()
@@ -743,7 +782,11 @@ class WorkspaceServer:
             if self._database is None:
                 _private_dirs(self.config.server.state)
                 database = ServerDatabase.open(self.database_url)
-                database.sync_config(self.config)
+                try:
+                    database.sync_config(self.config)
+                except BaseException:
+                    database.close()
+                    raise
                 self._database = database
             return self._database
 

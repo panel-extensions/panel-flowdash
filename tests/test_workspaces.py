@@ -58,6 +58,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.delenv("FLOWDASH_DATABASE_URL", raising=False)
     monkeypatch.setattr(app_module, "_SETTINGS_PROJECTS", {})
     monkeypatch.setattr(project_module, "_RESTRICTED", {})
+    monkeypatch.setattr(project_module, "_HOSTED", {})
     return monkeypatch
 
 
@@ -1263,3 +1264,173 @@ def test_a_state_root_problem_is_reported_once_without_its_value(env, tmp_path, 
     err = capsys.readouterr().err
     assert "hidden-state-root-value" not in err
     assert err.count("ERROR:") == 1 and "server.state: is not a directory." in err
+
+
+SAVED_STORAGE = {
+    "database": "database:\n  url: sqlite:///alternate.db\n",
+    "stores": "stores:\n  local: {type: json, path: ./local}\n",
+    "store_routing": "store_routing:\n  - {default: local}\n",
+}
+
+
+def _opened() -> set:
+    from panel_flowdash import database
+
+    return {*sql_store._DATABASES, *database._STORES}
+
+
+def _files(root) -> set:
+    # SQLite's and the project file's companion files come and go with each write.
+    return {
+        p for p in root.rglob("*") if not p.name.endswith(("-wal", "-shm", "-journal", ".lock"))
+    }
+
+
+@pytest.mark.parametrize("section", list(SAVED_STORAGE))
+def test_a_saved_storage_section_reaches_no_entry_point(env, tmp_path, servers, section):
+    from panel_flowdash import users
+    from panel_flowdash.ai import ledger_for
+    from panel_flowdash.audit import trail_for
+    from panel_flowdash.database import database_config
+
+    env.setenv("FLOWDASH_DATABASE_URL", f"sqlite:///{tmp_path / 'operator.db'}")
+    one = _project(tmp_path, "one")
+    server = servers(
+        _config(tmp_path, f"one:\n  directory: {one}\n  env: [FLOWDASH_DATABASE_URL]\n")
+    )
+    runtime = server.runtime("one")
+    runtime.build_routes(mount="/w/one")
+    scheduler = runtime.start_schedules()
+    gate = users.mount_gate("/w/one")
+    assert gate.directory(create=True) is not None
+    state = runtime.state_dir
+    opened, files = _opened(), _files(tmp_path)
+
+    # Saved by another process, or by hand, while the workspace runs.
+    (state / PROJECT_FILE).write_text("title: One\n" + SAVED_STORAGE[section])
+    refused = rf"{PROJECT_FILE}:2:1: {section}: the server decides"
+    with pytest.raises(users.DirectoryUnavailable, match=refused):
+        gate.directory()
+    with pytest.raises(users.DirectoryUnavailable, match=refused):
+        scheduler.context.workspace_groups("sample")
+    with pytest.raises(WorkspaceError, match=refused):
+        runtime.build_routes(mount="/w/one")
+    with pytest.raises(ProjectError, match=refused):
+        app_module.FlowDashApp._without_session(runtime.components, **runtime.params)
+    with pytest.raises(ProjectError, match=refused):
+        project_module.load_project(state / PROJECT_FILE)
+    assert runtime.start_schedules() is None
+    # The admin pages and anything else asking by directory get the runtime's own.
+    assert ledger_for(state) is runtime.ledger and trail_for(state) is runtime.audit
+    config = database_config(project_dir=state)
+    assert config.url == sqlite_url(state / STATE_DB) and config.storage is not None
+
+    assert _opened() == opened
+    assert _files(tmp_path) == files
+
+    server.close()
+    with pytest.raises(users.DirectoryUnavailable, match="is closed"):
+        gate.directory()
+    assert _opened() == opened
+    assert _files(tmp_path) == files
+
+
+def test_the_user_directory_uses_the_runtime_database(env, tmp_path, servers):
+    from panel_flowdash import users
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    runtime.build_routes(mount="/w/one")
+    opened = _opened()
+    directory = users.mount_gate("/w/one").directory(create=True)
+    assert directory.db is runtime.store.db
+    assert _opened() == opened
+
+
+def _served(path):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from bokeh.document import Document
+    from panel.io.state import set_curdoc
+
+    doc = Document()
+    request = SimpleNamespace(
+        path=path, app_path=path, arguments={}, cookies={}, headers={}, uri=path
+    )
+    context = SimpleNamespace(id="session", session=None, request=request, server_context=None)
+    return doc, patch.object(Document, "session_context", context), set_curdoc(doc)
+
+
+def test_the_first_session_starts_the_schedules_through_the_runtime(env, tmp_path, servers):
+    import panel as pn
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    runtime = server.runtime("one")
+    (factory,) = runtime.build_routes(mount="/w/one").values()
+    assert runtime._scheduler is None
+    _, context, curdoc = _served("/w/one")
+    with context, curdoc:
+        factory()
+    scheduler = runtime._scheduler
+    assert scheduler is not None and scheduler.context is not None
+    assert [n for n in pn.state._scheduled if n.endswith(scheduler.name)]
+    server.close()
+    assert scheduler.context is None
+    assert not [n for n in pn.state._scheduled if n.endswith(scheduler.name)]
+
+
+def test_a_retained_route_refuses_once_its_runtime_is_closed(env, tmp_path, servers, monkeypatch):
+    import panel as pn
+
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    (factory,) = server.runtime("one").build_routes(mount="/w/one").values()
+    server.close()
+    opened = []
+    init = sql_store.Database.__init__
+
+    def record(self, *args, **kwargs):
+        opened.append(self)
+        init(self, *args, **kwargs)
+
+    monkeypatch.setattr(sql_store.Database, "__init__", record)
+    scheduled = dict(pn.state._scheduled)
+    _, context, curdoc = _served("/w/one")
+    with context, curdoc, pytest.raises(WorkspaceError, match="is closed"):
+        factory()
+    assert opened == [] and pn.state._scheduled == scheduled
+    assert project_module._RESTRICTED == {}
+
+    # Nor through the runtime built to replace it.
+    again = server.runtime("one")
+    restricted = dict(project_module._RESTRICTED)
+    opened.clear()
+    _, context, curdoc = _served("/w/one")
+    with context, curdoc, pytest.raises(WorkspaceError, match="is closed"):
+        factory()
+    assert opened == [] and project_module._RESTRICTED == restricted
+    assert again._scheduler is None
+
+
+def test_a_failed_server_database_sync_releases_its_pool(
+    env, tmp_path, servers, monkeypatch, disposed
+):
+    one = _project(tmp_path, "one")
+    server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
+    sync = ServerDatabase.sync_config
+
+    def fail(self, config, by="workspaces.yaml"):
+        raise RuntimeError("cannot sync")
+
+    monkeypatch.setattr(ServerDatabase, "sync_config", fail)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="cannot sync"):
+            _ = server.database
+    assert len(disposed) == 2 and disposed[0] is not disposed[1]
+    monkeypatch.setattr(ServerDatabase, "sync_config", sync)
+    database = server.database
+    assert database.db not in disposed and server.database is database
+    assert [w["key"] for w in database.workspaces(server.config)] == ["one"]

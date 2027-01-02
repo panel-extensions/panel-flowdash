@@ -121,6 +121,7 @@ from panel_flowdash.project import (
     file_present,
     file_seen,
     load_project,
+    refuse_host_storage,
     resolve_project,
     restrict_env,
     use_environ,
@@ -297,28 +298,6 @@ def _restrict_env(
     for directory in {pathlib.Path(d).resolve() for d in directories if d is not None}:
         restrict_env(directory, environ)
     return environ
-
-
-#: The project file sections choosing where the assets, ledger and audit log live.
-HOST_STORAGE_SECTIONS = ("database", "stores", "store_routing")
-
-
-def _refuse_host_storage(project: Project | None) -> None:
-    """Raise a `ProjectError` at each section of *project* choosing storage the host owns."""
-    if project is None:
-        return
-    problems = [
-        project.problem(
-            (section,),
-            f"{section}: the server decides where this workspace keeps its assets, "
-            "ledger and audit log (its state directory): remove this section.",
-            key=True,
-        )
-        for section in HOST_STORAGE_SECTIONS
-        if section in project.data
-    ]
-    if problems:
-        raise ProjectError(problems)
 
 
 def _project_dirs(project: t.Any, project_dir: t.Any) -> tuple[t.Any, ...]:
@@ -1207,8 +1186,10 @@ class FlowDashApp(Viewer):
         directory (see `panel_flowdash.workspaces`). The app keeps its data
         there and nowhere else: it never opens `database_url` or the stores
         a project file names, and refuses a project file with a ``database``,
-        ``stores`` or ``store_routing`` section whenever it reads one. None,
-        the default, resolves the stores as described under `database_url`.""",
+        ``stores`` or ``store_routing`` section whenever it reads one. The
+        host runs its scheduled reports too: a session never starts them.
+        None, the default, resolves the stores as described under
+        `database_url`.""",
     )
 
     project_dir = param.Path(doc="Path to the project directory.")
@@ -2089,7 +2070,7 @@ class FlowDashApp(Viewer):
             except (ProjectError, OSError) as exc:
                 logger.warning("Not reading the project file's database: %s", exc)
         if self.host_storage is not None:
-            _refuse_host_storage(project)
+            refuse_host_storage(project)
             self._database = tuple(self.host_storage)
             self.store = self.host_storage[0]
             return
@@ -2277,7 +2258,7 @@ class FlowDashApp(Viewer):
         The context is built from a copy of this app's configuration, so the
         scheduler holds no reference to this session.
         """
-        if not self.schedule_reports or self.store is None:
+        if not self.schedule_reports or self.store is None or self.host_storage is not None:
             return None
         if pn.state.curdoc is None or pn.state.curdoc.session_context is None:
             return None
@@ -7229,7 +7210,7 @@ class FlowDashApp(Viewer):
                 project = cls._load_project(project, registry, project_dir)
                 params["project"] = project
             if params.get("host_storage") is not None:
-                _refuse_host_storage(project)
+                refuse_host_storage(project)
                 params["store"] = params["host_storage"][0]
             elif params.get("store") is None and project is not None and "stores" in project:
                 config = database_config(

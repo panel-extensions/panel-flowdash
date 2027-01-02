@@ -54,8 +54,10 @@ from panel_flowdash.value_text import error_text
 __all__ = [
     "ENTRY_POINT_GROUP",
     "FILE_LOCK",
+    "HOST_STORAGE_SECTIONS",
     "KEY",
     "PROJECT_FILE",
+    "HostStorage",
     "Problem",
     "Project",
     "ProjectEnviron",
@@ -69,10 +71,13 @@ __all__ = [
     "environ_for",
     "expand_env",
     "find_project",
+    "host_directory",
+    "host_storage",
     "load_entry_points",
     "load_project",
     "parse_project",
     "parse_project_data",
+    "refuse_host_storage",
     "register_section",
     "resolve_project",
     "restrict_env",
@@ -383,6 +388,113 @@ def restrict_env(
         environ = allowed if isinstance(allowed, ProjectEnviron) else ProjectEnviron(allowed)
         _RESTRICTED[key] = environ
         return environ
+
+
+#: The project file sections choosing where the assets, ledger and audit log live.
+HOST_STORAGE_SECTIONS = ("database", "stores", "store_routing")
+
+
+class HostStorage:
+    """The asset store, usage ledger and audit log a host keeps for the project files of one directory.
+
+    A workspace's runtime opens them in its state directory and registers
+    them with `host_directory`: from then on every reader of a project file
+    there refuses a ``database``, ``stores`` or ``store_routing`` section
+    (`parse_project_data`), and every lookup of the project's storage
+    (`~panel_flowdash.database.database_config`, ``ledger_for``,
+    ``trail_for``, the user directory) finds these, never the project's
+    or the environment's. Once ``closed``, such lookups raise ``ValueError``
+    rather than open anything.
+    """
+
+    def __init__(self, db: Any, store: Any, ledger: Any, audit: Any):
+        self.db = db
+        self.store = store
+        self.ledger = ledger
+        self.audit = audit
+        self.closed = False
+
+    @property
+    def stores(self) -> tuple[Any, Any, Any]:
+        """The asset store, usage ledger and audit log."""
+        return (self.store, self.ledger, self.audit)
+
+    @property
+    def config(self) -> Any:
+        """The `~panel_flowdash.database.DatabaseConfig` naming this database."""
+        from panel_flowdash.database import DatabaseConfig
+
+        url = self.db.url.render_as_string(hide_password=False)
+        return DatabaseConfig(url, self.db.prefix, storage=self)
+
+
+_HOSTED_LOCK = threading.Lock()
+_HOSTED: dict[str, HostStorage] = {}
+
+
+def _directory_key(directory: str | os.PathLike) -> str:
+    return os.path.realpath(os.path.abspath(os.fspath(directory)))
+
+
+def host_directory(directory: str | os.PathLike, storage: HostStorage) -> None:
+    """Keep the data of the project files in *directory* in *storage*, see `HostStorage`.
+
+    The directory stays host-owned once *storage* is closed, so nothing
+    reads its project files' storage sections after the host let go.
+    """
+    with _HOSTED_LOCK:
+        _HOSTED[_directory_key(directory)] = storage
+
+
+def host_storage(directory: str | os.PathLike | None) -> HostStorage | None:
+    """Return the storage the host keeps for *directory*, None if it keeps none.
+
+    Raises ``ValueError`` when the host closed it.
+    """
+    if directory is None or not _HOSTED:
+        return None
+    with _HOSTED_LOCK:
+        storage = _HOSTED.get(_directory_key(directory))
+    if storage is not None and storage.closed:
+        raise ValueError(
+            f"The workspace keeping its data in {directory} is closed: nothing is read there."
+        )
+    return storage
+
+
+def _host_owned(source: str | None) -> bool:
+    if source is None or not _HOSTED:
+        return False
+    with _HOSTED_LOCK:
+        return _directory_key(os.path.dirname(os.path.abspath(source))) in _HOSTED
+
+
+def _storage_problems(
+    data: Mapping[str, Any], positions: Mapping[tuple, tuple[int, int]], source: str | None
+) -> list[Problem]:
+    problems = []
+    for section in HOST_STORAGE_SECTIONS:
+        if section in data:
+            line, column = positions.get((section, KEY)) or positions.get((section,), (None, None))
+            problems.append(
+                _problem(
+                    f"{section}: the server decides where this workspace keeps its assets, "
+                    "ledger and audit log (its state directory): remove this section.",
+                    source,
+                    line,
+                    column,
+                    (section,),
+                )
+            )
+    return problems
+
+
+def refuse_host_storage(project: Project | None) -> None:
+    """Raise a `ProjectError` at each section of *project* choosing storage the host owns."""
+    if project is not None:
+        problems = _storage_problems(project.data, project.positions, project.path)
+        if problems:
+            raise ProjectError(problems)
 
 
 @contextlib.contextmanager
@@ -888,6 +1000,11 @@ def parse_project_data(
             while len(_PARSED) > _PARSED_SIZE:
                 _PARSED.popitem(last=False)
     data, positions = parsed
+    if _host_owned(source):
+        # Whoever reads a workspace's project file, it can't choose where its data lives.
+        problems = _storage_problems(data, positions, source)
+        if problems:
+            raise ProjectError(problems)
     return copy.deepcopy(data), positions
 
 

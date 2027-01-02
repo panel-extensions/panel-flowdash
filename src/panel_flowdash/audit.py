@@ -51,7 +51,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from panel_flowdash.project import file_lock
+from panel_flowdash.project import file_lock, host_storage
 from panel_flowdash.value_text import redact_secrets
 
 if t.TYPE_CHECKING:
@@ -427,8 +427,11 @@ def trail_for(directory: str | os.PathLike | None, sink: AuditSink | None = None
     A callable *sink* is one log for as long as the process runs, so pass the
     same function each time, e.g. one defined at module level: a fresh lambda
     per app would make a new log each time, whose Admin view lists only its
-    own entries.
+    own entries. A directory whose data a host keeps
+    (`~panel_flowdash.project.host_directory`) gets the host's log.
     """
+    if sink is None and (host := host_storage(directory)) is not None:
+        return host.audit
     if sink is not None:
         key: t.Any = (
             "sink",
