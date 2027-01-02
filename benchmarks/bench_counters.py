@@ -40,6 +40,7 @@ import sqlite3
 import typing as t
 
 import param
+from bench_helpers import message_bytes
 from bokeh.document.callbacks import DocumentCallbackManager
 from bokeh.document.events import DocumentPatchedEvent
 from bokeh.io.doc import patch_curdoc
@@ -76,14 +77,6 @@ COUNTER_KEYS = (
 )
 
 _QUERY_METHODS = ("to_frame", "distinct_values", "column_span", "apply_filters")
-
-
-def message_bytes(message: t.Any) -> int:
-    """Return the bytes a Bokeh message puts on the websocket, less its header."""
-    size = len(message.content_json.encode("utf-8")) + len(message.metadata_json.encode("utf-8"))
-    for buffer in message.buffers:
-        size += len(buffer.to_bytes())
-    return size
 
 
 class CounterProbe:
