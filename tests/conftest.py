@@ -1,6 +1,7 @@
 """Holds fixtures and configuration for the test suite."""
 
 import json
+import logging
 import os
 import statistics
 import sys
@@ -34,6 +35,10 @@ pytest_plugins = [
     "tests._helpers.transform_editor_previews",
     "tests._helpers.view_header",
 ]
+
+# Building the font cache, once per machine, logs an exception. pytest keeps the record until the
+# test ends, and its frames keep what the test expects to be freed alive.
+logging.getLogger("matplotlib.font_manager").setLevel(logging.WARNING)
 
 optional_markers = {
     "benchmarks": {
