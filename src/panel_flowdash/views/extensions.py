@@ -53,6 +53,28 @@ PERSPECTIVE_KEYS = frozenset(
     }
 )
 
+#: Perspective keys a Save view records; the rest of PERSPECTIVE_KEYS only come from a written spec.
+_PERSPECTIVE_STATE = (
+    "plugin",
+    "plugin_config",
+    "columns",
+    "group_by",
+    "split_by",
+    "sort",
+    "filters",
+    "aggregates",
+    "expressions",
+)
+
+#: Perspective keys whose effect is computed in the browser, so an export can't show it as a table.
+_BROWSER_ONLY = ("group_by", "split_by", "filters", "sort", "expressions")
+
+#: GraphicWalker view keys a saved spec may set.
+GRAPHIC_WALKER_KEYS = frozenset({"charts", "theme_key", "tab"})
+
+#: The keys of one saved GraphicWalker chart, as its ``exportCode`` returns it.
+GRAPHIC_WALKER_CHART_KEYS = frozenset({"visId", "name", "encodings", "config", "layout"})
+
 
 def register_optional_view(
     component_id: str,
@@ -103,26 +125,6 @@ def optional_extension_views() -> dict[str, type[Viewer]]:
     return views
 
 
-#: Perspective keys a Save view records; the rest of PERSPECTIVE_KEYS only come from a written spec.
-_PERSPECTIVE_STATE = (
-    "plugin",
-    "plugin_config",
-    "columns",
-    "group_by",
-    "split_by",
-    "sort",
-    "filters",
-    "aggregates",
-    "expressions",
-)
-
-#: GraphicWalker view keys a saved spec may set.
-GRAPHIC_WALKER_KEYS = frozenset({"charts", "theme_key", "tab"})
-
-#: The keys of one saved GraphicWalker chart, as its ``exportCode`` returns it.
-GRAPHIC_WALKER_CHART_KEYS = frozenset({"visId", "name", "encodings", "config", "layout"})
-
-
 def _interactive_placeholder(ctx: t.Any, kind: str) -> t.Any:
     from panel_flowdash.export.build import INTERACTIVE_TEXT
     from panel_flowdash.export.document import Placeholder
@@ -154,6 +156,7 @@ def _build_perspective_view() -> type[Viewer]:
         spec = spec_param("Optional Perspective plugin and column configuration.")
         allowed_keys = PERSPECTIVE_KEYS
         spec_name = "Perspective"
+        state_keys = frozenset(_PERSPECTIVE_STATE)
         _empty = "No Perspective view yet"
 
         def _theme(self, dark: bool) -> str:
@@ -179,17 +182,20 @@ def _build_perspective_view() -> type[Viewer]:
             }
 
         def __export__(self, ctx: t.Any) -> t.Any:
-            """Export the rows the grid holds as a table; a pivot or chart is interactive only."""
+            """Export the rows the grid holds as a table; anything Perspective computes is interactive only."""
             if self._error:
                 return ctx.failed()
             if self._last_frame is None:
                 return None
             spec = self._last_spec or {}
-            pivoted = spec.get("group_by") or spec.get("split_by")
-            if pivoted or spec.get("plugin", "datagrid") not in ("datagrid", "hypergrid"):
+            # Perspective pivots, filters, sorts and computes expressions in the
+            # browser; a static table of the rows would not match what it shows.
+            if any(spec.get(key) for key in _BROWSER_ONLY) or spec.get(
+                "plugin", "datagrid"
+            ) not in ("datagrid", "hypergrid"):
                 return _interactive_placeholder(ctx, "A Perspective pivot or chart")
             frame = self._last_frame
-            columns = [c for c in spec.get("columns") or [] if c in frame.columns]
+            columns = [c for c in dict.fromkeys(spec.get("columns") or []) if c in frame.columns]
             if columns:
                 frame = frame.select(columns)
             return ctx.table(frame, caption=self.truncation_note or "")
@@ -205,15 +211,33 @@ def _build_graphic_walker_view() -> type[Viewer]:
     walker_cls = gw.GraphicWalker
 
     def _client_only(pane: t.Any) -> None:
-        # The walker computes in the browser. Its server-side "compute" path runs
-        # payloads the browser sends through pygwalker and DuckDB, so none are taken.
+        # The walker draws and computes in the browser and never writes its
+        # properties back, so no property change from the browser is taken: a
+        # string ``spec`` would make the pane read a server file or fetch a URL.
+        # Of the messages, only the reply to an export this pane asked for is
+        # taken; "compute" would run browser payloads through pygwalker and DuckDB.
         handle = pane._handle_msg
+        process_params = pane._process_param_change
 
         def handle_msg(msg: t.Any) -> None:
-            if isinstance(msg, dict) and msg.get("action") == "export":
+            if (
+                isinstance(msg, dict)
+                and msg.get("action") == "export"
+                and msg.get("id") in pane._exports
+                and "data" in msg
+            ):
                 handle(msg)
 
+        def process_param_change(params: dict[str, t.Any]) -> dict[str, t.Any]:
+            if "spec" in params and not isinstance(params["spec"], (list, dict)):
+                params = {k: v for k, v in params.items() if k != "spec"}
+            if params.get("kernel_computation"):
+                params = {**params, "kernel_computation": False}
+            return process_params(params)
+
         pane._handle_msg = handle_msg
+        pane._process_property_change = lambda props: {}
+        pane._process_param_change = process_param_change
 
     @register_view(
         title="GraphicWalker",
@@ -232,6 +256,7 @@ def _build_graphic_walker_view() -> type[Viewer]:
         spec = spec_param("Optional saved Graphic Walker charts.")
         allowed_keys = GRAPHIC_WALKER_KEYS
         spec_name = "GraphicWalker"
+        state_keys = frozenset({"charts"})
         _empty = "No GraphicWalker view yet"
 
         @classmethod
@@ -248,11 +273,9 @@ def _build_graphic_walker_view() -> type[Viewer]:
                             f"A GraphicWalker chart may not set {', '.join(unknown)}; allowed "
                             f"keys are {', '.join(sorted(GRAPHIC_WALKER_CHART_KEYS))}."
                         )
-            theme_key = spec.get("theme_key")
-            if theme_key is not None and theme_key not in ("g2", "streamlit", "vega"):
+            if "theme_key" in spec and spec["theme_key"] not in ("g2", "streamlit", "vega"):
                 raise ValueError("The GraphicWalker theme_key must be g2, streamlit or vega.")
-            tab = spec.get("tab")
-            if tab is not None and tab not in ("data", "vis"):
+            if "tab" in spec and spec["tab"] not in ("data", "vis"):
                 raise ValueError("The GraphicWalker tab must be data or vis.")
             return spec
 
@@ -300,6 +323,7 @@ register_optional_view("Views/Perspective", "panel_perspective", _build_perspect
 register_optional_view("Views/GraphicWalker", "panel_gwalker", _build_graphic_walker_view)
 
 __all__ = [
+    "GRAPHIC_WALKER_CHART_KEYS",
     "GRAPHIC_WALKER_KEYS",
     "PERSPECTIVE_KEYS",
     "OptionalViewSpec",

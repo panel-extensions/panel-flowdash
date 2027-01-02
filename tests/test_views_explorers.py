@@ -30,7 +30,7 @@ def walker_view():
 @pytest.fixture
 def perspective_view(monkeypatch):
     stub = types.ModuleType("panel_perspective")
-    stub.Perspective = pn.pane.Perspective  # panel.ui re-exports the same class
+    stub.Perspective = pn.ui.Perspective
     monkeypatch.setitem(sys.modules, "panel_perspective", stub)
     return ext._build_perspective_view()
 
@@ -69,6 +69,8 @@ class TestGraphicWalkerSpec:
             ({"charts": [dict(CHART, html="<img onerror=x>")]}, "may not set html"),
             ({"theme_key": "custom"}, "theme_key"),
             ({"tab": "code"}, "tab"),
+            ({"theme_key": None}, "theme_key"),
+            ({"tab": None}, "tab"),
             ({"charts": [dict(CHART, name=float("nan"))]}, "plain JSON"),
         ],
     )
@@ -109,6 +111,42 @@ class TestGraphicWalkerView:
         pane._handle_msg({"action": "compute", "id": "1", "payload": {"workflow": []}})
         assert not computed and not sent
 
+    def test_only_replies_to_its_own_exports_are_taken(self, walker_view):
+        view = walker_view(data=DF)
+        pane = view._pane
+        pane._handle_msg({"action": "export", "id": "unknown", "data": [CHART]})
+        assert "unknown" not in pane._exports
+        pane._exports["mine"] = None
+        pane._handle_msg({"action": "export", "id": "mine"})
+        assert pane._exports["mine"] is None
+        pane._handle_msg({"action": "export", "id": "mine", "data": [CHART]})
+        assert pane._exports["mine"] == [CHART]
+
+    # pygwalker's field inference trips a pandas deprecation warning when the model is built.
+    @pytest.mark.filterwarnings("ignore:For backward compatibility")
+    @pytest.mark.parametrize("target", ["file", "http://169.254.169.254/latest/meta-data/"])
+    def test_the_browser_cannot_point_the_spec_at_a_file_or_url(
+        self, walker_view, monkeypatch, tmp_path, target
+    ):
+        from bokeh.document import Document
+
+        gwalker = sys.modules[type(walker_view(data=DF)._pane).__module__]
+        read = []
+        monkeypatch.setattr(gwalker, "process_spec", lambda spec: read.append(spec) or spec)
+        secret = tmp_path / "secret.json"
+        secret.write_text('[{"secret": "token"}]')
+        view = walker_view(data=DF, spec={"charts": [CHART]})
+        pane = view._pane
+        root = pane.get_root(Document())
+        read.clear()
+        for value in (str(secret) if target == "file" else target, True):
+            attr = "kernel_computation" if value is True else "spec"
+            setattr(root.data, attr, value)
+        assert not read
+        assert pane.spec == [CHART]
+        assert pane.kernel_computation is False
+        pane._cleanup(root)
+
     def test_the_row_limit_caps_the_rows_and_says_so(self, walker_view):
         view = walker_view(data=DF, row_limit=2)
         assert len(view._pane.object) == 2
@@ -127,6 +165,12 @@ class TestGraphicWalkerView:
         assert view._pane.appearance == "dark"
         view._follow_theme(False)
         assert view._pane.appearance == "light"
+
+    def test_a_rebuilt_pane_keeps_the_theme_it_followed(self, walker_view):
+        view = walker_view(data=DF)
+        view._follow_theme(True)
+        view.data = DF.iloc[:2]
+        assert view._pane.appearance == "dark"
 
     def test_an_export_leaves_it_out_as_interactive(self, walker_view):
         view = walker_view(data=DF)
@@ -161,9 +205,12 @@ class TestGraphicWalkerSave:
         editor.dispose()
         loaded.dispose()
 
-    async def test_a_viewer_explores_but_cannot_save(self, walker_view):
+    @pytest.mark.parametrize(
+        "params", [{"read_only": True}, {"preview": True}, {"editable": False}]
+    )
+    async def test_a_viewer_explores_but_cannot_save(self, walker_view, params):
         editor, view = _dashboard(walker_view, "Views/GraphicWalker")
-        editor.read_only = True
+        editor.param.update(**params)
         button = view._rendered.objects[0]
         assert button.label == "Save view"
         assert not button.visible
@@ -174,6 +221,52 @@ class TestGraphicWalkerSave:
         view._pane.export_chart = export_chart
         assert not await view.save_view()
         assert view.spec == {}
+        editor.dispose()
+
+    async def test_a_save_is_dropped_when_the_pane_is_rebuilt_while_it_reports(self, walker_view):
+        editor, view = _dashboard(walker_view, "Views/GraphicWalker")
+
+        async def export_chart(mode, scope, timeout=5000):
+            editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
+            return [CHART]
+
+        old = view._pane
+        old.export_chart = export_chart
+        assert not await view.save_view()
+        assert view._pane is not old
+        assert view.spec == {}
+        editor.dispose()
+
+    async def test_a_save_is_dropped_when_edit_rights_go_while_it_reports(self, walker_view):
+        editor, view = _dashboard(walker_view, "Views/GraphicWalker")
+
+        async def export_chart(mode, scope, timeout=5000):
+            editor.read_only = True
+            return [CHART]
+
+        view._pane.export_chart = export_chart
+        assert not await view.save_view()
+        assert view.spec == {}
+        editor.dispose()
+
+    async def test_nothing_is_saved_once_the_data_is_gone(self, walker_view):
+        view = walker_view(data=DF)
+        view.data = None
+        assert view._pane is None
+        assert not await view.save_view()
+
+    async def test_an_export_that_times_out_saves_nothing(self, walker_view):
+        editor, view = _dashboard(walker_view, "Views/GraphicWalker")
+        notes = []
+        editor.notify = lambda severity, message, **kw: notes.append((severity, message))
+
+        async def export_chart(mode, scope, timeout=5000):
+            raise TimeoutError("Exporting all chart(s) timed out.")
+
+        view._pane.export_chart = export_chart
+        await view._on_save()
+        assert view.spec == {}
+        assert notes and notes[0][0] == "warning"
         editor.dispose()
 
     def test_the_save_button_shows_for_editors(self, walker_view):
@@ -197,6 +290,27 @@ class TestPerspectiveView:
         assert _saved_config(model, "Views/Perspective")["spec"] == view.spec
         assert restored._pane.group_by == ["state"]
         assert restored._pane.plugin == "d3_y_bar"
+        editor.dispose()
+        loaded.dispose()
+
+    async def test_clearing_a_saved_pivot_and_saving_removes_it(self, perspective_view):
+        editor, view = _dashboard(perspective_view, "Views/Perspective", {"title": "Fleet"})
+        pane = view._pane
+        pane.param.update(
+            group_by=["state"], sort=[["capacity", "desc"]], filters=[["state", "==", "TX"]]
+        )
+        assert await view.save_view()
+        assert {"group_by", "sort", "filters"} <= set(view.spec)
+        pane.param.update(group_by=[], sort=[], filters=[])
+        assert await view.save_view()
+        assert not {"group_by", "sort", "filters"} & set(view.spec)
+        assert view.spec["title"] == "Fleet"
+
+        model, loaded, restored = _reload(editor, perspective_view, "Views/Perspective")
+        assert not {"group_by", "sort", "filters"} & set(
+            _saved_config(model, "Views/Perspective")["spec"]
+        )
+        assert not restored._pane.group_by
         editor.dispose()
         loaded.dispose()
 
@@ -231,6 +345,25 @@ class TestPerspectiveView:
         block = pivot.__export__(ExportContext(format="html"))
         assert isinstance(block, Placeholder)
         assert "interactive only" in block.reason
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"filters": [["state", "==", "TX"]]},
+            {"sort": [["capacity", "desc"]]},
+            {"expressions": {"double": '"capacity" * 2'}},
+            {"split_by": ["state"]},
+        ],
+    )
+    def test_a_grid_the_browser_reshapes_exports_as_interactive(self, perspective_view, spec):
+        view = perspective_view(data=DF, spec=spec)
+        block = view.__export__(ExportContext(format="html"))
+        assert isinstance(block, Placeholder)
+
+    def test_repeated_columns_export_once(self, perspective_view):
+        view = perspective_view(data=DF, spec={"columns": ["capacity", "state", "capacity"]})
+        block = view.__export__(ExportContext(format="html"))
+        assert block.columns == ["capacity", "state"]
 
 
 def test_the_frame_reaches_the_explorers_as_pandas(walker_view):

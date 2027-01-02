@@ -26,6 +26,7 @@ pytestmark = [
     pytest.mark.filterwarnings("ignore:For backward compatibility, 'str' dtypes"),
 ]
 
+# The button is named by its label, or by its tooltip ("Save this ... layout") once shown.
 SAVE = re.compile("Save (view|this)")
 DF = pd.DataFrame({"state": ["TX", "CA", "TX", "NY"], "capacity": [10, 20, 30, 40]})
 
@@ -39,7 +40,7 @@ def walker_view():
 @pytest.fixture
 def perspective_view(monkeypatch):
     stub = types.ModuleType("panel_perspective")
-    stub.Perspective = pn.pane.Perspective  # panel.ui re-exports the same class
+    stub.Perspective = pn.ui.Perspective
     monkeypatch.setitem(sys.modules, "panel_perspective", stub)
     return ext._build_perspective_view()
 

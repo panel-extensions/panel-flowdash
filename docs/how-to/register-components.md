@@ -218,9 +218,10 @@ takes an allowlist of keys: for Perspective `plugin`, `plugin_config`,
 GraphicWalker `charts` (the list of charts its editor exports), `theme_key`
 and `tab`. A spec with any other key is refused. GraphicWalker computes its
 charts in the browser over the rows it was sent, so no chart query from the
-browser runs on the server. In a report export a Perspective grid becomes a
-table of its rows; a pivot, a Perspective chart and GraphicWalker are left out
-as interactive.
+browser runs on the server, and the browser cannot change its settings. In a
+report export a plain Perspective grid becomes a table of its rows; a grid with
+saved filters, sorting or expressions, a pivot, a Perspective chart and
+GraphicWalker are left out as interactive.
 
 ---
 

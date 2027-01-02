@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import typing as t
 import weakref
 
 import narwhals as nw
 import panel as pn
+import param
 
 from panel_flowdash.queryable import Queryable
 from panel_flowdash.views.base import SpecView
+
+logger = logging.getLogger("panel_flowdash")
 
 
 def _json_safe(value: t.Any, what: str) -> t.Any:
@@ -37,6 +41,8 @@ class ExplorerView(SpecView):
 
     #: Keys a saved spec may set; anything else is refused.
     allowed_keys: t.ClassVar[frozenset[str]] = frozenset()
+    #: Keys that describe what the pane shows; a save replaces them all, so removing one clears it.
+    state_keys: t.ClassVar[frozenset[str]] = frozenset()
     #: The name used in messages about the spec.
     spec_name: t.ClassVar[str] = "view"
 
@@ -121,9 +127,14 @@ class ExplorerView(SpecView):
                 node._follow_theme(bool(event.new))
 
         wrapper.param.watch(follow, "dark_theme")
-        if bool(wrapper.dark_theme) != dark:
+        if self._dark is None and bool(wrapper.dark_theme) != dark:
             self._follow_theme(bool(wrapper.dark_theme))
         return wrapper
+
+    @param.depends("_rendered", watch=True)
+    def _drop_pane(self) -> None:
+        if self._rendered is None:
+            self._pane = None
 
     def _follow_theme(self, dark: bool) -> None:
         self._dark = dark
@@ -131,14 +142,34 @@ class ExplorerView(SpecView):
             self._apply_theme(self._pane, dark)
 
     async def _on_save(self, _event: t.Any = None) -> None:
-        await self.save_view()
+        try:
+            await self.save_view()
+        except TimeoutError:
+            message = f"The {self.spec_name} view did not respond in time; nothing was saved."
+            if self.editor is not None:
+                self.editor.notify("warning", message)
+            else:
+                logger.warning(message)
+
+    def _may_save(self, pane: t.Any) -> bool:
+        return (
+            pane is not None
+            and self._pane is pane
+            and self._rendered is not None
+            and (self.editor is None or self._can_save())
+        )
 
     async def save_view(self) -> bool:
         """Save what the pane on screen shows to ``spec``; False for people who may not edit."""
-        if self._pane is None or (self.editor is not None and not self._can_save()):
+        pane = self._pane
+        if not self._may_save(pane):
             return False
         state = await self._pane_state()
-        spec = {k: v for k, v in (self.spec or {}).items() if k in self.allowed_keys}
+        # The pane may have been rebuilt, or edit rights withdrawn, while it reported.
+        if not self._may_save(pane):
+            return False
+        kept = self.allowed_keys - self.state_keys
+        spec = {k: v for k, v in (self.spec or {}).items() if k in kept}
         spec.update({k: v for k, v in state.items() if k in self.allowed_keys})
         spec = self.check_spec(spec, [])
         key = list(self._render_key())
