@@ -84,7 +84,7 @@ function useClipped(ref, active, deps) {
   return clipped
 }
 
-function MetaItem({item}) {
+function MetaItem({item, wrap}) {
   const color = item.status ? STATUS_COLOR[item.status] : TONE_COLOR[item.tone]
   if (item.chip) {
     return (
@@ -95,7 +95,11 @@ function MetaItem({item}) {
         size="small"
         variant="outlined"
         color={CHIP_COLOR[item.status] ?? "default"}
-        sx={{height: 20, fontSize: "inherit", verticalAlign: "middle", fontFamily: item.mono ? MONO : undefined}}
+        sx={{
+          height: 20, fontSize: "inherit", verticalAlign: "middle", fontFamily: item.mono ? MONO : undefined,
+          // Wrapped rows of chips would otherwise touch.
+          my: wrap ? 0.25 : undefined,
+        }}
       />
     )
   }
@@ -115,8 +119,9 @@ function MetaItem({item}) {
           }}
         />
       )}
-      {item.icon && <MIcon sx={{fontSize: "1rem", mr: 0.5, verticalAlign: "-0.2em"}}>{item.icon}</MIcon>}
-      {/* A word joiner keeps a wrapping line from breaking between the icon and its text. */}
+      {/* An inline icon and a word joiner keep a wrapping line from breaking between the icon and
+          its text; Blink ignores the joiner after an inline-block. */}
+      {item.icon && <MIcon sx={{display: "inline", fontSize: "1rem", mr: 0.5, verticalAlign: "-0.2em"}}>{item.icon}</MIcon>}
       {item.icon && "\u2060"}
       {item.text}
     </Box>
@@ -124,7 +129,8 @@ function MetaItem({item}) {
 }
 
 function Separator() {
-  return <Box component="span" aria-hidden="true" sx={{mx: 1, color: "text.disabled"}}>·</Box>
+  // The spaces let a wrapping line break between items rather than inside one.
+  return <>{" "}<Box component="span" aria-hidden="true" sx={{mx: 0.5, color: "text.disabled"}}>·</Box>{" "}</>
 }
 
 // Secondary text in one line, ellipsised with the full text as a tooltip, or wrapped. A clipped
@@ -153,7 +159,7 @@ export function MetaLineView({items, tone = "secondary", wrap = false, size = "s
       {items.map((item, index) => (
         <Box component="span" key={index}>
           {index > 0 && (item.chip && items[index - 1].chip ? " " : <Separator />)}
-          <MetaItem item={item} />
+          <MetaItem item={item} wrap={wrap} />
         </Box>
       ))}
     </Box>

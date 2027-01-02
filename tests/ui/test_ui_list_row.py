@@ -129,3 +129,40 @@ def test_a_wrapping_meta_line_keeps_every_chip_in_view(page):
     restricted = page.locator(".fd-meta-chip", has_text="Restricted")
     expect(restricted).to_be_in_viewport(ratio=1, timeout=TIMEOUT)
     expect(page.locator(".fd-list-row-meta")).not_to_contain_text("·")
+
+    boxes = [page.locator(".fd-meta-chip").nth(i).bounding_box() for i in range(5)]
+    rows = sorted({round(box["y"]) for box in boxes})
+    assert len(rows) > 1
+    first_row_bottom = max(box["y"] + box["height"] for box in boxes if round(box["y"]) == rows[0])
+    assert rows[1] > first_row_bottom
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        [
+            {"icon": "link", "text": "https://docs.internal/mcp", "mono": True},
+            "Connected (2 tools), just now",
+        ],
+        [{"icon": "link", "text": "https://docs.internal/mcp/v1/servers", "mono": True}],
+    ],
+    ids=["with-status", "long-url"],
+)
+def test_a_wrapping_detail_keeps_an_icon_on_the_line_of_its_text(page, detail):
+    row = ListRow(title="docs", initial="D", avatar="solid", detail=detail)
+    page.set_viewport_size({"width": 390, "height": 600})
+    # About the width of an MCP server card on a phone.
+    serve_component(page, pn.ui.Page(main=[pn.ui.Column(row, width=280, sizing_mode="fixed")]))
+
+    icon = page.locator(".fd-list-row-detail .fd-icon")
+    expect(icon).to_be_visible(timeout=TIMEOUT)
+    icon_top, text_top = icon.evaluate(
+        """el => {
+            const range = document.createRange();
+            const text = el.parentElement.lastChild;
+            range.setStart(text, 0);
+            range.setEnd(text, 1);
+            return [el.getBoundingClientRect().top, range.getBoundingClientRect().top];
+        }"""
+    )
+    assert abs(icon_top - text_top) < 8
