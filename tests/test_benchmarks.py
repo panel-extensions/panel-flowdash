@@ -394,13 +394,79 @@ def test_measuring_a_connected_document_still_sends_its_new_models_in_full(bench
         doc.add_root(column.get_root(doc))
         bench.connect_client(doc)
         with CounterProbe() as probe:
-            column.append(pn.ui.Markdown("Added paragraph " * 200))
-            bench.serialize_document(doc)
+            # Inside the hold the patch is delivered after the document is serialized.
+            with pn.io.hold(doc):
+                column.append(pn.ui.Markdown("Added paragraph " * 200))
+                bench.serialize_document(doc)
     counts = probe.collect()
     assert counts["bokeh_patches"] == 1
     # The new paragraph's text travels with its model, not as a bare id.
     assert counts["ws_patch_bytes"] > len("Added paragraph " * 200)
     bench.dispose_doc(doc)
+
+
+def test_a_model_added_and_then_changed_in_a_hold_sends_both_patches(bench, event_loop_set):
+    from bench_counters import CounterProbe
+
+    doc = Document()
+    column = pn.ui.Column(pn.ui.Markdown("Intro"))
+    with bench.set_curdoc(doc):
+        doc.add_root(column.get_root(doc))
+        bench.connect_client(doc)
+        with CounterProbe() as probe:
+            added = pn.ui.Markdown("first")
+            column.append(added)
+            with pn.io.hold(doc):
+                added.object = "second"
+    counts = probe.collect()
+    assert counts["bokeh_patches"] == 2
+    bench.dispose_doc(doc)
+
+
+def test_a_child_removed_after_the_action_that_sent_it_counts_as_at_that_action(
+    bench, event_loop_set
+):
+    from bench_counters import CounterProbe
+
+    def actions():
+        doc = Document()
+        kept = pn.ui.Markdown("Kept")
+        removed = pn.ui.Markdown("Removed paragraph " * 200)
+        column = pn.ui.Column(kept, removed)
+        with bench.set_curdoc(doc):
+            doc.add_root(column.get_root(doc))
+            bench.connect_client(doc)
+
+        def reorder():
+            with bench.set_curdoc(doc):
+                column.objects = [removed, kept]
+
+        def remove():
+            with bench.set_curdoc(doc):
+                column.objects = [kept]
+
+        return doc, reorder, remove
+
+    doc, reorder, remove = actions()
+    separately = {}
+    for action in (reorder, remove):
+        with CounterProbe() as probe:
+            action()
+        for key, value in probe.collect().items():
+            separately[key] = separately.get(key, 0) + value
+    bench.dispose_doc(doc)
+
+    doc, reorder, remove = actions()
+    with CounterProbe() as probe:
+        reorder()
+        remove()
+    together = probe.collect()
+    bench.dispose_doc(doc)
+
+    assert together["bokeh_patches"] == separately["bokeh_patches"] == 2
+    assert together["ws_patch_bytes"] == separately["ws_patch_bytes"]
+    # The client has the removed paragraph, so the reordering sends it by id.
+    assert together["ws_patch_bytes"] < len("Removed paragraph " * 200)
 
 
 @pytest.mark.benchmarks
@@ -610,6 +676,35 @@ def test_gate_noisy_metrics_and_new_or_skipped_scenarios_never_fail(bench):
     assert statuses[("new", "median_ms")] == "new"
     assert not any(c.scenario == "agent" for c in checks)
     assert regressions(checks) == []
+
+
+def test_gate_doesnt_compare_patches_counted_another_way(bench):
+    from bench_counters import PATCH_COUNTING
+    from bench_gate import RECOUNTED, evaluate, regressions, to_markdown, uncompared
+
+    base = _run(_entry("a", bokeh_patches=100, ws_patch_bytes=1_000, param_watchers=1000))
+    cand = _run(_entry("a", bokeh_patches=200, ws_patch_bytes=5_000, param_watchers=2000))
+    cand["meta"]["patch_counting"] = PATCH_COUNTING
+    checks = evaluate(base, cand)
+    statuses = _statuses(checks)
+    assert statuses[("a", "bokeh_patches")] == statuses[("a", "ws_patch_bytes")] == RECOUNTED
+    assert [c.metric for c in regressions(checks)] == ["param_watchers"]
+    notes = uncompared(base, cand)
+    assert any("not gated" in note for note in notes)
+    assert "not gated" in to_markdown(checks, base["meta"], cand["meta"], notes=notes)
+
+    base["meta"]["patch_counting"] = PATCH_COUNTING
+    checks = evaluate(base, cand)
+    assert {c.metric for c in regressions(checks)} == {
+        "bokeh_patches",
+        "ws_patch_bytes",
+        "param_watchers",
+    }
+    assert uncompared(base, cand) == []
+
+    del cand["meta"]["patch_counting"]
+    assert _statuses(evaluate(base, cand))[("a", "bokeh_patches")] == RECOUNTED
+    assert any("not gated" in note for note in uncompared(base, cand))
 
 
 def test_gate_summary_lists_the_scenarios_it_did_not_compare(bench, tmp_path):
