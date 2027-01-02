@@ -1408,6 +1408,8 @@ class VegaLite(ChartView):
             plan, data = result
             self._bins = plan if isinstance(plan, Bins) else None
             self._aggregate = plan if isinstance(plan, Aggregate) else None
+            if self._aggregate is None:
+                self._extremes = {}
             if plan is None:
                 return build_rows(q, data)
             self._projected_out.clear()
