@@ -24,14 +24,10 @@ from panel_flowdash.admin.form import current_section
 from panel_flowdash.admin.kit import (
     EDGE_BUTTON_SX,
     EDGE_INSET,
-    KEY_SVG,
-    LINK_SVG,
-    LOCK_SVG,
     AdminSection,
     _text,
     caption,
     cell,
-    chip,
     clear_text,
     edit_drawer,
     esc,
@@ -79,7 +75,9 @@ from panel_flowdash.secret_store import (
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.list_row import ListRow, chip_item
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.panel_header import MetaItem
 from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD
 from panel_flowdash.util import models_changed
@@ -181,12 +179,12 @@ MODEL_COLUMNS = [
 
 
 class ProviderStatus(t.NamedTuple):
-    """How a provider's card and its models' rows describe it."""
+    """How a provider's card and its models' rows describe it; *detail* is a card's meta items."""
 
     source: str
     chip: str
     tone: str
-    detail: str
+    detail: list[MetaItem]
     usable: bool
     rejected: bool
 
@@ -204,8 +202,8 @@ def provider_status(ai: t.Mapping[str, t.Any], name: str) -> ProviderStatus:
     if provider.local:
         url = _ollama_server(provider_config(ai, name).get("base_url"))
         if not url:
-            return ProviderStatus("Local endpoint", "Invalid URL", "error", "", False, True)
-        detail = f"{LINK_SVG}<code>{esc(url)}</code>"
+            return ProviderStatus("Local endpoint", "Invalid URL", "error", [], False, True)
+        detail: list[MetaItem] = [{"icon": "link", "text": url, "mono": True}]
         if check is None:
             return ProviderStatus("Local endpoint", "Not tested", "", detail, True, False)
         if check.ok:
@@ -214,20 +212,20 @@ def provider_status(ai: t.Mapping[str, t.Any], name: str) -> ProviderStatus:
     info, _ = key_status(ai, name)
     configured = provider_config(ai, name).get("api_key") is not None
     source = {"env": "Environment", "stored": "Stored secret"}.get(info.source or "", "Not set up")
-    ends = f'<span class="ends">ends in {esc(info.last4)}</span>' if info.last4 else ""
+    ends = [f"ends in {info.last4}"] if info.last4 else []
     if info.source == "env":
-        detail = f"{KEY_SVG}<code>{esc(info.env)}</code>{ends}"
+        detail = [{"icon": "key", "text": info.env or "", "mono": True}, *ends]
     elif info.source == "stored":
-        detail = f"{LOCK_SVG}stored encrypted{ends}"
+        detail = [("lock", "stored encrypted"), *ends]
     else:
-        detail = ""
+        detail = []
     if info.error:
         if info.source == "env" and not configured:
             return ProviderStatus(
                 "Not set up",
                 "Not set up",
                 "",
-                f"{KEY_SVG}set <code>{esc(info.env)}</code> or add a key",
+                [("key", f"set {info.env} or add a key")],
                 False,
                 False,
             )
@@ -236,7 +234,7 @@ def provider_status(ai: t.Mapping[str, t.Any], name: str) -> ProviderStatus:
             source,
             tone_text,
             "error",
-            f"{LOCK_SVG if info.source == 'stored' else KEY_SVG}{esc(info.error)}",
+            [("lock" if info.source == "stored" else "key", info.error)],
             False,
             True,
         )
@@ -248,7 +246,7 @@ def provider_status(ai: t.Mapping[str, t.Any], name: str) -> ProviderStatus:
             source,
             "Key rejected",
             "error",
-            f"{LOCK_SVG}{esc(reason)}, {esc(ago(check.when, days=0, year=False))}",
+            [("lock", f"{reason}, {ago(check.when, days=0, year=False)}")],
             False,
             True,
         )
@@ -462,14 +460,15 @@ class AISettings(AdminSection):
     def _card(self, ai, name: str):
         provider = PROVIDERS[name]
         status = provider_status(ai, name)
-        color = _AVATAR_COLORS.get(name, "#455a64")
-        head = cell(
-            f'<div class="card-head"><span class="avatar" style="background:{color}">'
-            f'{esc(_initial(name))}</span><span class="who"><b>{esc(provider.label)}</b>'
-            f'<span class="line"><span class="muted small">{esc(status.source)}</span>'
-            f"{chip(status.chip, status.tone)}</span></span></div>"
-            f'<div class="detail">{status.detail or "&nbsp;"}</div>',
-            stylesheets=[AssetSheet("admin-card"), AssetSheet("admin-provider")],
+        head = ListRow(
+            title=provider.label,
+            initial=_initial(name),
+            avatar="solid",
+            color=_AVATAR_COLORS.get(name, "#455a64"),
+            meta=[status.source, chip_item(status.chip, status.tone)],
+            detail=status.detail,
+            density="flush",
+            inset=False,
         )
         setup = not provider.local and status.source == "Not set up"
         replace = pn.ui.Button(
@@ -1011,9 +1010,7 @@ class AISettings(AdminSection):
         self._key_provider: str | None = None
         self._key_was_stored = False
         self._key_rejected = False
-        self._key_head = cell(
-            "", stylesheets=[AssetSheet("admin-card"), AssetSheet("admin-provider")]
-        )
+        self._key_head = ListRow(avatar="solid", density="flush", inset=False)
         self._use_env = pn.ui.Switch(
             label="Read the key from an environment variable", value=True, margin=0
         )
@@ -1085,11 +1082,11 @@ class AISettings(AdminSection):
         configured = provider_config(ai, name)
         current = configured.get("api_key")
         self._key_provider = name
-        color = _AVATAR_COLORS.get(name, "#455a64")
-        self._key_head.object = (
-            f'<div class="k"><div class="card-head"><span class="avatar" style="background:{color}">'
-            f'{esc(_initial(name))}</span><span class="who"><b>{esc(provider.label)}</b>'
-            f'<span class="muted small">{esc(provider.blurb or "Model provider")}</span></span></div></div>'
+        self._key_head.param.update(
+            title=provider.label,
+            initial=_initial(name),
+            color=_AVATAR_COLORS.get(name, "#455a64"),
+            meta=[provider.blurb or "Model provider"],
         )
         stored = isinstance(current, dict)
         self._key_was_stored = stored

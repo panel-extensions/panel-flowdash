@@ -1,9 +1,9 @@
-// The pieces PanelHeader, MetaLine and IconActions draw with, so a header shows
-// its meta line and actions exactly as the standalone components do.
+// The pieces PanelHeader, MetaLine, IconActions, ListRow and ListGroup draw with, so a
+// header or a row shows its meta line and actions exactly as the standalone components do.
 import * as React from "react"
-import {useLayoutEffect, useRef, useState} from "react"
+import {useId, useLayoutEffect, useRef, useState} from "react"
 import {
-  Box, Chip, Divider, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Tooltip, Typography,
+  Box, ButtonBase, Chip, Divider, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Tooltip, Typography,
 } from "@mui/material"
 
 // Spelled out, as the shadow root of a compiled component lacks the
@@ -26,6 +26,8 @@ export const STATUS_COLOR = {
 }
 
 const TONE_COLOR = {secondary: "text.secondary", primary: "text.primary"}
+
+const CHIP_COLOR = {ok: "success", warning: "warning", error: "error", running: "info"}
 
 // The button and icon pitch of each action size; sm matches a close button in a panel's bar.
 const ACTION_SIZE = {sm: {box: 28, icon: 18}, md: {box: 36, icon: 20}}
@@ -82,7 +84,7 @@ function useClipped(ref, active, deps) {
   return clipped
 }
 
-function MetaItem({item}) {
+function MetaItem({item, wrap}) {
   const color = item.status ? STATUS_COLOR[item.status] : TONE_COLOR[item.tone]
   if (item.chip) {
     return (
@@ -92,7 +94,12 @@ function MetaItem({item}) {
         icon={item.icon ? <MIcon sx={{fontSize: "1rem"}}>{item.icon}</MIcon> : undefined}
         size="small"
         variant="outlined"
-        sx={{height: 20, fontSize: "inherit", verticalAlign: "middle", fontFamily: item.mono ? MONO : undefined}}
+        color={CHIP_COLOR[item.status] ?? "default"}
+        sx={{
+          height: 20, fontSize: "inherit", verticalAlign: "middle", fontFamily: item.mono ? MONO : undefined,
+          // Wrapped rows of chips would otherwise touch.
+          my: wrap ? 0.25 : undefined,
+        }}
       />
     )
   }
@@ -112,18 +119,24 @@ function MetaItem({item}) {
           }}
         />
       )}
-      {item.icon && <MIcon sx={{fontSize: "1rem", mr: 0.5, verticalAlign: "-0.2em"}}>{item.icon}</MIcon>}
+      {/* An inline icon and a word joiner keep a wrapping line from breaking between the icon and
+          its text; Blink ignores the joiner after an inline-block. */}
+      {item.icon && <MIcon sx={{display: "inline", fontSize: "1rem", mr: 0.5, verticalAlign: "-0.2em"}}>{item.icon}</MIcon>}
+      {item.icon && "\u2060"}
       {item.text}
     </Box>
   )
 }
 
 function Separator() {
-  return <Box component="span" aria-hidden="true" sx={{mx: 1, color: "text.disabled"}}>·</Box>
+  // The spaces let a wrapping line break between items rather than inside one.
+  return <>{" "}<Box component="span" aria-hidden="true" sx={{mx: 0.5, color: "text.disabled"}}>·</Box>{" "}</>
 }
 
-// Secondary text in one line, ellipsised with the full text as a tooltip, or wrapped.
-export function MetaLineView({items, tone = "secondary", wrap = false, size = "sm", className = "", sx}) {
+// Secondary text in one line, ellipsised with the full text as a tooltip, or wrapped. A clipped
+// line is a focus stop so keyboard users can read the tooltip, unless *focusable* is false
+// because the line sits inside a button.
+export function MetaLineView({items, tone = "secondary", wrap = false, size = "sm", focusable = true, className = "", sx}) {
   const ref = useRef(null)
   const clipped = useClipped(ref, !wrap, [items])
   if (!items.length) {
@@ -133,7 +146,7 @@ export function MetaLineView({items, tone = "secondary", wrap = false, size = "s
     <Box
       ref={ref}
       className={`fd-meta-line ${className}`}
-      tabIndex={clipped ? 0 : undefined}
+      tabIndex={clipped && focusable ? 0 : undefined}
       sx={{
         minWidth: 0,
         color: TONE_COLOR[tone],
@@ -144,16 +157,16 @@ export function MetaLineView({items, tone = "secondary", wrap = false, size = "s
       }}
     >
       {items.map((item, index) => (
-        <Box component="span" key={index}>
-          {index > 0 && <Separator />}
-          <MetaItem item={item} />
+        <Box component="span" key={index} sx={item.newline ? {display: "block"} : undefined}>
+          {index > 0 && !item.newline && (item.chip && items[index - 1].chip ? " " : <Separator />)}
+          <MetaItem item={item} wrap={wrap} />
         </Box>
       ))}
     </Box>
   )
   const full = items.map((item) => item.text).filter(Boolean).join(" · ")
   return (
-    <Tooltip title={full} arrow disableInteractive disableHoverListener={!clipped} disableFocusListener={!clipped}>
+    <Tooltip title={full} arrow disableInteractive disableHoverListener={!clipped} disableFocusListener={!clipped || !focusable}>
       {line}
     </Tooltip>
   )
@@ -273,6 +286,132 @@ export function useWidth(ref) {
     return () => observer.disconnect()
   }, [])
   return width
+}
+
+// A row's icon and avatar pitch, and its vertical padding and gap in theme spacing units.
+const ROW_SIZE = {sm: {icon: 18, tile: 32, tileIcon: 18}, md: {icon: 24, tile: 40, tileIcon: 20}}
+const ROW_PADDING = {flush: 0, compact: 0.5, comfortable: 1.5}
+const ROW_GAP = {flush: 1.5, compact: 1, comfortable: 1.5}
+const ROW_INSET = 2
+
+function RowLead({row, size, lead}) {
+  const s = ROW_SIZE[size] ?? ROW_SIZE.md
+  const avatar = row.avatar ?? "none"
+  const bare = avatar === "none"
+  const px = bare ? s.icon : s.tile
+  if (!row.icon && !row.initial) {
+    return <Box aria-hidden="true" sx={{flex: "none", width: lead === "tile" ? s.tile : s.icon}} />
+  }
+  const primary = "var(--mui-palette-primary-text, var(--mui-palette-primary-main))"
+  return (
+    <Box
+      className={bare ? undefined : `fd-list-row-avatar fd-list-row-avatar-${avatar}`}
+      aria-hidden="true"
+      sx={{
+        display: "flex", flex: "none", width: px, height: px, alignItems: "center", justifyContent: "center",
+        fontWeight: 500,
+        ...(bare
+          ? {color: row.muted ? "text.secondary" : primary, typography: "body2"}
+          : avatar === "solid"
+            ? {borderRadius: "8px", typography: "body1", bgcolor: row.color || "grey.700", color: "#fff"}
+            : {borderRadius: "8px", typography: "body1", bgcolor: "action.selected", color: primary}),
+      }}
+    >
+      {row.icon ? <MIcon sx={{fontSize: bare ? s.icon : s.tileIcon}}>{row.icon}</MIcon> : row.initial}
+    </Box>
+  )
+}
+
+// One row: lead, title, meta line, description and detail, then its actions. A clickable
+// row's lead and text are one button, named by its title and described by the lines below.
+// With *lead* ("icon" or "tile") a row without an icon keeps that much room, so its text
+// lines up with the rows that have one.
+export function ListRowView({row, size = "md", density = "comfortable", inset = true, lead = true, onClick, onAction}) {
+  const id = useId()
+  const meta = row.meta ?? []
+  const detail = row.detail ?? []
+  const actions = row.actions ?? []
+  const py = ROW_PADDING[density] ?? ROW_PADDING.comfortable
+  const px = inset ? ROW_INSET : 0
+  const lines = Boolean(row.description || detail.length)
+  const describedBy = [meta.length && `${id}-meta`, row.description && `${id}-desc`, detail.length && `${id}-detail`]
+    .filter(Boolean).join(" ")
+  const body = (
+    <>
+      {(lead || row.icon || row.initial) && <RowLead row={row} size={size} lead={lead} />}
+      <Box sx={{flex: "1 1 auto", minWidth: 0, textAlign: "left"}}>
+        <Typography
+          component="div"
+          id={`${id}-title`}
+          className="fd-list-row-title"
+          variant="body2"
+          sx={{
+            ...(row.wrap ? {overflowWrap: "anywhere"} : ELLIPSIS), lineHeight: "20px",
+            ...(row.muted ? {color: "text.secondary"} : {color: "text.primary", fontWeight: 500}),
+          }}
+        >
+          {row.title}
+        </Typography>
+        {meta.length > 0 && (
+          <Box id={`${id}-meta`}>
+            <MetaLineView items={meta} wrap={row.meta_wrap} focusable={!onClick} className="fd-list-row-meta" />
+          </Box>
+        )}
+        {row.description && (
+          <Typography
+            component="div"
+            id={`${id}-desc`}
+            sx={{
+              color: "text.secondary", fontSize: "var(--fd-text-md, 0.8125rem)", lineHeight: "18px",
+              letterSpacing: "0.2px", overflowWrap: "anywhere", mt: 0.25,
+            }}
+          >
+            {row.description}
+          </Typography>
+        )}
+        {detail.length > 0 && (
+          <Box id={`${id}-detail`} sx={{mt: 0.5}}>
+            <MetaLineView items={detail} wrap className="fd-list-row-detail" />
+          </Box>
+        )}
+      </Box>
+    </>
+  )
+  const mainSx = {
+    display: "flex", alignItems: lines ? "flex-start" : "center", gap: ROW_GAP[density] ?? ROW_GAP.comfortable,
+    flex: "1 1 auto", minWidth: 0, py, pl: px, pr: actions.length ? 1 : px, boxSizing: "border-box",
+  }
+  return (
+    <Box
+      className={onClick ? "fd-list-row fd-clickable" : "fd-list-row"}
+      data-name={row.name}
+      sx={{display: "flex", alignItems: "center", width: "100%", minWidth: 0, color: "text.primary"}}
+    >
+      {onClick ? (
+        <ButtonBase
+          className={row.class}
+          aria-labelledby={row.label ? undefined : `${id}-title`}
+          aria-label={row.label || undefined}
+          aria-describedby={describedBy || undefined}
+          onClick={onClick}
+          sx={{
+            ...mainSx, justifyContent: "flex-start", font: "inherit", color: "inherit",
+            "&:hover": {bgcolor: "action.hover"},
+            "&.Mui-focusVisible": {outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px"},
+          }}
+        >
+          {body}
+        </ButtonBase>
+      ) : (
+        <Box className={row.class} sx={mainSx}>{body}</Box>
+      )}
+      {actions.length > 0 && (
+        <Box sx={{flex: "none", pr: inset ? 1 : 0, py: 0.5}}>
+          <IconActionsView actions={actions} size="sm" onAction={onAction} />
+        </Box>
+      )}
+    </Box>
+  )
 }
 
 export {Box, Divider, MONO, ELLIPSIS, Typography, DESCRIPTION_DELAY}

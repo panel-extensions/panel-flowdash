@@ -118,6 +118,8 @@ COMPONENTS = {
     "IconActions": "ui/icon_actions.jsx",
     "InputRows": "ui/input_rows.jsx",
     "IssueList": "ui/issue_list.jsx",
+    "ListGroup": "ui/list_group.jsx",
+    "ListRow": "ui/list_row.jsx",
     "MetaLine": "ui/meta_line.jsx",
     "PanelHeader": "ui/panel_header.jsx",
     "Tile": "ui/tile.jsx",
@@ -132,6 +134,8 @@ MUI_BUNDLES = {
         "IconActions",
         "InputRows",
         "IssueList",
+        "ListGroup",
+        "ListRow",
         "MetaLine",
         "PanelHeader",
     ),
@@ -141,7 +145,7 @@ MUI_BUNDLES = {
 #: The helper modules a compiled component imports as ``./<key>``, its ``_esm_shared``.
 SHARED = {
     name: {"material_parts": "ui/material_parts.jsx"}
-    for name in ("IconActions", "MetaLine", "PanelHeader")
+    for name in ("IconActions", "ListGroup", "ListRow", "MetaLine", "PanelHeader")
 }
 
 # The camera needs Panel's npm build. The other JSComponents have no

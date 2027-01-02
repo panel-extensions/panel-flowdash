@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from panel_flowdash.ui.data_table import DataTable
     from panel_flowdash.ui.inspector_slot import InspectorAction
     from panel_flowdash.ui.lineage import used_by_icons, what_breaks_markup, what_breaks_pane
+    from panel_flowdash.ui.list_row import ListGroup, ListRow
     from panel_flowdash.ui.node_preview import (
         PREVIEW_KIND_KEY,
         PreviewCaller,
@@ -63,6 +64,8 @@ _NAMES = {
     "ICON_ONLY_WHEN_COMPACT": "dashboard_bar",
     "IconActions": "panel_header",
     "InspectorAction": "inspector_slot",
+    "ListGroup": "list_row",
+    "ListRow": "list_row",
     "MUI_SPACING_UNIT": "tokens",
     "MetaLine": "panel_header",
     "PREVIEW_KIND_KEY": "node_preview",
@@ -127,6 +130,8 @@ __all__ = [
     "DataTable",
     "IconActions",
     "InspectorAction",
+    "ListGroup",
+    "ListRow",
     "MetaLine",
     "PanelHeader",
     "PreviewCaller",

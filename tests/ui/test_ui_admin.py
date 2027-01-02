@@ -913,7 +913,7 @@ def test_the_ai_section_lines_up_on_its_content_edges(page, tmp_path, monkeypatc
 
     # A card's text buttons start their labels on the card's content edge.
     card = cards.first
-    content_left = card.locator(".avatar").bounding_box()["x"]
+    content_left = card.locator(".fd-list-row-avatar").bounding_box()["x"]
     replace = card.get_by_role("button", name="Replace key")
     assert replace.evaluate(_TEXT_LEFT) == pytest.approx(content_left, abs=1)
 

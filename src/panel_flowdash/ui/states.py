@@ -15,8 +15,9 @@ from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.namespaces import CORE
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
+from panel_flowdash.ui.compiled import sheet_params
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.list_row import ListGroup
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -795,10 +796,8 @@ class UnsavedChangesDialog(Viewer):
         self.leave_button.on_click(self._answer_with("on_leave"))
         self.stay_button.on_click(self._answer_with("on_stay"))
         self.save_button.on_click(self._answer_with("on_save"))
-        self._changes = AssetHTML(
-            margin=(0, 0, 8, 0),
-            sizing_mode="stretch_width",
-            stylesheets=[AssetSheet("unsaved-changes")],
+        self._changes = ListGroup(
+            dividers=False, size="sm", density="compact", margin=(0, 0, 8, 0)
         )
         self.changes: list[tuple[str, str]] = []
         self.dialog = make_dialog(
@@ -838,17 +837,18 @@ class UnsavedChangesDialog(Viewer):
         """Open the dialog listing *changes*, at most :data:`CHANGES_LIMIT` of them."""
         self.changes = list(changes)
         shown = self.changes[:CHANGES_LIMIT]
-        rows = "".join(
-            f"<li><span class='material-icons' aria-hidden='true'>{icon}</span>"
-            f"<span>{html.escape(text)}</span></li>"
-            for icon, text in shown
-        )
+        rows = [
+            {"name": str(index), "icon": icon, "title": text, "muted": True, "wrap": True}
+            for index, (icon, text) in enumerate(shown)
+        ]
         rest = len(self.changes) - len(shown)
         if rest:
-            rows += f"<li class='more'><span>and {rest} more change{'' if rest == 1 else 's'}</span></li>"
+            more = f"and {rest} more change{'' if rest == 1 else 's'}"
+            rows.append({"name": "more", "title": more, "muted": True, "wrap": True})
         if not rows:
-            rows = "<li><span>Your changes since the last save are lost if you leave.</span></li>"
-        self._changes.object = f"<ul class='changes'>{rows}</ul>"
+            lost = "Your changes since the last save are lost if you leave."
+            rows = [{"name": "lost", "title": lost, "muted": True, "wrap": True}]
+        self._changes.rows = rows
         self.dialog.open = True
 
     def __panel__(self):

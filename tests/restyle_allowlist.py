@@ -7,7 +7,7 @@ the output below; every migration to a shared component lowers a count.
 """
 
 STYLESHEETS = {
-    "admin/ai.py": 3,
+    "admin/ai.py": 1,
     "admin/assets.py": 1,
     "admin/components.py": 3,
     "admin/form.py": 2,
@@ -16,8 +16,7 @@ STYLESHEETS = {
     "admin/page.py": 3,
     "admin/permission_editor.py": 1,
     "admin/sections.py": 1,
-    "admin/users.py": 1,
-    "admin/wizard.py": 10,
+    "admin/wizard.py": 9,
     "agent/highlight.py": 1,
     "agent/session.py": 3,
     "app.py": 3,
@@ -47,7 +46,7 @@ STYLESHEETS = {
     "ui/inspect_sheet.py": 3,
     "ui/inspector.py": 7,
     "ui/inspector_slot.py": 1,
-    "ui/launcher.py": 4,
+    "ui/launcher.py": 1,
     "ui/layout_panel.py": 4,
     "ui/lineage.py": 1,
     "ui/multi_choice.py": 2,

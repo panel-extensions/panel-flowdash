@@ -30,7 +30,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, _text, clear_text, esc, redact_log, toolbar
+from panel_flowdash.admin.kit import KIT_CSS, _text, clear_text, esc, redact_log, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -68,6 +68,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, sheet_params
+from panel_flowdash.ui.list_row import ListGroup
 from panel_flowdash.ui.text import escape_markdown, text_alert, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
 from panel_flowdash.value_text import error_text
@@ -104,21 +105,6 @@ DATA_SUFFIXES = (
     ".db",
     ".sqlite",
 )
-
-
-_ICONS = {
-    "file": "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8zm2 16H8v-2h8zm0-4H8v-2h8zm-3-5V3.5L18.5 9z",
-    "key": KEY_SVG,
-    "robot": "M20 9V7c0-1.1-.9-2-2-2h-3c0-1.66-1.34-3-3-3S9 3.34 9 5H6c-1.1 0-2 .9-2 2v2c-1.66 0-3 1.34-3 3s1.34 3 3 3v4c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-4c1.66 0 3-1.34 3-3s-1.34-3-3-3M7.5 11.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5S9.83 13 9 13s-1.5-.67-1.5-1.5M16 17H8v-2h8zm-1-4c-.83 0-1.5-.67-1.5-1.5S14.17 10 15 10s1.5.67 1.5 1.5S15.83 13 15 13",
-    "store": "M2 20h20v-4H2zm2-3h2v2H4zM2 4v4h20V4zm4 3H4V5h2zm-4 7h20v-4H2zm2-3h2v2H4z",
-}
-
-
-def _icon(name: str) -> str:
-    svg = _ICONS[name]
-    if svg.startswith("<svg"):
-        return svg
-    return f'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{svg}"/></svg>'
 
 
 def _size(size: int) -> str:
@@ -373,13 +359,13 @@ class WelcomeStep(WizardStep):
         self._app = app
 
     def found(self) -> list[tuple[str, str, str]]:
-        """Return what the app found when it started: ``(icon, what, detail)``."""
+        """Return what the app found when it started: ``(icon, what, detail)``, with a Material icon."""
         found = []
         files = data_files(_project_directory(self.project), app=self._app)
         if files:
             names = ", ".join(p.name for p in files[:4]) + (", ..." if len(files) > 4 else "")
             noun = "file" if len(files) == 1 else "files"
-            found.append(("file", f"{len(files)} data {noun} in the project folder", names))
+            found.append(("description", f"{len(files)} data {noun} in the project folder", names))
         for provider in PROVIDERS.values():
             if provider.env and os.environ.get(provider.env):
                 found.append(
@@ -393,7 +379,7 @@ class WelcomeStep(WizardStep):
         if models:
             found.append(
                 (
-                    "robot",
+                    "smart_toy",
                     f"{len(models)} model{'s' if len(models) != 1 else ''} given on start",
                     "People can pick them; the AI step can add more",
                 )
@@ -408,7 +394,7 @@ class WelcomeStep(WizardStep):
             if count is not None:
                 found.append(
                     (
-                        "store",
+                        "storage",
                         f"{count} dashboard{'s' if count != 1 else ''} so far"
                         if count
                         else "No dashboards yet",
@@ -440,20 +426,13 @@ class WelcomeStep(WizardStep):
             sizing_mode="stretch_width",
             styles={"flex": "1 1 360px", "min-width": "0"},
         )
-        rows = "".join(
-            f'<div class="row">{_icon(icon)}<div><div class="what">{esc(what)}</div>'
-            f'<div class="detail">{esc(detail)}</div></div></div>'
-            for icon, what, detail in self.found()
-        )
+        rows = [
+            {"name": str(index), "icon": icon, "title": what, "description": detail}
+            for index, (icon, what, detail) in enumerate(self.found())
+        ]
         right = pn.Column(
             pn.ui.Typography("Found when starting", variant="overline", margin=(0, 0, 4, 0)),
-            AssetHTML(
-                f'<div class="found">{rows}</div>' if rows else "",
-                stylesheets=[AssetSheet("admin-wizard")],
-                margin=0,
-                sizing_mode="stretch_width",
-                visible=bool(rows),
-            ),
+            ListGroup(rows, frame="outlined", visible=bool(rows), css_classes=["flowdash-found"]),
             pn.ui.Typography(
                 "Settings given on the command line or in code win and are shown locked.",
                 variant="caption",

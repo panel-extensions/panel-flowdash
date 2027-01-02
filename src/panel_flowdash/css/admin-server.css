@@ -1,6 +1,3 @@
-.k .who .line { margin-top: var(--fd-space-1, 2px); }
-.k .desc { margin-top: 8px; color: var(--mui-palette-text-secondary); font-size: 0.8125rem; }
-.k .detail { font-size: 0.8125rem; }
 .k .tools { margin-top: var(--fd-space-4, 12px); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .k .tools-label { width: 100%; font-size: 0.75rem; color: var(--mui-palette-text-secondary);
   margin-bottom: 2px; }

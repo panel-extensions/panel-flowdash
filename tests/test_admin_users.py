@@ -222,7 +222,7 @@ def test_unreadable_saved_settings_show_no_mode_and_cannot_be_edited(section, da
     _corrupt(section.directory(create=True), data)
     assert section.settings() is None
     section.refresh()
-    summary = section._summary.object
+    summary = " ".join(f"{row['title']} {row['description']}" for row in section._summary.rows)
     assert "can't be read" in summary
     assert not any(label in summary for label in ("Anyone", "Invited", "invited"))
     assert section._change.disabled and section._invite_button.disabled

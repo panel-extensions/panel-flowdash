@@ -389,7 +389,7 @@ class TestUnsavedDialog:
         app._request_navigation("/")
         assert app._unsaved_dialog.open
         assert app._unsaved_view.changes == [("add_circle", "Added selector")]
-        assert "Added selector" in app._unsaved_view._changes.object
+        assert [row["title"] for row in app._unsaved_view._changes.rows] == ["Added selector"]
 
     async def test_unchanged_settings_are_not_reported(self, app):
         model = app.store.create_asset(app._user_id, "Plant")
@@ -420,10 +420,8 @@ class TestUnsavedDialog:
     async def test_long_lists_are_capped(self, app):
         changes = [("add_circle", f"Added {i}") for i in range(CHANGES_LIMIT + 3)]
         app._unsaved_view.show(changes)
-        html = app._unsaved_view._changes.object
-        assert f"Added {CHANGES_LIMIT - 1}" in html
-        assert f"Added {CHANGES_LIMIT}<" not in html
-        assert "and 3 more changes" in html
+        titles = [row["title"] for row in app._unsaved_view._changes.rows]
+        assert titles == [*(f"Added {i}" for i in range(CHANGES_LIMIT)), "and 3 more changes"]
 
     async def test_keep_editing_stays(self, app):
         model = app.store.create_asset(app._user_id, "Plant")

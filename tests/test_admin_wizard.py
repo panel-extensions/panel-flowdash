@@ -518,7 +518,7 @@ class TestPluginSteps:
         assert data.summary() == ["1 data file in the project folder"]
         assert "turbines.csv" in data.view()[2].object
         assert "notes.txt" not in data.view()[2].object
-        assert ("file", "1 data file in the project folder", "turbines.csv") in _step(
+        assert ("description", "1 data file in the project folder", "turbines.csv") in _step(
             wizard, "Welcome"
         ).found()
 

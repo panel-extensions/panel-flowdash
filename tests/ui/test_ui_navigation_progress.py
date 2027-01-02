@@ -213,7 +213,7 @@ def _activate_page_card(page):
 
 
 def _activate_page_card_by_key(page):
-    page.locator(".flowdash-page-card").get_by_role("button").focus()
+    page.get_by_role("button", name="About the data").focus()
     page.keyboard.press("Enter")
 
 
