@@ -791,3 +791,60 @@ def test_point_map_fills_its_tile_below_an_aligned_toolbar(page, monkeypatch, wi
     if width >= 1200:
         centres = [b["y"] + b["height"] / 2 for b in boxes]
         assert max(centres) - min(centres) <= 1
+
+
+def test_grid_slider_steps_keep_the_zoom_and_color_range(page):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    import pandas as pd
+
+    from panel_flowdash.views import Grid
+
+    values = np.arange(4 * 3 * 5 * 6, dtype=float).reshape(4, 3, 5, 6)
+    ds = xr.Dataset(
+        {"temp": (("time", "level", "y", "x"), values)},
+        coords={
+            "time": pd.date_range("2020-01-01", periods=4),
+            "level": ("level", [1000, 850, 500], {"units": "hPa"}),
+            "y": np.arange(5.0),
+            "x": np.arange(6.0),
+        },
+    )
+    grid = Grid(data=ds, spec={"variable": "temp", "x": "x", "y": "y"})
+    serve_component(page, pn.ui.Column(grid, height=420, width=600))
+    time = page.get_by_role("slider", name="time")
+    level = page.get_by_role("slider", name="level")
+    expect(time).to_have_attribute("aria-valuetext", "2020-01-01")
+    expect(level).to_have_attribute("aria-valuetext", "1000 hPa")
+    image_sum = """() => {
+      const models = [...Bokeh.documents[0].all_models]
+      const source = models.find(m => m.type === 'ColumnDataSource' && m.data.image)
+      return source.data.image[0].reduce((a, b) => a + b, 0)
+    }"""
+    wait_until(lambda: page.evaluate(image_sum) == values[0, 0].sum(), page)
+    page.evaluate("""() => {
+      const fig = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('Figure'))
+      fig.x_range.setv({start: 1, end: 3})
+    }""")
+    mapper = """() => {
+      const m = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('ColorMapper'))
+      return [m.low, m.high]
+    }"""
+    color_range = page.evaluate(mapper)
+    assert color_range == [values.min(), values.max()]
+
+    time.focus()
+    for _ in range(3):
+        page.keyboard.press("ArrowRight")
+    level.focus()
+    page.keyboard.press("ArrowRight")
+    expect(time).to_have_attribute("aria-valuetext", "2020-01-04")
+    expect(level).to_have_attribute("aria-valuetext", "850 hPa")
+    wait_until(lambda: page.evaluate(image_sum) == values[3, 1].sum(), page)
+    assert page.evaluate("""() => {
+      const fig = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('Figure'))
+      return [fig.x_range.start, fig.x_range.end]
+    }""") == [1, 3]
+    assert page.evaluate(mapper) == color_range
+    assert grid.shown_slice() == "time 2020-01-04, level 850 hPa"
+    assert "slices" not in grid.spec

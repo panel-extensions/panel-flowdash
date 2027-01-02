@@ -112,6 +112,7 @@ pyarrow = ">=21"
 python-duckdb = "*"
 # Gridded Queryable adapter tests (xarray stays optional at runtime).
 xarray = "*"
+cftime = "*"
 dask-core = "*"
 # GeoDataFrame input to the DeckGL view.
 geopandas = "*"

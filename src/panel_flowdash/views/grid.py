@@ -231,17 +231,103 @@ def _regular_spacing(values: t.Any) -> bool:
     return bool(np.allclose(diffs, diffs[0], rtol=1e-2, atol=1e-6))
 
 
-def _coarsen_2d(da: t.Any, x: str, y: str, max_cells: int) -> t.Any:
-    nx = int(da.sizes.get(x, 1))
-    ny = int(da.sizes.get(y, 1))
+def _stride_2d(nx: int, ny: int, max_cells: int) -> int:
     total = nx * ny
     if total <= max_cells or total == 0:
+        return 1
+    return max(1, math.ceil(math.sqrt(total / max_cells)))
+
+
+def _coarsen_2d(da: t.Any, x: str, y: str, max_cells: int) -> t.Any:
+    stride = _stride_2d(int(da.sizes.get(x, 1)), int(da.sizes.get(y, 1)), max_cells)
+    if stride == 1:
         return da
-    stride = max(1, math.ceil(math.sqrt(total / max_cells)))
     return da.isel({x: slice(None, None, stride), y: slice(None, None, stride)})
 
 
-def _select_slice(
+def _ordinal(n: int) -> str:
+    suffixes = {1: "st", 2: "nd", 3: "rd"}  # codespell:ignore nd
+    suffix = "th" if 10 <= n % 100 <= 20 else suffixes.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def skipped_note(stride: int, shown: int, total: int, *, line: bool = False) -> str | None:
+    """Say in plain words which cells a strided draw shows, or None when it shows them all."""
+    if stride <= 1:
+        return None
+    if line:
+        return f"Showing every {_ordinal(stride)} point ({shown:,} of {total:,} points)"
+    return f"Showing every {_ordinal(stride)} row and column ({shown:,} of {total:,} cells)"
+
+
+def format_coordinate(value: t.Any, units: t.Any = None) -> str:
+    """Format one coordinate value for a label: readable dates, numbers with their units."""
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        value = value[()]
+    if isinstance(value, np.datetime64):
+        if np.isnat(value):
+            return "NaT"
+        import pandas as pd
+
+        value = pd.Timestamp(value)
+    if hasattr(value, "strftime") and hasattr(value, "hour"):
+        # datetime, pandas Timestamp and cftime dates.
+        if (value.hour, value.minute, value.second) == (0, 0, 0):
+            text = value.strftime("%Y-%m-%d")
+        elif value.second == 0:
+            text = value.strftime("%Y-%m-%d %H:%M")
+        else:
+            text = value.strftime("%Y-%m-%d %H:%M:%S")
+        return text
+    if isinstance(value, np.timedelta64):
+        import pandas as pd
+
+        return str(pd.Timedelta(value))
+    if isinstance(value, (np.floating, float)):
+        text = f"{float(value):.6g}"
+    elif isinstance(value, (np.integer, int)) and not isinstance(value, bool):
+        text = str(int(value))
+    elif isinstance(value, bytes):
+        text = value.decode(errors="replace")
+    else:
+        text = str(value)
+    if isinstance(units, str) and units.strip() and units.strip() not in ("1", "-"):
+        text = f"{text} {units.strip()}"
+    return text
+
+
+def _nearest_index(index: t.Any, target: t.Any) -> int | None:
+    """Return the position in *index* nearest to *target*, or None if they cannot be compared."""
+    n = len(index)
+    if n == 0:
+        return None
+    try:
+        loc = index.get_loc(target)
+    except (KeyError, TypeError, ValueError):
+        loc = None
+    if isinstance(loc, (int, np.integer)):
+        return int(loc)
+    if isinstance(loc, slice):
+        return int(range(n)[loc][0]) if len(range(n)[loc]) else None
+    if isinstance(loc, np.ndarray) and loc.any():
+        return int(np.flatnonzero(loc)[0])
+    try:
+        pos = int(index.get_indexer([target], method="nearest")[0])
+        if pos >= 0:
+            return pos
+    except (TypeError, ValueError, NotImplementedError):
+        pass
+    values = np.asarray(index)
+    try:
+        if values.dtype.kind == "M":
+            target = np.datetime64(target)
+        distance = np.abs(values - target)
+        return int(np.argmin(distance))
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_axes(
     ds: t.Any, spec: Mapping[str, t.Any]
 ) -> tuple[t.Any, str, str | None, str | None]:
     data_vars = list(ds.data_vars)
@@ -262,20 +348,101 @@ def _select_slice(
         y = None
     elif not y and len(dims) >= 2:
         y = next((d for d in reversed(dims) if d != x), None)
-    plotted = {d for d in (x, y) if d}
-    slices = spec.get("slices") or {}
-    for dim in dims:
-        if dim in plotted:
-            continue
-        if dim in slices:
-            da = (
-                da.sel({dim: slices[dim]}, method="nearest")
-                if dim in da.coords
-                else da.isel({dim: int(slices[dim])})
-            )
-        elif da.sizes[dim] > 0:
-            da = da.isel({dim: 0})
     return da, var, x, y
+
+
+def _start_index(da: t.Any, dim: str, value: t.Any) -> int:
+    n = int(da.sizes[dim])
+    if dim in da.indexes:
+        pos = _nearest_index(da.indexes[dim], value)
+        return 0 if pos is None else pos
+    return min(max(int(value), -n), n - 1) % n
+
+
+class SliceState:
+    """The dimensions a grid is sliced along, and where each slice sits."""
+
+    def __init__(self, da: t.Any, dims: list[str], index: dict[str, int]) -> None:
+        self.da = da
+        self.dims = dims
+        self.index = index
+
+    def size(self, dim: str) -> int:
+        return int(self.da.sizes[dim])
+
+    def value(self, dim: str, i: int | None = None) -> t.Any:
+        i = self.index[dim] if i is None else i
+        if dim in self.da.coords:
+            return self.da.coords[dim].values[i]
+        return i
+
+    def label(self, dim: str, i: int | None = None) -> str:
+        i = self.index[dim] if i is None else i
+        if dim in self.da.coords:
+            coord = self.da.coords[dim]
+            return format_coordinate(coord.values[i], coord.attrs.get("units"))
+        return f"index {i}"
+
+    def position(self, dim: str) -> t.Any:
+        """Where *dim* sits, as a value a later, differently filtered dataset can be matched to."""
+        return self.value(dim) if dim in self.da.indexes else self.index[dim]
+
+    def describe(self) -> str:
+        return ", ".join(f"{dim} {self.label(dim)}" for dim in self.dims)
+
+
+def _finite_range(values: t.Any) -> tuple[float, float] | None:
+    arr = np.asarray(values)
+    if arr.dtype.kind not in ("i", "u", "f", "b"):
+        return None
+    arr = arr.astype(float, copy=False)
+    finite = arr[np.isfinite(arr)]
+    if not finite.size:
+        return None
+    return float(finite.min()), float(finite.max())
+
+
+#: Steps per slider a shared color range is sampled from.
+RANGE_STEPS = 8
+
+
+def shared_range(
+    da: t.Any, sliced: list[str], plotted: list[str], max_cells: int
+) -> tuple[float, float] | None:
+    """Return one value range for every slice of *da* along the *sliced* dimensions.
+
+    A CF ``actual_range`` or ``valid_range`` attribute is used as is. Otherwise
+    the range comes from a strided sample of at most *max_cells* values spread
+    over up to ``RANGE_STEPS`` evenly spaced steps of each sliced dimension, so
+    a lazy dataset is never read whole. Values outside the sample's range, in
+    steps the sample skipped, are drawn in the colormap's end colors.
+    """
+    for key in ("actual_range", "valid_range"):
+        bounds = da.attrs.get(key)
+        try:
+            low, high = (float(b) for b in np.asarray(bounds).ravel())
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(low) and math.isfinite(high) and low < high:
+            return low, high
+    picks = {}
+    steps = 1
+    for dim in sliced:
+        n = int(da.sizes[dim])
+        count = min(n, RANGE_STEPS)
+        picks[dim] = sorted({round(i * (n - 1) / max(count - 1, 1)) for i in range(count)})
+        steps *= len(picks[dim])
+    cells = 1
+    for dim in plotted:
+        cells *= int(da.sizes[dim])
+    budget = max(1, max_cells // steps)
+    stride = 1
+    if cells > budget:
+        stride = max(1, math.ceil((cells / budget) ** (1 / max(len(plotted), 1))))
+    sample = da.isel(
+        {**picks, **{dim: slice(None, None, stride) for dim in plotted}},
+    )
+    return _finite_range(sample.values)
 
 
 @register_view(
@@ -327,6 +494,13 @@ class Grid(ChartView):
         self._region = None
         self._hv_obj: t.Any = None
         self._last_dataset: t.Any = None
+        self._positions: dict[str, t.Any] = {}
+        self._positions_key: tuple | None = None
+        self._slices: SliceState | None = None
+        self._skipped: str | None = None
+        self._dmap: t.Any = None
+        self._frame_stream: t.Any = None
+        self._callbacks: weakref.WeakSet[t.Any] = weakref.WeakSet()
         super().__init__(**params)
 
     check_spec = staticmethod(check_grid)
@@ -347,73 +521,77 @@ class Grid(ChartView):
 
         return queryable_dataset, build
 
-    def _build_grid_pane(self, spec: dict[str, t.Any], ds: t.Any) -> pn.pane.HoloViews:
+    def _build_grid_pane(self, spec: dict[str, t.Any], ds: t.Any) -> t.Any:
         try:
             import holoviews as hv
         except ImportError as exc:
             raise ImportError("Views/Grid requires holoviews (`pip install holoviews`).") from exc
 
         self._hv_obj = None
+        self._slices = None
+        self._skipped = None
         if "bokeh" not in hv.Store.renderers:
             hv.extension("bokeh", logo=False)
         hv.Store.set_current_backend("bokeh")
         self._masks.clear()
         self._mask_tags = []
-        da, var, x, y = _select_slice(ds, spec)
+        self._callbacks = weakref.WeakSet()
+        da, var, x, y = _resolve_axes(ds, spec)
         if any(da.sizes[d] == 0 for d in da.dims):
             from panel_flowdash.ui.text import markdown_pane
 
             return markdown_pane("No gridded cells match the active filters.")
 
         kind = spec.get("kind", "auto")
-        cmap = spec.get("cmap") or "viridis"
-        colorbar = bool(spec.get("colorbar", True))
-        title = spec.get("title") or str(da.attrs.get("long_name") or var)
-        max_cells = max(1, min(int(spec.get("max_cells") or DEFAULT_MAX_CELLS), MAX_GRID_CELLS))
-
-        y_vals = None
-        if y and y in da.dims and x and x in da.dims and kind != "line":
-            da = _coarsen_2d(da, x, y, max_cells)
-            x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
-            y_vals = da.coords[y].values if y in da.coords else list(range(da.sizes[y]))
-            if kind == "auto":
-                kind = (
-                    "image"
-                    if _regular_spacing(x_vals) and _regular_spacing(y_vals)
-                    else "quadmesh"
-                )
-            opts: dict[str, t.Any] = {"cmap": cmap, "colorbar": colorbar}
-            if spec.get("clim") is not None:
-                opts["clim"] = tuple(spec["clim"])
-
-            cls = hv.Image if kind == "image" else hv.QuadMesh
-            values = da.transpose(y, x).values
-            element = cls((x_vals, y_vals, values), kdims=[x, y], vdims=[var])
-            if kind == "contourf":
-                from holoviews.operation import contours
-
-                element = contours(element, filled=True)
-            element = element.opts(**opts)
-            stream_type = hv.streams.BoundsXY
-        elif x and x in da.dims:
-            if da.sizes[x] > max_cells:
-                stride = max(1, math.ceil(da.sizes[x] / max_cells))
-                da = da.isel({x: slice(None, None, stride)})
-            x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
-
-            kind = "line"
-            values = da.values
-            element = hv.Curve((x_vals, values), kdims=[x], vdims=[var])
-            stream_type = hv.streams.BoundsX
-        else:
+        two_d = bool(y and y in da.dims and x and x in da.dims and kind != "line")
+        if not two_d and not (x and x in da.dims):
             raise ValueError(f"Cannot plot variable {var!r} with dimensions {list(da.dims)}.")
+        plotted = [x, y] if two_d else [x]
+        key = (var, x, y, repr(sorted((spec.get("slices") or {}).items())))
+        if key != self._positions_key:
+            self._positions, self._positions_key = {}, key
+        slices = spec.get("slices") or {}
+        others = [str(d) for d in da.dims if str(d) not in plotted]
+        index = {}
+        for dim in others:
+            if dim in self._positions:
+                index[dim] = _start_index(da, dim, self._positions[dim])
+            elif dim in slices:
+                index[dim] = _start_index(da, dim, slices[dim])
+            else:
+                index[dim] = 0
+        state = self._slices = SliceState(da, others, index)
+        sliders = [d for d in others if state.size(d) > 1]
 
-        self._fields = {x, var} | ({y} if y else set())
+        max_cells = max(1, min(int(spec.get("max_cells") or DEFAULT_MAX_CELLS), MAX_GRID_CELLS))
+        frame_spec = {
+            "var": var,
+            "x": x,
+            "y": y if two_d else None,
+            "kind": kind if two_d else "line",
+            "cmap": spec.get("cmap") or "viridis",
+            "colorbar": bool(spec.get("colorbar", True)),
+            "title": spec.get("title") or str(da.attrs.get("long_name") or var),
+            "max_cells": max_cells,
+            "range": tuple(spec["clim"]) if spec.get("clim") is not None and two_d else None,
+        }
+        self._frame_spec = frame_spec
+        element, kind, x_vals, y_vals, values = self._frame(state.da.isel(state.index))
+        if sliders and frame_spec["range"] is None:
+            # One range for every step, so colors and the line's axis compare across steps.
+            ranges = [
+                r
+                for r in (shared_range(da, sliders, plotted, max_cells), _finite_range(values))
+                if r is not None
+            ]
+            if ranges:
+                frame_spec["range"] = (min(r[0] for r in ranges), max(r[1] for r in ranges))
+        self._fields = {x, var} | ({y} if two_d else set())
         self._region = BoxAnnotation(
             fill_alpha=0, line_color="#3785db", line_width=2, visible=False
         )
         region = self._region
-        args = {"x": x, "y": y, "variable": var, "kind": kind}
+        args = {"x": x, "y": frame_spec["y"], "variable": var, "kind": kind}
         if kind == "contourf":
             # Contours contain polygons, not the original cell values.
             args.update(xs=np.asarray(x_vals), ys=y_vals, values=values.ravel())
@@ -423,6 +601,8 @@ class Grid(ChartView):
                 xs=element.dimension_values(0, expanded=False),
                 ys=element.dimension_values(1, expanded=False),
             )
+        callbacks = self._callbacks
+        stepped = bool(sliders)
 
         def overlay(plot, _element):
             fig = plot.state
@@ -443,7 +623,11 @@ class Grid(ChartView):
                 mapper=plot.handles.get("color_mapper") if spec.get("clim") is None else None,
                 **args,
             )
+            callbacks.add(update)
             mask.js_on_change("tags", update)
+            if stepped:
+                # A new slice replaces the cell values the masks were computed from.
+                plot.handles["source"].js_on_change("data", update)
             fig.quad(
                 source=mask,
                 left="left",
@@ -457,26 +641,176 @@ class Grid(ChartView):
             fig.add_layout(region)
             fig.js_on_event(DocumentReady, update)
 
-        element = element.opts(
-            title=title, responsive=True, tools=["hover", "box_select"], hooks=[overlay]
-        )
+        self._overlay = overlay
+        element = self._hv_obj = self._style(element)
+        frames = {0: element}
+        ref = weakref.ref(self)
+
+        def frame(step: int = 0):
+            if step not in frames and (view := ref()) is not None:
+                frames.clear()
+                frames[step] = view._style(view._frame(state.da.isel(state.index))[0])
+                view._hv_obj = frames[step]
+            return frames.get(step, element)
+
+        stream = self._frame_stream = hv.streams.Stream.define("GridStep", step=0)()
+        dmap = self._dmap = hv.DynamicMap(frame, streams=[stream])
+        # Selections name their dimensions after the frame shown last, before any plot draws one.
+        dmap[()]
+        stream_type = hv.streams.BoundsXY if two_d else hv.streams.BoundsX
         if isinstance(self._stream, stream_type) and self._last_axes == (x, y):
-            self._stream.source = element
+            self._stream.source = dmap
         else:
             self._last_axes = (x, y)
-            self._stream = stream_type(source=element)
+            self._stream = stream_type(source=dmap)
             self._link = link_selection(
                 self,
                 self._stream,
-                element=element,
+                element=dmap,
                 debounce=self.debounce,
                 link=self._link,
                 source=self.node_id,
             )
             self._stream.add_subscriber(self._draw_region)
         self._draw_region()
-        self._hv_obj = element
-        return pn.pane.HoloViews(element, sizing_mode="stretch_both", margin=0)
+        plot = pn.ui.HoloViews(dmap, sizing_mode="stretch_both", margin=0)
+        controls = [self._slider(state, dim) for dim in sliders]
+        caption = self._caption(state, sliders)
+        if not controls and not caption:
+            return plot
+        from panel_flowdash.ui.text import text_typography
+        from panel_flowdash.ui.tokens import m
+
+        footer = []
+        if controls:
+            footer.append(
+                pn.ui.FlexBox(
+                    *controls,
+                    flex_wrap="wrap",
+                    gap="0 16px",
+                    sizing_mode="stretch_width",
+                    margin=m(0, 1),
+                    css_classes=["fd-grid-slices"],
+                )
+            )
+        if caption:
+            footer.append(
+                text_typography(
+                    caption,
+                    variant="caption",
+                    color="text.secondary",
+                    sizing_mode="stretch_width",
+                    margin=m(0, 1),
+                    css_classes=["fd-grid-note"],
+                )
+            )
+        return pn.ui.Column(plot, *footer, sizing_mode="stretch_both", margin=0)
+
+    def _frame(self, da: t.Any) -> tuple[t.Any, str, t.Any, t.Any, t.Any]:
+        import holoviews as hv
+
+        fs = self._frame_spec
+        x, y, var, kind = fs["x"], fs["y"], fs["var"], fs["kind"]
+        y_vals = None
+        if y is not None:
+            total = int(da.sizes[x]) * int(da.sizes[y])
+            stride = _stride_2d(int(da.sizes[x]), int(da.sizes[y]), fs["max_cells"])
+            da = _coarsen_2d(da, x, y, fs["max_cells"])
+            x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
+            y_vals = da.coords[y].values if y in da.coords else list(range(da.sizes[y]))
+            shown = int(da.sizes[x]) * int(da.sizes[y])
+            if kind == "auto":
+                kind = (
+                    "image"
+                    if _regular_spacing(x_vals) and _regular_spacing(y_vals)
+                    else "quadmesh"
+                )
+            cls = hv.Image if kind == "image" else hv.QuadMesh
+            values = da.transpose(y, x).values
+            element = cls((x_vals, y_vals, values), kdims=[x, y], vdims=[var])
+            if kind == "contourf":
+                from holoviews.operation import contours
+
+                element = contours(element, filled=True)
+            element = element.opts(cmap=fs["cmap"], colorbar=fs["colorbar"])
+        else:
+            total = int(da.sizes[x])
+            stride = 1
+            if total > fs["max_cells"]:
+                stride = max(1, math.ceil(total / fs["max_cells"]))
+                da = da.isel({x: slice(None, None, stride)})
+            x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
+            shown = int(da.sizes[x])
+            kind = "line"
+            values = da.values
+            element = hv.Curve((x_vals, values), kdims=[x], vdims=[var])
+        self._skipped = skipped_note(stride, shown, total, line=y is None)
+        if kind == "contourf":
+            for update in list(self._callbacks):
+                update.args = {**update.args, "values": values.ravel()}
+        return element, kind, x_vals, y_vals, values
+
+    def _style(self, element: t.Any) -> t.Any:
+        fs = self._frame_spec
+        if fs["range"] is not None:
+            low, high = fs["range"]
+            if fs["y"] is None:
+                pad = (high - low) * 0.05 or 0.5
+                element = element.opts(ylim=(low - pad, high + pad))
+            else:
+                element = element.opts(clim=(low, high))
+        return element.opts(
+            title=fs["title"],
+            responsive=True,
+            tools=["hover", "box_select"],
+            hooks=[self._overlay],
+        )
+
+    def _slider(self, state: SliceState, dim: str) -> t.Any:
+        labels: dict[str, int] = {}
+        for i in range(state.size(dim)):
+            label = state.label(dim, i)
+            if label in labels:
+                label = f"{label} ({i + 1})"
+            labels[label] = i
+        slider = pn.ui.DiscreteSlider(
+            label=dim,
+            options=labels,
+            value=state.index[dim],
+            size="small",
+            sizing_mode="stretch_width",
+            min_width=140,
+            styles={"flex": "1 1 140px"},
+            margin=(0, 0, 4, 0),
+        )
+        ref = weakref.ref(self)
+
+        def moved(event: param.parameterized.Event) -> None:
+            if (view := ref()) is not None:
+                view._step(state, dim, event.new)
+
+        slider.param.watch(moved, "value_throttled")
+        return slider
+
+    def _step(self, state: SliceState, dim: str, i: t.Any) -> None:
+        if state is not self._slices or i is None or state.index.get(dim) == i:
+            return
+        state.index[dim] = int(i)
+        self._positions[dim] = state.position(dim)
+        self._frame_stream.event(step=self._frame_stream.step + 1)
+        # Drawn plots already fetched the frame; an undrawn view reads it for exports.
+        self._dmap[()]
+
+    def _caption(self, state: SliceState | None, sliders: list[str]) -> str:
+        fixed = [f"{dim} {state.label(dim)}" for dim in state.dims if dim not in sliders]
+        parts = [", ".join(fixed)] if fixed else []
+        if self._skipped:
+            parts.append(self._skipped)
+        return ". ".join(parts)
+
+    def shown_slice(self) -> str:
+        """Name the slice the view draws, e.g. ``"time 2020-01-03, level 850 hPa"``."""
+        return "" if self._slices is None else self._slices.describe()
 
     def _draw_region(self, **_):
         bounds = getattr(self._stream, "bounds", None)
@@ -512,7 +846,12 @@ class Grid(ChartView):
             return "Grid view"
         var = spec.get("variable") or (next(iter(ds.data_vars), "") if ds.data_vars else "")
         dims = ", ".join(f"{k}={v}" for k, v in ds.sizes.items())
-        return f"Grid {var} ({dims})" if var else f"Grid ({dims})"
+        text = f"Grid {var} ({dims})" if var else f"Grid ({dims})"
+        if shown := self.shown_slice():
+            text += f" at {shown}"
+        if self._skipped:
+            text += f"; {self._skipped[0].lower()}{self._skipped[1:]}"
+        return text
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the gridded HoloViews plot as a static image via matplotlib."""
@@ -524,6 +863,10 @@ class Grid(ChartView):
 
         block = _ViewReader._holoviews(self._hv_obj, dpi=ctx.dpi)
         block.node = ctx.node
+        notes = [f"At {shown}" if (shown := self.shown_slice()) else "", self._skipped or ""]
+        caption = ". ".join(filter(None, notes))
+        if caption and hasattr(block, "caption"):
+            block.caption = f"{caption}."
         return block
 
 
