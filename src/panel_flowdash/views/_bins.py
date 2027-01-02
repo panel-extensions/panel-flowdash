@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import math
-import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -12,75 +11,6 @@ from typing import Any
 import narwhals as nw
 
 from panel_flowdash.queryable import NarwhalsQueryable, _unwrap_scalar
-
-# Ops computed exactly as Vega's aggregate transform: sum, mean, median, min and
-# max skip null and NaN (FlowDash ships infinities as null too) and are undefined
-# without a valid value; count counts rows; distinct counts values, null included.
-_OPS = ("mean", "median", "min", "max", "sum", "count", "distinct")
-_MARKS = (
-    "bar",
-    "area",
-    "arc",
-    "line",
-    "trail",
-    "point",
-    "circle",
-    "square",
-    "tick",
-    "rect",
-    "rule",
-    "text",
-)
-# Channels whose field identifies a mark's position, and those a stacked mark
-# sorts its segments by, so every group draws as its own mark in a fixed order.
-# Vega-Lite drops theta and radius from Cartesian marks and x and y from arcs.
-_POSITION = ("x", "y", "row", "column")
-_POLAR_POSITION = ("theta", "radius", "row", "column")
-# Marks drawn as one path through their points, which Vega sorts by x or y and
-# then by row order.
-_PATHS = ("line", "trail", "area")
-_STACK_BY = ("color", "fill", "stroke", "opacity", "detail")
-_STACKED = ("bar", "area", "arc")
-_CHANNELS = (
-    *_POSITION,
-    "theta",
-    "radius",
-    *_STACK_BY,
-    "fillOpacity",
-    "strokeOpacity",
-    "size",
-    "shape",
-    "tooltip",
-    "text",
-)
-_TOP_LEVEL = {
-    "$schema",
-    "mark",
-    "encoding",
-    "title",
-    "width",
-    "height",
-    "autosize",
-    "config",
-    "description",
-    "name",
-    "padding",
-    "background",
-}
-_CHANNEL_KEYS = {
-    "field",
-    "type",
-    "aggregate",
-    "title",
-    "axis",
-    "legend",
-    "scale",
-    "format",
-    "formatType",
-    "sort",
-    "header",
-}
-_SORTS = ("ascending", "descending")
 
 
 @dataclass(frozen=True)
@@ -223,279 +153,207 @@ def plan_bins(spec: dict[str, Any], source: NarwhalsQueryable) -> Bins | None:
     return None
 
 
-def _key_dtype(source: NarwhalsQueryable, column: str, dtype) -> bool:
-    # Vega groups by String(value). Floats (NaN and -0), datetimes (Date strings
-    # drop milliseconds) and object columns (1 and "1") can group differently.
-    if dtype == nw.Categorical:
-        # Polars and DuckDB categories are strings; pandas ones can be anything.
-        native = nw.to_native(source.frame)
-        if hasattr(native, "iloc") and native[column].cat.categories.inferred_type not in (
-            "string",
-            "empty",
-        ):
-            return False
-    return (
-        dtype.is_integer()
-        or dtype in (nw.String, nw.Categorical, nw.Boolean, nw.Date)
-        or isinstance(dtype, nw.Enum)
-    )
-
-
-def _measure_dtype(dtype) -> bool:
-    return (dtype.is_integer() or dtype.is_float()) and dtype != nw.Boolean
+# The charts whose aggregates the source computes: unstacked bars with one
+# discrete position and rects with two, averaging one numeric field. Each group
+# is then one mark in its own band or cell, drawn in the order of its first row.
+# Everything else keeps the raw rows, as do presentation options not named here.
+_TOP_LEVEL = {
+    "$schema",
+    "mark",
+    "encoding",
+    "title",
+    "width",
+    "height",
+    "autosize",
+    "description",
+    "padding",
+    "background",
+    "config",
+}
+_MARK = {"type", "tooltip", "color", "opacity", "cornerRadius", "cornerRadiusEnd"}
+_CONFIG = {"axis", "axisX", "axisY", "axisBand", "legend", "title", "view", "background", "font"}
+_KEY = {"field", "type", "title", "axis", "sort"}
+_MEAN = {"field", "type", "aggregate", "title", "axis", "legend", "scale", "format"}
+_SAFE_INTEGER = 2**53 - 1
+# Source and browser means may differ by rounding, up to about this fraction of
+# the mean; groups whose values cancel further keep the raw rows.
+_RELATIVE_ERROR = 1e-9
 
 
 @dataclass(frozen=True)
 class Aggregate:
-    """A Vega-Lite view whose aggregates are computed by the source.
+    """A bar or rect chart whose means the source computes, one row per group.
 
-    The result has one row per group, with each aggregated channel's value under
-    its own field name, so Vega-Lite's aggregate over the single row returns it
-    unchanged. ``count`` and ``distinct`` become a ``sum`` of the precomputed value.
+    Vega-Lite's mean over each group's single row returns the value unchanged, so
+    the spec is drawn as written.
     """
 
     keys: tuple[str, ...]
-    measures: tuple[tuple[str, str, str | None], ...]
-    spec: dict[str, Any]
-    numeric: tuple[str, ...]
-    fields: tuple[tuple[str, str | None], ...]
+    measure: str
 
     def collect(self, source: NarwhalsQueryable, limit: int):
-        """Return ``(groups, extremes)``, or None where Vega would group rows differently."""
-        needed = {*self.keys, *self.numeric, *(f for _, op, f in self.measures if op != "count")}
-        frame = source.frame
-        schema = frame.collect_schema()
-        frame = frame.select(*(c for c in schema if c in needed))
-
-        def valid(column):
-            # Vega never receives non-finite floats, which FlowDash ships as null.
-            if schema[column].is_float():
-                return nw.when(nw.col(column).is_finite()).then(nw.col(column))
-            return nw.col(column)
-
-        prepared = {}
-        for _, op, column in self.measures:
-            if op in ("sum", "mean", "median"):
-                # Vega adds doubles, where integer sums could overflow.
-                prepared[column] = valid(column).cast(nw.Float64)
-            elif op in ("min", "max"):
-                prepared[column] = valid(column)
-        extremes = {column: f"__fd_abs_{column}" for column in self.numeric}
-        columns = [
-            *(value.alias(column) for column, value in prepared.items()),
-            # As floats, since the absolute value of a signed integer's minimum
-            # overflows. FlowDash's number format counts infinities, like main's.
-            *(
-                nw.col(column).cast(nw.Float64).fill_nan(None).abs().alias(alias)
-                for column, alias in extremes.items()
-            ),
-        ]
-        if columns:
-            frame = frame.with_columns(*columns)
-        aggs = [nw.col(a).max().alias(a) for a in extremes.values()]
-        for name, op, column in self.measures:
-            if op == "count":
-                aggs.append(nw.len().alias(name))
-            elif op == "distinct":
-                aggs.append(nw.col(column).n_unique().alias(name))
-            elif op == "sum":
-                aggs += [
-                    nw.col(column).sum().alias(name),
-                    nw.col(column).count().alias(f"__fd_valid_{name}"),
-                ]
-            else:
-                aggs.append(getattr(nw.col(column), op)().alias(name))
-        groups = frame.group_by(*self.keys).agg(*aggs).sort(*self.keys, nulls_last=True)
-        groups = groups.head(limit + 1)
+        """Return ``(groups, extremes)``, or None where the browser could draw the rows differently."""
+        column = self.measure
+        frame = _numbered(source.frame.select(*self.keys, column))
+        if frame is None:
+            return None
+        dtype = frame.collect_schema()[column]
+        # FlowDash ships non-finite floats as null, and Vega's mean skips nulls.
+        value = nw.col(column).cast(nw.Float64)
+        if dtype.is_float():
+            value = nw.when(nw.col(column).is_finite()).then(value)
+        frame = frame.with_columns(
+            value.alias("__fd_value"),
+            value.abs().alias("__fd_magnitude"),
+            # FlowDash's number format reads the rows' largest absolute value,
+            # infinities included, as a float so an integer minimum can't overflow.
+            nw.col(column).cast(nw.Float64).fill_nan(None).abs().alias("__fd_extreme"),
+        )
+        groups = (
+            frame.group_by(*self.keys)
+            .agg(
+                nw.col("__fd_value").mean().alias(column),
+                nw.col("__fd_magnitude").sum(),
+                nw.col("__fd_extreme").max(),
+                nw.col("__fd_row").min(),
+            )
+            .sort("__fd_row")
+            .head(limit + 1)
+        )
         if isinstance(groups, nw.LazyFrame):
             groups = groups.collect()
-        for name, op, _ in self.measures:
-            if op == "sum":
-                valid = f"__fd_valid_{name}"
-                groups = groups.with_columns(
-                    nw.when(nw.col(valid) > 0).then(nw.col(name)).alias(name)
-                ).drop(valid)
-        if not self._distinct_keys(groups):
+        if not (len(groups) and self._exact_keys(groups) and self._accurate(groups)):
             return None
-        found = {}
-        for column, alias in extremes.items():
-            values = [
-                v
-                for v in map(_unwrap_scalar, groups[alias].to_list())
-                if v is not None and not math.isnan(v)
-            ]
-            found[column] = max(values) if values else None
-        for column, field in self.fields:
-            found[column] = found.get(field) if field else None
-        return groups.drop(list(extremes.values())), found
+        extremes = [
+            v
+            for v in map(_unwrap_scalar, groups["__fd_extreme"].to_list())
+            if v is not None and not math.isnan(v)
+        ]
+        groups = groups.drop("__fd_magnitude", "__fd_extreme", "__fd_row")
+        return groups, {column: max(extremes) if extremes else None}
 
-    def _distinct_keys(self, groups) -> bool:
-        # Vega's group key is String(value) for one field and joins several with "|".
-        text = []
+    def _exact_keys(self, groups) -> bool:
+        # Keys reach the browser as the same distinct values: no nulls, whose
+        # string key Vega shares with "null", and integers JavaScript holds exactly.
         for key in self.keys:
             column = groups[key]
-            values = (
-                [str(v).lower() for v in column.to_list()]
-                if column.dtype == nw.Boolean
-                else column.cast(nw.String).to_list()
-            )
-            text.append(
-                [
-                    "null" if null else str(v)
-                    for v, null in zip(values, column.is_null().to_list(), strict=True)
-                ]
-            )
-        keys = ["|".join(row) for row in zip(*text, strict=True)]
-        return len(set(keys)) == len(keys)
+            if column.null_count():
+                return False
+            if column.dtype.is_integer():
+                lo, hi = _unwrap_scalar(column.min()), _unwrap_scalar(column.max())
+                if not -_SAFE_INTEGER <= lo <= hi <= _SAFE_INTEGER:
+                    return False
+        return True
+
+    def _accurate(self, groups) -> bool:
+        for mean, magnitude in zip(
+            groups[self.measure].to_list(), groups["__fd_magnitude"].to_list(), strict=True
+        ):
+            mean, magnitude = _unwrap_scalar(mean), _unwrap_scalar(magnitude)
+            if mean is None or magnitude is None or math.isnan(mean):
+                continue
+            # A sum loses about machine epsilon of the sum of its absolute values.
+            if magnitude * 2**-52 > _RELATIVE_ERROR * abs(mean):
+                return False
+        return True
 
 
-def plan_aggregate(
-    spec: dict[str, Any], source: NarwhalsQueryable, labels: dict[str, str] | None = None
-) -> Aggregate | None:
-    """Plan computing *spec*'s aggregates in *source*, or None unless they are certain to draw the same.
+def _numbered(frame):
+    """Return *frame* with its rows numbered, or None for sources without a row order.
 
-    *labels* gives the column labels FlowDash titles channels with, which the
-    rewritten ``count`` and ``distinct`` channels would otherwise lose.
+    The groups keep the order of their first row, in which Vega draws them:
+    adjacent marks share antialiased edge pixels. DuckDB keeps the raw rows.
     """
+    if isinstance(frame, nw.DataFrame):
+        return frame.with_row_index("__fd_row")
+    native = nw.to_native(frame)
+    if type(native).__module__.startswith("polars") and type(native).__name__ == "LazyFrame":
+        return nw.from_native(native.with_row_index("__fd_row"))
+    return None
+
+
+def _options(value: Any) -> bool:
+    """Whether *value* is a plain option: text, numbers and lists or objects of them."""
+    if isinstance(value, dict):
+        return "signal" not in value and "expr" not in value and all(map(_options, value.values()))
+    if isinstance(value, list):
+        return all(map(_options, value))
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _key(channel: Any, schema) -> str | None:
+    if (
+        not isinstance(channel, dict)
+        or channel.keys() - _KEY
+        or channel.get("type") not in ("ordinal", "nominal")
+        or channel.get("sort", "ascending") not in ("ascending", "descending")
+        or not _options(channel)
+    ):
+        return None
+    field = channel.get("field")
+    if not isinstance(field, str) or field not in schema:
+        return None
+    dtype = schema[field]
+    return field if dtype == nw.String or (dtype.is_integer() and dtype != nw.Boolean) else None
+
+
+def _mean(channel: Any, schema, allowed: set[str]) -> str | None:
+    if (
+        not isinstance(channel, dict)
+        or channel.keys() - allowed
+        or channel.get("aggregate") != "mean"
+        or channel.get("type") != "quantitative"
+        or not _options(channel)
+    ):
+        return None
+    field = channel.get("field")
+    if not isinstance(field, str) or field not in schema:
+        return None
+    dtype = schema[field]
+    return field if (dtype.is_integer() or dtype.is_float()) and dtype != nw.Boolean else None
+
+
+def plan_aggregate(spec: dict[str, Any], source: NarwhalsQueryable) -> Aggregate | None:
+    """Plan averaging *spec*'s groups in *source*, or None unless the chart is on the allow-list."""
     if spec.keys() - _TOP_LEVEL or not isinstance(spec.get("encoding"), dict):
         return None
     mark = spec.get("mark")
-    mark_type = mark.get("type") if isinstance(mark, dict) else mark
-    if mark_type not in _MARKS:
-        return None
-    if isinstance(mark, dict) and isinstance(mark.get("tooltip"), dict):
-        return None
+    if isinstance(mark, dict):
+        if mark.keys() - _MARK or not isinstance(mark.get("tooltip", False), bool):
+            return None
+        mark = mark.get("type")
     config = spec.get("config", {})
-    if not isinstance(config, dict) or {"fieldTitle", "countTitle"} & config.keys():
+    if (
+        mark not in ("bar", "rect")
+        or not isinstance(config, dict)
+        or config.keys() - _CONFIG
+        or not all(_options(v) for k, v in spec.items() if k not in ("mark", "encoding"))
+    ):
+        return None
+    encoding = spec["encoding"]
+    if encoding.keys() - {"x", "y", "color", "tooltip"}:
         return None
     schema = source.frame.collect_schema()
-    if any(str(c).startswith("__fd_") for c in schema):
-        return None
-    labels = labels or {}
-    keys: dict[str, set[str]] = {}
-    measures: dict[str, tuple[str, str | None]] = {}
-    # The op each source field is aggregated with: one per field, so no measure
-    # overwrites a column another reads.
-    ops: dict[str, str] = {}
-    rewritten = copy.deepcopy(spec)
-    count_fields: list[tuple[str, str | None]] = []
-    numeric: set[str] = set()
-    aggregated = []
-    dropped = ("x", "y") if mark_type == "arc" else ("theta", "radius")
-    for name, value in spec["encoding"].items():
-        if name not in _CHANNELS or name in dropped:
+    position = _MEAN - {"legend", "scale", "format"}
+    if mark == "rect":
+        keys = (_key(encoding.get("x"), schema), _key(encoding.get("y"), schema))
+        measure = _mean(encoding.get("color"), schema, _MEAN - {"axis", "format"})
+    else:
+        x, y = encoding.get("x"), encoding.get("y")
+        key, value = (x, y) if isinstance(y, dict) and "aggregate" in y else (y, x)
+        keys = (_key(key, schema),)
+        measure = _mean(value, schema, position)
+        if (
+            "color" in encoding
+            and _mean(encoding["color"], schema, _MEAN - {"axis", "format"}) != measure
+        ):
             return None
-        several = name == "tooltip" and isinstance(value, list)
-        entries = value if several else [value]
-        targets = rewritten["encoding"][name] if several else [rewritten["encoding"][name]]
-        for channel, target in zip(entries, targets, strict=True):
-            if not isinstance(channel, dict) or channel.keys() - _CHANNEL_KEYS - {
-                "value",
-                "datum",
-            }:
-                return None
-            sort = channel.get("sort")
-            if "sort" in channel and sort not in _SORTS and not isinstance(sort, list):
-                return None
-            field, op = channel.get("field"), channel.get("aggregate")
-            if op is None:
-                if field is None:
-                    continue
-                if (
-                    not isinstance(field, str)
-                    or field not in schema
-                    or not _key_dtype(source, field, schema[field])
-                ):
-                    return None
-                keys.setdefault(field, set()).add(name)
-                continue
-            if op not in _OPS:
-                return None
-            aggregated.append(name)
-            if field is not None and (
-                not isinstance(field, str) or field not in schema or re.search(r"[.\[\]\\]", field)
-            ):
-                return None
-            if op in ("count", "distinct"):
-                # The channel reads a precomputed field, whose name Vega-Lite
-                # would show wherever the channel has no title of its own.
-                if "title" in channel and not (
-                    isinstance(channel["title"], str) and channel["title"]
-                ):
-                    return None
-                if op == "count":
-                    column = "__fd_count" if field is None else f"__fd_count_{field}"
-                    title = labels.get(field, "Count of Records")
-                else:
-                    if field is None or not _key_dtype(source, field, schema[field]):
-                        return None
-                    if ops.setdefault(field, op) != op:
-                        return None
-                    column = f"__fd_distinct_{field}"
-                    title = f"Distinct of {labels.get(field, field)}"
-                target.pop("field", None)
-                target.update(aggregate="sum", field=column)
-                target.setdefault("title", title)
-                measures[column] = (op, field)
-                count_fields.append((column, field))
-                if field is not None and _measure_dtype(schema[field]):
-                    numeric.add(field)
-                continue
-            if field is None or not _measure_dtype(schema[field]):
-                return None
-            if ops.setdefault(field, op) != op:
-                return None
-            measures[field] = (op, field)
-            numeric.add(field)
-    if not keys or not measures or set(keys) & set(ops):
+    if None in keys or measure is None or len(set(keys)) < len(keys) or measure in keys:
         return None
-    # Each group must draw its own mark: at its own position, or as its own
-    # segment of a stack sorted by the stack-by fields. Otherwise marks overlap
-    # in row order, which the grouped rows do not keep.
-    position = _POLAR_POSITION if mark_type == "arc" else _POSITION
-    drawn_by = (
-        position + _STACK_BY
-        if mark_type in _STACKED and _stacks(spec["encoding"], aggregated, mark_type)
-        else position
-    )
-    if any(channels.isdisjoint(drawn_by) for channels in keys.values()):
-        return None
-    # A path through points sharing an x (or y) visits them in row order.
-    if mark_type in _PATHS and sum(not c.isdisjoint(("x", "y")) for c in keys.values()) > 1:
-        return None
-    if mark_type == "bar" and _top_categories_shape(spec):
-        return None
-    return Aggregate(
-        keys=tuple(keys),
-        measures=tuple((name, op, f) for name, (op, f) in measures.items()),
-        spec=rewritten,
-        numeric=tuple(sorted(numeric)),
-        fields=tuple(count_fields),
-    )
-
-
-def _stacks(encoding, aggregated, mark_type) -> bool:
-    """Whether Vega-Lite stacks the marks, sorting each stack by its stack-by fields."""
-    stacked = ("theta",) if mark_type == "arc" else ("x", "y")
-    measure = [c for c in stacked if c in aggregated]
-    if len(measure) != 1:
-        return False
-    channel = encoding[measure[0]]
-    scale = channel.get("scale")
-    return channel.get("type", "quantitative") == "quantitative" and not (
-        isinstance(scale, dict) and scale.get("type") not in (None, "linear")
-    )
-
-
-def _top_categories_shape(spec) -> bool:
-    """Whether FlowDash may bucket the bars' smaller categories into "Other" from the rows."""
-    encoding = spec["encoding"]
-    fields = {c.get("field") for c in encoding.values() if isinstance(c, dict)} - {None}
-    x, y = encoding.get("x", {}), encoding.get("y", {})
-    return any(
-        isinstance(m, dict)
-        and m.get("aggregate") in ("sum", "count")
-        and fields <= {k.get("field"), m.get("field")}
-        for k, m in ((x, y), (y, x))
-        if isinstance(k, dict)
-    )
+    tooltip = encoding.get("tooltip", [])
+    for channel in tooltip if isinstance(tooltip, list) else [tooltip]:
+        if _key(channel, schema) not in keys and (
+            _mean(channel, schema, _MEAN - {"axis", "legend", "scale"}) != measure
+        ):
+            return None
+    return Aggregate(keys=keys, measure=measure)

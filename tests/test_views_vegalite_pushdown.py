@@ -1,10 +1,10 @@
-"""Vega-Lite aggregates computed by the source draw the same chart as Vega's own."""
+"""Vega-Lite means computed by the source draw the same chart as Vega's own."""
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import math
+import re
 
 import duckdb
 import numpy as np
@@ -22,23 +22,17 @@ vl = pytest.importorskip("vl_convert")
 def _polars(n=600, seed=0):
     rng = np.random.default_rng(seed)
     k = rng.choice(np.array(["a", "b", "c", "d"], dtype=object), n)
-    k[rng.random(n) < 0.05] = None
-    v = rng.normal(size=n) * 3
     frame = pl.DataFrame(
         {
             "k": k.tolist(),
             "g": rng.integers(0, 6, n),
+            "month": rng.integers(1, 13, n),
+            "v": rng.normal(size=n) * 3,
             "small": rng.integers(0, 4, n).astype(np.int32),
-            "v": v,
-            "tiny": rng.random(n) / 10,
-            "day": [
-                dt.date(2024, 1, 1) + dt.timedelta(days=int(d)) for d in rng.integers(0, 5, n)
-            ],
-            "s": rng.choice(np.array(["x", "y", "z", ""], dtype=object), n).tolist(),
         }
     )
     # Vega skips null and NaN alike; group "d" has no valid value at all.
-    frame = frame.with_columns(
+    return frame.with_columns(
         pl.when(pl.col("k") == "d")
         .then(None)
         .when(pl.int_range(pl.len()) % 7 == 0)
@@ -47,19 +41,19 @@ def _polars(n=600, seed=0):
         .then(None)
         .otherwise(pl.col("v"))
         .alias("v"),
-        pl.when(pl.int_range(pl.len()) % 13 == 0).then(None).otherwise(pl.col("s")).alias("s"),
     )
-    return frame
 
 
 def _backends(frame):
     yield "pandas", frame.to_pandas()
+    yield "nullable", frame.to_pandas().convert_dtypes()
     yield "polars", frame
     yield "polars-lazy", frame.lazy()
     yield "duckdb", duckdb.connect().from_arrow(frame.to_arrow())
 
 
-BACKENDS = ["pandas", "polars", "polars-lazy", "duckdb"]
+# DuckDB relations have no row order to keep the groups in, so they keep the raw rows.
+BACKENDS = ["pandas", "nullable", "polars", "polars-lazy"]
 
 
 def _source(backend, frame=None):
@@ -70,115 +64,70 @@ def _enc(x, y, **more):
     return {"x": x, "y": y, **more}
 
 
-SPECS = {
-    **{
-        op: {
-            "mark": "point",
-            "encoding": _enc(
-                {"field": "g", "type": "ordinal"},
-                {"field": "v", "aggregate": op, "type": "quantitative"},
-                color={"field": "v", "aggregate": op, "type": "quantitative"},
-            ),
-        }
-        for op in ("mean", "median", "min", "max", "sum")
-    },
-    **{
-        f"empty group {op}": {
-            "mark": "point",
-            "encoding": _enc(
-                {"field": "k", "type": "nominal"},
-                {"field": "v", "aggregate": op, "type": "quantitative"},
-                size={"field": "v", "aggregate": op},
-            ),
-        }
-        for op in ("sum", "mean", "min")
-    },
-    "nullable key": {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "k", "type": "nominal"},
-            {"field": "v", "aggregate": "mean", "type": "quantitative"},
-        ),
-    },
-    "count": {
-        "mark": "point",
-        "encoding": _enc(
-            {"field": "k", "type": "nominal"},
-            {"aggregate": "count", "type": "quantitative"},
-            color={"aggregate": "count"},
-        ),
-    },
-    "distinct": {
-        "mark": "point",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "s", "aggregate": "distinct", "type": "quantitative"},
-        ),
-    },
-    # Without a type, FlowDash's number format ignores the channel.
-    "untyped distinct": {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "k", "type": "nominal"}, {"field": "g", "aggregate": "distinct"}
-        ),
-    },
-    "heatmap": {
+def _key(field, type="ordinal", **more):
+    return {"field": field, "type": type, **more}
+
+
+def _mean(field="v", **more):
+    return {"field": field, "aggregate": "mean", "type": "quantitative", **more}
+
+
+def _bar(key=None, **more):
+    return {"mark": "bar", "encoding": _enc(key or _key("g"), _mean(), **more)}
+
+
+def _rect(x=None, y=None, **more):
+    return {
         "mark": "rect",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "k", "type": "nominal"},
-            color={"field": "v", "aggregate": "mean", "type": "quantitative"},
-            tooltip=[
-                {"field": "g", "type": "ordinal"},
-                {"field": "k", "type": "nominal"},
-                {"field": "v", "aggregate": "mean", "type": "quantitative", "format": ".3f"},
-                {"aggregate": "count"},
-            ],
+        "encoding": _enc(x or _key("g"), y or _key("k", "nominal"), color=_mean(), **more),
+    }
+
+
+# The City Climate example's annual bars and monthly heatmap.
+YEARS = {
+    "title": {"text": "Annual temperature", "subtitle": "°C", "anchor": "start"},
+    "mark": {"type": "bar", "tooltip": True},
+    "encoding": {
+        "x": _key("g", axis={"title": None, "labelAngle": 0, "ticks": False}),
+        "y": _mean(title="°C"),
+        "color": _mean(
+            scale={
+                "domain": [-2, 0, 2],
+                "range": ["#22649D", "#B4C7CC", "#D43C4F"],
+                "clamp": True,
+            },
+            legend=None,
         ),
+        "tooltip": [_key("g", title="Year"), _mean(format="+.2f", title="Change (°C)")],
     },
-    "stacked": {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "tiny", "aggregate": "sum", "type": "quantitative"},
-            color={"field": "k", "type": "nominal"},
+}
+MONTHS = {
+    "title": {"text": "Which months stand out?", "anchor": "start"},
+    "mark": "rect",
+    "encoding": {
+        "x": _key("g", axis={"title": None}),
+        "y": _key(
+            "month",
+            axis={
+                "title": None,
+                "labelExpr": "timeFormat(datetime(2000, datum.value - 1, 1), '%b')",
+            },
         ),
+        "color": _mean(legend={"title": "°C", "orient": "bottom"}),
+        "tooltip": [_key("g"), _key("month"), _mean(format="+.2f")],
     },
-    "dates": {
-        "mark": {"type": "line", "point": True},
-        "encoding": _enc(
-            {"field": "day", "type": "temporal"},
-            {"field": "v", "aggregate": "median", "type": "quantitative"},
-        ),
+}
+
+SPECS = {
+    "years": YEARS,
+    "months": MONTHS,
+    "bar": _bar(),
+    "horizontal bar": {
+        "mark": {"type": "bar", "cornerRadiusEnd": 3},
+        "encoding": {"y": _key("k", "nominal", sort="descending"), "x": _mean()},
     },
-    "arc": {
-        "mark": "arc",
-        "encoding": {"theta": {"aggregate": "count"}, "color": {"field": "k", "type": "nominal"}},
-    },
-    "int32 sum": {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "small", "aggregate": "sum"},
-            color={"field": "k", "type": "nominal"},
-        ),
-    },
-    # Titled and number-formatted by the counted field, as Vega-Lite does.
-    "count of a field": {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "v", "aggregate": "count", "type": "quantitative"},
-            color={"field": "k", "type": "nominal"},
-        ),
-    },
-    "small values": {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "tiny", "aggregate": "mean", "type": "quantitative"},
-        ),
-    },
+    "integer mean": {"mark": "bar", "encoding": _enc(_key("k", "nominal"), _mean("small"))},
+    "heatmap": _rect(tooltip=[_key("g"), _key("k", "nominal"), _mean(format=".3f")]),
 }
 
 
@@ -199,47 +148,37 @@ def _view(data, spec, *, pushdown=True, monkeypatch=None, filters=None):
         return _view(data, spec, filters=filters)
 
 
+def _tooltips(spec):
+    """Show each mark's evaluated tooltip in its description, which vl-convert's scenegraph keeps."""
+
+    def adapt(node):
+        for mark in node.get("marks", []):
+            adapt(mark)
+            update = mark.get("encode", {}).get("update", {})
+            if "tooltip" not in update:
+                continue
+            tip = update["tooltip"]
+            expr = tip.get("signal", json.dumps(tip.get("value")))
+            if expr.startswith("{"):
+                keys = list(dict.fromkeys(re.findall(r'(?:^\{|, )("(?:[^"\\]|\\.)*"):\s', expr)))
+                expr = "[" + ",".join(f"[{k},({expr})[{k}]]" for k in keys) + "]"
+            aria = update.get("description", {}).get("signal", "null")
+            update["description"] = {"signal": f"[{aria}, {expr}]"}
+
+    adapt(spec)
+    return spec
+
+
 def _scene(view):
     data = view._pane.get_root().data_sources["data"].data
     records = pd.DataFrame(data).astype(object)
     records = records.where(records.notna(), None).to_dict("records")
     spec = {**view._pane.object, "width": 300, "height": 200, "data": {"values": records}}
-    return vl.vegalite_to_scenegraph(spec)["scenegraph"]
-
-
-def _rounded(node):
-    if isinstance(node, float):
-        return round(node, 6)
-    if isinstance(node, dict):
-        return {k: _rounded(v) for k, v in node.items()}
-    if isinstance(node, list):
-        return [_rounded(v) for v in node]
-    return node
-
-
-def _ordered(node):
-    """Sort each mark's items: Vega emits groups in row order, the source by key.
-
-    Only charts whose groups never overlap are pushed down, so the order of
-    their items does not change what is drawn. A path's items are its vertices,
-    whose order does.
-    """
-    if isinstance(node, dict):
-        node = {k: _ordered(v) for k, v in node.items()}
-        if node.get("marktype") not in (None, "line", "trail", "area") and isinstance(
-            node.get("items"), list
-        ):
-            node["items"] = sorted(
-                node["items"],
-                key=lambda item: json.dumps(_rounded(item), sort_keys=True, default=str),
-            )
-        return node
-    if isinstance(node, list):
-        return [_ordered(v) for v in node]
-    return node
+    return vl.vega_to_scenegraph(_tooltips(vl.vegalite_to_vega(spec)))["scenegraph"]
 
 
 def _same(a, b, path="scene"):
+    """Compare scenes in paint order, numbers up to floating-point rounding."""
     if isinstance(a, float) or isinstance(b, float):
         assert math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9), path
     elif isinstance(a, dict) and isinstance(b, dict):
@@ -259,162 +198,38 @@ def _rows_shipped(view):
     return len(next(iter(data.values())))
 
 
+def _compare(data, spec, monkeypatch, pushed_down=True, filters=None):
+    pushed = _view(data, spec, filters=filters)
+    raw = _view(data, spec, pushdown=False, monkeypatch=monkeypatch, filters=filters)
+    assert raw._aggregate is None
+    assert (pushed._aggregate is not None) is pushed_down
+    assert pushed._pane.object == raw._pane.object
+    _same(_scene(pushed), _scene(raw))
+    return pushed, raw
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("name", list(SPECS))
-def test_pushed_down_aggregates_draw_the_same_chart(name, backend, monkeypatch, unreachable):
-    spec = SPECS[name]
-    pushed = _view(_source(backend), spec)
-    raw = _view(_source(backend), spec, pushdown=False, monkeypatch=monkeypatch)
-    assert raw._aggregate is None
-    if name == "dates" and backend == "pandas":
-        # pandas holds dates as datetimes, whose milliseconds Vega's keys drop.
-        assert pushed._aggregate is None
-    else:
-        assert pushed._aggregate is not None
-        assert _rows_shipped(pushed) < _rows_shipped(raw) == 600
-    assert pushed._pane.object.get("config") == raw._pane.object.get("config")
-    _same(_ordered(_scene(pushed)), _ordered(_scene(raw)))
+def test_pushed_down_means_draw_the_same_chart(name, backend, monkeypatch, unreachable):
+    pushed, raw = _compare(_source(backend), SPECS[name], monkeypatch)
+    assert _rows_shipped(pushed) < _rows_shipped(raw) == 600
+
+
+def test_tooltips_are_compared_evaluated(monkeypatch, unreachable):
+    pushed, _ = _compare(_source("polars"), SPECS["heatmap"], monkeypatch)
+    assert '["Mean of v", "' in json.dumps(_scene(pushed))
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_global_filters_aggregate_only_the_rows_they_keep(backend, monkeypatch, unreachable):
-    spec = SPECS["heatmap"]
+def test_global_filters_average_only_the_rows_they_keep(backend, monkeypatch, unreachable):
     filters = {"g": Predicate("g", "range", (1, 3)), "k": Predicate("k", "in", ("a", "d"))}
-    pushed = _view(_source(backend), spec, filters=filters)
-    raw = _view(_source(backend), spec, pushdown=False, monkeypatch=monkeypatch, filters=filters)
-    assert pushed._aggregate is not None
-    _same(_ordered(_scene(pushed)), _ordered(_scene(raw)))
+    _compare(_source(backend), SPECS["heatmap"], monkeypatch, filters=filters)
 
 
-@pytest.mark.parametrize(
-    "spec",
-    [
-        # Vega groups 1 and "1" together in an object column.
-        {"mark": "bar", "encoding": _enc({"field": "mixed"}, {"field": "v", "aggregate": "mean"})},
-        # Float keys hold NaN and -0, which Vega's string keys merge.
-        {
-            "mark": "bar",
-            "encoding": _enc({"field": "v", "type": "ordinal"}, {"aggregate": "count"}),
-        },
-        {
-            "mark": "bar",
-            "transform": [{"calculate": "datum.v * 2", "as": "w"}],
-            "encoding": _enc({"field": "g"}, {"field": "w", "aggregate": "mean"}),
-        },
-        # Points of several colors can overlap, drawn in row order.
-        {
-            "mark": "point",
-            "encoding": _enc(
-                {"field": "g"}, {"field": "v", "aggregate": "mean"}, color={"field": "k"}
-            ),
-        },
-        {
-            "mark": "bar",
-            "encoding": _enc({"field": "g", "sort": "-y"}, {"field": "v", "aggregate": "mean"}),
-        },
-        {
-            "mark": "bar",
-            "encoding": _enc(
-                {"field": "g"},
-                {"field": "v", "aggregate": "mean"},
-                tooltip={"field": "v", "aggregate": "max"},
-            ),
-        },
-        {"mark": "bar", "encoding": _enc({"field": "g"}, {"field": "v", "aggregate": "q1"})},
-        {
-            "mark": "bar",
-            "encoding": _enc({"field": "g", "timeUnit": "year"}, {"aggregate": "count"}),
-        },
-        {"mark": "boxplot", "encoding": _enc({"field": "g"}, {"field": "v", "aggregate": "mean"})},
-        # Paths visit points sharing an x in row order.
-        *(
-            {
-                "mark": mark,
-                "encoding": _enc(
-                    {"field": "g", "type": "ordinal"},
-                    {"field": "k", "type": "nominal"},
-                    tooltip={"field": "v", "aggregate": "mean"},
-                ),
-            }
-            for mark in ("line", "trail", "area")
-        ),
-        # Vega-Lite drops theta from a point, whose groups then overlap.
-        {
-            "mark": "point",
-            "encoding": {
-                "theta": {"field": "k"},
-                "x": {"field": "v", "aggregate": "mean"},
-            },
-        },
-        # Without a title, a rewritten channel would show its internal field name.
-        *(
-            {
-                "mark": "bar",
-                "encoding": _enc(
-                    {"field": "g", "type": "ordinal"},
-                    {**measure, "type": "quantitative", "title": title},
-                    color={"field": "k", "type": "nominal"},
-                ),
-            }
-            for measure in ({"aggregate": "count"}, {"field": "s", "aggregate": "distinct"})
-            for title in (None, "")
-        ),
-        # Vega-Lite drops an aggregated theta or radius from a Cartesian mark,
-        # and x or y from an arc, which then draws every row.
-        {
-            "mark": "bar",
-            "encoding": {
-                "x": {"field": "g", "type": "ordinal"},
-                "theta": {"field": "v", "aggregate": "sum", "type": "quantitative"},
-                "color": {"field": "k", "type": "nominal"},
-            },
-        },
-        {
-            "mark": "point",
-            "encoding": {
-                "x": {"field": "g", "type": "ordinal"},
-                "radius": {"field": "v", "aggregate": "mean", "type": "quantitative"},
-            },
-        },
-        {
-            "mark": "arc",
-            "encoding": {
-                "theta": {"field": "g", "type": "ordinal"},
-                "x": {"field": "v", "aggregate": "mean", "type": "quantitative"},
-            },
-        },
-        # One field grouped and counted, or aggregated twice.
-        {"mark": "bar", "encoding": _enc({"field": "g"}, {"field": "g", "aggregate": "distinct"})},
-        {
-            "mark": "bar",
-            "encoding": _enc(
-                {"field": "k"},
-                {"field": "g", "aggregate": "sum"},
-                tooltip={"field": "g", "aggregate": "distinct"},
-            ),
-        },
-        {
-            "mark": "bar",
-            "params": [{"name": "brush", "select": "interval"}],
-            "encoding": _enc({"field": "g"}, {"field": "v", "aggregate": "mean"}),
-        },
-    ],
-)
-def test_charts_vega_could_group_differently_keep_the_raw_rows(spec, unreachable):
-    frame = _polars().to_pandas()
-    frame["mixed"] = pd.Series([1, "1"] * 300, dtype=object)
-    view = VegaLite(data=frame, spec=spec)
+def test_duckdb_keeps_the_raw_rows(unreachable):
+    view = VegaLite(data=_source("duckdb"), spec=SPECS["heatmap"])
     assert view._aggregate is None
-
-
-def test_keys_vega_would_merge_keep_the_raw_rows(unreachable):
-    # Vega's group key is String(value): the text "null" and a null collide.
-    frame = pd.DataFrame(
-        {"k": pd.array(["null", None, "a"], dtype="string"), "v": [1.0, 2.0, 3.0]}
-    )
-    view = VegaLite(data=frame, spec=SPECS["nullable key"])
-    assert view._aggregate is None
-    assert _rows_shipped(view) == 3
+    assert _rows_shipped(view) == 600
 
 
 def test_standalone_charts_keep_the_raw_rows():
@@ -422,9 +237,143 @@ def test_standalone_charts_keep_the_raw_rows():
     assert VegaLite(data=_polars(), spec=SPECS["heatmap"])._aggregate is None
 
 
+def _frame(**columns):
+    return pl.DataFrame(columns, strict=False)
+
+
+# Shapes outside the allow-list, most reduced from charts that drew differently
+# from their raw rows: they keep the raw rows.
+OUTSIDE = {
+    "text": (
+        {"mark": "text", "encoding": {"y": _key("g"), "text": _mean()}},
+        _frame(g=[1, 1, 2], v=[1.0, 2.0, 3.0]),
+    ),
+    "unsafe integer keys": (
+        {"mark": "bar", "encoding": _enc(_key("g"), _mean())},
+        _frame(g=[2**53, 2**53, 2**53 + 1], v=[1.0, 1.0, 7.0]),
+    ),
+    "temporal key": (
+        {"mark": "bar", "encoding": _enc(_key("k", "temporal"), _mean())},
+        _frame(k=["2024-01-01", "2024-01-01", "2024-01-01T00:00:00Z"], v=[1.0, 2.0, 3.0]),
+    ),
+    "quantitative key": (
+        {"mark": "bar", "encoding": _enc(_key("k", "quantitative"), _mean())},
+        _frame(k=["1", "1", "01"], v=[1.0, 2.0, 3.0]),
+    ),
+    "null keys": (
+        _rect(_key("k", "nominal"), _key("g")),
+        _frame(k=[None, "null"], g=[1, 2], v=[1.0, 2.0]),
+    ),
+    "rect over a quantitative axis": (
+        _rect(_key("k", "nominal"), _key("g", "quantitative")),
+        _frame(k=["a", "a"], g=[2, 1], v=[1.0, 2.0]),
+    ),
+    "line": (
+        {"mark": "line", "encoding": _enc(_mean(), _key("g", "quantitative"))},
+        _frame(g=[2, 1, 3], v=[1.0, 1.0, 2.0]),
+    ),
+    "sort array": (
+        _bar(_key("k", "nominal", sort=["a"])),
+        _frame(k=["c", "b", "a"], v=[1.0, 2.0, 3.0]),
+    ),
+    "sort by measure": (_bar(_key("k", "nominal", sort="-y")), _frame(k=["c", "a"], v=[1.0, 2.0])),
+    "distinct": (
+        {
+            "mark": "bar",
+            "encoding": _enc(
+                _key("k", "nominal"),
+                {"field": "s", "aggregate": "distinct", "type": "quantitative"},
+            ),
+        },
+        _frame(k=[f"k{i}" for i in range(21)], s=["a"] * 21),
+    ),
+    "median": (
+        {"mark": "bar", "encoding": _enc(_key("g"), {**_mean(), "aggregate": "median"})},
+        _frame(g=[1, 1, 2], v=[1.0, 2.0, 3.0]),
+    ),
+    "stacked": (
+        _bar(color=_key("k", "nominal")),
+        _frame(g=[1, 1, 2], k=["a", "b", "a"], v=[1.0, 2.0, 3.0]),
+    ),
+    "another measure on color": (
+        _bar(color=_mean("w")),
+        _frame(g=[1, 1, 2], v=[1.0, 2.0, 3.0], w=[1.0, 2.0, 3.0]),
+    ),
+    "tooltip of another field": (
+        _bar(tooltip=[_key("g"), _key("k", "nominal")]),
+        _frame(g=[1, 1, 2], k=["a", "b", "a"], v=[1.0, 2.0, 3.0]),
+    ),
+    "inherited data tooltip": (
+        {**_bar(), "config": {"mark": {"tooltip": {"content": "data"}}}},
+        _frame(g=[1, 1], v=[1.0, 2.0]),
+    ),
+    "mark tooltip content": (
+        {**_bar(), "mark": {"type": "bar", "tooltip": {"content": "data"}}},
+        _frame(g=[1, 1], v=[1.0, 2.0]),
+    ),
+    "position scale": (
+        {"mark": "bar", "encoding": _enc(_key("g"), _mean(scale={"type": "log"}))},
+        _frame(g=[1, 1], v=[1.0, 2.0]),
+    ),
+    "transform": (
+        {**_bar(), "transform": [{"filter": "datum.v > 1"}]},
+        _frame(g=[1, 1], v=[1.0, 2.0]),
+    ),
+    "params": (
+        {**_bar(), "params": [{"name": "pick", "select": "point"}]},
+        _frame(g=[1, 1], v=[1.0, 2.0]),
+    ),
+    "signal option": (
+        {**_bar(), "width": {"signal": "containerSize()[0]"}},
+        _frame(g=[1, 1], v=[1.0, 2.0]),
+    ),
+    # Values that cancel lose precision in a sum, differently in each.
+    "cancelling sum": (_bar(), _frame(g=[1, 1, 1, 1], v=[1e16, 1.0, 1.0, -1e16])),
+    "boolean key": (_bar(_key("b", "nominal")), _frame(b=[True, False], v=[1.0, 2.0])),
+    "float key": (_bar(_key("f")), _frame(f=[0.5, 0.0, -0.0], v=[1.0, 2.0, 3.0])),
+    "date key": (
+        _bar(_key("d")),
+        _frame(d=[pd.Timestamp("2024-01-01").date()] * 2, v=[1.0, 2.0]),
+    ),
+}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("name", list(OUTSIDE))
+def test_charts_outside_the_allow_list_keep_the_raw_rows(name, backend, unreachable):
+    spec, frame = OUTSIDE[name]
+    view = VegaLite(data=_source(backend, frame), spec=spec)
+    assert view._aggregate is None
+    assert view._pane is not None
+    assert _rows_shipped(view) == len(frame)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_groups_keep_the_order_of_their_first_row(backend, monkeypatch, unreachable):
+    # Adjacent cells share antialiased edge pixels, so Vega's paint order matters.
+    frame = _frame(g=[2, 1, 1, 2], k=["b", "b", "a", "a"], v=[1.0, 2.0, 3.0, 4.0])
+    pushed, _ = _compare(_source(backend, frame), _rect(), monkeypatch)
+    data = pushed._pane.get_root().data_sources["data"].data
+    assert list(zip(list(data["g"]), list(data["k"]), strict=True)) == [
+        (2, "b"),
+        (1, "b"),
+        (1, "a"),
+        (2, "a"),
+    ]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_month_names_keep_their_first_rows_order(backend, monkeypatch, unreachable):
+    frame = _frame(k=["jan", "Jan", "Feb", "jan"], v=[1.0, 2.0, 3.0, 4.0])
+    _compare(_source(backend, frame), _bar(_key("k", "nominal")), monkeypatch)
+
+
 _BY_STATE = {
     "mark": "bar",
-    "encoding": _enc({"field": "state"}, {"field": "mw", "aggregate": "mean"}),
+    "encoding": _enc(
+        {"field": "state", "type": "nominal"},
+        {"field": "mw", "aggregate": "mean", "type": "quantitative"},
+    ),
 }
 
 
@@ -461,15 +410,12 @@ def test_charts_a_brush_can_reach_keep_the_raw_rows(fleet_ops):
     assert _rows_shipped(chart) == 5
 
 
-@pytest.mark.parametrize("backend", ["pandas", "polars-lazy", "duckdb"])
+@pytest.mark.parametrize("backend", ["pandas", "polars-lazy"])
 def test_aggregates_cover_every_row_beyond_the_row_limit(backend, monkeypatch, unreachable):
     n = 150_000
     rng = np.random.default_rng(1)
     frame = pl.DataFrame({"g": rng.integers(0, 50, n), "v": rng.normal(size=n)})
-    spec = {
-        "mark": "bar",
-        "encoding": _enc({"field": "g", "type": "ordinal"}, {"field": "v", "aggregate": "mean"}),
-    }
+    spec = _bar()
     pushed = _view(_source(backend, frame), spec)
     raw = _view(_source(backend, frame), spec, pushdown=False, monkeypatch=monkeypatch)
     assert raw._truncated == pushed.row_limit
@@ -483,127 +429,35 @@ def test_aggregates_cover_every_row_beyond_the_row_limit(backend, monkeypatch, u
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize(
-    "encoding",
-    [
-        {"y": {"field": "v", "aggregate": "mean"}},
-        {"text": {"field": "v", "aggregate": "sum"}},
-        {"y": {"aggregate": "count"}},
-    ],
-)
-def test_ungrouped_aggregates_keep_the_raw_rows(encoding, backend, unreachable):
-    mark = "text" if "text" in encoding else "bar"
-    view = VegaLite(data=_source(backend), spec={"mark": mark, "encoding": encoding})
-    assert view._aggregate is None
-    assert view._pane is not None
-    assert _rows_shipped(view) == 600
-
-
-def _compare(frame, spec, monkeypatch, pushed_down=True):
-    pushed = _view(frame, spec)
-    raw = _view(frame, spec, pushdown=False, monkeypatch=monkeypatch)
-    assert (pushed._aggregate is not None) is pushed_down
-    assert pushed._pane.object.get("config") == raw._pane.object.get("config")
-    _same(_ordered(_scene(pushed)), _ordered(_scene(raw)))
-    return pushed
-
-
-_EVERY_OP = {
-    "mark": "point",
-    "encoding": _enc(
-        {"field": "g", "type": "ordinal"},
-        {"field": "v", "aggregate": "mean", "type": "quantitative"},
-        tooltip=[
-            {"field": "v", "aggregate": "mean", "type": "quantitative"},
-            {"field": "w", "aggregate": "median", "type": "quantitative"},
-            {"field": "x", "aggregate": "min", "type": "quantitative"},
-            {"field": "y", "aggregate": "max", "type": "quantitative"},
-            {"field": "z", "aggregate": "sum", "type": "quantitative"},
-        ],
-    ),
-}
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_infinities_are_skipped_like_the_nulls_vega_receives(backend, monkeypatch, unreachable):
     # FlowDash ships non-finite floats as null; all finite values are below 1.
-    column = [0.25, 0.5, math.inf, -math.inf, 0.75, 0.5, -math.inf, 0.25]
-    frame = pl.DataFrame(
-        {"g": [0, 0, 0, 1, 1, 1, 2, 2], **{c: column for c in "vwxyz"}}
-    ).with_columns(pl.when(pl.col("g") == 2).then(-math.inf).otherwise(pl.col("w")).alias("w"))
-    _compare(_source(backend, frame), _EVERY_OP, monkeypatch)
+    frame = _frame(
+        g=[0, 0, 0, 1, 1, 1, 2, 2], v=[0.25, 0.5, math.inf, -math.inf, 0.75, 0.5, -math.inf, None]
+    )
+    _compare(_source(backend, frame), SPECS["years"], monkeypatch)
 
 
 @pytest.mark.parametrize("dtype", ["Int64", "Float64"])
 def test_nullable_pandas_columns_with_an_empty_group(dtype, monkeypatch, unreachable):
     values = pd.array([1, 2, None, None, 3, None], dtype=dtype)
-    frame = pd.DataFrame({"g": [0, 0, 1, 1, 2, 2], **{c: values for c in "vwxyz"}})
-    _compare(frame, _EVERY_OP, monkeypatch)
-    distinct = {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"}, {"field": "v", "aggregate": "distinct"}
-        ),
-    }
-    if dtype == "Int64":
-        _compare(frame, distinct, monkeypatch)
+    frame = pd.DataFrame({"g": [0, 0, 1, 1, 2, 2], "v": values})
+    _compare(frame, SPECS["years"], monkeypatch)
 
 
-def test_extremes_of_signed_integer_minimums(monkeypatch, unreachable):
-    frame = pl.DataFrame(
-        {
-            "g": [0, 0, 1],
-            "v": pl.Series([-128, 5, 7], dtype=pl.Int8),
-            "w": pl.Series([-(2**63), 1, 2], dtype=pl.Int64),
-        }
-    )
-    spec = {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "v", "aggregate": "min", "type": "quantitative"},
-            tooltip={"field": "w", "aggregate": "max", "type": "quantitative"},
-        ),
-    }
-    _compare(_source("duckdb", frame), spec, monkeypatch)
+@pytest.mark.parametrize("values", [[-128, 5, 7], [-(2**63), 1, 2]], ids=["int8", "int64"])
+def test_number_format_of_signed_integer_minimums(values, monkeypatch, unreachable):
+    dtype = pl.Int8 if values[0] == -128 else pl.Int64
+    frame = pl.DataFrame({"g": [0, 0, 1], "v": pl.Series(values, dtype=dtype)})
+    _compare(frame, SPECS["bar"], monkeypatch)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_columns_named_like_internal_suffixes(backend, monkeypatch, unreachable):
-    frame = pl.DataFrame({"g": [0, 0, 1], "v": [1.0, 2.0, 3.0], "v__fd_valid": [1, 1, 2]})
-    spec = {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "v__fd_valid", "type": "ordinal"},
-            {"field": "v", "aggregate": "sum", "type": "quantitative"},
-            tooltip={"field": "g", "aggregate": "max"},
-        ),
-    }
-    _compare(_source(backend, frame), spec, monkeypatch)
-
-
-def test_counts_keep_the_counted_fields_label(monkeypatch, unreachable):
-    monkeypatch.setattr(
-        VegaLite, "_labels_for", lambda self, columns: {"v": "Label v", "s": "Label s"}
-    )
-    spec = {
-        "mark": "bar",
-        "encoding": _enc(
-            {"field": "g", "type": "ordinal"},
-            {"field": "v", "aggregate": "count", "type": "quantitative"},
-            tooltip={"field": "s", "aggregate": "distinct"},
-        ),
-    }
-    pushed = _compare(_polars(), spec, monkeypatch)
-    encoding = pushed._pane.object["encoding"]
-    assert encoding["y"]["title"] == "Label v"
-    assert encoding["tooltip"]["title"] == "Distinct of Label s"
-
-
-def test_pandas_categories_vega_would_merge_keep_the_raw_rows(unreachable):
-    stamps = [pd.Timestamp("2024-01-01 00:00:00.100"), pd.Timestamp("2024-01-01 00:00:00.200")]
-    frame = pd.DataFrame({"k": pd.Categorical(stamps), "v": [1.0, 2.0]})
-    view = VegaLite(data=frame, spec=SPECS["nullable key"])
-    assert view._aggregate is None
-    frame["k"] = pd.Categorical(["a", "b"])
-    assert VegaLite(data=frame, spec=SPECS["nullable key"])._aggregate is not None
+def test_rounding_is_the_only_difference(monkeypatch, unreachable):
+    # Vega and the source add in a different order: 0.875 may display as 0.87 or 0.88.
+    frame = _frame(g=[1, 1, 1, 1], v=[-5.0, 1.5, 1.0, 6.0])
+    spec = _bar(tooltip=[_key("g"), _mean(format=".2f")])
+    pushed = _view(frame, spec)
+    raw = _view(frame, spec, pushdown=False, monkeypatch=monkeypatch)
+    assert pushed._aggregate is not None
+    drawn = list(pushed._pane.get_root().data_sources["data"].data["v"])
+    assert drawn == [pytest.approx(0.875, rel=1e-15)]
+    assert _rows_shipped(raw) == 4

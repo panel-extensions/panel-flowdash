@@ -1387,14 +1387,13 @@ class VegaLite(ChartView):
         # Rows joined with selection flags by position keep the raw rows, as do
         # charts restyled by design hooks that read them.
         grouped = aggregate and not self._selectable(spec) and not _DESIGN_HOOKS
-        labels = self._labels_for(schema or ()) if grouped else {}
 
         def read(q):
             if not aggregate or not isinstance(q, NarwhalsQueryable):
                 return None, read_rows(q)
             if bins := plan_bins(spec, q):
                 return bins, bins.collect(q, None, limit)
-            plan = plan_aggregate(spec, q, labels) if grouped else None
+            plan = plan_aggregate(spec, q) if grouped else None
             if plan is not None and (result := plan.collect(q, limit)) is not None:
                 return plan, result
             return None, read_rows(q)
@@ -1417,7 +1416,7 @@ class VegaLite(ChartView):
                 data, self._extremes = data
                 self._flag_source = None
                 self._layered = False
-                self._last_spec = self._aggregate.spec
+                self._last_spec = spec
             else:
                 self._last_spec = self._bins.layers(spec)
             self._truncated = limit if len(data) > limit else None
