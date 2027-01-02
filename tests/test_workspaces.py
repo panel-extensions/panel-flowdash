@@ -584,7 +584,7 @@ def test_a_failed_seed_releases_what_the_runtime_opened(env, tmp_path, servers):
     assert project_module._RESTRICTED == {}
 
 
-def test_schedules_stop_when_the_runtime_closes(env, tmp_path, servers):
+async def test_schedules_stop_when_the_runtime_closes(env, tmp_path, servers):
     import panel as pn
 
     one = _project(tmp_path, "one")
@@ -798,7 +798,7 @@ def test_two_directories_with_one_namespace_are_a_problem(tmp_path):
 COMPLEX = EXAMPLES / "complex_dataflow"
 
 
-def test_runtimes_keep_their_own_refresh_times(env, tmp_path, servers):
+async def test_runtimes_keep_their_own_refresh_times(env, tmp_path, servers):
     import datetime as dt
 
     from panel_flowdash import freshness
@@ -1006,7 +1006,7 @@ STORAGE_SECTIONS = [
 
 
 @pytest.mark.parametrize("section", STORAGE_SECTIONS)
-def test_a_project_cannot_choose_where_assets_live(env, tmp_path, servers, section):
+async def test_a_project_cannot_choose_where_assets_live(env, tmp_path, servers, section):
     one = _project(tmp_path, "one", {PROJECT_FILE: "title: One\n" + section})
     server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
     # Refused by the section's own loader when incomplete, else by the app.
@@ -1047,7 +1047,7 @@ def no_named_stores(monkeypatch):
 
 
 @pytest.mark.parametrize("section", STORAGE_SECTIONS)
-def test_a_save_between_reads_never_opens_a_named_store(
+async def test_a_save_between_reads_never_opens_a_named_store(
     env, tmp_path, servers, monkeypatch, no_named_stores, section
 ):
     one = _project(tmp_path, "one")
@@ -1213,13 +1213,14 @@ def test_check_refuses_a_file_as_the_state_root(env, tmp_path, capsys, explicit)
         workspace_state_dir(tmp_path / "state", "one")
 
 
-def test_a_failed_schedule_restart_keeps_the_running_scheduler(env, tmp_path, servers):
+async def test_a_failed_schedule_restart_keeps_the_running_scheduler(env, tmp_path, servers):
     import panel as pn
 
     one = _project(tmp_path, "one")
     server = servers(_config(tmp_path, f"one:\n  directory: {one}\n"))
     runtime = server.runtime("one")
     scheduler = runtime.start_schedules()
+    assert any(name.endswith(scheduler.name) for name in pn.state._scheduled)
     # The project now reads a variable outside the allowlist: the restart fails.
     (runtime.state_dir / PROJECT_FILE).write_text(SECRET_STORE)
     assert runtime.start_schedules() is None
@@ -1287,7 +1288,7 @@ def _files(root) -> set:
 
 
 @pytest.mark.parametrize("section", list(SAVED_STORAGE))
-def test_a_saved_storage_section_reaches_no_entry_point(env, tmp_path, servers, section):
+async def test_a_saved_storage_section_reaches_no_entry_point(env, tmp_path, servers, section):
     from panel_flowdash import users
     from panel_flowdash.ai import ledger_for
     from panel_flowdash.audit import trail_for
@@ -1363,7 +1364,7 @@ def _served(path):
     return doc, patch.object(Document, "session_context", context), set_curdoc(doc)
 
 
-def test_the_first_session_starts_the_schedules_through_the_runtime(env, tmp_path, servers):
+async def test_the_first_session_starts_the_schedules_through_the_runtime(env, tmp_path, servers):
     import panel as pn
 
     one = _project(tmp_path, "one")
