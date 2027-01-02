@@ -78,7 +78,7 @@ def test_edit_opens_at_browser_width(page, width, direct):
     expect(page.get_by_text("Arrange for")).to_have_count(0)
     expect(page.get_by_text("Editing Desktop")).to_have_count(0)
     expect(page.get_by_text("Not on the dashboard")).to_be_hidden()
-    expect(page.locator(".react-flow__pane")).to_have_count(int(width >= 1920))
+    expect(page.locator(".react-flow__pane:visible")).to_have_count(int(width >= 1920))
     # Showing the grid must not count as a layout change when undoing the first edit.
     history = apps[0]._editor._history
     assert history.snapshot()[1] == history._saved

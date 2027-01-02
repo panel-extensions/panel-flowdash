@@ -73,6 +73,10 @@ class TileDrag(CompiledJSComponent):
         self._on_refuse = on_refuse
         self._on_release = on_release
 
+    def relayout(self):
+        """Have the views on the grid measure their size again once the grid is shown."""
+        self._send_msg({"relayout": True})
+
     def _process_property_change(self, props: dict[str, t.Any]) -> dict[str, t.Any]:
         props = super()._process_property_change(props)
         return {k: v for k, v in props.items() if k not in self._server_only}

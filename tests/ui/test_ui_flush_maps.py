@@ -230,3 +230,27 @@ def test_expanded_map_fills_dialog_and_returns_to_tile(page, title, selector):
     page.keyboard.press("Escape")
     expect(card.locator(selector).first).to_be_visible()
     wait_until(lambda: _fills(card, card.locator(selector).first), page)
+
+
+def test_maps_keep_their_canvas_and_size_across_dataflow_and_layout(page):
+    """Maps stay mounted while Dataflow is shown, so they keep their camera and WebGL context."""
+    page.set_viewport_size({"width": 1460, "height": 860})
+    cards = _serve(page, "layout")
+    selectors = (".deckgl > canvas", ".maplibregl-canvas", ".bk-Canvas canvas")
+    canvases = []
+    for selector in selectors:
+        card = cards.filter(has=page.locator(selector))
+        canvas = card.locator(selector).first
+        expect(canvas).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+        wait_until(lambda card=card, canvas=canvas: _fills(card, canvas), page)
+        canvas.evaluate("el => { el.__fdTag = true }")
+        canvases.append((card, canvas))
+
+    for tab in ("Dataflow", "Layout", "Dataflow", "Layout"):
+        page.get_by_role("button", name=tab, exact=True).click()
+        if tab == "Dataflow":
+            expect(page.locator(".react-flow__pane").first).to_be_visible()
+    for card, canvas in canvases:
+        expect(canvas).to_be_visible()
+        wait_until(lambda card=card, canvas=canvas: _fills(card, canvas), page)
+        assert canvas.evaluate("el => el.__fdTag === true")

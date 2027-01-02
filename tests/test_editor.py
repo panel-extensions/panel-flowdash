@@ -1708,8 +1708,55 @@ class TestDisplayModes:
     async def test_canvas_returns_after_the_grid(self, editor):
         editor.mode = "dashboard"
         editor.mode = "wiring"
-        assert editor._canvas_area.objects[0] is editor._flow
+        assert editor._flow.visible
+        shown = [o for o in editor._canvas_area.objects if o.visible]
+        assert shown[0] is editor._flow
+        assert editor._tile_grid not in shown
+
+    async def test_switching_dataflow_and_layout_keeps_both_mounted(self, editor):
+        root = editor._canvas_area.get_root()
+        editor.mode = "dashboard"
+        flow_model = editor._flow._models[root.ref["id"]][0]
+        grid_model = editor._tile_grid._models[root.ref["id"]][0]
+        for mode in ("wiring", "dashboard", "wiring"):
+            editor.mode = mode
+            assert editor._flow._models[root.ref["id"]][0] is flow_model
+            assert editor._tile_grid._models[root.ref["id"]][0] is grid_model
+            assert editor._flow.visible is (mode == "wiring")
+            controls = editor._view_controls.__panel__()
+            assert controls.visible is (mode == "dashboard")
+
+    async def test_the_hidden_pane_adds_nothing_to_the_canvas_minimum_height(self, editor):
+        area = editor._canvas_area.get_root()
+        canvas = area.min_height
+        editor.mode = "dashboard"
+        grid = area.min_height
+        assert grid < canvas
+        editor.mode = "wiring"
+        assert area.min_height == canvas
+        editor.mode = "dashboard"
+        assert area.min_height == grid
+
+    async def test_a_grid_mounted_read_only_remounts_editable(self, editor):
+        # TileGrid installs its drag handlers only when it is rendered editable.
+        editor.editable = False
+        root = editor._canvas_area.get_root()
+        read_only = editor._tile_grid._models[root.ref["id"]][0]
+        editor.editable = True
+        assert editor.mode == "wiring"
         assert editor._tile_grid not in editor._canvas_area.objects
+        editor.mode = "dashboard"
+        remounted = editor._tile_grid._models[root.ref["id"]][0]
+        assert remounted is not read_only
+        assert remounted.data.editable
+
+    async def test_leaving_edit_mode_drops_the_hidden_canvas(self, editor):
+        editor.mode = "dashboard"
+        editor.mode = "wiring"
+        editor.editable = False
+        assert editor._flow not in editor._canvas_area.objects
+        assert editor._tile_grid in editor._canvas_area.objects
+        assert editor._view_controls.__panel__().visible
 
     async def test_the_hidden_ask_dock_adds_nothing_to_the_canvas_minimum_width(self, editor):
         row = editor._ask_row.get_root()
