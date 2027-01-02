@@ -8,7 +8,6 @@ dicts and component stylesheets all draw from the same scale.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from types import MappingProxyType
 
 #: The spacing scale in px, indexed by step: ``SPACE[5] == 16``.
@@ -77,8 +76,8 @@ BAR_CONTAINER = "fd-bar"
 
 #: The style declaring the top bar container, for a host header that shows the
 #: bar's lead and actions (``DashboardBar.placement="header"``) or controls
-#: styled with ``icon_only_below``: in Panel ``styles`` or an sx rule. Copy it
-#: rather than change it.
+#: styled with ``icon_only_params`` or ``icon_only_below``: in Panel ``styles``
+#: or an sx rule. Copy it rather than change it.
 BAR_CONTAINER_STYLE = {"container": f"{BAR_CONTAINER} / inline-size"}
 
 #: In-page stacking; overlays use MUI's z-index scale (appBar 1100 and up).
@@ -299,4 +298,4 @@ def token_stylesheet() -> str:
 
 
 #: The document stylesheet as text for hosts that supply raw CSS.
-TOKEN_CSS = (Path(__file__).parents[1] / "css/tokens.css").read_text(encoding="utf-8")
+TOKEN_CSS = token_stylesheet()

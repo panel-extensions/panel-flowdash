@@ -70,6 +70,7 @@ def test_a_run_waits_for_approval_then_shows_the_result(page):
     assert calls.args == []
     approve.click()
     expect(tile.get_by_text("Count rows ran at")).to_be_visible()
+    expect(tile.locator(".fd-node-mark")).to_have_css("color", "rgb(0, 137, 123)")
     expect(tile.locator("table").get_by_text("kind")).to_be_visible()
     expect(tile.get_by_role("button", name="Approve and run")).to_have_count(0)
     expect(tile.get_by_text("Approved by")).to_be_visible()

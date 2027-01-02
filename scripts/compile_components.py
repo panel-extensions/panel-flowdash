@@ -301,8 +301,13 @@ def stale() -> list[str]:
         with bundle.open(encoding="utf-8") as f:
             if f.readline().rstrip("\n") != header(name):
                 names.append(name)
+    tokens = PACKAGE / "css" / "tokens.css"
+    if not tokens.is_file() or tokens.read_text(encoding="utf-8") != token_stylesheet():
+        names.append("tokens.css")
     for name in STYLESHEETS:
         out = PACKAGE / DIST / "css" / name
+        if name in names:
+            continue
         if (
             not out.is_file()
             or out.read_bytes().split(b"\n", 1)[0] != _css_header(css_source(name)).encode()
@@ -435,7 +440,7 @@ def write_tokens() -> None:
     """Rewrite ``css/tokens.css`` when the tokens in ``ui/tokens.py`` have changed."""
     path = PACKAGE / "css" / "tokens.css"
     css = token_stylesheet()
-    if path.read_text(encoding="utf-8") != css:
+    if not path.is_file() or path.read_text(encoding="utf-8") != css:
         path.write_text(css, encoding="utf-8", newline="\n")
         sys.stdout.write(f"{path}: regenerated from ui/tokens.py\n")
 

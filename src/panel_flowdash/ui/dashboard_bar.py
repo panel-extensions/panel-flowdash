@@ -38,7 +38,8 @@ _OVERFLOW_SX = {
 # The labels stay in the DOM, so the buttons keep their accessible names.
 COMPACT_BREAKPOINT = BREAKPOINTS["lg"]
 #: The width in px below which the dashboard bar shows its edit actions as icons,
-#: for a host button beside them: ``icon_only_below(EDIT_COMPACT_BREAKPOINT)``.
+#: for a host button beside them: ``icon_only_params(EDIT_COMPACT_BREAKPOINT)``
+#: (or ``icon_only_below`` for just the rules, without the bar's tooltips).
 EDIT_COMPACT_BREAKPOINT = BREAKPOINTS["xl"]
 
 # Material UI's sm breakpoint. On narrower screens, phones, the top bar only
@@ -68,6 +69,12 @@ def breakpoint_for_width(width: int) -> str:
 LABEL_LINE_HEIGHT = "calc(0.8125rem * 1.75)"
 
 
+def _css_string(text: str) -> str:
+    """Quote *text* as a CSS string that cannot end the declaration or the style element."""
+    escaped = "".join(f"\\{ord(c):x} " if c in '\\"<>\n\r\f' or ord(c) < 0x20 else c for c in text)
+    return f'"{escaped}"'
+
+
 def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     """Return a stylesheet showing only the icons of a button or toggle group below *width*.
 
@@ -81,7 +88,7 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     tooltip sheet, which :func:`icon_only_params` attaches with these rules.
     """
     disabled = (
-        f'.MuiButton-root.Mui-disabled {{ --fd-tip: "{disabled_tooltip}"; --fd-arrow: ""; }}'
+        f'.MuiButton-root.Mui-disabled {{ --fd-tip: {_css_string(disabled_tooltip)}; --fd-arrow: ""; }}'
         if disabled_tooltip
         else ""
     )

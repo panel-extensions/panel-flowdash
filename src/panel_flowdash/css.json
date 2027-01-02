@@ -113,12 +113,12 @@
     ],
     "admin": [
       "admin-center",
-      "admin-card",
       "admin-content",
       "admin-details",
       "admin-diff",
       "admin-icon",
       "admin-kit",
+      "admin-card",
       "admin-log",
       "admin-provider",
       "admin-server",

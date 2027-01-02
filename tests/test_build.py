@@ -297,12 +297,26 @@ def test_unclosed_keyframes_identify_the_sheet(package):
         compiler.css_source("admin.css")
 
 
-def test_compile_writes_the_token_stylesheet_from_the_tokens(package):
+def test_a_token_edit_regenerates_the_token_stylesheet(package):
     sheet = package / "css" / "tokens.css"
-    generated = sheet.read_text(encoding="utf-8")
-    sheet.write_text(":root {\n  --fd-space-5: 15px;\n}\n", encoding="utf-8")
+    out = package / compiler.DIST / "css" / "tokens.css"
+    source = package / "ui" / "tokens.py"
+    text = source.read_text(encoding="utf-8")
+    assert '"wide": 1280' in text
+    source.write_text(text.replace('"wide": 1280', '"wide": 1234'), encoding="utf-8")
+    assert "tokens.css" in compiler.stale()
     compiler.main()
-    assert sheet.read_text(encoding="utf-8") == generated == tokens.token_stylesheet()
+    assert "--fd-width-wide: 1234px;" in sheet.read_text(encoding="utf-8")
+    assert b"--fd-width-wide: 1234px" in out.read_bytes()
+    assert compiler.stale() == []
+
+
+def test_a_missing_token_stylesheet_is_regenerated(package):
+    sheet = package / "css" / "tokens.css"
+    sheet.unlink()
+    assert "tokens.css" in compiler.stale()
+    compiler.main()
+    assert sheet.read_text(encoding="utf-8") == tokens.token_stylesheet()
     assert compiler.stale() == []
 
 
