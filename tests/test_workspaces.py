@@ -857,11 +857,13 @@ def test_only_the_owner_registers_its_pages(env, tmp_path, servers, order):
 
 
 def _state_databases(state_dir) -> list:
+    from sqlalchemy.engine import make_url
+
     from panel_flowdash import database
 
     target = str((state_dir / STATE_DB).resolve())
-    found = [k for k in sql_store._DATABASES if target in k[0]]
-    return found + [k for k in database._STORES if target in str(k[0])]
+    keys = [*sql_store._DATABASES, *database._STORES]
+    return [k for k in keys if make_url(k[0]).database == target]
 
 
 def test_a_failed_build_releases_the_database_it_opened(env, tmp_path, servers, monkeypatch):
